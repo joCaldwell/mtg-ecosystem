@@ -948,7 +948,7 @@ function withPanels(items: readonly PlayMenuItem[], counters: () => void): reado
 }
 
 function menuTitle(target: PlayMenuTarget, cards: ReadonlyMap<string, PlayCard>): string {
-  const name = cards.get(target.id)?.face.name ?? 'Card';
+  const name = cards.get(target.id)?.face.name ?? target.name ?? 'Card';
   if (target.ids.length > 1) return `${target.ids.length} selected`;
   return target.group.length > 1 ? `${target.group.length} × ${name}` : name;
 }

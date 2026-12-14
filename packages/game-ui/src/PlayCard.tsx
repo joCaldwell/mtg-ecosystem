@@ -215,14 +215,14 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
   // The host's own menu on a stack object replaces the card menu there.
   const stackMenu = zone === play.stackZone && (play.adapter.stackMenu?.has(card.id) ?? false);
-  function openMenu(element: HTMLElement, x: number, y: number) {
+  function openMenu(element: HTMLElement, x: number, y: number, id = card.id) {
     play.hover(null, null);
     if (stackMenu) { play.adapter.stackMenu!.open(card.id, element); return; }
-    play.openMenu({ id: card.id, ids: menuIds(), group: ids, zone }, x, y, element);
+    play.openMenu({ id, ids: id === card.id ? menuIds() : [id], group: ids, zone, name: card.face.name }, x, y, element);
   }
   function click(e: MouseEvent<HTMLElement>) {
     if (suppressClick.current) { suppressClick.current = false; return; }
-    if (candidate) { play.adapter.choose?.(chosen); return; }
+    if (candidate) { if (play.adapter.choose?.(chosen) === 'menu') openMenu(e.currentTarget, e.clientX, e.clientY, chosen); return; }
     if (e.ctrlKey || e.metaKey || e.shiftKey) { play.select(ids, 'toggle'); return; }
     // The host decides per zone what a click means; the setting marks which
     // gesture is primary.
@@ -242,7 +242,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       openMenu(e.currentTarget, box.left + box.width / 2, box.top + box.height / 2);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (candidate) play.adapter.choose?.(chosen);
+      if (candidate) { if (play.adapter.choose?.(chosen) === 'menu') { const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.top, chosen); } }
       // Enter on a stack object opens its menu: its actions are never one key away.
       else if (zone === play.stackZone) { const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.bottom); }
       else if (!play.adapter.activate(card.id, zone, play.settings.activation, true)) play.select([card.id], 'replace');
