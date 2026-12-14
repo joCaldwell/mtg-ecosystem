@@ -2478,6 +2478,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         || d.escape.is_some()
         || d.graveyard_costs
             .iter()
+            .chain(d.play_permission_cost().into_iter().flat_map(|c| &c.terms))
             .any(|term| term.chosen_object().is_some());
     if chosen_graveyard_cost
         && d.spell_programs().any(|p| {

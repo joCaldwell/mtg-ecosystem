@@ -27,7 +27,7 @@ const SORTS = [{ value: 'order', label: 'Zone order' }, { value: 'name', label: 
  * `ordered`, a drag reorders the zone. It holds no rules: what is legal,
  * how many and where come from the host. Hidden, it keeps its search,
  * filters and scroll. */
-export function Gallery({ title, detail, cards, zone, eligible, ordered = false, display, onDisplay, onView }: {
+export function Gallery({ title, detail, cards, zone, eligible, groups, ordered = false, display, onDisplay, onView }: {
   readonly title: string;
   /** The host's line under the title, verbatim, such as where found cards go; nothing when absent. */
   readonly detail?: string | null | undefined;
@@ -37,6 +37,9 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
   readonly zone: string;
   /** The cards the host's decision may take; absent, every card acts. */
   readonly eligible?: ReadonlySet<string> | undefined;
+  /** Identical cards shown as one tile ×N, by tile id: every handle, the
+   * tile last (PlayCardView.group). A pick takes any copy. */
+  readonly groups?: ReadonlyMap<string, readonly string[]> | undefined;
   /** A drag inside it reorders the zone (PlayPlace.ordered). */
   readonly ordered?: boolean | undefined;
   readonly display: GalleryDisplay;
@@ -136,15 +139,18 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
   const clear = () => { setQuery(''); setType(''); setOnly(false); };
   const cardsShown = shown.map((card) => {
     const tile = list_
-      ? <PlayCardView key={card.id} card={card} zone={zone} size="row" body={<span className={styles.row}>
+      ? <PlayCardView key={card.id} card={card} zone={zone} size="row" group={groups?.get(card.id)} body={<span className={styles.row}>
         <span className={styles.art} style={card.face.image ? { backgroundImage: `url("${card.face.image}")` } : undefined} />
-        <span className={styles.caption}><b>{card.face.name}</b><small>{card.face.typeLine}</small></span>
+        <span className={styles.caption}><b>{card.face.name}{(groups?.get(card.id)?.length ?? 0) > 1 && ` ×${groups!.get(card.id)!.length}`}</b><small>{card.face.typeLine}</small></span>
       </span>}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>
-      : <PlayCardView key={card.id} card={card} zone={zone} size="grid">{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
+      : <PlayCardView key={card.id} card={card} zone={zone} size="grid" group={groups?.get(card.id)}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
     return drop.before === card.id ? [<span key={`gap ${card.id}`} className={styles.gap}>{drop.gap}</span>, tile] : [tile];
   }).flat();
+  // Counts cards, not tiles: a grouped tile is all its copies.
+  const count = (list: readonly PlayCard[]) => list.reduce((n, card) => n + Math.max(1, groups?.get(card.id)?.length ?? 1), 0);
+  const total = count(cards), found = count(shown);
   const body: ReactNode = shown.length
-    ? <div ref={(el) => { list.current = el; drop.ref.current = el; }} className={styles.list} role="group" aria-label={`${title}, ${shown.length} shown`}
+    ? <div ref={(el) => { list.current = el; drop.ref.current = el; }} className={styles.list} role="group" aria-label={`${title}, ${found} shown`}
       data-end={end || undefined} onScroll={fade} onClickCapture={guard} onKeyDownCapture={guard} {...drop.state} {...drop.handlers}>
       {cardsShown}{drop.before === null && <span className={styles.gap}>{drop.gap}</span>}
     </div>
@@ -154,7 +160,7 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
     style={{ '--game-gallery-cols': galleryCols(size) } as CSSProperties}>
     <header className={styles.heading}>
       <h2>{title}</h2>
-      <small>{shown.length === cards.length ? '' : `${shown.length} of `}{cards.length} {cards.length === 1 ? 'card' : 'cards'}</small>
+      <small>{found === total ? '' : `${found} of `}{total} {total === 1 ? 'card' : 'cards'}</small>
       {detail && <p className={styles.detail}>{detail}</p>}
       {some && <button type="button" className={styles.only} aria-pressed={only} onClick={() => setOnly(!only)}>Eligible only</button>}
       <button type="button" className={styles.peek} onClick={onView}><PlayIcon name="eye" />View table</button>

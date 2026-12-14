@@ -3,7 +3,7 @@
 //! Tax is a historical fact authenticated by accepted-input replay.
 //! Never validate a locked total by consulting the later battlefield.
 use super::*;
-use mtg_contracts::kir::SpellCostChange;
+use mtg_contracts::kir::{PermissionMana, SpellCostChange};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CostLock {
@@ -501,7 +501,8 @@ pub(super) fn cast_route(
         .as_ref()
         .filter(|cost| choices.optional.contains(&cost.identity))
     {
-        if optional_costs::alternative_cost_in_zone(definition, from, ordinary_graveyard).is_none()
+        if optional_costs::alternative_cost_in_zone(txn, definition, from, choices.permission)
+            .is_none()
             || granted.is_some()
             || !choices.cost.is_printed()
             || x.is_some()
@@ -548,8 +549,32 @@ pub(super) fn cast_route(
             }
             (FaceDown, FaceDownCast::cast_cost())
         }
+        // CR 118.9, 118.9a, 702.34a: a permission's own alternative cost
+        // replaces the mana cost and excludes every other; one that exiles
+        // the spell is flashback.
         Zone::Graveyard { .. } if ordinary_graveyard => {
-            (Permission, alternative.unwrap_or_else(printed))
+            let cost = choices.permission.and_then(|id| txn.permission_cost(id));
+            let route = if cost.is_some_and(|cost| cost.exile_on_leave) {
+                Flashback
+            } else {
+                Permission
+            };
+            match cost.and_then(|cost| cost.alternative.as_ref()) {
+                None => (route, alternative.unwrap_or_else(printed)),
+                Some(_) if alternative.is_some() => {
+                    return Err("a second alternative cost for one cast".into());
+                }
+                Some(PermissionMana::OwnManaCost)
+                    if definition.characteristics.front_face_mana_value.is_some() =>
+                {
+                    return Err("a face without a mana cost pays none".into());
+                }
+                Some(PermissionMana::OwnManaCost) => (route, printed()),
+                Some(PermissionMana::Cost(_)) if x.is_some() || hybrid.is_some() => {
+                    return Err("a stated alternative cost announces no X or hybrid".into());
+                }
+                Some(PermissionMana::Cost(mana)) => (route, mana.clone()),
+            }
         }
         // CR 702.127a, 702.81a, 702.133a: each uses this face's mana
         // cost. Retrace and jump-start handle discards separately.

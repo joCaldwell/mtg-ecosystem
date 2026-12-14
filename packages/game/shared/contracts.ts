@@ -163,7 +163,10 @@ export type GameDiagnosticEvent =
       file_scope?: "bootstrap_guard" | "bootstrap_seat" | "status";
       file_step?: "guard" | "lstat" | "metadata" | "read";
       file_check?: "identity" | "lifecycle" | "owner" | "links" | "type" | "mode" | "size";
-      file_links?: "zero" | "one" | "multiple" | "invalid" });
+      file_links?: "zero" | "one" | "multiple" | "invalid";
+      /** Child exits only. `stderr_tail` holds at most 3 lines that passed the
+       * credential screen in native-diagnostics.ts; it is printed locally, never relayed. */
+      exit_code?: number; exit_signal?: string; stderr_tail?: string[] });
 export type GameDiagnosticSink = (event: GameDiagnosticEvent) => void | Promise<void>;
 export interface NativeGameAdapter {
   /** Exact identities are mandatory on admission AND recovery. */
