@@ -1,0 +1,36 @@
+/* The seat band's lower edge: in the band's grid area, its top line on the
+   band's bottom (where the last row's chips end) and out to the table's
+   sides (.layout's padding). Below that line it paints only the band's black
+   down to the wave and the wave's glow, and it adds no height, so nothing
+   below it moves. */
+.horizon {
+  grid-area: seats;
+  align-self: end;
+  position: relative;
+  z-index: 1;
+  block-size: .875rem;
+  margin: 0 -.75rem -.5rem;
+  pointer-events: none;
+}
+.fill, .rim, .hot { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; overflow: visible; }
+.fill { fill: var(--game-horizon-band); }
+.wave { fill: none; vector-effect: non-scaling-stroke; }
+/* The wave glows softly into the band and onto the felt alike. */
+.rim { filter: drop-shadow(0 0 3px rgb(209 147 85 / .55)); }
+/* The turn's pulse: brightens and dims on the shared horizon period; still
+   under reduced motion, paused off screen. Only opacity moves. */
+.hot, .line {
+  filter: drop-shadow(0 1px 4px #ff8422);
+  animation: glow var(--game-horizon-pulse) ease-in-out infinite;
+  will-change: opacity;
+}
+.line {
+  position: absolute;
+  block-size: 2px;
+  background: linear-gradient(90deg, transparent, #ffb351, transparent);
+}
+:is(.hot, .line)[data-still] { animation-play-state: paused; }
+@keyframes glow { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .hot, .line { animation: none; opacity: .8; will-change: auto; }
+}
