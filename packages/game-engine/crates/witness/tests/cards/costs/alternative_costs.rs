@@ -66,7 +66,7 @@ fn alternative_cost_and_graveyard_scenarios() {
             "graveyard permission added cost pays life and discards",
             &[DEMONIC_EMBRACE],
             "0G Demonic Embrace; 0B Grizzly Bears; 0B Swamp*3; 0H Island",
-            "chk can_cast 0=Cast Demonic Embrace=1+B,B=Pay 3 life|Discard a card@Demonic Embrace; cast 0; t 1; pay 2,3,4; req; pickc 5; settle",
+            "chk can_cast 0=Cast Demonic Embrace from your graveyard=1+B,B=Pay 3 life|Discard a card@Demonic Embrace; cast 0; t 1; pay 2,3,4; req; pickc 5; settle",
             "zone 0=B; zone 5=G0; life 0=37",
         ),
         (
