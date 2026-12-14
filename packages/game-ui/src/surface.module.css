@@ -95,7 +95,7 @@
 :where(.surface) :where(summary) { cursor: pointer; }
 .eyebrow { font-size: var(--game-text-body); font-weight: 600; color: var(--game-muted); }
 .muted { color: var(--game-muted); }
-@media (pointer: coarse), (max-width: 719px) { .control { min-height: 44px; } }
+@media (pointer: coarse) { .control { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .surface * { scroll-behavior: auto !important; } }
 
 :where(.surface) :where(button, summary) { min-block-size: 1.5rem; min-inline-size: 1.5rem; }

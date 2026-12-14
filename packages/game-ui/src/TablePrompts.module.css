@@ -40,7 +40,7 @@
 .prompt[data-stepper] .go:hover:not(:disabled) { background: #fffdf6; }
 .prompt[data-stepper] .go:disabled { background: var(--game-hover); color: var(--game-disabled); opacity: 1; }
 @media (max-width: 1099px) { .prompt[data-stepper] .go { min-height: 44px; } }
-@media (pointer: coarse), (max-width: 719px) { .step { min-width: 44px; min-height: 44px; } }
+@media (pointer: coarse) { .step { min-width: 44px; min-height: 44px; } }
 
 /* The keys sheet. */
 .keys {
