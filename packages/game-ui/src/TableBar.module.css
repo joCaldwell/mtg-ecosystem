@@ -28,9 +28,10 @@
 .side, .start, .lead, .trail, .end, .center { display: flex; align-items: center; min-width: 0; }
 .side { align-self: stretch; gap: var(--game-space-4); }
 /* Short of room, the start gives way first, down to its way back, then the
-   lead, clipped at its outer edge. */
+   lead, clipped at its outer edge. The lead fills the rest of its side, its
+   items from the centre, so a host can keep a room there. */
 .start { flex: 0 100 auto; align-self: stretch; min-width: 4.75rem; margin-inline-start: -6px; padding-inline-start: 6px; overflow: hidden; }
-.lead { flex: 0 1 auto; align-self: stretch; margin-inline-start: auto; padding-inline-start: 4px; justify-content: flex-end; gap: 6px; overflow: hidden; }
+.lead { flex: 1 1 auto; align-self: stretch; padding-inline-start: 4px; justify-content: flex-end; gap: 6px; overflow: hidden; }
 .lead > * { justify-content: flex-end; }
 .trail { flex: 1 1 auto; gap: 6px; }
 .end { flex: none; margin-inline-start: auto; justify-content: flex-end; gap: 4px; }

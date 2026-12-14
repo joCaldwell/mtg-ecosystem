@@ -583,6 +583,11 @@
   .table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
   .table[data-drawer] > .drawer { box-shadow: none; }
 }
+/* Narrower, the drawer lies over the board's end: the prompt keeps to the
+   board left of it, past the rail and the layout's padding the drawer covers. */
+@container (max-width: 79.9375rem) {
+  .table[data-drawer] :is(.prompt, .openingPrompt) { padding-inline-end: calc(18.75rem + .5rem - 9.375rem - .75rem - .75rem + max(min(3rem, 5%), 1rem)); }
+}
 @media (prefers-reduced-motion: reduce) {
   .lane, .pileCard, .layout, .drawer, .felt, .hand[data-fan] > [data-play-slot] > [data-play-card],
   .hand[data-fan] > [data-play-slot] > [data-play-card]::before { transition: none; }

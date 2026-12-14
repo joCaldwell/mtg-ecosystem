@@ -2,19 +2,20 @@
 .turn { display: inline-grid; justify-items: center; gap: 3px; inline-size: 6.5rem; padding-inline-end: 6px; }
 .turn small { max-inline-size: 100%; overflow: hidden; color: var(--game-muted); font: 500 var(--game-text-small)/1 var(--game-sans); text-overflow: ellipsis; }
 .dot { inline-size: 4px; block-size: 4px; border-radius: 50%; background: var(--game-seat-0); }
-/* Primary and notes split a room the bar keeps whatever they say: the
-   primary a fixed slot from its start, its button filling it so the keys
-   and ▾ hold their place from Pass to Resolve; the notes the rest, from
-   its end. A name or status too long for the slot ends in an ellipsis. */
-.act { contain: inline-size; display: flex; flex: 1 1 0; align-items: center; gap: 6px; min-inline-size: 15rem; }
-.primary { display: flex; flex: none; align-items: center; inline-size: clamp(9rem, 100% - 4.25rem, 16rem); }
+/* The primary holds the room beside the steps whatever it says, its button
+   filling it so the keys and ▾ hold their place from Pass to Resolve; a name
+   or status too long for it ends in an ellipsis. */
+.act { contain: inline-size; display: flex; flex: 1 1 0; align-items: center; min-inline-size: 15rem; }
+.primary { display: flex; align-items: center; inline-size: min(100%, 22rem); }
 .primary > * { min-inline-size: 0; }
 .go { flex: 1 1 0; }
 .go > :first-child { flex: 1 1 auto; max-inline-size: none; text-align: start; }
+/* The notes take the room the lead leaves, from the turn: the ↷ chip beside
+   it, a notice before that. Only a name longer than that room ends in an
+   ellipsis, its whole text on hover. */
 .notes { display: flex; flex: 1 1 0; align-items: center; justify-content: flex-end; gap: 6px; min-inline-size: 0; }
-/* The notes keep room for the ↷ chip's image and mark; a notice beside it
-   shares that room, each ending in an ellipsis. */
 .notes > * { flex: 0 1 auto; min-inline-size: 0; }
+.full { flex: none; }
 .clip { min-inline-size: 0; overflow: hidden; line-height: 1.3; text-overflow: ellipsis; }
 
 /* The ↷ chip flashes once as the host passes again for the viewer. */

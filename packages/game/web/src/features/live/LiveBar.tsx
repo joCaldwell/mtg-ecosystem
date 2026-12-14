@@ -258,6 +258,10 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
           ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
             onClick={onCancelFull}>Full control</TableBarChip>
           : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
+        <span className={styles.notes}>
+          {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.text}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
+          {chip}
+        </span>
         <TableBarLabel><span className={styles.turn} title={owner}>
           <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span><small>{owner}</small>
         </span></TableBarLabel>
@@ -265,14 +269,9 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       center={<TableSteps label={own ? 'Steps of your turn: dots are your stops' : "Steps of this turn: dots are your stops on others' turns"} steps={steps} onStep={onStep} />}
       trail={<>
         <TableBarRule />
-        {/* The primary command from the track's edge, its notes from the
-            tools': each holds its place whatever the other says. */}
+        {/* The primary command from the track's edge; its notes sit on the lead's side. */}
         <div className={styles.act}>
           <span className={styles.primary}><Primary primary={primary} full={!!full} /></span>
-          <span className={styles.notes}>
-            {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.text}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
-            {chip}
-          </span>
         </div>
       </>}
       end={<>
@@ -395,7 +394,7 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
   ];
   return <>
     <TableBarPrimary keys={['Space']} aria-keyshortcuts="Space" disabled={primary.disabled} onClick={primary.onPass} cue={cue} className={styles.go}
-      tone={full ? 'warn' : undefined}>{primary.label}</TableBarPrimary>
+      title={primary.label} tone={full ? 'warn' : undefined}>{primary.label}</TableBarPrimary>
     {/* Kept, disabled, with nothing to offer, so Pass keeps its width. */}
     {offered ? <TableBarPrimaryMore label="Pass until" aria-keyshortcuts="Y" tone={full ? 'warn' : undefined} {...offers.trigger} />
       : <TableBarPrimaryMore label="Pass until" disabled tone={full ? 'warn' : undefined} />}
