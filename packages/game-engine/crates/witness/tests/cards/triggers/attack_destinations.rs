@@ -14,6 +14,7 @@ const TOWER: &str = record!("1861e642-21d5-4232-89f3-b5557f2946c1");
 const CATHEDRAL: &str = record!("5ff647e4-730a-498f-8f2c-5bd64d5a9780");
 const SHARPSHOOTER: &str = record!("40d6e1ff-995b-42fc-8146-8d5e5f1adcd9");
 const LICH: &str = record!("7264d3b3-fd46-4ea3-a85d-f0b068c331ad");
+const BUTCHER: &str = record!("d254514b-0688-4f05-9473-3090a2ce7ced");
 
 fn declare(g: &mut Game, attacks: &[(ObjectId, Candidate<Rules>)]) {
     let d = g.pass_until(|_, d| d.reason == Reason::Attackers);
@@ -282,4 +283,17 @@ fn attacking_whom() {
     );
     exec(&mut g, "settle_stack");
     check(&g, "pt 4=3/3; pt 5=3/3; pt 6=2/2");
+
+    // Dreadhorde Butcher: combat damage to Jace or to its controller each trigger.
+    for (i, life) in [(0, 40), (1, 39)] {
+        let mut g = setup(
+            &[BUTCHER, JACE],
+            "step=BeginCombat; 0B Dreadhorde Butcher; 1B Jace Beleren; libs Island*6",
+        );
+        let (butcher, jace) = (g.obj(0), g.obj(1));
+        let whom = [Candidate::Object { object: jace }, to(1)];
+        declare(&mut g, &[(butcher, whom[i].clone())]);
+        exec(&mut g, "to Main2");
+        check(&g, &format!("ctr 0:+1=1; life 1={life}"));
+    }
 }
