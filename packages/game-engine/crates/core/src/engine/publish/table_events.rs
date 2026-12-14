@@ -31,6 +31,9 @@ pub(in crate::engine) enum Beat {
     Reveal(Reveal),
     Attacks(Vec<(ObjectId, PlayerId, Option<ObjectId>)>),
     Blocks(Vec<(ObjectId, ObjectId)>),
+    /// CR 800.4a: a player's owned objects outside the stack leave the game
+    /// together, with the count of those that were on the battlefield.
+    Left(PlayerId, Vec<(ObjectId, Zone)>, u32),
 }
 
 pub(in crate::engine) struct Reveal {
@@ -119,6 +122,28 @@ impl TableEvents {
                 .iter()
                 .find(|s| s.kind.is_spell() && s.source == Some(object))
         };
+        // CR 800.4a: one departure is one event, before its stack objects
+        // leave and before anything exiled after it.
+        if let BatchCause::Departure { player } = cause {
+            let members: Vec<_> = actuals
+                .iter()
+                .flatten()
+                .flat_map(|actual| &actual.facets)
+                .filter_map(|facet| match facet {
+                    Facet::LeftGame { object, from, .. } if *from != Zone::Stack => {
+                        Some((*object, *from))
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !members.is_empty() {
+                let permanents = members
+                    .iter()
+                    .filter(|(_, from)| *from == Zone::Battlefield)
+                    .count() as u32;
+                self.pending.push(Beat::Left(*player, members, permanents));
+            }
+        }
         for occurrence in actuals {
             // CR 120.4b-c: damage is dealt before it is processed into its
             // results (counters, life loss, lifelink) in the same occurrence.
@@ -455,6 +480,24 @@ impl Beat {
                     cards: r.cards.clone(),
                     source,
                     looked: matches!(r.audience, kir::Shown::Only(_)),
+                }
+            }
+            // CR 402.3, 708.9: in this seat's handle order, never the rules
+            // order (decklist position would tell face-down cards apart), and
+            // never a library card or a hand card this seat could not see.
+            Self::Left(player, ref members, permanents) => {
+                let mut objects: Vec<_> = members
+                    .iter()
+                    .filter(|(_, from)| !hidden(*from))
+                    .filter_map(|&(id, _)| {
+                        Some((before.object_handle_id(seat, id).ok().cloned()?, old(id)?))
+                    })
+                    .collect();
+                objects.sort_by(|a, b| a.0.cmp(&b.0));
+                Event::PlayerLeft {
+                    player,
+                    objects: objects.into_iter().map(|(_, handle)| handle).collect(),
+                    permanents,
                 }
             }
         })

@@ -347,3 +347,9 @@ test('a card that stops showing in another player\'s hand logs nothing', () => {
   const b = view({ players: [seat(0), seat(1, { hand_count: 4 })] });
   assert.deepEqual(lines(read(a, b)), []);
 });
+test('a player leaving reads after the life it cost, with the permanents removed and no line per card (CR 800.4a)', () => {
+  const objects = [card('l1', 'land', field, 1), card('l2', 'land', field, 1)];
+  const [a, b] = steps(view({ objects, players: [seat(0), seat(1, { life: '3' })] }), view({ players: [seat(0), seat(1, { life: '-2', status: 'left' })] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'life_changed', player: 1, previous: '3', current: '-2' },
+    { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Left the game · 2 permanents removed']);
+});

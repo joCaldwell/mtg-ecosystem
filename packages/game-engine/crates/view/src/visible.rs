@@ -1875,4 +1875,16 @@ pub enum VisibleTableEvent {
         source: Option<ObjectHandle>,
         looked: bool,
     },
+    /// CR 800.4a, 104.5: `player` left the game, and the objects they owned
+    /// outside the stack left with it. One per departing player, after the
+    /// life or poison change that caused it and before their stack objects
+    /// leave. `objects` are this seat's handles, in its handle order: never a
+    /// library card, a hand card only if this seat saw it, a face-down card
+    /// by handle alone (708.9). `permanents` counts those on the battlefield,
+    /// phased-out ones included (702.26k).
+    PlayerLeft {
+        player: PlayerId,
+        objects: Vec<ObjectHandle>,
+        permanents: u32,
+    },
 }
