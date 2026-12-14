@@ -237,8 +237,8 @@ pub struct StoredViewData {
     revealed_library_cards: Vec<(PlayerId, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     revealed_face_down: Vec<RevealedFaceDown>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    sacrifice_choices: Vec<(PlayerId, super::StoredObjectHandle)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) setup: Option<VisibleSetup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -357,7 +357,7 @@ impl From<PermittedView> for StoredPermittedView {
             random_outcomes,
             votes,
             emblems,
-            sacrifice_choices,
+            choosing,
             setup,
             effects,
             combat,
@@ -395,10 +395,7 @@ impl From<PermittedView> for StoredPermittedView {
                 random_outcomes,
                 votes,
                 emblems,
-                sacrifice_choices: sacrifice_choices
-                    .iter()
-                    .map(|(p, h)| (*p, h.into()))
-                    .collect(),
+                choosing: choosing.as_ref().map(VisibleChoosing::convert),
                 setup,
                 effects: effects
                     .into_iter()
@@ -450,7 +447,7 @@ impl StoredPermittedView {
             random_outcomes,
             votes,
             emblems,
-            sacrifice_choices,
+            choosing,
             setup,
             effects: _,
             combat,
@@ -532,7 +529,7 @@ impl StoredPermittedView {
                 random_outcomes,
                 votes,
                 emblems,
-                sacrifice_choices,
+                choosing,
                 setup,
                 effects,
                 combat,
@@ -581,7 +578,7 @@ impl StoredPermittedView {
             random_outcomes,
             votes,
             emblems,
-            sacrifice_choices,
+            choosing,
             setup,
             effects,
             combat,
@@ -605,10 +602,7 @@ impl StoredPermittedView {
             random_outcomes: random_outcomes.clone(),
             votes: votes.clone(),
             emblems: emblems.clone(),
-            sacrifice_choices: sacrifice_choices
-                .iter()
-                .map(|(p, h)| (*p, h.into()))
-                .collect(),
+            choosing: choosing.as_ref().map(VisibleChoosing::convert),
             setup: setup.clone(),
             effects: effects
                 .iter()
@@ -650,7 +644,7 @@ impl StoredPermittedView {
             random_outcomes,
             votes,
             emblems,
-            sacrifice_choices,
+            choosing,
             setup,
             effects,
             combat,
@@ -674,7 +668,7 @@ impl StoredPermittedView {
             random_outcomes: flips,
             votes: polls,
             emblems: stored_emblems,
-            sacrifice_choices: sc,
+            choosing: sc,
             setup: s,
             effects: e,
             combat: c,
@@ -697,10 +691,7 @@ impl StoredPermittedView {
             && flips == random_outcomes
             && polls == votes
             && stored_emblems == emblems
-            && sc
-                .iter()
-                .map(|(p, h)| (*p, ObjectHandle::from(h)))
-                .eq(sacrifice_choices.iter().cloned())
+            && sc.as_ref().map(|c| c.convert::<ObjectHandle>()) == *choosing
             && s == setup
             && e.len() == effects.len()
             && e.iter().zip(effects).all(|(stored, public)| {

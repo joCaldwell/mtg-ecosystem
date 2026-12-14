@@ -141,8 +141,9 @@ fn group_discard_smallpox_random_hymn_and_short_library_mill() {
     // CR 608.2d: each one-card discard and one-creature sacrifice is taken unasked; P0 alone
     // chooses a land, after both earlier acts committed.
     let d = g.next_choice();
-    assert!(matches!(&d.reason, Reason::ForcedSacrifice { previous } if previous.is_empty()));
+    assert_eq!(d.reason, Reason::ForcedSacrifice);
     assert_eq!(d.player, PlayerId(0));
+    check(&g, "choosing 1=0,0,0");
     for cs in 0..4u32 {
         let (disc, creat, land) = (3 + cs * 3, 4 + cs * 3, 5 + cs * 3);
         check(
