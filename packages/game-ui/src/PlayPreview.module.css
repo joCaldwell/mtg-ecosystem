@@ -37,6 +37,12 @@
 /* The frame draws the edge, so the face draws none of its own. */
 .card > .face { font-size: .875rem; }
 .card > .face::after { content: none; }
+/* The whole rules text, fitted to the face (PlayPreview fitText): no fade
+   as on the table, and clear of the live stats over the bottom corner. */
+.card [data-play-rules] { flex: none; overflow: visible; animation: none; }
+.card:has(> .stats) span:has(> [data-play-rules]) { padding-block-end: 2.25em; }
+/* Taller than the print when the text needs it at its floor; never over art. */
+.card[data-grow]:not(:has([data-art='art'], [data-art='wait'])) { aspect-ratio: auto; block-size: var(--game-preview-h); }
 .back {
   position: absolute;
   inset: 0;

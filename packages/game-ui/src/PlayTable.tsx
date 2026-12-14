@@ -470,14 +470,19 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const rect = (slot?.dataset.size === 'hand' ? slot : shown.element).getBoundingClientRect();
     const card = { left: rect.left - slide, right: rect.right - slide, top: rect.top, bottom: rect.bottom, width: rect.width };
     const live = cards.get(shown.card.id) ?? shown.card;
+    // A text face whose rules the card cuts short (PlayCard .textRules) gets a
+    // preview that shows them whole, at least PREVIEW_GAIN wider than the card.
+    const rules = shown.element.querySelector<HTMLElement>('[data-art="text"] [data-play-rules], [data-play-rules]:not([data-art] *)');
+    const cut = Boolean(rules && rules.scrollHeight > rules.clientHeight + 1);
     // Full width unless the field is too short for the image and every strip under it.
-    const width = Math.max(0, Math.min(PREVIEW_W, (bottom - top - PREVIEW_STRIPS) / RATIO, end - start));
+    const fitted = Math.min(PREVIEW_W, (bottom - top - PREVIEW_STRIPS) / RATIO, end - start);
+    const width = Math.max(0, cut ? Math.max(fitted, Math.min(PREVIEW_W, card.width * PREVIEW_GAIN, end - start)) : fitted);
     // A card already shown about as large as its preview would be (often
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
     // ongoing effects, attachments, a face-down card's face the viewer may see or, with
     // Shift, its other face. A reference shows no card, so always gets one.
-    const adds = Boolean(shown.reference || live.counters?.length || live.marks?.length || live.facts?.length
+    const adds = Boolean(shown.reference || cut || live.counters?.length || live.marks?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
