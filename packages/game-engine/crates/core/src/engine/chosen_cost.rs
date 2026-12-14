@@ -81,9 +81,12 @@ impl RulesTxn {
         stack_cost_terms(self, entry)
     }
     /// CR 107.3a, 601.2b, 602.2b: the most objects an X count can take now.
+    #[inline]
     pub(super) fn object_x_limit(&self, entry: &StackInstance) -> Result<Option<Quantity>, String> {
         object_x_limit(self, entry)
     }
+
+    #[inline]
     pub(super) fn locked_activation_chosen(
         &self,
         entry: &StackInstance,
