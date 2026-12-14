@@ -385,10 +385,17 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
 
   const departed = departures(lines, before, events, was, now);
   const replaced = events.filter((e): e is Moved => e.kind === 'moved' && !!e.replaced), shown = new Set(view.objects.map((o) => o.handle));
+  const movedFrom = new Map(events.flatMap((e) => (e.kind === 'moved' ? [[e.previous, e] as const] : [])));
   // The move that made the arrival from where it left, or for a departure whose arrival this viewer can't see, the move it left by.
   const hop = ({ from, to }: Move) => replaced.find((e) => to
     ? e.successor === to.handle && (!from || e.from.zone === from.zone.zone)
     : e.previous === from!.handle && !(e.successor && shown.has(e.successor)))?.replaced ?? undefined;
+  // Where this step's chain of host moves left an object this viewer no longer sees.
+  const went = (handle: string) => {
+    let last: Moved | undefined;
+    for (let e = movedFrom.get(handle), hops = 0; e && hops < events.length; e = e.successor ? movedFrom.get(e.successor) : undefined, hops++) last = e;
+    return last && !(last.successor && shown.has(last.successor)) ? last.to.zone : undefined;
+  };
   const tokens: VisibleObject[] = [];
   for (const m of moves) {
     const { from, to } = m, source = m.source;
@@ -397,9 +404,12 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && source === 'stack' && departed.has(from.handle)) continue;
     if (!to) {
-      const where = destination.get(from!);
+      // A token that left the battlefield ceases to exist where it went (CR 704.5d), so only the host's moves say where.
+      const where = went(from!.handle) ?? destination.get(from!);
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!)) continue;
-      if (where === 'hand') lines.add(from!.owner, [{ object: from! }, ' returned to hand', ...why]);
+      if (where === 'exile') lines.add(source === 'battlefield' ? from!.controller : from!.owner, [{ object: from! }, ' was exiled', ...why]);
+      else if (where === 'graveyard' && source === 'battlefield') lines.add(from!.controller, [{ object: from! }, isType(from!, 'creature') && !why.length ? ' died' : ' went to the graveyard', ...why]);
+      else if (where === 'hand') lines.add(from!.owner, [{ object: from! }, ' returned to hand', ...why]);
       else if (where === 'library') lines.add(from!.owner, [{ object: from! }, ' was put into the library', ...why]);
       else lines.add(source === 'battlefield' ? from!.controller : from!.owner, [{ object: from! }, ` left ${ZONE_WORDS[source!]}`, ...why]);
       continue;
