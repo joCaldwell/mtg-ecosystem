@@ -507,16 +507,13 @@ impl RulesTxn {
         &self,
         key: ResolutionTriggerKey,
     ) -> Option<&ResolutionTrigger> {
-        row_of(&self.state.rules.resolution_triggers, key)
+        resolution_trigger_row(self, key)
     }
 
     /// CR 603.7c, 608.2h: the controller a departed captured target had.
     #[inline]
     pub(super) fn captured_controller(&self, frame: &Resolving) -> Result<PlayerId, String> {
-        match capture_for(self, frame)? {
-            Capture::Departed { facts } => Ok(facts.controller()),
-            _ => Err("captured controller without departed facts".into()),
-        }
+        captured_controller(self, frame)
     }
 
     /// CR 603.7c, 608.2h: departed captures registered by `frame`'s
@@ -673,6 +670,18 @@ impl RulesTxn {
         frame: &Resolving,
     ) -> Result<Vec<ObjectId>, String> {
         resolution_capture_members(self, frame)
+    }
+}
+
+#[inline]
+fn resolution_trigger_row(txn: &RulesTxn, key: ResolutionTriggerKey) -> Option<&ResolutionTrigger> {
+    row_of(&txn.state.rules.resolution_triggers, key)
+}
+#[inline]
+fn captured_controller(txn: &RulesTxn, frame: &Resolving) -> Result<PlayerId, String> {
+    match capture_for(txn, frame)? {
+        Capture::Departed { facts } => Ok(facts.controller()),
+        _ => Err("captured controller without departed facts".into()),
     }
 }
 
