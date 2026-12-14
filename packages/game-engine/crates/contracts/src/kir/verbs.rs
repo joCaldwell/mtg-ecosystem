@@ -933,6 +933,19 @@ impl Verb {
                             }]
                     })
             }),
+            // CR 601.2d, 608.2f: one placement event, part `k` putting
+            // slot `k`'s announced share on slot `k`.
+            Self::PutCounters { parts } if count >= 2 => {
+                parts.len() == count
+                    && (0..count as u32).zip(parts).all(|(slot, part)| {
+                        part.on == SetExpr::target(slot)
+                            && part.counter == parts[0].counter
+                            && part.amount
+                                == (Amount::Var {
+                                    of: Ref::DividedShare { slot },
+                                })
+                    })
+            }
             _ => false,
         }
     }

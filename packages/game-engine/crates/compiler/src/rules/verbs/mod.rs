@@ -57,6 +57,7 @@ mod selection;
 mod simultaneous;
 mod tap;
 mod target_group;
+pub(crate) use target_group::plain_distribution;
 mod tokens;
 mod transform;
 mod vote;
