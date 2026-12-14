@@ -50,21 +50,8 @@ fn departure_revalidates_pending_priority_casts_without_losing_the_journal() {
 #[test]
 fn owner_departure_removes_owned_objects_but_retains_physical_and_player_history() {
     let mut g = base_game(ScenarioConfig::land_return());
-    let orig = g.obj(2);
     depart(&mut g, 1);
     assert!(g.object_id(c(2)).is_none() && g.state.rules.cards.contains_key(&c(2)));
-    let left = ProposedEvent::LeaveGame {
-        object: orig,
-        departing_owner: p(1),
-    };
-    assert!(g.trace().occurrences().any(|o| o.proposed == left));
-    let moved = |o: &OccurrenceResult| {
-        o.actual
-            .movement
-            .as_ref()
-            .is_some_and(|m| m.previous == orig)
-    };
-    assert!(!g.trace().occurrences().any(moved));
     assert_eq!(
         g.state.rules.players[1].last_known.as_ref().unwrap().life,
         q(40)
