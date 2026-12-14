@@ -82,6 +82,9 @@ pub struct Broker {
     /// The lifecycle's own reads: a reserved permit that HTTP readers never
     /// take, so a full `reader_admission` cannot fail the host's seat-0 loop.
     host_admission: Arc<Semaphore>,
+    /// The operator's supervision reads, reserved apart from both HTTP readers
+    /// and the lifecycle loop so relayed reads never starve them.
+    supervisor_admission: Arc<Semaphore>,
     advice_admission: Arc<Semaphore>,
     /// Committed per-seat stream heads from the worker's replies; None once the
     /// broker is finished. Long-polls wait here instead of re-querying.
@@ -110,6 +113,7 @@ impl Broker {
             reader: Arc::new(Mutex::new(Some(process.resume_reader()))),
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
             host_admission: Arc::new(Semaphore::new(1)),
+            supervisor_admission: Arc::new(Semaphore::new(1)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
             heads: Arc::new(watch::Sender::new(Some(process.ready().heads))),
             running: Arc::new(watch::Sender::new(false)),
@@ -195,6 +199,13 @@ impl Broker {
             .await
     }
 
+    /// The operator's supervision read of `seat`: waits for its own reserved permit.
+    pub(crate) async fn supervise(&self, seat: u8) -> Result<SeatResume, BrokerError> {
+        let permit = Self::reserved(&self.supervisor_admission).await?;
+        self.read_committed(permit, move |reader| reader.read(seat))
+            .await
+    }
+
     /// The lifecycle's clock read, on the same reserved permit.
     pub(crate) async fn host_clock_expired(&self, seat: u8) -> Result<bool, BrokerError> {
         let permit = self.host_permit().await?;
@@ -203,7 +214,11 @@ impl Broker {
     }
 
     async fn host_permit(&self) -> Result<OwnedSemaphorePermit, BrokerError> {
-        self.host_admission
+        Self::reserved(&self.host_admission).await
+    }
+
+    async fn reserved(admission: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, BrokerError> {
+        admission
             .clone()
             .acquire_owned()
             .await
@@ -486,6 +501,7 @@ mod tests {
             reader: Arc::new(Mutex::new(None)),
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
             host_admission: Arc::new(Semaphore::new(1)),
+            supervisor_admission: Arc::new(Semaphore::new(1)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
             heads: Arc::new(watch::Sender::new(Some([0; 4]))),
             running: Arc::new(watch::Sender::new(false)),
@@ -613,8 +629,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(broker.resume(0).await, Err(BrokerError::Busy));
-        // The lifecycle's reads keep their reserved permit under a full house.
+        // The lifecycle's reads keep their reserved permit under a full house,
+        // and supervision keeps its own while the lifecycle holds that one.
         assert!(broker.host_resume(0).await.is_ok());
+        let host = broker.host_permit().await.unwrap();
+        assert!(broker.supervise(0).await.is_ok());
+        drop(host);
         assert!(broker.queue.lock().unwrap().requests.is_empty());
         drop(permits);
         assert!(broker.resume(0).await.is_ok());

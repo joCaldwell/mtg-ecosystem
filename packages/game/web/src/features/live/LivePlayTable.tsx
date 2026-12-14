@@ -1050,10 +1050,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const here = offered(id);
       // Several candidates on one card (two costs of one spell, two
       // triggers of one object) each stay selectable by index from the bar.
-      if (new Set(here.map((option) => option.index)).size > 1) { draftStep({ focus: id }); return; }
+      // In an open panel of the viewer's own zone they open in the card's
+      // menu, at the card, and the panel's bar stays.
+      if (new Set(here.map((option) => option.index)).size > 1) {
+        if (browse && model.piles.some((pile) => pile.id === browse.pile) && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
+        draftStep({ focus: id });
+        return;
+      }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, formDraft, stackChoice]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, browse, model.piles, formDraft, stackChoice]);
 
   const media = (option: Option | TableOption) => option.color
     ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
@@ -1216,7 +1222,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // any board and seats are picked in place; another seat's board shows
     // from its chip's count.
     const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
-      .filter((option, i, all) => !option.handle || all.findIndex((other) => other.handle === option.handle) === i)
       .filter((option) => option.index !== pick.pass && !(galleryOn && option.handle && galleryIds.includes(option.handle)));
     // Several targets: a button per slot, named by its spec; the active one
     // takes the next click on a card, and a click on a slot makes it active.
@@ -1243,11 +1248,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
-    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map<RowOption>((option) => {
+    // Choices on more than one card each name their card, after a "Cast".
+    const cardsListed = new Set(matching.flatMap((option) => option.handle ? [option.handle] : [])).size > 1;
+    const named = (option: TableOption): TableOption => {
+      const said = explanation.candidates?.[option.index]?.text, card = option.handle ? cardAt(option.handle)?.face.name : undefined;
+      if (!cardsListed || !said || !card || said.includes(card) || !option.label.startsWith(said)) return option;
+      const words = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : `${said} ${card}`;
+      return { ...option, label: words + option.label.slice(said.length) };
+    };
+    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map(named).map<RowOption>((option) => {
       const set = group(option);
       if (set) return { id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
         media: media(option), members: groups.get(set.first)!.map(button) };
-      const same = option.handle ? offered(option.handle) : [option];
+      const same = option.handle ? offered(option.handle).filter((other) => other.index === option.index) : [option];
       return same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), disabled: !current || short.includes(option.index) || !takes(same), onSelect: () => take(same) } : button(option);
     });
     // Modes (CR 700.2) and additional costs (CR 601.2b): a row per printed
@@ -1680,7 +1693,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals}
       onLight={(line) => setLogLit(line?.lights ? { id: `log:${line.key}`, text: '', source: { name: '' }, ends: 'ongoing', endsLabel: '', duration: '', cards: line.lights.cards ?? [], seats: line.lights.seats ?? [] } : null)} /> }
     : { open: effectsShown, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); releaseStack(); setHot(null); },
-    content: <PlayEffects effects={effects} empty={stackHeld ? 'No ongoing effects' : undefined} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
+    content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {
