@@ -1106,8 +1106,8 @@ fn event_players(player: &PlayerExpr) -> bool {
 
 /// The atoms an event's object predicate may use. Each one is evaluated on
 /// the event's frozen or current object facts without an invocation: card
-/// types, supertypes, subtypes, colors, keywords, fixed power, toughness and
-/// mana value comparisons, tapped status, tokens, control by an event
+/// types, supertypes, subtypes, colors, keywords, fixed power, toughness,
+/// mana value and counter comparisons, tapped status, tokens, control by an event
 /// player expression and identity with the source or its host.
 fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
     let ok = match atom {
@@ -1138,6 +1138,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+        Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
         Atom::Is { object } | Atom::IsNot { object } => {
             matches!(object, Ref::Source | Ref::AttachedTo)
         }
@@ -1164,7 +1165,6 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::Attacking { .. }
         | Atom::Unblocked
         | Atom::Blocking
-        | Atom::Counters { .. }
         | Atom::Equipped
         | Atom::Modified
         | Atom::SourceChosenColor {}

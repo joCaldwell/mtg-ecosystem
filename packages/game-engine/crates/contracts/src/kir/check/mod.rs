@@ -391,7 +391,7 @@ fn battlefield_target_atom(
                 },
         } if top && event.is_some_and(|event| event_supplies(event, *role)) => Ok(()),
         Atom::Counters { counter, value, .. }
-            if !value.is_negative() && counter.as_ref().is_none_or(CounterKind::admitted) =>
+            if counter_test_valid(counter.as_ref(), value) =>
         {
             Ok(())
         }
