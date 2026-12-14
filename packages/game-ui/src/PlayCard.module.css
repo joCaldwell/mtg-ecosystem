@@ -230,6 +230,10 @@
    clear of the type line and text box; a text-only face keeps it low. */
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges,
 .card:not([data-text]) > .badges { inset-block-end: calc(var(--game-h) * .45); }
+/* The column ends under the card's top: what does not fit folds into "⋯N"
+   (PlayCardView), the count and power/toughness never. */
+.slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - .25rem); }
+.slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .5rem); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
    there. Tapped, that foot is the rotated face's right edge. */
@@ -241,7 +245,7 @@
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > * { flex-shrink: 0; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > .counters { flex-direction: row; }
 /* What does not fit folds into the "⋯N" chip (PlayCardView), whose width the fit assumes. */
-.slot:has(> .card[data-text]) > .badges > [data-over] { display: none; }
+.badges > [data-over] { display: none; }
 .badges .fold.mark {
   box-sizing: border-box;
   inline-size: 2.6em;
@@ -286,7 +290,6 @@
   max-block-size: calc(var(--game-w) - .6875rem - var(--game-edge-corner));
 }
 .slot[data-edge] > .badges > .stats { position: static; min-inline-size: 0; min-block-size: 1.6em; padding-inline: .4em; font-size: 1em; }
-.slot[data-edge] > .badges > [data-over] { display: none; }
 /* The column takes no pointer: the edge is the tapped part's card throughout, its
    hover preview showing what "⋯N" folds, its menu one right-click away. */
 .slot[data-edge] > .badges * { pointer-events: none; }
@@ -548,6 +551,10 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot:not([data-size='mini']):has(> [data-play-amount]) > .badges { inset-block-end: calc(var(--game-amount-at) + var(--game-amount-h) + .1875rem); }
 .slot:not([data-tapped], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
   inset-block-end: max(var(--game-h) * .45, var(--game-amount-at) + var(--game-amount-h) + .1875rem);
+  max-block-size: calc(min(var(--game-h) * .55, var(--game-h) - var(--game-amount-at) - var(--game-amount-h) - .1875rem) - .25rem);
+}
+.slot[data-tapped]:not([data-edge], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
+  max-block-size: calc((var(--game-h) + var(--game-w)) / 2 - var(--game-amount-at) - var(--game-amount-h) - .4375rem);
 }
 /* On a text face the amount takes the badge row while it is chosen, the
    badges folding into it, so the words keep the reserve they had. */

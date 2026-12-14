@@ -299,14 +299,16 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       : enchanting ? <span className={styles.attack} data-attached="" title={enchanting.label}>
         <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
       </span> : null;
-  // A text-only face holds its badges in one row in its foot, and a split's
-  // tapped part in a column on its edge: the ones that do not fit, from the
-  // end, fold into a "⋯N" chip that opens the preview.
+  // A text-only face holds its badges in one row in its foot, an art face in
+  // a column under its top, and a split's tapped part in a column on its edge:
+  // the ones that do not fit, from the end, fold into a "⋯N" chip that opens
+  // the preview.
   const badgesRef = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(0);
   // The sizes whose badges sit beside the card (not in it, not hidden).
-  const oneRow = showText && size !== 'mini' && size !== 'hand' && size !== 'row' && size !== 'tucked';
-  const folds = oneRow || edge;
+  const beside = size !== 'mini' && size !== 'hand' && size !== 'row' && size !== 'tucked';
+  const oneRow = showText && beside, column = !showText && beside || edge;
+  const folds = oneRow || column;
   const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.length}` : '', tucked.length, ids.length, spent,
     marks.map((m) => `${m.key}:${m.value}`).join(), effects.map((e) => e.id).join(), counterButton, counters.map((c) => `${c.key}:${c.value}`).join()].join('/');
   useLayoutEffect(() => {
@@ -317,10 +319,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       for (const item of items) item.removeAttribute('data-over');
       const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0;
       let over: HTMLElement[];
-      if (edge) {
-        // The edge's column: its count always shows; another badge (the
-        // power/toughness too) wider than the edge folds, and from the first
-        // that passes its height (less the chip's, a badge high), the rest.
+      if (column) {
+        // A column (an art face's, or the edge's): its count always shows;
+        // another badge (on the edge the power/toughness too) wider than the
+        // column folds, and from the first that passes its height (less the
+        // chip's, a badge high), the rest.
         const wide = parseFloat(style.maxInlineSize) + .5, high = parseFloat(style.maxBlockSize) + .5;
         const count = items.find((item) => item.hasAttribute('data-identity'));
         const fits = (room: number) => {
@@ -350,7 +353,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       resize.disconnect();
       for (const item of row.children) item.removeAttribute('data-over');
     };
-  }, [folds, edge, badgeKey, stats]);
+  }, [folds, column, badgeKey, stats]);
   // On a split's edge the power/toughness is the column's first badge, folding like the rest.
   const statsPill = stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>;
   // A hand card carries its badges inside it, so they turn and rise with
