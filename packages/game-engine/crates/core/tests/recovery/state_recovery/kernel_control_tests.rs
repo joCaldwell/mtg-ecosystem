@@ -241,7 +241,7 @@ fn suspended_draw_keeps_the_drawers_cards_private_across_worlds() {
     let [mut a, mut b] =
         ["Plains", "Forest"].map(|c| cast_edict(targeted_draw_scenario(node, 1, c)));
     let (dr, vw) = (PlayerId(1), PlayerId(0));
-    let obs = |g: &Game, v| observe_q(g, v, u64::MAX, 1);
+    let obs = |g: &Game, v| observe(g, v);
     let llen = |g: &Game| g.state.rules.libraries[&dr].len();
     let rec2 = |a: &Game, b: &Game| {
         assert_recoverable(a.into());

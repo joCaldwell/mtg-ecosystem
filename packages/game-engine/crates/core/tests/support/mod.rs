@@ -1,9 +1,9 @@
 //! Drive public-API adversarial witnesses through player projections and validated receipts.
 #![allow(dead_code)]
-use mtg_contracts::Catalog;
+use mtg_contracts::{Catalog, Quantity};
 use mtg_core::{
-    Advance, Answer, Budget, Candidate, Decision, Flag, Game, Observation, PlayerId, QueryResult,
-    QueryValue, Reason, ValidatedResponse, Viewer,
+    AcceptedInput, Advance, Answer, Budget, Candidate, Decision, Flag, Game, Observation,
+    PayAnswer, PlayerId, QueryResult, QueryValue, Reason, ValidatedResponse, Viewer, Zone,
 };
 use std::sync::OnceLock;
 
@@ -117,4 +117,50 @@ pub fn pass_default(req: &Decision<Viewer>) -> Answer {
         }
         _ => panic!("unexpected passive viewer request: {:?}", req.reason),
     }
+}
+
+/// Quantity shorthand.
+pub fn q(n: i64) -> Quantity {
+    n.into()
+}
+/// Seat `s`'s hand.
+pub fn hand(s: u8) -> Zone {
+    Zone::Hand { owner: PlayerId(s) }
+}
+/// Seat `s`'s graveyard.
+pub fn gy(s: u8) -> Zone {
+    Zone::Graveyard { owner: PlayerId(s) }
+}
+/// Seat `s`'s library.
+pub fn lib(s: u8) -> Zone {
+    Zone::Library { owner: PlayerId(s) }
+}
+/// Seat `s`'s command zone.
+pub fn cmd(s: u8) -> Zone {
+    Zone::Command { owner: PlayerId(s) }
+}
+/// Pick row `i` of a single-choice decision (`pick(0)` passes priority).
+pub fn pick(i: u32) -> Answer {
+    Answer::Pick {
+        picks: vec![vec![i]],
+    }
+}
+/// Finish the mana window, undoing the announcement on failure when asked.
+pub fn finish_pay(undo_on_failure: bool) -> Answer {
+    Answer::Pay {
+        pay: PayAnswer::Finish { undo_on_failure },
+    }
+}
+/// Answer the pending rules decision with `flag`.
+pub fn pick_flag(g: &mut Game, flag: Flag) {
+    let r = g.req();
+    g.reply(&r, r.select(Candidate::Flag { flag }));
+}
+/// Accepted inputs of the frozen land-return payment script.
+pub fn payment_inputs() -> Vec<AcceptedInput> {
+    let raw: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/payment-inputs.json"
+    ))
+    .unwrap();
+    serde_json::from_value(raw["accepted_inputs"].clone()).unwrap()
 }

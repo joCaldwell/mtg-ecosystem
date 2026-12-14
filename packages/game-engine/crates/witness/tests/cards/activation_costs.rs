@@ -182,25 +182,10 @@ fn battlefield_statics_and_mana_ability_cost_locks() {
         &[BLOSSOMING_TORTOISE, CABAL_COFFERS, ASHNODS_ALTAR],
         "any; profile=r5-activation-cost-witness; seed=23; unstarted; 0B Blossoming Tortoise; 0B Cabal Coffers; 0B Ashnod's Altar; 0B Swamp*2; libs Island*8",
     );
-    g.req();
-    let (coffers, altar, tortoise) = (g.obj(1), g.obj(2), g.obj(0));
-    Driver::action(&mut g, Action::ActivateMana { object: coffers });
-    let d = g.req();
-    let source = d
-        .index(&Candidate::Action {
-            action: Action::ActivateMana { object: altar },
-        })
-        .unwrap();
-    Driver::answer(
+    exec(
         &mut g,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::activate(source),
-        },
+        "req; mana 1; mana 2; req; chk reason=SacrificeCost; pickc 0; finish_undo; restore",
     );
-    assert_eq!(g.req().reason, Reason::SacrificeCost);
-    Driver::pick_object(&mut g, tortoise);
-    exec(&mut g, "finish_undo; restore");
     check(&g, "mana 0=B:2,C:1");
 }
 
