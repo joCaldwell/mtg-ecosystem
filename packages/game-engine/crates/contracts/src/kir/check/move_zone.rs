@@ -627,7 +627,8 @@ impl Walk<'_, '_> {
                 Destination::Exile { .. },
             ) if of.is_you()
                 || self.player_target(of)?.is_some()
-                || self.supplies_event_player(of) =>
+                || self.supplies_event_player(of)
+                || self.target_relation_player(of)? =>
             {
                 Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES)
             }
@@ -657,13 +658,21 @@ impl Walk<'_, '_> {
             ) => self
                 .resolving_board_filter(&self.without_attachment_host(filter), true, &self.bound)
                 .map(|()| Tiers::EXECUTES),
+            // CR 406.2, 608.2f: every graveyard card, or every one an
+            // opponent owns, goes to exile in one event.
             (
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 },
                 Destination::Exile { .. },
-            ) => Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES),
+            ) => {
+                let rest = filter.0.iter().filter(|atom| {
+                    !matches!(atom, Atom::OwnedBy { player } if player.is_opponents_of_you())
+                });
+                Self::graveyard_card_filter(&Pred(rest.cloned().collect()))
+                    .map(|()| Tiers::EXECUTES)
+            }
             // CR 400.3, 400.7, 608.2c-d: the objects an enclosing object
             // choice named (its domain was audited as a current public
             // set) to exile or their owners' hands; a chosen object that
@@ -707,6 +716,23 @@ impl Walk<'_, '_> {
             }
             _ => unaudited("verb"),
         }
+    }
+
+    /// CR 108.3, 608.2h: the owner of a target off the stack, or the
+    /// controller of a target whose frame records it, names one player.
+    fn target_relation_player(&self, of: &PlayerExpr) -> Result<bool, KirError> {
+        Ok(match of {
+            PlayerExpr::ControllerOf {
+                object: Ref::Target { slot },
+            } => self.target_records_controller(*slot),
+            PlayerExpr::OwnerOf {
+                object: Ref::Target { slot },
+            } => !matches!(
+                self.domain(*slot)?,
+                TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+            ),
+            _ => false,
+        })
     }
 
     /// CR 400.3, 110.2a: the destinations reviewed for each announced
