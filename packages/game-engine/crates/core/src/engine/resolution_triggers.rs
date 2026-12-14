@@ -952,6 +952,12 @@ fn move_graveyard_source_to_battlefield(
     };
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
 }
+fn front_successor(movement: &MoveOutcome) -> bool {
+    movement.successor.card == movement.previous.card
+        && movement.successor.face.is_front()
+        && movement.previous.incarnation.checked_add(1) == Some(movement.successor.incarnation)
+}
+
 fn entry_move_outcome<'a>(
     entry: &StackInstance,
     outcome: &'a InstructionOutcome,
@@ -971,15 +977,40 @@ fn entry_move_outcome<'a>(
                 })
             && movement.destination == Zone::Battlefield
             && movement.redirect.is_none()
-            && movement.successor.card == movement.previous.card
-            && movement.successor.face.is_front()
-            && movement.previous.incarnation.checked_add(1)
-                == Some(movement.successor.incarnation) =>
+            && front_successor(movement) =>
         {
             Ok(Some(movement))
         }
         _ => Err("invalid battlefield-entry movement outcome".into()),
     }
+}
+
+/// CR 400.7j, 603.7c: only the initial move can provide the object.
+/// No object entered if that move was skipped or replaced.
+fn captured_entry(outcome: &InstructionOutcome) -> Result<Option<&MoveOutcome>, String> {
+    let outcome = match outcome {
+        InstructionOutcome::Kernel { outcomes } => {
+            let Some(first) = outcomes.first() else {
+                return Ok(None);
+            };
+            first
+        }
+        _ => outcome,
+    };
+    let mut moves = outcome.moves();
+    let Some(movement) = moves.next() else {
+        return Ok(None);
+    };
+    if moves.next().is_some() {
+        return Err("multiple moves for a single battlefield entry".into());
+    }
+    if movement.destination != Zone::Battlefield || movement.redirect.is_some() {
+        return Ok(None);
+    }
+    if !front_successor(movement) {
+        return Err("invalid battlefield-entry movement outcome".into());
+    }
+    Ok(Some(movement))
 }
 fn execute_delayed_trigger(
     txn: &mut RulesTxn,
@@ -1081,7 +1112,12 @@ fn execute_delayed_trigger(
                 exiled: exiled.into_iter().collect(),
             })
         } else {
-            RulesTxn::entry_move_outcome(entry, outcome)?.map(|actual| Capture::Moved {
+            let landed = if instruction.is_entry_effect_move() {
+                RulesTxn::entry_move_outcome(entry, outcome)?
+            } else {
+                captured_entry(outcome)?
+            };
+            landed.map(|actual| Capture::Moved {
                 target: actual.previous,
                 actual: actual.clone(),
             })
@@ -2064,24 +2100,29 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     let bound = if from_completion {
                         movement.from == Zone::Stack && capture_target == row.card_source()?
                     } else {
-                        capture_from.is_some()
-                            && movement.from
-                                == (Zone::Graveyard {
-                                    owner: row.controller,
-                                })
-                            && capture_target == row.card_source()?
-                            && row
-                                .facts()
-                                .is_some_and(|facts| facts.owner == row.controller)
-                            && producer.is_some_and(|(i, _)| i.controller_creation().is_none())
+                        movement.redirect.is_none()
+                            && match producer {
+                                Some((i, _)) if i.is_entry_effect_move() => {
+                                    capture_target == row.card_source()?
+                                        && movement.from
+                                            == (Zone::Graveyard {
+                                                owner: row.controller,
+                                            })
+                                        && row
+                                            .facts()
+                                            .is_some_and(|facts| facts.owner == row.controller)
+                                }
+                                Some((i, _)) => Instruction::captures_battlefield_move(
+                                    std::slice::from_ref(i),
+                                    i.source_block(),
+                                ),
+                                None => false,
+                            }
                     };
                     if !bound
                         || movement.previous != capture_target
                         || movement.destination != landed
-                        || movement.successor.card != capture_target.card
-                        || !movement.successor.face.is_front()
-                        || capture_target.incarnation.checked_add(1)
-                            != Some(movement.successor.incarnation)
+                        || !front_successor(movement)
                         || txn
                             .physical_definition(capture_target.card)
                             .ok()

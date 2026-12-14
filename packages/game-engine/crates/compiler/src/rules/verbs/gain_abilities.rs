@@ -85,6 +85,24 @@ pub(super) fn lower(
                 kir::Until::Indefinite,
             )));
         }
+        // CR 611.2a, 400.7: no stated duration. The keyword follows
+        // just this battlefield incarnation, even after the source leaves.
+        if let ast::EffectGainAbilitiesWhat::ObjectRef(object) = what
+            && let Some(recipient) = card_result::single_entry_result(cx, object)?
+        {
+            let keywords = abilities
+                .iter()
+                .map(keyword)
+                .collect::<Result<Vec<_>, _>>()?;
+            if !mtg_contracts::supported_temporary_keywords(&keywords) {
+                return Err(step("gain-abilities", "unsupported_keyword_list"));
+            }
+            return Ok(cx.act(continuous::effect(
+                recipient,
+                vec![kir::Change::AddKeywords { keywords }],
+                kir::Until::Indefinite,
+            )));
+        }
         return Err(step("gain-abilities", "duration"));
     };
     // CR 611.2a-c: the one duration mapping; an "as long as" bound that may

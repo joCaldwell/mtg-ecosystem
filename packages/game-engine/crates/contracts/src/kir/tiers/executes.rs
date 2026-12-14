@@ -267,18 +267,6 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
     })
 }
 
-fn is_entry_effect_move(instruction: &Instruction) -> bool {
-    matches!(
-        instruction.verb(),
-        Some(kir::Verb::Move {
-            what: kir::SetExpr::One {
-                object: kir::Ref::Source
-            },
-            to: kir::Destination::BattlefieldWithEffects { .. },
-        })
-    )
-}
-
 /// CR 601.2d: a fixed total of at least one divided among the sole target
 /// occurrence of objects or any targets, its slots at most the total (each
 /// target receives at least one), each slot's share dealt by exactly one
@@ -472,10 +460,8 @@ fn validate_program(
         })
         .collect();
     if let [(offset, node, body, source_block)] = followups.as_slice() {
-        // CR 400.7, 603.7c: the capture names the objects the immediately
-        // preceding instruction of the same block moved to a proved zone:
-        // the source an activated entry effect returned, every token a
-        // creation made, or the one announced permanent exiled (CR 111.1, 614.16).
+        // CR 400.7, 603.7c: only a plain battlefield move may have
+        // intervening continuous effects. Other captures stay adjacent.
         if let kir::Node::Delayed {
             capture_from: Some(producer),
             ..
@@ -494,18 +480,23 @@ fn validate_program(
             );
             let returns = matches!(body.instructions.as_slice(),
                 [Instruction::Kernel { node, .. }] if node.returns_captured_members());
-            let admitted = producer.checked_add(1) == Some(*offset)
-                && p.instructions.get(producer).is_some_and(|instruction| {
-                    instruction.source_block() == *source_block
-                        && (if returns {
-                            instruction.battlefield_exile_target(&p.targets).is_some()
-                        } else {
-                            (is_entry_effect_move(instruction)
-                                && context == Context::Activated
-                                && exiles)
-                                || instruction.controller_creation().is_some()
-                        })
-                });
+            let admitted = p.instructions.get(producer..*offset).is_some_and(|range| {
+                if !returns && Instruction::captures_battlefield_move(range, *source_block) {
+                    return true;
+                }
+                let [instruction] = range else {
+                    return false;
+                };
+                instruction.source_block() == *source_block
+                    && (if returns {
+                        instruction.battlefield_exile_target(&p.targets).is_some()
+                    } else {
+                        (instruction.is_entry_effect_move()
+                            && context == Context::Activated
+                            && exiles)
+                            || instruction.controller_creation().is_some()
+                    })
+            });
             if !admitted {
                 return cell("program", "delayed_capture_requires_preceding_move");
             }
@@ -1311,7 +1302,11 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     }
     // CR 702.29a/e, 602.2a: cycling and typecycling use fixed mana and the
     // exact hand card, then draw one or search, reveal and shuffle.
-    if a.program.instructions.iter().any(is_entry_effect_move) {
+    if a.program
+        .instructions
+        .iter()
+        .any(Instruction::is_entry_effect_move)
+    {
         return cell("activated", "entry_effect_move_requires_graveyard_source");
     }
     if a.functioning_zone == FunctioningZone::Hand && hand_discard_activation(a) {
