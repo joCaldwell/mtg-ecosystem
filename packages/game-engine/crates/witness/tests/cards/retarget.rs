@@ -59,7 +59,7 @@ fn spell_retargeting_modal_repeated_copy_ward_and_branch_switch() {
     );
     exec(&mut g, "t p1,3; restore; req");
     assert!((g.top().unwrap().id, g.top().unwrap().mode_mask) == (aff, mask));
-    exec(&mut g, "settle; chk known 0=0/1; chk known 1=0/1");
+    exec(&mut g, "settle; chk known 0=0/1:1; chk known 1=0/1:1");
     check(&g, "life 1=47; zone 2=B; zone 3=L1");
 
     // Repeated targets on 2-slot damage spell (2 to slot 0, 1 to slot 1): Shunt not offered; Redirect splits freely.

@@ -1138,12 +1138,14 @@ fn check_one(g: &Game, raw: &str) {
                 .filter(|o| o.zone == hand && o.names.is_some());
             assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
         }
-        // `known V=N/P,…`: seat V knows N searched cards in hands (CR 701.23a)
-        // and the cards at library positions P (CR 401.5, 701.20e); none is empty.
+        // `known V=N/O:P,…`: seat V knows N searched cards in hands (CR 701.23a)
+        // and the cards at owner O’s library positions P (CR 401.5, 701.20e); none is empty.
         "known" => {
             let view = g.observe_seat(parse_u8(arg)).view;
             let rows = view.known_library_positions.iter();
-            let pos: Vec<_> = rows.map(|r| r.position.to_string()).collect();
+            let pos: Vec<_> = rows
+                .map(|r| format!("{}:{}", r.library_owner.0, r.position))
+                .collect();
             let got = format!("{}/{}", view.known_searched_hand.len(), pos.join(","));
             assert_eq!(got, rhs, "{raw}");
         }

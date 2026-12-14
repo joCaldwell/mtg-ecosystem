@@ -2095,19 +2095,25 @@ fn reads_linked(condition: &kir::Cond) -> bool {
 /// earns no tier, regardless of its capability and execution reviews.
 pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
-    if d.static_abilities
+    // Static grants share a source key. Only independent, unlimited
+    // permissions from the library top can share it without a use ledger.
+    let mut permissions = d
+        .static_abilities
         .iter()
-        .filter(|ability| {
-            matches!(
-                ability.effect,
-                kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::PlayPermission { .. },
-                    ..
-                }
-            )
+        .filter_map(|ability| match &ability.effect {
+            kir::StaticEffect::Rule {
+                rule:
+                    kir::StaticRule::PlayPermission {
+                        zone, use_limit, ..
+                    },
+                condition,
+            } => Some((*zone, use_limit, condition)),
+            _ => None,
+        });
+    if permissions.clone().nth(1).is_some()
+        && !permissions.all(|(zone, limit, condition)| {
+            zone == kir::PlayZone::OwnLibraryTop && limit.is_none() && condition.is_none()
         })
-        .count()
-        > 1
     {
         return cell("static", "multiple_static_play_permissions");
     }

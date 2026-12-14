@@ -405,6 +405,20 @@ impl Carriers {
             // window on each prohibition of the group. It is printed once,
             // so only the first carries it; windows that differ each count.
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Group(group)) = node {
+                // A fronted “may” applies to the whole group of permissions
+                // for one player from one zone. Keep all other clauses.
+                if let [ast::StaticEffect::PlayPermission(first), rest @ ..] = group.effects.as_slice()
+                    && !rest.is_empty()
+                    && rest.iter().all(|member| matches!(member, ast::StaticEffect::PlayPermission(x)
+                        if x.permission.who == first.permission.who && x.permission.from == first.permission.from))
+                {
+                    let repeated: Vec<_> = (1..group.effects.len())
+                        .map(|i| format!("{path}/effects/{i}/permission"))
+                        .collect();
+                    clauses.retain(|(at, clause)| {
+                        !matches!(clause, PrintedClause::May) || !repeated.contains(at)
+                    });
+                }
                 let windows: Vec<_> = group
                     .effects
                     .iter()
