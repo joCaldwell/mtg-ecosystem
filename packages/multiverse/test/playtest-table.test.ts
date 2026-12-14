@@ -16,6 +16,9 @@ const cards: Record<string, TableCard> = {
   instant: { oracle_id: "instant", name: "Test Instant", type_line: "Instant", faces: [] },
   sorcery: { oracle_id: "sorcery", name: "Test Sorcery", type_line: "Sorcery", faces: [] },
   land: { oracle_id: "land", name: "Test Land", type_line: "Land", faces: [] },
+  dual: { oracle_id: "dual", name: "Test Dual", type_line: "Land", oracle_text: "({T}: Add {U} or {B}.)", faces: [] },
+  rock: { oracle_id: "rock", name: "Test Rock", type_line: "Artifact", oracle_text: "{T}: Add {C}{C}.", faces: [] },
+  sage: { oracle_id: "sage", name: "Test Sage", type_line: "Artifact", oracle_text: "{1}, {T}: Add two mana in any combination of colors.", faces: [] },
 };
 
 function object(id: string, oracle_id: string, extra: Partial<TableObject> = {}): TableObject {
@@ -601,4 +604,22 @@ test("while picking targets, graveyard and face-up exiled cards are candidates a
   assert.deepEqual(theirs.opponents![1]!.piles!.map((p) => [p.id, p.ids ?? null, p.top?.id ?? null, p.seat]),
     [["graveyard:opponent:2", ["O"], "O", "opponent:2"], ["exile:opponent:2", [], null, "opponent:2"], ["library:opponent:2", null, null, "opponent:2"]]);
   assert.equal(theirs.stack?.cards[0].onStack?.targets?.[0].pile, "graveyard:opponent:2");
+});
+
+test("Add mana offers printed mana first, then every colour; a {T} cost taps in the same step; a combination opens its split", () => {
+  const view = table([object("r", "rock", { controller: 1 }), object("d", "dual"), object("s", "sage")], { battlefield: ["r", "d", "s"] }, [opponent(1)]);
+  const { play, sent } = recorder(view);
+  let closed = 0;
+  const split: unknown[] = [], combine = (total: number, cost: string) => split.push(total, cost);
+  const dual = play.manaChoices("d", () => closed++, combine), rock = play.manaChoices("r", () => closed++, combine);
+  const sage = play.manaChoices("s", () => closed++, combine);
+  assert.deepEqual([dual, rock].map((choices) => choices.map((c) => c.mana.join("") + c.label).join(" ")), ["U B W R G C", "CC W U B R G C"]);
+  rock[0]!.choose();
+  dual[2]!.choose();
+  assert.equal(sage[0]!.label, "{1}, {T} · Any combination · 2");
+  sage[0]!.choose();
+  play.recordMana("s", { G: 1, U: 1 }, "{1}, {T}");
+  assert.deepEqual(sent, [{ type: "batch", actions: [{ type: "mana", delta: { C: 2 }, seat: 1 }, { type: "tap", ids: ["r"], tapped: true }] },
+    { type: "mana", delta: { W: 1 } }, { type: "batch", actions: [{ type: "mana", delta: { G: 1, U: 1 } }, { type: "tap", ids: ["s"], tapped: true }] }]);
+  assert.deepEqual([closed, ...split], [2, 2, "{1}, {T}"]);
 });

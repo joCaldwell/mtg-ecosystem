@@ -265,7 +265,7 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             &[LEY_WEAVER, LORE_WEAVER],
             "profile=r4-library-witness; unstarted; empty; 0H Ley Weaver; 0B Forest*4; 1L Lore Weaver; 1L Island",
             "cast 0; pay 1..=4; to_choice; t p1; choice; chk reason=1:OptionalEffect; opt y; choice; chk reason=1:SearchLibrary; chk private 1=2; pickc 5; settle",
-            "zone 5=H1; zone 6=L1; shuffles 1=1; shuffles 0=0; known 0=1; known 2=1",
+            "zone 5=H1; zone 6=L1; shuffles 1=1; shuffles 0=0; known 0=1/; known 2=1/",
         ),
         (
             "partner with declined",
@@ -370,7 +370,7 @@ fn search_forged_continuations_and_hidden_tutor_contracts() {
     );
     exec(
         &mut g,
-        "cast 0; pay 1,2; choice; chk reason=0:SearchLibrary; chk offer_count=3; chk offer_slot 0=1..1; chk private 0=3",
+        "cast 0; pay 1,2; choice; chk reason=0:SearchLibrary; chk offer_count=3; chk offer_slot 0=1..1; chk private 0=3; chk offer_to=hand",
     );
     reject_forged_search_found(&g, &[5]);
     exec(&mut g, "pickc 5; settle");
@@ -432,7 +432,7 @@ fn cultivate_split_basic_land_search_reveals_both_and_taps_battlefield_land() {
         );
         exec(
             &mut g,
-            "play 0 pay=1..=3 prio; choice; chk reason=0:SearchLibrary; chk offer_slot 0=0..2; chk private 0=4; recover",
+            "play 0 pay=1..=3 prio; choice; chk reason=0:SearchLibrary; chk offer_slot 0=0..2; chk private 0=4; chk offer_to=one_tapped_rest_hand; recover",
         );
         exec(
             &mut g,
@@ -445,7 +445,7 @@ fn cultivate_split_basic_land_search_reveals_both_and_taps_battlefield_land() {
         let (bf, hand) = if both {
             exec(
                 &mut g,
-                "choice; chk reason=0:SearchSplitBattlefield; chk offer_objs=4,6; chk offer_submit=yes",
+                "choice; chk reason=0:SearchSplitBattlefield; chk offer_objs=4,6; chk offer_submit=yes; chk offer_to=battlefield+tapped/hand",
             );
             let o = g.observe_seat(1);
             let mut want = vec![

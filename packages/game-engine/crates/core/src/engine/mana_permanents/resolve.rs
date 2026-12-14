@@ -49,9 +49,9 @@ impl RulesTxn {
     pub(super) fn resolve_mana_ability(
         &mut self,
         a: ManaActivation,
-        color: Option<Color>,
+        choice: Option<&Candidate<Rules>>,
     ) -> Result<(), String> {
-        resolve_mana_ability(self, a, color)
+        resolve_mana_ability(self, a, choice)
     }
 
     /// CR 106.4, 106.6: credit actual units with their already bound rule
@@ -240,6 +240,56 @@ fn combination_split(
     Ok(Some((colors.clone(), count)))
 }
 
+/// Sum the actual units for each offered output. Empty production is zero,
+/// and a colour-dependent count has no single amount to advertise.
+pub(super) fn common_amount<T>(
+    candidates: &[T],
+    units: impl Fn(&T) -> Result<Vec<(Color, Quantity)>, String>,
+) -> Result<Option<Quantity>, String> {
+    let mut common = None;
+    for candidate in candidates {
+        let mut total = Quantity::zero();
+        for (_, n) in units(candidate)? {
+            total.add(&n);
+        }
+        if common.as_ref().is_some_and(|n| *n != total) {
+            return Ok(None);
+        }
+        common = Some(total);
+    }
+    Ok(common)
+}
+
+/// CR 614.15: preview the same tap replacement as AddMana without
+/// committing a replacement or attributing separate triggers to this tap.
+pub(in crate::engine) fn tap_mana_amount(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    n: Quantity,
+) -> Result<Option<Quantity>, String> {
+    let member = replacement::QuantityMember::Mana {
+        source,
+        activator: player,
+        recipient: player,
+    };
+    let applied = txn.replace_quantity(member, &n, false)?;
+    Ok((applied.amount == n).then_some(n))
+}
+
+pub(super) fn activated_amount(
+    txn: &RulesTxn,
+    a: &ManaActivation,
+    n: Quantity,
+) -> Result<Option<Quantity>, String> {
+    let paid = a.paid.as_deref().ok_or("unpaid mana ability")?;
+    if paid.own_tap_facts.is_some() {
+        tap_mana_amount(txn, a.player, a.source, n)
+    } else {
+        Ok(Some(n))
+    }
+}
+
 fn immediate_mana_count(
     txn: &RulesTxn,
     player: PlayerId,
@@ -363,17 +413,36 @@ fn mana_production_units(
     )
 }
 
+/// CR 605.3b, 608.2h: no priority passes between offering a colour and
+/// resolving it. Both use live counts and the same paid source evidence.
+pub(super) fn activation_units(
+    txn: &RulesTxn,
+    a: &ManaActivation,
+    choice: Option<&Candidate<Rules>>,
+) -> Result<Vec<(Color, Quantity)>, String> {
+    let receipt = a.paid.as_deref().ok_or("unpaid mana ability")?;
+    let (production, color) = match choice {
+        None => (&a.ability.production, None),
+        Some(Candidate::Color { color }) => (&a.ability.production, Some(*color)),
+        Some(Candidate::ManaBundle { symbols }) => (
+            &ManaProduction::Fixed {
+                symbols: symbols.clone(),
+            },
+            None,
+        ),
+        _ => return Err("invalid mana production choice".into()),
+    };
+    txn.mana_production_units(a.player, Some(a.source), production, color, |count| {
+        read_immediate_mana_count(txn, a.player, ManaCountSource::Settled(receipt), count)
+    })
+}
+
 fn resolve_mana_ability(
     txn: &mut RulesTxn,
     a: ManaActivation,
-    color: Option<Color>,
+    choice: Option<&Candidate<Rules>>,
 ) -> Result<(), String> {
-    let receipt = a.paid.as_deref().ok_or("unpaid mana ability")?;
-    let source = Some(a.source);
-    let units =
-        txn.mana_production_units(a.player, source, &a.ability.production, color, |count| {
-            read_immediate_mana_count(txn, a.player, ManaCountSource::Settled(receipt), count)
-        })?;
+    let units = activation_units(txn, &a, choice)?;
     txn.produce_mana_units(a, units)
 }
 

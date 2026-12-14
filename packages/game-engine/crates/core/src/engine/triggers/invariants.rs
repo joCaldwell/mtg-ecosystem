@@ -1392,8 +1392,9 @@ fn validate_trigger_branch(
                 .get(&object.card)
                 .is_some_and(|t| t.form() == tokens::IdentityForm::Token)
                 && object.incarnation == 0
-                && matches!(pattern, EventPattern::Enters { object: pred }
-                        if !pred.reads_characteristics() && !binds_object
+                && matches!(pattern, EventPattern::Enters { object: pred, from }
+                        if witness.entry_from_holds(*from, controller)
+                            && !pred.reads_characteristics() && !binds_object
                             && identity_holds(pred, *object, &identity(*object)))
                 && death_controller.is_none()
         }
@@ -1467,8 +1468,9 @@ fn validate_trigger_branch(
             death_controller.is_none()
                 && txn.valid_entry_subject(entrant, movement.as_ref())?
                 && entrant.zone == Zone::Battlefield
-                && matches!(pattern, EventPattern::Enters { object: pred }
-                        if (pred.reads_characteristics() || binds_object)
+                && matches!(pattern, EventPattern::Enters { object: pred, from }
+                        if witness.entry_from_holds(*from, controller)
+                            && (pred.reads_characteristics() || binds_object)
                             && (Some(entrant.object) != source || entrant.controller == controller)
                             && holds(pred, Some(&frozen(entrant)), controller, entrant.object,
                                 &identity(entrant.object)))
@@ -1550,8 +1552,9 @@ fn validate_trigger_branch(
                     }
                     // An entry whose pattern read characteristics
                     // retains them as `Entered`.
-                    EventPattern::Enters { object: pred } => {
+                    EventPattern::Enters { object: pred, from } => {
                         witness.enters()
+                            && witness.entry_from_holds(*from, controller)
                             && !pred.reads_characteristics()
                             && !binds_object
                             && identity_holds(pred, subject, &identity(subject))

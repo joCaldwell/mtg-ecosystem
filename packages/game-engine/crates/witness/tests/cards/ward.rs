@@ -173,6 +173,8 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
     let surv = g.observe_seat(1);
     let copies: Vec<_> = surv.view.stack.iter().filter(|r| r.spell_copy).collect();
     assert!(copies.len() == 1 && copies[0].handle.as_ref() == Some(&handles[0]));
+    // CR 707.10: a copy is never cast, so its row is complete.
+    assert!(copies[0].cast_complete);
     exec(&mut g, "settle");
     check(&g, "zone 3=G1");
 }

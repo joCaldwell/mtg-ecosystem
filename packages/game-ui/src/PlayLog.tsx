@@ -85,14 +85,15 @@ function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
   return card.image ? <img src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} {...props} /> : <span className={styles.thumb} {...props} />;
 }
 
-/** A card the line before already showed as a chip reads as its bare name. */
+/** A card the line before already showed as a chip reads as its bare name,
+ * unless a count follows it ("Spike Feeder ×2"). */
 function Line({ line, before, names, light }: { line: PlayLogLine; before: PlayLogLine | undefined; names: PlayPanelNames | null; light: Light }) {
   const shown = new Set(before?.parts.flatMap((part) => (typeof part === 'string' || 'word' in part ? [] : [part.key])));
   const lit = light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(null) } : {};
   return <li {...lit}>{line.parts.map((part, i) => (typeof part === 'string'
     ? <PlayPanelWords key={i} text={part} names={names} />
     : 'word' in part ? <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>
-    : <Card key={i} card={part} bare={shown.has(part.key)} />))}</li>;
+    : <Card key={i} card={part} bare={shown.has(part.key) && !/^ ×\d/.test(String(line.parts[i + 1]))} />))}</li>;
 }
 
 /** A turn is one row: folded, its label and what it played; open, its counts

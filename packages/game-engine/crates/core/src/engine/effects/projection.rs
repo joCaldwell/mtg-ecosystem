@@ -270,6 +270,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                     .into(),
             )
         }
+        EffectKey::Delayed { .. } => return Err("a delayed trigger has no effect origin".into()),
     };
     Ok(VisibleEffectSource {
         source: VisibleTarget {
@@ -302,6 +303,26 @@ fn project_effect<
     key: &EffectKey,
 ) -> Result<VisibleEffect<H, O>, String> {
     let handle = H::from(txn.effect_handle_id(viewer, key)?);
+    if let EffectKey::Delayed { creator, cursor } = *key {
+        let (controller, source, event, turn) =
+            txn.delayed_trigger_row(ResolutionTriggerKey { creator, cursor })?;
+        return Ok(VisibleEffect::DelayedTrigger {
+            handle,
+            controller,
+            // CR 708.2a, 708.9: the stack row's answer for the source, its
+            // current handle only; a moved or emblem source shows none.
+            source: source
+                .and_then(|source| txn.object_handle_id(viewer, source).map(O::from).ok()),
+            oracle_id: source
+                .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
+                .transpose()?,
+            text: txn
+                .trigger_source_label(None, EffectiveTriggerAbility::Followup { creator, cursor })
+                .map(Into::into),
+            event: event.clone(),
+            turn,
+        });
+    }
     let origin = txn.effect_origin_view(viewer, key)?;
     let EffectKey::Resolved { id } = key else {
         return Err("intrinsic prevention is visible on the damage occurrence".into());
@@ -651,6 +672,7 @@ fn visible_damage_effect_candidate(
         }
         EffectKey::IntrinsicProtectionFromColor { .. } => DamageEffectKind::ProtectionFromColor,
         EffectKey::ShieldCounter { .. } => DamageEffectKind::ShieldCounter,
+        EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
         EffectKey::StaticAbility { source, ability } => match txn
             .live_damage_rule(source, ability)?
             .ok_or("missing static damage rule")?

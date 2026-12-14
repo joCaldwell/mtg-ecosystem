@@ -1,6 +1,6 @@
-//! Source counter reads during resolution: live counters (attack/block), departure & phased-out
+//! Counter reads at combat damage and resolution: live counters (attack/block), departure & phased-out
 //! LKI counters (Daredevil Dragster), and private library search after 4th counter (Ayara).
-//! CR 122.1, 603.3a, 603.4, 608.2c/h, 609.3, 701.23e, 702.26b, 702.122a.
+//! CR 122.1, 603.2, 603.3a, 603.4, 608.2c/h, 609.3, 701.23e, 702.26b, 702.122a.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -9,6 +9,21 @@ const AYARA: &str = record!("ff3936bb-3281-4260-84de-1f65dbfbe993");
 const BASTION: &str = record!("9fb8cd81-403a-4988-8f1c-b8eccf8abd9c");
 const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
+const BRED_FOR_THE_HUNT: &str = record!("fc7cda6f-7e5e-4a56-8d67-ffdea7edf269");
+
+#[test]
+fn combat_damage_reads_the_attackers_counters() {
+    let mut g = setup(
+        &[BRED_FOR_THE_HUNT, BATTLEGROWTH],
+        "any; 0B Bred for the Hunt; 0B Grizzly Bears*2; 0H Battlegrowth; 0B Forest",
+    );
+    exec(&mut g, "play 3 t=1 pay=4 check");
+    let mut plain = g.fork();
+    exec(&mut plain, "atk 2->1; blk -; to Main2");
+    check(&plain, "hand 0=0");
+    exec(&mut g, "atk 1->1; blk -; choice; opt y; to Main2");
+    check(&g, "hand 0=1");
+}
 
 fn play_until(
     g: &mut Game,
@@ -166,19 +181,7 @@ fn source_counter_reads_dragster_and_ayara() {
     let mut restored = restore_snapshot(&g, &g.snapshot().unwrap());
     let d = g.expect_decision(0, Reason::SearchLibrary);
     assert_eq!(restored.req(), d);
-    let bears = d
-        .objects_offered()
-        .into_iter()
-        .find(|&o| {
-            g.characteristics(o)
-                .is_ok_and(|c| c.has_type(CardKind::Creature))
-        })
-        .unwrap();
-    g.reply(
-        &d,
-        d.pick_one(&Candidate::Object { object: bears }).unwrap(),
-    );
-    exec(&mut g, "settle");
+    exec(&mut g, "pickc 7; settle");
     check(&g, &format!("hand 0={}", h0 + 1));
     assert!((1..4u8).all(|s| {
         g.observe_seat(s)

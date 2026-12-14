@@ -103,6 +103,8 @@ test("an opponent's piles ride its seat: candidate handles, a top core says the 
     ['seat:1:library', 'seat:1', null, false, true], ['seat:1:graveyard', 'seat:1', [dead.handle], true, false], ['seat:1:exile', 'seat:1', [], null, false]]);
   assert.equal(piles[0]!.top!.face.name, known.faces[0]!.name);
   assert.equal(table.piles.find(p => p.id === 'library')!.top, undefined, 'only position 1 is a top');
+  const library = table.pileCards.get('library')!;
+  assert.deepEqual([library.length, ...library.slice(0, 3).map(c => c.faceDown ? null : c.face.name)], [v.players[0]!.library_count, null, known.faces[0]!.name, null]);
   assert.equal(table.stack!.cards[0]!.onStack!.targets![0]!.pile, 'seat:1:graveyard');
 });
 
@@ -196,7 +198,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
         sacrificed: [{ handle: 'retired', name: 'Relentless Rats' }] },
       mana_value: '9007199254740995', selected_additional_costs: [{ id: 'kicker', text: 'Multikicker', mana: { generic: '1', colored: ['G'] } }, { id: 'kicker', text: 'Multikicker', mana: { generic: '1', colored: ['G'] } }], hybrid_colors: ['U', 'pay_two_life'], mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, divided: ['1', '1', '2'], handle: 's1' },
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
-    { spell: spell.handle, controller: 0, cast_complete: false, spell_copy: true, targets: [], x: '2', handle: 'c1' },
+    { spell: spell.handle, controller: 0, cast_complete: true, spell_copy: true, targets: [], x: '2', handle: 'c1' },
   ];
   const stTable = livePlayModel(st, metadata, route)!;
   const stackSpell = stTable.stack!.cards[0]!;

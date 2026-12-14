@@ -231,7 +231,7 @@ impl CompletedSpell {
             costs: CompletionCosts {
                 oracle_id: definition.oracle_id.clone(),
                 face,
-                selected: entry.selected_additional_costs.clone().unwrap_or_default(),
+                selected: paid_identities(txn, entry),
             },
         })
     }
@@ -812,13 +812,20 @@ fn validate_selections(txn: &RulesTxn, costs: &CompletionCosts) -> Result<(), St
             .ok_or_else(invalid)?
     };
     let face = root.face(costs.face).ok_or_else(invalid)?;
-    let program = state::spell_program(face, None, Some(&costs.selected)).map_err(|_| invalid())?;
+    // CR 702.138b: the escape route is no declared optional cost.
+    let declared: Vec<String> = costs
+        .selected
+        .iter()
+        .filter(|c| !(c.as_str() == mtg_contracts::ESCAPE_COST && face.escape.is_some()))
+        .cloned()
+        .collect();
+    let program = state::spell_program(face, None, Some(&declared)).map_err(|_| invalid())?;
     optional_costs::validate_cost_selections(
         program
             .optional_additional_costs
             .iter()
             .chain(&face.alternative_cost),
-        &costs.selected,
+        &declared,
     )
     .map_err(|_| invalid())?;
     Ok(())
@@ -1317,11 +1324,7 @@ fn validate_stack_cast_history(txn: &RulesTxn, entry: &StackInstance) -> Result<
                 && entry.source == cast.spell.object
                 && entry.controller == cast.spell.controller
                 && entry.cast_from == cast.from
-                && entry
-                    .selected_additional_costs
-                    .as_deref()
-                    .unwrap_or_default()
-                    == cast.paid_costs
+                && paid_identities(txn, entry) == cast.paid_costs
                 && txn
                     .stack_mana_value(entry)
                     .is_ok_and(|amount| amount == cast.mana_value)
@@ -1389,6 +1392,20 @@ fn record_cast_history(
     txn.rules_mut().history.push(record);
     Ok(())
 }
+/// CR 702.138b: the selected cost identities plus the escape route a cast took.
+pub(super) fn paid_identities(txn: &RulesTxn, entry: &StackInstance) -> Vec<String> {
+    let mut paid = entry.selected_additional_costs.clone().unwrap_or_default();
+    if entry.kind.is_spell()
+        && !txn.is_spell_copy(entry)
+        && entry.uses_printed_graveyard_route()
+        && txn
+            .stack_definition(entry)
+            .is_ok_and(|d| d.escape.is_some())
+    {
+        paid.push(mtg_contracts::ESCAPE_COST.into());
+    }
+    paid
+}
 fn history_cast_facts(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -1409,7 +1426,7 @@ fn history_cast_facts(
         },
         spent,
         paid_costs: if completed {
-            entry.selected_additional_costs.clone().unwrap_or_default()
+            paid_identities(txn, entry)
         } else {
             vec![]
         },

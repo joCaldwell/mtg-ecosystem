@@ -223,7 +223,7 @@ impl Walk<'_, '_> {
                     let event = self.env.event.ok_or_else(|| {
                         KirError::Scope("event object damage without event".into())
                     })?;
-                    if matches!(event.pattern(), EventPattern::Enters { object }
+                    if matches!(event.pattern(), EventPattern::Enters { object, .. }
                         if !object.0.contains(&Atom::Type { kind: CardKind::Creature }))
                     {
                         return unaudited("entered creature's power");

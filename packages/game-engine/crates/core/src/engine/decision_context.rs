@@ -2,7 +2,7 @@
 //! Descriptions grant no legality, numeric bound, payment plan or rules permission.
 use super::*;
 mod wording;
-pub use wording::requirement_reason;
+pub use wording::{PickRoute, requirement_reason};
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
@@ -559,7 +559,8 @@ fn effect_candidate_source(
         }
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
-        | EffectKey::ShieldCounter { .. } => return None,
+        | EffectKey::ShieldCounter { .. }
+        | EffectKey::Delayed { .. } => return None,
     };
     identified_candidate_object(txn, viewer, object)?;
     Some(DecisionSource {
@@ -1213,6 +1214,7 @@ fn provenance(
             }
             let Reason::ManaColor {
                 source: Some(source),
+                ..
             } = decision.reason
             else {
                 return None;
@@ -1319,7 +1321,8 @@ fn effect_decision_context(
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
         | EffectKey::ShieldCounter { .. }
-        | EffectKey::StaticAbility { .. } => return None,
+        | EffectKey::StaticAbility { .. }
+        | EffectKey::Delayed { .. } => return None,
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
             (

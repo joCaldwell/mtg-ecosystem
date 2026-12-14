@@ -393,6 +393,10 @@ pub enum Reason<S: Space> {
     },
     ManaColor {
         source: Option<S::Object>,
+        /// Mana added by this choice, omitted when totals differ or a
+        /// replacement changes the amount. Excludes separate triggers.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        amount: Option<Quantity>,
     },
     SpendMana {
         source: Option<S::Object>,

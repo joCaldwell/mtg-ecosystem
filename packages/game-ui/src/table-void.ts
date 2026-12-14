@@ -1,10 +1,10 @@
 /** Event horizon: the decision bar's backdrop (TableVoid), a black core
  * whose amber rim breathes (a 3.8 s pulse in brightness and glow spread)
  * while its inner edge drifts by smooth noise, after Josh's approved
- * reference (void-bar/event-horizon-drift-plus.html). The glow, threads
- * and embers are drawn once per size; the threads' shimmer is CSS. Each
- * frame, at most 32 a second, redraws only the small core canvas and sets
- * two compositor properties. It opens from the centre with each prompt and
+ * reference (void-bar/event-horizon-drift-plus.html). The glow is drawn
+ * once per size. Each frame, at most 32 a second, redraws the core and the
+ * threads, which swirl while embers travel the rim (the top one way, the
+ * bottom the other), and sets the pulse's opacity. It opens from the centre with each prompt and
  * closes in reverse; consecutive prompts keep it open, and the drift and
  * pulse keep their phase. It runs only while open, shown and on screen;
  * under reduced motion it is one still frame. */
@@ -78,6 +78,8 @@ interface Geo {
   readonly left: number; readonly top: number; readonly w: number; readonly h: number; readonly cx: number;
   /** Half width to the ends, half height of the core, the ends' cap. */
   readonly r: number; readonly v: number; readonly a: number;
+  /** The top and bottom rims, for the embers' tracks. */
+  readonly rims: readonly [readonly Seg[], readonly Seg[]];
 }
 
 /** One rim from the left end to the right: s −1 the top, 1 the bottom. */
@@ -99,8 +101,8 @@ function trace(c: Canvas2D, segs: readonly Seg[], move = true) {
 const reverse = (segs: readonly Seg[]) => segs.map((q) => [q[6], q[7], q[4], q[5], q[2], q[3], q[0], q[1]] as Seg).reverse();
 function lens(c: Canvas2D, g: Geo) {
   c.beginPath();
-  trace(c, rim(g, -1));
-  trace(c, reverse(rim(g, 1)), false);
+  trace(c, g.rims[0]);
+  trace(c, reverse(g.rims[1]), false);
   c.closePath();
 }
 function point(q: Seg, t: number) {
@@ -110,7 +112,7 @@ function point(q: Seg, t: number) {
 }
 /** A point `out` px off a rim, `u` 0–1 from its left end. */
 function along(g: Geo, s: number, u: number, out: number) {
-  const segs = rim(g, s), f = Math.min(.9999, Math.max(0, u)) * segs.length, q = segs[Math.floor(f)]!;
+  const segs = g.rims[s < 0 ? 0 : 1], f = Math.min(.9999, Math.max(0, u)) * segs.length, q = segs[Math.floor(f)]!;
   const [x, y] = point(q, f % 1), [x1, y1] = point(q, Math.min(1, f % 1 + .01));
   let nx = y1 - y, ny = x - x1;
   const d = Math.hypot(nx, ny) || 1;
@@ -129,15 +131,15 @@ function geometry(x: number, y: number, w: number, h: number, room: number, radi
   const r = Math.max(w / 2 + 6, Math.min(w / 2 + e.reach(w / 2, w < 522, h / 2 / v), mid - 6, room - mid - 6)), a = Math.min(r, e.cap(r));
   const pad = Math.max(64, r * .16);
   const left = Math.round(mid - r - Math.max(12, Math.min(pad, mid - r))), right = Math.round(mid + r + Math.max(12, Math.min(pad, room - mid - r)));
-  const ch = Math.ceil(2 * (v + PAD_Y));
+  const ch = Math.ceil(2 * (v + PAD_Y)), shape = { r, v, a };
   return { key: `${Math.round(x)} ${Math.round(y)} ${Math.round(w)} ${Math.round(h)} ${Math.round(room)} ${radius}`,
-    left, top: Math.round(y + h / 2 - ch / 2), w: right - left, h: ch, cx: mid - left, r, v, a };
+    left, top: Math.round(y + h / 2 - ch / 2), w: right - left, h: ch, cx: mid - left, r, v, a, rims: [rim(shape, -1), rim(shape, 1)] };
 }
 /** The layers, bottom up, as TableVoid renders their canvases: the shadow
  * and the rim's glow at the pulse's low; what the pulse adds at its high;
- * two phases of the threads and embers, which cross-fade; the drifting
- * core; the light at its ends. Soft layers draw at 1x. */
-export const VOID_LAYERS = ['base', 'pulse', 'threadsA', 'threadsB', 'core', 'tips'] as const;
+ * the threads and embers; the drifting core; the light at its ends. Soft
+ * layers draw at 1x; threads and core are redrawn each frame. */
+export const VOID_LAYERS = ['base', 'pulse', 'threads', 'core', 'tips'] as const;
 type Layer = (typeof VOID_LAYERS)[number];
 const SOFT = new Set<Layer>(['base', 'pulse']);
 
@@ -147,7 +149,7 @@ function stroke(c: Canvas2D, color: string, alpha: number, width: number, blur =
 }
 
 /** A still layer: `low` 1 for the pulse's low, 0 for what its high adds. */
-function draw(layer: Exclude<Layer, 'core'>, c: Canvas2D, g: Geo) {
+function draw(layer: 'base' | 'pulse' | 'tips', c: Canvas2D, g: Geo) {
   const { r, v } = g;
   c.globalCompositeOperation = 'lighter';
   if (layer === 'base' || layer === 'pulse') {
@@ -161,33 +163,33 @@ function draw(layer: Exclude<Layer, 'core'>, c: Canvas2D, g: Geo) {
       shine(c, 0, s * v, r * 1.13, low ? 45 : 59, '#e48938', low ? .10 : .12);
       shine(c, s * r * .62, s * v * .9, r * .51, 49, '#ffa557', low ? .10 : .09);
       if (low) shine(c, -s * r * .62, s * v * .9, r * .49, 50, '#e17c2b', .13);
-      c.beginPath(); trace(c, rim(g, s));
+      c.beginPath(); trace(c, g.rims[s < 0 ? 0 : 1]);
       stroke(c, '#ff4b09', low ? .09 : .10, 11, 28); stroke(c, '#ff801e', low ? .31 : .18, 3, 12);
-      c.beginPath(); trace(c, rim(g, s, 3, 20 * s));
-      stroke(c, TINT, low ? .32 : .20, .8, 5);
       shine(c, s * r * .93, 0, 80, 47, '#ff8228', low ? .22 : .12);
     }
-    if (!low) threads(c, g, 1.5, .42);
-  } else if (layer === 'tips') {
-    for (const s of [-1, 1]) for (const [rx, ry, color, alpha] of ENDS[ENDS_USED].tips) shine(c, s * r, 0, rx, ry, color, alpha);
   } else {
-    threads(c, g, layer === 'threadsA' ? 0 : 2.4, .64);
+    for (const s of [-1, 1]) for (const [rx, ry, color, alpha] of ENDS[ENDS_USED].tips) shine(c, s * r, 0, rx, ry, color, alpha);
   }
 }
 
-/** The rim's threads and its embers at one moment of their drift. */
-function threads(c: Canvas2D, g: Geo, time: number, strength: number) {
-  const rnd = seeded(221);
+/** The rim's threads, its tinted line and its embers at `time` (s), at
+ * the pulse's `pulse` (0–1): the threads swirl and the embers travel, the
+ * top rim's rightward and the bottom's leftward. */
+function threads(c: Canvas2D, g: Geo, time: number, pulse: number) {
+  const rnd = seeded(221), strength = .64 + .42 * pulse;
   for (const s of [-1, 1]) {
     for (let j = 0; j < 23; j++) {
       const wave = time * (.5 + rnd() * .65) + j * 1.9, off = rnd() * 9 - 2 + Math.sin(wave) * 3;
       c.beginPath(); trace(c, rim(g, s, off, (rnd() * 22 + 7 + Math.cos(wave) * 8) * s));
       stroke(c, j % 5 ? '#f75b14' : TINT, (.035 + rnd() * .115) * strength, rnd() * 1.3);
     }
-    if (strength < .5) continue;
+    // A blur each frame would cost several times the rest: a wide faint stroke is its glow.
+    c.beginPath(); trace(c, rim(g, s, 3 + 2 * Math.sin(time * 1.5), (20 + 6 * Math.cos(time)) * s));
+    stroke(c, TINT, (.32 + .20 * pulse) * .22, 3.4); stroke(c, TINT, .32 + .20 * pulse, .8);
     for (let n = 0; n < 29; n++) {
       const u = (rnd() + time * (.045 + .21 * rnd())) % 1, out = rnd() ** 2 * 18 + 1 + Math.sin(time * 1.7 + n) * 3;
-      const [x0, y0] = along(g, s, u, out), [x1, y1] = along(g, s, u - (rnd() ** 4 * 6 + .55) / (2 * g.r), out + .2);
+      const tail = Math.max(0, u - (rnd() ** 4 * 6 + .55) / (2 * g.r)), at = (k: number) => s > 0 ? 1 - k : k;
+      const [x0, y0] = along(g, s, at(u), out), [x1, y1] = along(g, s, at(tail), out + .2);
       c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1);
       stroke(c, n % 3 ? DEEP : HOT, (.22 + .18 * Math.sin(time * 2.9 + n)) * Math.sin(Math.PI * u) ** .35, rnd() * 1.1 + .2);
     }
@@ -215,7 +217,7 @@ function outline(g: Geo) {
   const { r, v, a } = g, n = 145, out = new Float32Array(n * 2 * 5);
   let i = 0;
   for (const s of [-1, 1]) {
-    const segs = rim(g, s), caps = segs.length === 4;
+    const segs = g.rims[s < 0 ? 0 : 1], caps = segs.length === 4;
     for (let k = 0; k < n; k++) {
       const q = k / (n - 1), f = s < 0 ? q : 1 - q;
       const [x, z] = !caps ? point(segs[f < .5 ? 0 : 1]!, f < .5 ? f * 2 : f * 2 - 1)
@@ -261,6 +263,9 @@ export class TableVoidEngine {
   private readonly reduce: MediaQueryList | undefined;
   private geo: Geo | null = null;
   private core: { pts: Float32Array; edge: CanvasGradient; k: number } | null = null;
+  private threads: CanvasRenderingContext2D | null = null;
+  /** Reduced motion, as the query's change events report it. */
+  private reduced: boolean;
   private dpr = 1;
   private open = false;
   private onScreen = true;
@@ -277,6 +282,9 @@ export class TableVoidEngine {
     this.canvases = [...root.querySelectorAll('canvas')];
     const view = root.ownerDocument.defaultView;
     this.reduce = view?.matchMedia('(prefers-reduced-motion: reduce)');
+    // Read once: in Chromium, reading `matches` between a change and its
+    // event swallows the event, and the frames would read it.
+    this.reduced = !!this.reduce?.matches;
     this.resize = new ResizeObserver(() => this.measure());
     this.seen = new IntersectionObserver((entries) => { this.onScreen = !!entries.at(-1)?.isIntersecting; this.sync(); });
     this.seen.observe(root);
@@ -346,7 +354,7 @@ export class TableVoidEngine {
     this.reduce?.removeEventListener('change', this.restyle);
   }
 
-  private get still() { return !!this.reduce?.matches || typeof this.root.animate !== 'function'; }
+  private get still() { return this.reduced || typeof this.root.animate !== 'function'; }
 
   private measure() {
     const target = this.targets.at(-1), host = this.root.offsetParent;
@@ -380,22 +388,36 @@ export class TableVoidEngine {
       const k = SOFT.has(layer) ? 1 : dpr;
       canvas.width = Math.round(g.w * k); canvas.height = Math.round(g.h * k);
       const c = canvas.getContext('2d');
-      if (!c) return;
+      if (layer === 'threads') this.threads = c;
+      // The threads' edge fade is the stylesheet's mask: per frame it would cost more than they do.
+      if (!c || layer === 'threads') return;
       c.setTransform(k, 0, 0, k, g.cx * k, g.h * k / 2);
-      draw(layer, c, g);
+      draw(layer as 'base' | 'pulse' | 'tips', c, g);
       c.setTransform(k, 0, 0, k, 0, 0);
       fade(c, g.w, g.h);
     });
     this.paint();
   }
 
-  /** The moving parts at the clock: the drifted core and the pulse. */
+  /** The moving parts at the clock: the drifted core, the threads and
+   * embers, and the pulse; under reduced motion, one still frame. */
   private paint() {
-    const core = this.core, canvas = this.canvases[VOID_LAYERS.indexOf('core')], c = canvas?.getContext('2d');
-    const time = this.still ? -1 : clock;
-    if (core && c && this.geo) drawCore(c, this.geo, core.pts, core.edge, time, core.k);
-    const pulse = this.canvases[VOID_LAYERS.indexOf('pulse')];
-    if (pulse) pulse.style.opacity = String(time < 0 ? .5 : pulseAt(time));
+    const g = this.geo, core = this.core, canvas = this.canvases[VOID_LAYERS.indexOf('core')], c = canvas?.getContext('2d');
+    const still = this.still, pulse = still ? .5 : pulseAt(clock);
+    if (core && c && g) drawCore(c, g, core.pts, core.edge, still ? -1 : clock, core.k);
+    const t = this.threads;
+    if (t && g) {
+      const k = this.dpr;
+      t.setTransform(1, 0, 0, 1, 0, 0);
+      t.clearRect(0, 0, t.canvas.width, t.canvas.height);
+      t.setTransform(k, 0, 0, k, g.cx * k, g.h * k / 2);
+      // Source-over, not lighter: as faint as the threads are, it looks the
+      // same and rasterizes several times faster (the canvas still adds to the table).
+      t.globalCompositeOperation = 'source-over';
+      threads(t, g, still ? 0 : clock, pulse);
+    }
+    const glow = this.canvases[VOID_LAYERS.indexOf('pulse')];
+    if (glow) glow.style.opacity = String(pulse);
   }
 
   private show(open: boolean) {
@@ -429,10 +451,10 @@ export class TableVoidEngine {
   }
 
   /** Reduced motion turned on or off: repaint (a still frame when on), then run or stop. */
-  private readonly restyle = () => { this.paint(); this.sync(); };
+  private readonly restyle = (event: MediaQueryListEvent) => { this.reduced = event.matches; this.paint(); this.sync(); };
 
-  /** Runs the drift, the pulse and the threads' shimmer only while the void
-   * is open, shown and on screen. */
+  /** Runs the drift, the pulse and the threads only while the void
+   * is open, shown and on screen; `data-run` on the root marks it running. */
   private readonly sync = () => {
     const run = this.root.dataset.open !== undefined && this.onScreen && this.root.ownerDocument.visibilityState === 'visible' && !this.still;
     if (run) this.root.dataset.run = ''; else delete this.root.dataset.run;
