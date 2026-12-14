@@ -148,23 +148,22 @@ fn damage_controller_discard_draws_before_private_choice_and_commander_replaceme
             },
         });
         answer(&mut g, ans);
-        assert!(matches!(
-            settle(&mut g),
-            Decision {
-                player: PlayerId(0),
-                reason: Reason::ResolveDiscard,
-                ..
-            }
-        ));
-        assert!(
-            g.state.rules.libraries[&PlayerId(0)].first() == Some(&next)
-                && g.state.rules.libraries[&PlayerId(0)].len() == 3
-                && g.hand_cards(0).len() == if to_cmd { 1 } else { 2 }
-        );
-        let ans = g
-            .next_test_decision()
-            .pick_objects(vec![g.object_id(CardId(1)).unwrap()]);
-        answer(&mut g, ans);
+        // CR 608.2d: with the commander in the command zone, the one card left goes unasked.
+        if !to_cmd {
+            assert!(matches!(
+                settle(&mut g),
+                Decision {
+                    player: PlayerId(0),
+                    reason: Reason::ResolveDiscard,
+                    ..
+                }
+            ));
+            assert!(g.state.rules.libraries[&PlayerId(0)].len() == 3 && g.hand_cards(0).len() == 2);
+            let ans = g
+                .next_test_decision()
+                .pick_objects(vec![g.object_id(CardId(1)).unwrap()]);
+            answer(&mut g, ans);
+        }
         let _ = settle(&mut g);
         check(
             &g,

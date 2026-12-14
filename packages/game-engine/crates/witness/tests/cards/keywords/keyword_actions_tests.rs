@@ -29,7 +29,7 @@ fn object_keyword_actions() {
             "becoming monstrous triggers each player's land sacrifice",
             &[record!("0cdc86c4-8c68-4ba6-8165-511f32156a4c")],
             "any; 0B Ember Swallower; 0B Mountain*7; 1B Forest*2; libs Forest*8",
-            "act 0; pay 1..=7; choice; recover; pickc 1,2,3; req; pickc 8,9; settle_order",
+            "act 0; pay 1..=7; choice; recover; pickc 1,2,3; settle_order",
             "ctr 0:+1=3; gy 0=3; gy 1=2",
         ),
         (

@@ -177,9 +177,9 @@ fn filtered_player_instructions() {
         (
             "only the opponent who lost life chooses among their strongest creatures",
             &[PAPALYMO, HYDRA],
-            "0B Papalymo Totolymo; 0B Forest*4; 0B Grizzly Bears; 1B Grizzly Bears; 1B Hydra Omnivore; 2B Hydra Omnivore",
-            "atk 5->1; blk -; to PostcombatMain; use 0 pay=1,2,3,4 prio; choice; chk offer_objs=7; restore; pickc 7; settle",
-            "zone 0=G0; zone 6=B; zone 7=G1; zone 8=B",
+            "0B Papalymo Totolymo; 0B Forest*4; 0B Grizzly Bears; 1B Grizzly Bears; 1B Hydra Omnivore*2; 2B Hydra Omnivore",
+            "atk 5->1; blk -; to PostcombatMain; use 0 pay=1,2,3,4 prio; choice; chk offer_objs=7,8; restore; pickc 7; settle",
+            "zone 0=G0; zone 6=B; zone 7=G1; zone 8=B; zone 9=B",
         ),
     ]);
 }
