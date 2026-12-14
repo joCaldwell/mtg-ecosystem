@@ -25,25 +25,28 @@
 .cost { padding: .25rem; --game-mana-size: 1.375rem; gap: .375rem; }
 .tax { padding-inline-start: .75rem; margin-inline-start: .375rem; border-inline-start: 1px solid rgb(255 255 255 / .2); }
 .info > [data-play-pool] { flex: none; padding-inline-start: .75rem; border-inline-start: 1px solid rgb(255 255 255 / .15); }
-.strip > button { flex: none; justify-content: center; min-inline-size: 4.5rem; }
-.strip > button:last-child { min-inline-size: 5.25rem; }
-/* In a crowded strip Pay gives up its extra width first, so the cost keeps
-   its room: down to a bare label, or to 10rem where named effects wrap. The
-   strip is capped by its band, not by the surface that cqw reads. */
-.strip > button[data-tone="go"] { flex: 0 99 clamp(10rem, 19cqw, 14.25rem); min-inline-size: max-content; }
-.strip > button.long { min-inline-size: 10rem; }
+/* The buttons' zone: the same slots, each its content's width, from the
+   first frame to Pay, so nothing in the strip moves as they enable. */
+.actions { display: flex; align-items: center; gap: 8px; flex: none; margin-inline-start: auto; }
+.actions > button, .strip > button { flex: none; justify-content: center; }
+.actions > button.long { min-inline-size: 10rem; }
 .strip > [role="status"] { color: var(--game-soft); padding-inline: .5rem; }
-.strip > button > span { white-space: normal; overflow: hidden; line-height: 1.25; max-block-size: 2.5em; overflow-wrap: anywhere; }
-@container (max-width: 65rem) {
-  .strip > button { inline-size: auto; }
-}
+.actions > button > span:first-child { white-space: normal; overflow: hidden; line-height: 1.25; max-block-size: 2.5em; overflow-wrap: anywhere; }
+/* A slot whose words change keeps the widest's room; the others hide in it. */
+.swap { display: inline-grid; }
+.swap > * { grid-area: 1 / 1; text-align: center; }
+.swap > [aria-hidden] { visibility: hidden; }
+/* Continue holds Pay's slot, Space cap's room included. */
+.keyless kbd { visibility: hidden; }
+.actions > .icon { inline-size: 2.5rem; padding: 0; }
+.actions > .icon svg { inline-size: 1.125rem; block-size: 1.125rem; }
 
 @container (max-width: 46rem) {
   .strip.short { inline-size: calc(100cqw - 1rem); gap: .25rem; padding-inline: .625rem var(--game-bar-inset); }
   .short .info { min-inline-size: 0; gap: .375rem; }
   .short .info b { min-inline-size: 0; }
   .short .cost { --game-mana-size: 1.125rem; gap: .1875rem; }
-  .strip.short > button { inline-size: auto; min-inline-size: 0; }
+  .short .actions { gap: .25rem; }
 }
 @container (max-width: 28rem) {
   .short .info b { display: none; }

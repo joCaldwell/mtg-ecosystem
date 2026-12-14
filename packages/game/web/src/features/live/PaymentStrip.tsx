@@ -75,31 +75,54 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   </span>;
 }
 
-export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto, undo, cancel, busy, alert, insufficient, proceed, retry, ...cost }: CostProps & {
+/** One label shown in a slot as wide as the widest of `labels`, so a
+ * slot that changes its words never changes its width. */
+const Swap = ({ shown, labels }: { shown: string; labels: readonly string[] }) => <span className={styles.swap}>
+  {[...new Set([shown, ...labels])].map(l => <span key={l} aria-hidden={l === shown ? undefined : true}>{l}</span>)}
+</span>;
+
+/** The strip's two zones keep still for the whole payment: the spell on the
+ * left, and on the right the same buttons from the first frame on, each
+ * disabled until it applies (Undo is an icon, so the name keeps its room). */
+export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto, undo, cancel, busy, alert, insufficient, alternative, proceed, retry, ...cost }: CostProps & {
   insufficient: boolean;
   name: string; prompt: string; cancelLabel: string | null | undefined; plan: readonly Production[]; pool: PlayManaPool | undefined;
   pay: (() => void) | null; auto: (() => void) | null; undo: (() => void) | null;
-  cancel: () => void; busy: boolean; alert: string | null; proceed: { label: string; onSelect: () => void; disabled?: boolean } | null;
+  cancel: () => void; busy: boolean; alert: string | null;
+  /** The spell's alternative way to pay, such as Convoke: its own slot for the whole payment. */
+  alternative: string | null;
+  /** Sends the staged sources first: Continue, or the alternative. */
+  proceed: { label: string; onSelect: () => void; disabled?: boolean } | null;
   /** Reads core's judgement again after a failed read. */
   retry: (() => void) | null;
 }) {
   const effects = plan.map(p => p.effect).filter(Boolean).join(', ');
   const label = effects ? `Pay · ${effects}` : 'Pay';
+  // Without an alternative, Continue and Pay never apply together, so they
+  // share a slot as wide as either; with one, Continue is the alternative's.
+  const continues = !alternative && proceed;
   return <TableActions className={insufficient ? styles.short + " " + styles.strip : styles.strip} label={prompt} busy={busy} backdrop>
-    <div className={styles.info}>
+    <div className={styles.info} data-zone="l">
       <b title={prompt}>{name}</b>
       <PaymentCost {...cost} />
       {cost.paid?.funding && <span>Needs {costText(cost.paid.funding)}</span>}
       <PlayManaChips pool={pool} owner="You" />
     </div>
     {insufficient && <span role="status">Insufficient mana</span>}
-    {proceed && <TableAction disabled={busy || proceed.disabled} onClick={proceed.onSelect}>{proceed.label}</TableAction>}
     {alert && <span role="alert">{alert}</span>}
     {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}
-    {pay && <TableAction tone="go" className={effects ? styles.long : undefined} disabled={busy} onClick={pay} aria-label={label} title={label}
-      keys={['Space']}><span>{label}</span></TableAction>}
-    {auto && <TableAction disabled={busy} onClick={auto}>Auto</TableAction>}
-    {undo && <TableAction disabled={busy} onClick={undo} aria-keyshortcuts="Control+Z Meta+Z">Undo</TableAction>}
-    {(cancelLabel || plan.length > 0) && <TableAction disabled={busy} onClick={cancel} aria-keyshortcuts="Escape">{cancelLabel ?? 'Clear'}</TableAction>}
+    <div className={styles.actions} data-zone="r">
+      {alternative && proceed && <TableAction disabled={busy || proceed.disabled} onClick={proceed.onSelect}>
+        <Swap shown={proceed.label} labels={[alternative, 'Continue']} /></TableAction>}
+      {continues ? <TableAction disabled={busy || continues.disabled} onClick={continues.onSelect} keys={['Space']} keysIdle className={styles.keyless}>
+        <Swap shown={continues.label} labels={['Pay']} /></TableAction>
+        : <TableAction tone="go" className={effects ? styles.long : undefined} disabled={busy || !pay} onClick={pay ?? undefined} aria-label={label} title={label}
+          keys={['Space']} keysIdle={!pay}><Swap shown={label} labels={alternative ? [] : ['Continue']} /></TableAction>}
+      <TableAction disabled={busy || !auto} onClick={auto ?? undefined}>Auto</TableAction>
+      <TableAction className={styles.icon} disabled={busy || !undo} onClick={undo ?? undefined} aria-label="Undo" title="Undo · Esc" aria-keyshortcuts="Control+Z Meta+Z">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
+      </TableAction>
+      <TableAction disabled={busy || !cancelLabel && !plan.length} onClick={cancel} aria-keyshortcuts="Escape">{cancelLabel ?? 'Clear'}</TableAction>
+    </div>
   </TableActions>;
 }
