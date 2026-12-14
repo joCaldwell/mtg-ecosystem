@@ -611,6 +611,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     doc.defaultView?.addEventListener('keydown', esc, true);
     return () => doc.defaultView?.removeEventListener('keydown', esc, true);
   }, [staged]);
+  // Back from the table, focus returns to the stage's first card.
+  const stageRef = useRef<HTMLDivElement>(null);
+  const stageOpen = given_stage?.open;
+  const wasOpen = useRef(stageOpen);
+  useEffect(() => {
+    if (stageOpen && wasOpen.current === false) stageRef.current?.querySelector<HTMLElement>('[data-face]')?.focus({ preventScroll: true });
+    wasOpen.current = stageOpen;
+  }, [stageOpen]);
 
   const live = shown ? cards.get(shown.card.id) ?? shown.card : null;
   const menuLabel = menu?.pile ? [...model.piles, ...(shownSeat?.seat.piles ?? [])].find((pile) => pile.id === menu.pile)?.label ?? menu.pile
@@ -776,7 +784,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {rollAnnouncement && <span key={rollAnnouncement.id}>{rollAnnouncement.message}</span>}
         </div>}
         {stage && <div className={styles.veil} aria-hidden="true" />}
-        {stage && <div className={styles.stage} data-open={stage.open || undefined} inert={!stage.open} aria-hidden={!stage.open || undefined}
+        {stage && <div ref={stageRef} className={styles.stage} data-open={stage.open || undefined} inert={!stage.open} aria-hidden={!stage.open || undefined}
           style={stageBox ?? { opacity: 0 }}>{stage.content}</div>}
         {stage && !prompted && !opening && <div ref={stageBarRef} className={`${styles.prompt} ${styles.stageBar}`} data-play-prompt="">
           <TableVoid>{stage.bar}</TableVoid></div>}
