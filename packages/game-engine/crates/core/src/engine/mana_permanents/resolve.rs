@@ -271,11 +271,8 @@ fn read_immediate_mana_count(
             match source {
                 // CR 400.7, 608.2h: the receipt froze the source before its
                 // costs, which change no counters: last known information.
-                ManaCountSource::Settled(receipt) if receipt.sacrificed => {
-                    Ok(receipt.source.counter_balance(Some(counter)))
-                }
                 ManaCountSource::Settled(receipt) => {
-                    Ok(txn.current(receipt.source.object)?.counter_count(counter))
+                    Ok(receipt.source.counter_balance(Some(counter)))
                 }
                 ManaCountSource::Live(source) => {
                     let source = source.ok_or("source-counter mana requires its source")?;
