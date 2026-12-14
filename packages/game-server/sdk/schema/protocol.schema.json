@@ -45349,6 +45349,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "copy": {
+            "type": "boolean"
+          },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
             "items": {
@@ -45438,9 +45441,6 @@
               "string",
               "null"
             ]
-          },
-          "spell_copy": {
-            "type": "boolean"
           },
           "stack_targets": {
             "items": {
@@ -67025,6 +67025,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "copy": {
+            "type": "boolean"
+          },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
             "items": {
@@ -67115,9 +67118,6 @@
               "null"
             ]
           },
-          "spell_copy": {
-            "type": "boolean"
-          },
           "stack_targets": {
             "items": {
               "$ref": "#/definitions/VisibleStackTarget"
@@ -67160,7 +67160,7 @@
         "type": "object"
       },
       "VisibleStackOutcome": {
-        "description": "CR 608.2a-b, 701.6a-b. Removed includes reversals and effects that\nreturn a spell to hand without countering it.\nhttps://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
+        "description": "CR 608.2a–b, 701.6a–b. Removed includes spells returned without being countered.\nhttps://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -67210,6 +67210,20 @@
             "properties": {
               "result": {
                 "const": "removed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 603.3d, 734.1: placement failed or the announcement was reversed.",
+            "properties": {
+              "result": {
+                "const": "withdrawn",
                 "type": "string"
               }
             },
@@ -67268,18 +67282,55 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 602.2a, 603.3: the viewer's stack identity at announcement.\nTargets and costs may still be undecided.",
             "properties": {
+              "ability": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleAbility"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "copy": {
+                "type": "boolean"
+              },
               "handle": {
                 "type": "string"
               },
               "kind": {
                 "const": "pushed",
                 "type": "string"
+              },
+              "spell": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "triggered": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleTriggered"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
               "kind",
-              "handle"
+              "handle",
+              "controller"
             ],
             "type": "object"
           },

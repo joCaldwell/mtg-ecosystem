@@ -2373,7 +2373,7 @@ fn reverse_cast(
         use publish::table_events::{Beat, Exit};
         events.pending.push(Beat::Depart(
             stack.id,
-            Exit::Removed,
+            Exit::Withdrawn,
             cast.origin.is_spell().then_some(stack.cast_from),
             None,
         ));

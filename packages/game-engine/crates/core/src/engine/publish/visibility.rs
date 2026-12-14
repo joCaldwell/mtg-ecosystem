@@ -2006,6 +2006,7 @@ type StackIdentity<H, O, E> = (
     Option<O>,
     Option<VisibleAbility<H, O, E>>,
     Option<VisibleTriggered<H, O, E>>,
+    bool,
 );
 
 /// CR 602.2a, 603.3: the viewer's stack identity is available before targets and costs are chosen.
@@ -2018,7 +2019,7 @@ pub(super) fn stack_identity<
     viewer: PlayerId,
     instance: &StackInstance,
 ) -> Result<StackIdentity<H, O, E>, String> {
-    Ok(match &instance.kind {
+    let (spell, ability, triggered) = match &instance.kind {
         StackKind::Spell => (
             Some(
                 txn.object_handle_id(viewer, instance.source_id()?)
@@ -2109,7 +2110,10 @@ pub(super) fn stack_identity<
             }),
             None,
         ),
-    })
+    };
+    // CR 707.10: neither spell nor ability copies are cast or activated.
+    let copy = txn.is_spell_copy(instance) || instance.copy_of.is_some();
+    Ok((spell, ability, triggered, copy))
 }
 
 fn project_stack_entry<
@@ -2160,7 +2164,7 @@ fn project_stack_entry<
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let (spell, ability, triggered) = stack_identity(txn, viewer, instance)?;
+    let (spell, ability, triggered, copy) = stack_identity(txn, viewer, instance)?;
     let stack_targets = instance
         .stack_targets
         .iter()
@@ -2264,9 +2268,9 @@ fn project_stack_entry<
         player_targets: instance.player_targets.clone(),
         controller: instance.controller,
         cast_complete: txn.stack_entry_complete(instance),
-        spell_copy: txn.is_spell_copy(instance),
+        copy,
         flashback: casting::cast_with_flashback(txn, instance),
-        permission_oracle_id: if instance.kind.is_spell() && !txn.is_spell_copy(instance) {
+        permission_oracle_id: if instance.kind.is_spell() && !copy {
             casting::permission_oracle_id(
                 txn,
                 instance.play_permission.as_ref(),
