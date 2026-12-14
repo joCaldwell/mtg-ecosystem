@@ -391,7 +391,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // opening the drawer over the board's right side.
   const peeking = narrow && Boolean(model.stack) && seats.length > 0;
   const [listOpen, setListOpen] = useState(false);
-  useEffect(() => onStackPeek?.(peeking), [peeking, onStackPeek]);
+  // Before paint, so a host never shows a frame of its own stack panel.
+  useLayoutEffect(() => onStackPeek?.(peeking), [peeking, onStackPeek]);
   const fit = useMemo(() => {
     if (!box) return null;
     const split = candidateSplit(adapter);
@@ -556,11 +557,22 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const asideRef = useRef<HTMLElement>(null);
   const listId = useId();
   const closeList = useCallback(() => {
-    if (asideRef.current?.contains(asideRef.current.ownerDocument.activeElement)) peekButton.current?.focus({ preventScroll: true });
+    if (asideRef.current?.ownerDocument.activeElement?.closest('[data-play-stack]')) peekButton.current?.focus({ preventScroll: true });
     setListOpen(false);
   }, []);
+  // A list that went with the stack (its last object resolved) leaves focus
+  // on the peek, or on the table once the peek rests disabled.
+  const wasListed = useRef(false);
+  useLayoutEffect(() => {
+    const doc = root.current?.ownerDocument;
+    if (!listed && wasListed.current && doc && (!doc.activeElement || doc.activeElement === doc.body)) {
+      const peek = peekButton.current;
+      (peek && !peek.disabled ? peek : root.current)?.focus({ preventScroll: true });
+    }
+    wasListed.current = Boolean(listed);
+  }, [listed]);
   useOverlayDismiss(asideRef, Boolean(listed), closeList, peekButton);
-  // The list hangs under the peek, down to the felt's foot; opened from
+  // The list hangs under the peek, over the board's right side; opened from
   // the keyboard, focus moves to its first object.
   const [listTop, setListTop] = useState(0);
   const focusList = useRef(false);
@@ -601,11 +613,15 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         onTableMenu(e.clientX, e.clientY);
       }}
       onKeyDown={(e) => {
-        // Escape closes an open overlay first, then clears the selection,
-        // then returns to the viewer's board.
+        // Escape closes an open overlay first, then the stack opened from its
+        // peek, then clears the selection, then returns to the viewer's board.
         if (e.key === 'Escape' && !e.defaultPrevented && overlay && onOverlayDismiss) {
           e.preventDefault();
           onOverlayDismiss();
+        }
+        else if (e.key === 'Escape' && !e.defaultPrevented && listed) {
+          e.preventDefault();
+          closeList();
         }
         else if (e.key === 'Escape' && !e.defaultPrevented && (selected.size || board)) {
           e.preventDefault();
@@ -669,18 +685,19 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {overlay && <div ref={overlayRef} className={styles.overlay} data-play-overlay="" data-dock={overlayPlacement === 'dock' || undefined}
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
-      {aside && <aside ref={asideRef} id={opened ? opened.id : listed ? listId : undefined} className={styles.drawer} aria-label={opened ? opened.title : 'Stack'}
+      {aside && <aside ref={asideRef} id={opened?.id} className={styles.drawer} aria-label={opened ? opened.title : 'Stack'}
         data-bare={!opened || opened.bare || undefined} data-peek={listed && !opened || undefined}
         // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
         style={{ ...fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } : {},
           ...listed && !opened ? { insetBlockStart: listTop } : {} } as CSSProperties}
         onKeyDown={closeStack ? (e) => {
-          // From the stack section only, and after an open overlay.
-          if (e.key !== 'Escape' || e.defaultPrevented || overlay || !(e.target as HTMLElement).closest('[data-play-stack]')) return;
+          // From the stack section only, and after an open overlay; a stack
+          // opened from its peek closes itself instead.
+          if (e.key !== 'Escape' || e.defaultPrevented || overlay || listed || !(e.target as HTMLElement).closest('[data-play-stack]')) return;
           e.preventDefault();
           closeStack();
         } : undefined}>
-        {shownStack && <PlayStack zone={shownStack} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
+        {shownStack && <PlayStack id={listed ? listId : undefined} zone={shownStack} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
           {stackAction}
           {closeStack && <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeStack}><PlayIcon name="close" /></button>}
         </>} />}

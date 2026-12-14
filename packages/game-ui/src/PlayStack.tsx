@@ -73,8 +73,10 @@ function subline(card: PlayCard): string {
  * only. The top never scrolls away.
  * Objects the viewer orders (`order`) sit above it, dashed, from "Resolves
  * first" to "Resolves last". ↑↓ walk the objects; Enter opens one's menu. */
-export function PlayStack({ zone, order, action, dots, onPoint }: {
+export function PlayStack({ zone, order, action, dots, onPoint, id }: {
   zone: PlayZone;
+  /** The section's element id, for a control that opens it. */
+  id?: string | undefined;
   order?: PlayStackOrder | null | undefined;
   /** A control in the header, such as the playtester's "Resolve top". */
   action?: ReactNode;
@@ -122,7 +124,7 @@ export function PlayStack({ zone, order, action, dots, onPoint }: {
   }
   const point = (e: { target: EventTarget }) => onPoint((e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null);
   const count = cards.length;
-  return <div ref={section} role="region" className={styles.stack} {...drop.state} {...drop.handlers} aria-label={`Stack, ${count} ${count === 1 ? 'object' : 'objects'}`} data-play-stack=""
+  return <div ref={section} id={id} role="region" className={styles.stack} {...drop.state} {...drop.handlers} aria-label={`Stack, ${count} ${count === 1 ? 'object' : 'objects'}`} data-play-stack=""
     onKeyDown={keyDown} onPointerOver={point} onFocus={point} onPointerLeave={() => onPoint(null)} onBlur={() => onPoint(null)}>
     <header className={styles.head}>
       <h2 className={styles.title}>Stack <span className={styles.count}>{count}</span></h2>
@@ -515,8 +517,9 @@ export function useStackHold(busy: boolean, turn: unknown): readonly [boolean, (
  * at the end of the band's first row, kept whether or not anything is on
  * the stack, naming the count and the top object (else the first the viewer
  * orders). Pressing it opens the full stack (`PlayStack`) over the table and
- * closes it again; empty, it rests quiet. A card dropped on it goes on the
- * stack, where the host allows it. */
+ * closes it again; empty, it rests quiet. It never opens by itself, so a
+ * choice answered in the stack (triggers to order, a candidate on it) marks
+ * it instead. A card dropped on it goes on the stack, where the host allows it. */
 export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle }: {
   zone: PlayZone;
   order?: PlayStackOrder | null | undefined;
@@ -528,12 +531,14 @@ export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle 
   onToggle: (keyboard: boolean) => void;
 }) {
   const drop = useDrop({ zone: zone.id }, false);
+  const play = usePlay();
   const top = zone.cards.at(-1) ?? order?.cards[0];
   const name = top ? top.onStack?.name ?? top.face.name : null;
-  const count = zone.cards.length;
-  return <div ref={drop.ref} className={styles.peek} {...drop.state} {...drop.handlers} data-play-peek="" data-open={open || undefined}>
+  const count = zone.cards.length + (order?.cards.length ?? 0);
+  const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
+  return <div ref={drop.ref} className={styles.peek} {...drop.state} {...drop.handlers} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>
     <button ref={button} type="button" className={styles.peekButton} disabled={!busy} aria-expanded={busy ? open : undefined}
-      aria-controls={open ? list : undefined} aria-label={busy ? `Stack, ${count} ${count === 1 ? 'object' : 'objects'}${name ? `: ${name} on top` : ''}` : 'Stack, empty'}
+      aria-controls={open ? list : undefined} aria-label={busy ? `Stack, ${count} ${count === 1 ? 'object' : 'objects'}${name ? `: ${name} on top` : ''}${wants ? ', choice waiting' : ''}` : 'Stack, empty'}
       title={name ?? undefined} onClick={(e) => onToggle(e.detail === 0)}>
       <span className={styles.peekHead} aria-hidden="true">
         Stack{busy && <span className={styles.peekCount}>{count}</span>}

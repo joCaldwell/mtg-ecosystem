@@ -252,5 +252,7 @@
   overflow-wrap: anywhere;
 }
 .peekButton:disabled .peekName { color: var(--game-muted); }
+/* A choice answered in the stack: the peek's own ask, since it never opens by itself. */
+.peek[data-wants] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-horizon-amber) 70%, transparent); }
 .peek[data-eligible] { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }
 .peek[data-target] { background-color: rgb(255 255 255 / .08); }

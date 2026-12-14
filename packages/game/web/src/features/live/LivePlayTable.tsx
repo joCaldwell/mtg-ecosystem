@@ -1425,14 +1425,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return () => window.removeEventListener('keydown', onKey);
   }, [model.opponents]);
   // S focuses the stack: its first object, or the first trigger being ordered.
+  // On a narrow table it opens the stack from its peek, focus following.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 's' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
       if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], [popover], dialog')) return;
       const item = scope.current?.querySelector<HTMLElement>('[data-play-stack] [data-order-id], [data-play-stack] [data-play-card]');
-      if (!item) return;
+      const peek = scope.current?.querySelector<HTMLButtonElement>('[data-play-peek] button:enabled');
+      if (!item && !peek) return;
       e.preventDefault();
-      item.focus();
+      if (item) item.focus();
+      else peek!.click();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
