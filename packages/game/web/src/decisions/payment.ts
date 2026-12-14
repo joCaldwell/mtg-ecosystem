@@ -58,7 +58,6 @@ export function finishAnswer(undo: boolean): Answer {
   return { answer: 'pay', pay: { step: 'finish', undo_on_failure: undo } };
 }
 
-/** "{4}{G}{U}", core's exact generic amount included. */
 /** Core's remaining cost with the symbols it assigned to staged convoke or
  * improvise taps put back (CR 702.51a, 702.126a): colours in printed order,
  * each with its index in the remaining cost or null when a tap paid it, and
@@ -69,6 +68,7 @@ export function costWithTaps(cost: ManaCost, tapped: Produce['tapped'], printed:
     ...tapped.flatMap(({ symbol }) => symbol && symbol !== 'generic' ? [{ color: symbol.color, at: null }] : [])];
   return { colored: colored.sort((a, b) => order(a.color) - order(b.color)), generic: BigInt(tapped.filter(({ symbol }) => symbol === 'generic').length) };
 }
+/** "{4}{G}{U}", core's exact generic amount included. */
 export function costText(cost: ManaCost): string {
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
 }

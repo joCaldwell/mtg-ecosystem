@@ -41,7 +41,6 @@ function genericPip(amount: bigint, offset: bigint, committed: Preview, projecte
  * host's generic amount, so split it out exactly once. */
 export function PaymentCost({ shape, paid, committed, projected, spell, base, printed, tax = 0n, tapped = [] }: CostProps) {
   const total = BigInt(shape.cost.generic);
-  const taxDue = tax < total ? tax : total;
   const choices = spell?.hybrid_colors ?? [];
   const life = choices.filter(c => c === 'pay_two_life').length * 2;
   const hybrid = choices.reduce((sum, c) => sum + (c === 'pay_two_life' ? 0n : c === 'pay_two_generic' ? 2n : 1n), 0n);
@@ -57,7 +56,8 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   ] : []);
   // The full cost stays put: what taps paid shows bright in its place.
   const full = costWithTaps(shape.cost, tapped, symbols);
-  const generic = total - taxDue + full.generic;
+  // Taps pay the generic due, tax included, the base pip first.
+  const all = total + full.generic, taxDue = tax < all ? tax : all, generic = all - taxDue, baseTaps = full.generic < generic ? full.generic : generic;
   const tapText = [...full.colored.filter(c => c.at === null).map(c => c.color), full.generic > 0n && `${full.generic} generic`].filter(Boolean).join(', ');
   const showPrinted = symbols.length > 0 && (choices.length > 0 || !!base?.mana_cost_x || reduction > 0n || !!spell?.flashback || hasChosenCosts);
   const remaining = paid && [due(paid) > 0n && `${due(paid)} generic`, ...paid.remaining.colored, paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
@@ -66,12 +66,12 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   return <span className={styles.cost} role="img" aria-label={description}>
     {showPrinted && <>{symbols.map((symbol, i) => <PlayCostPip key={i} symbol={symbol} />)}
       {reduction > 0n && <span>−{String(reduction)} reduction</span>} →</>}
-    {genericPip(generic, 0n, committed, projected, full.generic)}
+    {genericPip(generic, 0n, committed, projected, baseTaps)}
     {full.colored.map(({ color, at }, i) => <PlayCostPip key={i} symbol={color}
       fill={at === null || committed?.colored[at] ? [{ color, percent: 100 }] : []}
       dotted={at !== null && !committed?.colored[at] && !!projected?.colored[at]} />)}
     {life > 0 && <span>+{life} life</span>}
-    {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, total - taxDue, committed, projected)}</>}
+    {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic - baseTaps, committed, projected, full.generic - baseTaps)}</>}
   </span>;
 }
 
