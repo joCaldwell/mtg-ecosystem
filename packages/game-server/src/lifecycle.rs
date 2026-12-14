@@ -673,9 +673,12 @@ pub async fn run(root: &Path) -> Result<(), String> {
     let result = async {
         if fenced(root, &alive, binding.generation) { return Err("lifecycle stopped".into()); }
         if resume_operator {
-            match broker.call(WorkerCommand::Clock { control: ClockControl::Resume }).await.map_err(|_| "native clock unavailable")? {
+            // Each failure names its site and the broker or worker code (no
+            // payloads), so the host's stderr tail says which read gave up.
+            match broker.call(WorkerCommand::Clock { control: ClockControl::Resume }).await.map_err(|e| format!("native clock resume after lifetime pause failed: {e:?}"))? {
                 WorkerReply::Clocked { .. } => save(&root.join("resume-lifetime.json"), &false)?,
-                _ => return Err("native resume unavailable".into()),
+                WorkerReply::Error { code } => return Err(format!("native clock resume after lifetime pause refused: {code:?}").into()),
+                _ => return Err("native clock resume after lifetime pause refused: unexpected reply".into()),
             }
         }
         let mut ready = false;
@@ -683,13 +686,13 @@ pub async fn run(root: &Path) -> Result<(), String> {
         while !fenced(root, &alive, binding.generation) && !task.is_finished() && !server.is_finished() {
             // Re-read the human view only after its stream commits; the bound
             // keeps fence and exit checks prompt.
-            if let Some(next) = seen && !broker.wait_beyond(0, next, tokio::time::Instant::now() + Duration::from_millis(100)).await.map_err(|_| "native resume unavailable")? { continue; }
-            let resume = broker.resume(0).await.map_err(|_| "native resume unavailable")?;
+            if let Some(next) = seen && !broker.wait_beyond(0, next, tokio::time::Instant::now() + Duration::from_millis(100)).await.map_err(|e| format!("native wait_beyond(0) failed: {e:?}"))? { continue; }
+            let resume = broker.host_resume(0).await.map_err(|e| format!("native resume(0) failed: {e:?}"))?;
             seen = Some(resume.next.get());
             allow_recovery_pause = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::Running | crate::protocol::ExecutionStatus::Waiting | crate::protocol::ExecutionStatus::Applied | crate::protocol::ExecutionStatus::Queued));
             let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
             if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
-            let human_clock_expired = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) && broker.clock_expired(0).await.map_err(|_| "native clock unavailable")?;
+            let human_clock_expired = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) && broker.host_clock_expired(0).await.map_err(|e| format!("native clock_expired(0) failed: {e:?}"))?;
             let stalled = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused | crate::protocol::ExecutionStatus::Faulted));
             project(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, stalled, outcome: &resume.outcome }, &mut status_written)?;
             if !ready {

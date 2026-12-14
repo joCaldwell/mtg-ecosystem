@@ -252,6 +252,9 @@ pub enum StaticRule {
         action: PlayAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         use_limit: Option<TurnUseLimit>,
+        /// CR 118.9, 601.2f-h: what a graveyard cast under it pays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost: Option<PermissionCost>,
     },
     CastAsThoughFlash {
         affects: Scope,
@@ -3229,16 +3232,22 @@ impl crate::StaticAbility {
                         affects: affects @ Scope::Matching { .. },
                         action: PlayAction::Cast | PlayAction::Play,
                         use_limit: None,
+                        cost: None,
                     } => on_battlefield && condition.is_none() && spell_scope(affects),
+                    // CR 118.9, 702.34a: a card's own permission may carry an
+                    // alternative or added cost; a granted one only the
+                    // flashback "equal to that card's mana cost".
                     StaticRule::PlayPermission {
                         zone,
                         affects,
                         action,
                         use_limit,
+                        cost,
                     } => {
                         *zone == PlayZone::OwnGraveyard
                             && *action == PlayAction::Cast
                             && use_limit.is_none_or(|limit| limit.maximum > 0)
+                            && cost.as_ref().is_none_or(PermissionCost::valid)
                             && match affects {
                                 Scope::Source => {
                                     self.functioning_zone == crate::FunctioningZone::Graveyard
@@ -3248,6 +3257,9 @@ impl crate::StaticAbility {
                                     on_battlefield
                                         && definition.layout == crate::FaceLayout::Single
                                         && spell_scope(affects)
+                                        && cost.as_ref().is_none_or(|cost| {
+                                            use_limit.is_none() && cost.own_mana_flashback()
+                                        })
                                 }
                             }
                     }

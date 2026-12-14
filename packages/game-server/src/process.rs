@@ -598,7 +598,11 @@ impl WorkerProcess {
         if empty_group(&self.ready) {
             self.cleaned = true;
         } else {
-            eprintln!("worker emergency cleanup could not verify empty isolation group");
+            // stderr is the host's pipe, which may be gone: never panic in Drop.
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                b"worker emergency cleanup could not verify empty isolation group\n",
+            );
         }
     }
 }

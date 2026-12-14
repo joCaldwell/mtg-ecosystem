@@ -489,8 +489,8 @@ fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTer
     if let (Some(modal), Some(mask)) = (&definition.modal_spell, entry.mode_mask) {
         terms.extend(modal.selected_cost_terms(mask, is_copy)?);
     }
-    if entry.uses_printed_graveyard_route() && !is_copy {
-        terms.extend_from_slice(&definition.graveyard_costs);
+    if matches!(entry.cast_from, Zone::Graveyard { .. }) && !is_copy {
+        terms.extend_from_slice(txn.graveyard_route_terms(definition, entry.play_permission));
     }
     Ok(terms)
 }
