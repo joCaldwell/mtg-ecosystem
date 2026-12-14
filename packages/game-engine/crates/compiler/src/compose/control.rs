@@ -1922,6 +1922,39 @@ impl Site<'_> {
             {
                 check.query.compare(check.cmp, check.value)
             }
+            // CR 601.2a, 707.10: "if this spell was [not] cast from Z" reads
+            // the spell's own committed cast; a copy was not cast, so it
+            // reads false both ways. Only the whole condition: a printed
+            // "not" over it would read true for a copy.
+            C::WasCast(cast)
+                if path == top
+                    && self.context == Context::Spell
+                    && matches!(cast.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell")
+                    && cast.by.is_none()
+                    && cast.when.is_none()
+                    && let Some((zone, negated)) =
+                        match (cast.from.as_deref(), cast.not_from.as_deref()) {
+                            (Some(zone), None) => rules::cast_origin(zone).map(|z| (z, false)),
+                            (None, Some(zone)) => rules::cast_origin(zone).map(|z| (z, true)),
+                            _ => None,
+                        } =>
+            {
+                let read =
+                    |query: kir::HistoryQuery| query.compare(Cmp::AtLeast, Quantity::from(1));
+                let from = read(kir::HistoryQuery::own_cast_from(zone));
+                if negated {
+                    Cond::All {
+                        conditions: vec![
+                            read(kir::HistoryQuery::own_cast()),
+                            Cond::Not {
+                                condition: Box::new(from),
+                            },
+                        ],
+                    }
+                } else {
+                    from
+                }
+            }
             C::Variant28(_)
                 if self.context == Context::Spell
                     && super::costs::this_spell_cost_paid(condition)
