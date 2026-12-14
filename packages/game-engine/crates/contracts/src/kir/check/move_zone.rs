@@ -718,9 +718,6 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 400.3, 110.2a: the destinations reviewed for each announced
-    /// object domain. A card from a graveyard enters under its mover's
-    /// control.
     /// CR 108.3, 608.2h: the owner of a target off the stack, or the
     /// controller of a target whose frame records it, names one player.
     fn target_relation_player(&self, of: &PlayerExpr) -> Result<bool, KirError> {
@@ -738,6 +735,9 @@ impl Walk<'_, '_> {
         })
     }
 
+    /// CR 400.3, 110.2a: the destinations reviewed for each announced
+    /// object domain. A card from a graveyard enters under its mover's
+    /// control.
     fn audit_target_move(&self, slot: u32, to: &Destination) -> Result<Tiers, KirError> {
         let domain = self.domain(slot)?;
         if *domain == TargetDomain::StackOrBattlefield {
