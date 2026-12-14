@@ -29752,6 +29752,17 @@
           "name": {
             "type": "string"
           },
+          "production": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/DeclarationProduction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for producing mana during an attack or block declaration."
+          },
           "prompt": {
             "type": "string"
           },
@@ -29855,6 +29866,27 @@
           "block"
         ],
         "type": "string"
+      },
+      "DeclarationProduction": {
+        "additionalProperties": false,
+        "properties": {
+          "activate": {
+            "type": "string"
+          },
+          "exit": {
+            "description": "Finish abandons this declaration instead of advancing to spending.",
+            "type": "boolean"
+          },
+          "finish": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "activate",
+          "finish",
+          "exit"
+        ],
+        "type": "object"
       },
       "DelayedEvent": {
         "additionalProperties": false,
@@ -50301,6 +50333,17 @@
           "name": {
             "type": "string"
           },
+          "production": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/DeclarationProduction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for producing mana during an attack or block declaration."
+          },
           "prompt": {
             "type": "string"
           },
@@ -50404,6 +50447,27 @@
           "block"
         ],
         "type": "string"
+      },
+      "DeclarationProduction": {
+        "additionalProperties": false,
+        "properties": {
+          "activate": {
+            "type": "string"
+          },
+          "exit": {
+            "description": "Finish abandons this declaration instead of advancing to spending.",
+            "type": "boolean"
+          },
+          "finish": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "activate",
+          "finish",
+          "exit"
+        ],
+        "type": "object"
       },
       "DelayedEvent": {
         "additionalProperties": false,

@@ -174,6 +174,32 @@ export function emptyTableDraft(request: Decision): TableDraft {
   return tableShape(request)?.slots.map(() => []) ?? [];
 }
 
+/** Whether a slot leaves nothing to choose: a required term, every one of
+ * its candidates taken (min = max = how many it allows, no repeats). */
+export function lockedSlot(slot: PickShape['slots'][number]): boolean {
+  return !slot.repeat && slot.min > 0 && slot.min === slot.max && slot.allowed.length === slot.min;
+}
+
+/** The draft a decision opens with: empty, except that a cost announcement's
+ * required terms (CR 601.2b) start taken, locked. */
+export function openingTableDraft(request: Decision): TableDraft {
+  const shape = tableShape(request);
+  return shape?.slots.map((slot) => request.reason.reason === 'additional_costs' && lockedSlot(slot) ? [...slot.allowed] : []) ?? [];
+}
+
+/** The draft with the option picked `count` times in its slot, a repeatable
+ * mode or multikicker (CR 700.2d, 702.33c): its latest picks dropped, or
+ * picks added while core's slot and joint rules admit them. */
+export function countTablePick(request: Decision, draft: TableDraft, option: Pick<TableOption, 'index' | 'slot'>, count: number): TableDraft {
+  const shape = tableShape(request);
+  if (!shape) return draft;
+  let all: TableDraft = lists(shape, draft);
+  const held = () => all[option.slot]!.filter((index) => index === option.index).length;
+  while (held() > count) all = removeTablePick(all, option.slot, all[option.slot]!.lastIndexOf(option.index));
+  while (held() < count && admitsTablePick(request, all, option)) all = all.map((picks, i) => i === option.slot ? [...picks, option.index] : picks);
+  return all;
+}
+
 /** One list per slot, whatever was passed in. */
 function lists(shape: PickShape, draft: TableDraft): (readonly number[])[] {
   return shape.slots.map((_, i) => draft[i] ?? []);
@@ -287,16 +313,21 @@ export function tableMost(request: Decision): number {
   return total?.rule === 'total' ? total.max : shape.slots.reduce((n, slot) => n + slot.max, 0);
 }
 
-/** The draft's progress for the bar's reserved slot: filled slots of
- * several one-pick slots ("1 of 2"), else picks of the most the shape
- * takes, or a plain count when that is open-ended. */
+/** The draft's progress for the bar's reserved slot: filled slots of a
+ * joint `filled` rule over every slot (entwine) or of several one-pick
+ * slots, else picks of the most the shape takes; "of" only when that many
+ * are required, else a plain count ("2 chosen"), so it never reads as a
+ * requirement and fits the slot's fixed width. */
 export function tableProgress(request: Decision, draft: TableDraft): string {
   const shape = tableShape(request);
   const slots = shape?.slots ?? [];
-  if (slots.length > 1 && slots.every((slot) => slot.max === 1))
-    return `${slots.filter((_, i) => (draft[i]?.length ?? 0) > 0).length} of ${slots.length}`;
-  const chosen = draft.reduce((n, picks) => n + picks.length, 0), most = tableMost(request);
-  return most > 99 ? `${chosen} chosen` : `${chosen} of ${most}`;
+  const filledSlots = (of: readonly number[]) => of.filter((i) => (draft[i]?.length ?? 0) > 0).length;
+  const joint = shape?.rules.find((rule) => rule.rule === 'filled' && slots.every((_, i) => rule.slots.includes(i)));
+  const total = shape?.rules.find((rule) => rule.rule === 'total');
+  const [done, least, most] = joint?.rule === 'filled' ? [filledSlots(joint.slots), joint.min, joint.max]
+    : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
+    : [draft.reduce((n, picks) => n + picks.length, 0), total?.rule === 'total' ? total.min : slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
+  return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
 }
 
 /** The symbol each drafted tap pays, in slot order: its slot's colour

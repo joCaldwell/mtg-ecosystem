@@ -221,7 +221,25 @@ fn distinguish(txn: &RulesTxn, d: &Decision<Viewer>, labels: &mut [CandidateLabe
     }
 }
 
-pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContext) {
+/// Payment publishes its own funding-dependent actions. Direct picks submit on click.
+fn needs_commit(shape: &Shape, pairing: bool) -> bool {
+    match shape {
+        Shape::Pick { slots, .. } => {
+            pairing || slots.len() > 1 || slots.iter().any(|s| s.max > 1 || s.min < s.max)
+        }
+        Shape::Pay { .. } => false,
+        Shape::Number { .. }
+        | Shape::Order { .. }
+        | Shape::Distribute { .. }
+        | Shape::CombatDistribute { .. } => true,
+    }
+}
+
+pub(super) fn describe(
+    txn: &RulesTxn,
+    d: &Decision<Viewer>,
+    ctx: &mut DecisionContext,
+) -> Result<(), QueryRejection> {
     use Reason::*;
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
@@ -252,6 +270,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     let mut name = object
         .and_then(|_| subject.map(|i| ctx.candidates[i as usize].text.clone()))
         .or_else(|| source_name(txn, viewer, ctx));
+    let optional_yes;
     let mut commit = None;
     let mut empty = None;
     let mut verb = None;
@@ -282,6 +301,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             ("Opening hand", format!("Bottom {n} · first above the rest"))
         }
         OpeningHandAction => {
+            commit = Some("Use action");
             empty = Some("Finish actions");
             for (c, l) in d.candidates.iter().zip(&mut ctx.candidates) {
                 if let Candidate::Object { object } = c
@@ -517,7 +537,11 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             ("Aura", prompt.into())
         }
         OptionalEffect | OptionalResolution { .. } => {
-            let prompt = offers::optional(txn, d, ctx, node, object);
+            let (prompt, yes) = offers::optional(txn, d, ctx, node, object);
+            if matches!(d.shape, Shape::Number { .. }) {
+                optional_yes = yes;
+                commit = Some(optional_yes.as_str());
+            }
             ("Choice", prompt)
         }
         Sacrifice | ForcedSacrifice { .. } | SacrificeCost => {
@@ -605,7 +629,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             {
                 prompt = hit;
             }
-            verb = Some(action);
+            commit = Some(action);
             empty = Some("Don't copy");
             ("Replacement", prompt.into())
         }
@@ -710,10 +734,24 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
                 commit = Some("Delve");
             }
             let prompt = match frame {
-                Frame::DeclarationPayment { .. } if txn.state.rules.active == Some(viewer) => {
-                    "Pay the attack cost"
+                Frame::DeclarationPayment { payment } => {
+                    // Only the committed pool and life count for Finish, never
+                    // the client's staged activation (CR 508.1i–j, 509.1e–f).
+                    ctx.production =
+                        payment
+                            .payable(txn)
+                            .ok()
+                            .map(|funded| DeclarationProduction {
+                                activate: "Activate".into(),
+                                finish: if funded { "Choose spend" } else { "Redeclare" }.into(),
+                                exit: !funded,
+                            });
+                    if txn.state.rules.active == Some(viewer) {
+                        "Pay the attack cost"
+                    } else {
+                        "Pay the block cost"
+                    }
                 }
-                Frame::DeclarationPayment { .. } => "Pay the block cost",
                 Frame::SpecialAction { .. } => "Fund this special action",
                 Frame::ResolutionPayment { .. } => "Pay the resolution cost",
                 Frame::Mana { cast } if cast.origin.is_spell() => "Produce mana for this spell",
@@ -774,6 +812,7 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     if let Some(action) = verb.or(commit) {
         for (i, (c, label)) in d.candidates.iter().zip(&mut ctx.candidates).enumerate() {
             if Some(i as u32) != subject
+                && label.verb.is_none()
                 && matches!(
                     c,
                     Candidate::Object { .. } | Candidate::Player { .. } | Candidate::Stack { .. }
@@ -798,7 +837,12 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
     // when only one subject remains. A choice about a card is still direct.
     let pairing = one.is_some_and(|s| s.subject.is_some())
         && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
-    if slots.len() != 1 || n > 1 || pairing {
+    if needs_commit(&d.shape, pairing) {
+        let label = commit
+            .filter(|word| !word.trim().is_empty())
+            .ok_or(QueryRejection::Invariant)?;
+        ctx.submit = Some(label.into());
+    } else if matches!(d.shape, Shape::Pay { .. }) {
         ctx.submit = commit.map(String::from);
     }
     debug_assert!(ctx.candidates.iter().all(|c| !c.text.is_empty()));
@@ -817,4 +861,5 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             events::originals(txn, d, slots, ctx);
         }
     }
+    Ok(())
 }

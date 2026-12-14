@@ -1496,6 +1496,12 @@ fn check_one(g: &Game, raw: &str) {
                 "{raw}"
             );
         }
+        "offer_submit" => {
+            let mut next = g.fork();
+            let player = next.req().player;
+            let ctx = next.observe_seat(player.0).decision_context.unwrap();
+            assert_eq!(ctx.submit.is_some(), parse_bool(rhs), "{raw}");
+        }
         "offer_cost" => {
             let mut next = g.fork();
             let d = next.req();

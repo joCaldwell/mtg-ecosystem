@@ -19,7 +19,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   const asked = read.state.observation.decision!;
   // The fixture's own opening hand, after one mulligan.
   const request: Decision = mode === 'opening' ? {...asked,reason:{...asked.reason,mulligans_taken:1,bottom_if_mulligan:1} as never}
-    : mode === 'discard' ? {...base,reason:{reason:'discard'},shape:pick,candidates:[{candidate:'object',object:hand[0]!.handle}]}
+    : mode === 'discard' ? {...base,reason:{reason:'resolve_card_choice'},shape:{...pick,slots:[{...pick.slots[0]!,min:0}]},candidates:[{candidate:'object',object:hand[0]!.handle}]}
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
@@ -58,12 +58,12 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
   const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : 'Test';
-  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : 'Pay';
+  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Pay';
   const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
   // The opening hand keeps core's own words, as core writes them after one mulligan.
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
     ...(request.cancel ? { cancel: 'Cancel cast' } : {}),
-    ...(mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
+    ...(mode === 'discard' ? { empty: 'Discard none' } : mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
     candidates: request.candidates.map((c, i) => ({
       text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
       verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Choose',
@@ -211,11 +211,38 @@ test('the opening hand after the setup row keeps its prompt clear of Mulligan, i
   }
 });
 
+// The bar holds still by reserving room, never by cutting text or drawing one part over another;
+// only the opening hand's bar has a phone-width layout.
+for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', 'search'] as const) {
+  test(`the ${mode} bar shows every part whole and apart`, async ({ page }) => {
+    await host(page, mode);
+    const bar = page.locator('section:has(> [data-zone="l"])');
+    for (const width of mode === 'opening' ? [1280, 375] : [1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => bar.evaluate((section) => {
+        const box = (e: Element) => e.getBoundingClientRect(), outer = box(section);
+        const parts = [...section.querySelectorAll('[data-zone="l"] > span, [data-zone] button')].filter((e) => box(e).width > 0);
+        const name = (e: Element) => e.textContent!.trim().slice(0, 24);
+        const cut = [section, ...section.querySelectorAll('*')].filter((e) => getComputedStyle(e).overflowX !== 'visible' && !e.matches('[data-zone="l"] > :first-child')
+          && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)).map((e) => `cut ${name(e)}`);
+        const out = parts.filter((e) => box(e).left < outer.left - .5 || box(e).right > outer.right + .5).map((e) => `out ${name(e)}`);
+        const over = parts.flatMap((a, i) => parts.slice(i + 1).filter((b) => !a.contains(b) && !b.contains(a)).filter((b) => {
+          const p = box(a), q = box(b);
+          return Math.min(p.right, q.right) - Math.max(p.left, q.left) > .5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > .5;
+        }).map((b) => `${name(a)} over ${name(b)}`));
+        return [...cut, ...out, ...over];
+      })).toEqual([]);
+    }
+  });
+}
+
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
-  // A plain pick lights exactly its supplied candidate; one click answers it.
+  // A 0..1 pick offers the empty answer and sends a card click without a separate confirm.
   const lit = page.getByRole('button', { name: /^Choosable: Discard\b/ });
   await expect(lit).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Discard none', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Discard', exact: true })).toHaveCount(0);
   await lit.click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
@@ -254,7 +281,8 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × .*Plains$/ });
   // The table's entrance has finished; from here nothing may move, mid-animation included.
   await expect(plains).toBeVisible();
-  await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)));
+  // A retargeted transition (Firefox, as the entrance fit settles) cancels its predecessor, so wait until none runs.
+  await page.evaluate(async () => { while (document.getAnimations().some(a => a.playState === 'running')) await Promise.allSettled(document.getAnimations().map(a => a.finished)); });
   const before = await boxes();
   await plains.click({ position: { x: 10, y: 20 } });
   // The tapped Plains stays in its stack, counted off.
@@ -436,11 +464,15 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
   expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
 });
 
-test('a library search opens its cards in a grid', async ({ page }) => {
+test('a library search submits the card chosen in the library panel', async ({ page }) => {
   const proof = await host(page, 'search');
-  const grid = page.getByRole('region', { name: 'Find up to 2 cards, 6 cards', exact: true });
-  await grid.getByRole('button', { name: /^Choosable: Find\b/ }).nth(1).click();
-  await grid.getByRole('button', { name: 'Find', exact: true }).click();
+  const bar = page.getByRole('region', { name: 'Library', exact: true });
+  await expect(bar.getByText('Find up to 2 cards', { exact: true })).toBeVisible();
+  const cards = page.getByRole('list', { name: 'Your library', exact: true }).getByRole('listitem');
+  await expect(cards).toHaveCount(6);
+  await expect(bar.getByRole('button', { name: 'Find nothing', exact: true })).toBeEnabled();
+  await cards.nth(1).click();
+  await bar.getByRole('button', { name: 'Find', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
 
