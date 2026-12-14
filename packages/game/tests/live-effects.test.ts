@@ -394,6 +394,7 @@ test('the Effects panel is open only while there are effects, unless closed', ()
   // No change between none and some leaves it as the player set it: opened with none, it stays open.
   const opened = { open: true, any: false };
   assert.equal(effectsPanelAfter(opened, true, false), opened);
+  assert.equal(effectsPanelAfter(opened, false, true).open, true);
   const closed = { open: false, any: true };
   assert.equal(effectsPanelAfter(closed, false, true), closed);
 });

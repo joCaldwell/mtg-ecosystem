@@ -6,7 +6,8 @@ export interface EffectsPanel { readonly open: boolean; readonly any: boolean }
 export function effectsPanel(wanted: boolean, any: boolean): EffectsPanel {
   return { open: wanted && any, any };
 }
-/** The panel once the effects change: only a change between none and some moves it. */
+/** The panel once the effects change: only a change between none and some
+ * moves it, and effects beginning never close one the player opened. */
 export function effectsPanelAfter(panel: EffectsPanel, wanted: boolean, any: boolean): EffectsPanel {
-  return panel.any === any ? panel : effectsPanel(wanted, any);
+  return panel.any === any ? panel : { open: any && (panel.open || wanted), any };
 }
