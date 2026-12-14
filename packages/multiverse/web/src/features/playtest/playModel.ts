@@ -429,8 +429,8 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     const revealed = !looking && !!library.length && (playerState(view, seat).top_revealed || f.revealed === library[0]);
     return ([
       // Graveyard and exile above the library, which sits nearest the hand.
-      { id: `graveyard${suffix}`, label: "Graveyard", count: owned("graveyard").length, top: top("graveyard") },
-      { id: `exile${suffix}`, label: "Exile", count: owned("exile").length, top: top("exile") },
+      { id: `graveyard${suffix}`, label: "Graveyard", count: owned("graveyard").length, top: top("graveyard"), ids: owned("graveyard") },
+      { id: `exile${suffix}`, label: "Exile", count: owned("exile").length, top: top("exile"), ids: owned("exile") },
       { id: `library${suffix}`, label: "Library", count: library.length,
         top: revealed ? card(library[0]!) : null, revealed,
         dragId: !looking ? library[0] ?? null : null },
