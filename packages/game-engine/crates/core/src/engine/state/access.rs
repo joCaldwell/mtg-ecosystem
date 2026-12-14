@@ -98,6 +98,14 @@ impl RulesTxn {
     ) -> Result<&'a SpellProgram, RuleError> {
         program_for(self, stack)
     }
+
+    #[inline]
+    pub(crate) fn program_labels<'a>(
+        &'a self,
+        stack: &'a StackInstance,
+    ) -> Option<&'a mtg_contracts::SourceLabels> {
+        program_labels(self, stack)
+    }
 }
 
 fn graveyard(txn: &RulesTxn, owner: PlayerId) -> &[ObjectId] {
@@ -244,6 +252,34 @@ fn program_for<'a>(
         )?);
     }
     ability_program(txn, &stack.kind, stack.program_key()?, stack.mode_mask)
+}
+/// CR 113.7a: the labels of the face `program_for` reads, which an
+/// instruction's `source_block` indexes; none for a rule or emblem ability.
+fn program_labels<'a>(
+    txn: &'a RulesTxn,
+    stack: &'a StackInstance,
+) -> Option<&'a mtg_contracts::SourceLabels> {
+    let key = match stack.kind {
+        StackKind::Spell => return txn.stack_definition(stack).ok()?.source_labels.as_ref(),
+        StackKind::Triggered { ability, .. } if ability.emblem_origin(txn).is_some() => {
+            return None;
+        }
+        StackKind::Triggered { ability, .. } => match ability {
+            EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => {
+                return None;
+            }
+            EffectiveTriggerAbility::Granted { key, .. } => key,
+            EffectiveTriggerAbility::Followup { creator, cursor } => txn
+                .resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
+                .ok()?,
+            EffectiveTriggerAbility::Intrinsic { .. } => stack.program_key().ok()?,
+        },
+        StackKind::Activated { .. } => match stack.kind.grantor_key() {
+            Some(grantor) => grantor,
+            None => stack.program_key().ok()?,
+        },
+    };
+    txn.face_definition(key).ok()?.source_labels.as_ref()
 }
 
 /// CR 113.7a: an ability on the stack is read from the face it was

@@ -352,7 +352,7 @@ pub(crate) fn suspended_computed_payment() -> Game {
 fn creature_payment_game(has_creature: bool, required: bool) -> Game {
     let req = if required { r#","required":true"# } else { "" };
     let inst = format!(
-        r#"{{"op":"kernel","node":{{"if_pays":{{"payer":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"payment":{{"term":"object","cost":{{"subject":"chosen","action":"sacrifice","filter":[{{"atom":"type","kind":"creature"}}],"count":1,"another":false}}}}{req},"node":{{"do":{{"verb":"gain_life","player":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"amount":{{"amount":"fixed","value":"5"}}}}}}}}}},"source_block":0}}"#
+        r#"{{"op":"kernel","node":{{"if_pays":{{"payer":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"payment":{{"term":"object","cost":{{"subject":"chosen","action":"sacrifice","filter":[{{"atom":"type","kind":"creature"}}],"count":{{"fixed":"1"}},"another":false}}}}{req},"node":{{"do":{{"verb":"gain_life","player":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"amount":{{"amount":"fixed","value":"5"}}}}}}}}}},"source_block":0}}"#
     );
     cast_edict(edict_prep(|prep, p| {
         if has_creature {

@@ -621,7 +621,7 @@ fn announce_ability(
     let activated = txn.object_activated(object, ability)?;
     // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
     // before targets and the mana window.
-    let announces = activated.x_mana > 0
+    let announces = activated.announces_x()
         || !activated.hybrid_mana.is_empty()
         || activated.cost.chosen_counter_removal().is_some();
     // CR 602.2b, 700.2a: modes are chosen first, then their targets.
@@ -736,7 +736,7 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     let entry = txn.top()?;
     txn.rules_mut().frame = if activated.modal.is_some() && entry.mode_mask.is_none() {
         Frame::ChooseModes { cast }
-    } else if activated.x_mana > 0 && entry.x.is_none() {
+    } else if activated.announces_x() && entry.x.is_none() {
         // CR 601.2b, 602.2b: X before the hybrid symbols' payments.
         Frame::AnnounceX { cast }
     } else if !activated.hybrid_mana.is_empty() && entry.hybrid_colors.is_empty() {
@@ -880,7 +880,7 @@ fn validate_activated_entry(
     let announcing = match stage {
         Frame::HybridCost { cast } | Frame::AnnounceX { cast }
             if cast.stack_id == entry.id
-                && activated.x_mana == 0
+                && !activated.announces_x()
                 && activated.hybrid_mana.is_empty() =>
         {
             return Err("snapshot activation announcement invariant".into());
@@ -1296,7 +1296,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     // CR 107.3a, 602.2b: a spell or activated ability announces its X.
     let x_spell = match entry.kind {
         StackKind::Spell => txn.stack_definition(entry)?.cost_announces_x(),
-        StackKind::Activated { .. } => txn.entry_activated(entry)?.x_mana > 0,
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.announces_x(),
         _ => false,
     };
     let announcing_x =

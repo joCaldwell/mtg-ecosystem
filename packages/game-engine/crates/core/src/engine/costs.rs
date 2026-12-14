@@ -808,7 +808,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         // CR 601.2b, 602.2b: an activation's X precedes its hybrid symbols.
         if !entry.hybrid_colors.is_empty()
             && entry.x.is_none()
-            && txn.entry_activated(entry)?.x_mana > 0
+            && txn.entry_activated(entry)?.announces_x()
         {
             return Err("activation announcement order invariant".into());
         }

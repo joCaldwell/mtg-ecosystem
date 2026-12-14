@@ -155,7 +155,7 @@ impl ChosenSacrifice {
             commander: None,
             live: true,
         };
-        cost.count == 1
+        cost.fixed_count() == Some(1)
             && (!cost.another || self.object != receipt.source.object)
             && crate::query::is_controlled_permanent(&facts, receipt.player)
             && crate::query::matches_battlefield_pred(&facts, receipt.player, &cost.filter).is_yes()

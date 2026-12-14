@@ -1119,6 +1119,11 @@ fn check_one(g: &Game, raw: &str) {
             let obj = g.current(resolve_obj(g, arg)).unwrap();
             assert_eq!(obj.phased_out.is_some(), parse_bool(rhs), "{raw}");
         }
+        // `instr S=T`: seat S's pending decision shows instruction text T.
+        "instr" => {
+            let ctx = g.observe_seat(parse_u8(arg)).decision_context.unwrap();
+            assert_eq!(ctx.instruction.unwrap().text, rhs, "{raw}");
+        }
         // `seen V,O=N`: seat V identifies N cards in seat O's hand.
         "seen" => {
             let (viewer, owner) = arg.split_once(',').expect("seen V,O=N");
