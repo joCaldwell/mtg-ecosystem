@@ -1536,7 +1536,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'} with how many?`} verb="Attack" max={splitting.ids.length}
       onSubmit={(n) => { setPairs(dropPairs(splitting.ids.slice(-n), splitting.seat)); setSplitting(null); }} onClose={() => setSplitting(null)} />,
     overlayAnchor: splitting.seat, overlayPlacement: 'popover' as const, onOverlayDismiss: () => setSplitting(null),
-  } : onStage ? {
+  } : onStage && !shelved!.hidden ? {
   } : library && shelved && !shelved.hidden ? {
     overlay: <LibraryView key={identity} label={library.label} card={(id) => cardAt(id)!} height={libraryHeight} busy={!current || !!carried}
       onHide={() => setShelf({ ...shelved, hidden: true })} onEscape={() => { if (asked?.cancel) cancel(); }}

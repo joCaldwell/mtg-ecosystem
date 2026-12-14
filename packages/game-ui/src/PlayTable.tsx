@@ -593,8 +593,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     observer?.observe(frame);
     return () => observer?.disconnect();
   }, [staged, box, model]);
-  // Esc toggles the stage, wherever focus is, unless a field, menu or
-  // dialog takes it (or the stage itself used it, as a drag does).
+  // Esc toggles the stage, wherever focus is, once everything nearer took
+  // its turn (bubbling to the window): a field, an open menu, dialog or
+  // viewer, the stack list, or the stage's own drag.
   const toggleStage = useRef<(() => void) | null>(null);
   toggleStage.current = given_stage?.onToggle ?? null;
   useEffect(() => {
@@ -602,15 +603,27 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (!staged || !doc) return;
     const esc = (e: KeyboardEvent) => {
       const target = e.target as Element | null;
-      if (e.key !== 'Escape' || e.defaultPrevented || !toggleStage.current
-        || target?.closest?.('input, textarea, select, [role="menu"], [role="dialog"], dialog')) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || !toggleStage.current || listedRef.current
+        || target?.closest?.('input, textarea, select, [role="menu"], [role="dialog"], dialog')
+        || doc.querySelector('dialog[open], [popover]:popover-open, [data-play-overlay]')) return;
       e.preventDefault();
       e.stopPropagation();
       toggleStage.current();
     };
-    doc.defaultView?.addEventListener('keydown', esc, true);
-    return () => doc.defaultView?.removeEventListener('keydown', esc, true);
+    doc.defaultView?.addEventListener('keydown', esc);
+    return () => doc.defaultView?.removeEventListener('keydown', esc);
   }, [staged]);
+  // Open, the stage alone takes focus: the table under the veil is inert.
+  const stageOpenNow = Boolean(stage?.open);
+  useEffect(() => {
+    const el = layout.current;
+    if (!el) return;
+    for (const child of el.children) {
+      if (child.matches(`.${styles.prompt}, .${styles.stage}, .${styles.veil}`)) continue;
+      if (stageOpenNow && !child.hasAttribute('inert')) { child.setAttribute('inert', ''); child.setAttribute('data-stage-inert', ''); }
+      else if (!stageOpenNow && child.hasAttribute('data-stage-inert')) { child.removeAttribute('inert'); child.removeAttribute('data-stage-inert'); }
+    }
+  });
   // Back from the table, focus returns to the stage's first card.
   const stageRef = useRef<HTMLDivElement>(null);
   const stageOpen = given_stage?.open;
@@ -640,6 +653,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const [held, release] = useStackHold(busy, stackTurn);
   const stacked = stack && !peeking && (busy || (held && stackTurn !== undefined && !opening)) ? stack : null;
   const listed = stack && peeking && listOpen && busy ? stack : null;
+  const listedRef = useRef(listed);
+  listedRef.current = listed;
   const shownStack = stacked ?? listed;
   // The open list closes as the stack empties, so a later spell never
   // reopens it over a choice.

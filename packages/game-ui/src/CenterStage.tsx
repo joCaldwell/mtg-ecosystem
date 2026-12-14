@@ -99,9 +99,12 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
     e.stopPropagation();
   }
 
+  // A drag's release clicks the card too: that click does not inspect it.
+  const dragged = useRef(false);
   function down(e: PointerEvent<HTMLElement>, id: string) {
     const row = rowOf(id);
     if (e.button !== 0 || single || busy || drag || !row.ordered || (placement[row.id]?.length ?? 0) < 2) return;
+    dragged.current = false;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     setDrag({ id, row: row.id, pointer: e.pointerId, x: e.clientX, y: e.clientY, box: e.currentTarget.getBoundingClientRect(), start: placement });
   }
@@ -129,6 +132,7 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
   function up(e: PointerEvent<HTMLElement>) {
     const d = drag;
     if (!d || e.pointerId !== d.pointer) return;
+    dragged.current = !!d.moved;
     setDrag(null);
     if (d.moved) announce(placement, d.id);
   }
@@ -157,7 +161,7 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
         aria-keyshortcuts={single ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.map((r) => r.key.toUpperCase())].join(' ')}
         onPointerEnter={(e) => { if (!drag) play.hover(shown, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
         onPointerDown={(e) => down(e, id)} onPointerMove={travel} onPointerUp={up} onPointerCancel={cancel}
-        onClick={(e) => { if (!drag?.moved) play.inspect(shown, e.currentTarget); }} onKeyDown={(e) => key(e, id)}>
+        onClick={(e) => { if (!dragged.current && !drag?.moved) play.inspect(shown, e.currentTarget); dragged.current = false; }} onKeyDown={(e) => key(e, id)}>
         <PlayFaceView face={shown.face} textOnly={play.settings.textCards || !shown.face.image} priority="high" />
       </button>
       {!single && <span className={styles.pick} role="group" aria-label={`${shown.face.name}: put on`}>
