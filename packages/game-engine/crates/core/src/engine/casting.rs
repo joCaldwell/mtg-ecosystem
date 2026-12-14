@@ -193,6 +193,7 @@ impl RulesTxn {
 
     /// CR 709.3a: quote a permitted half at its own locked spell cost.
     #[inline]
+    #[inline]
     pub fn quote_face_cast_cost(
         &self,
         viewer: PlayerId,
@@ -201,6 +202,18 @@ impl RulesTxn {
         x: Option<&Quantity>,
     ) -> Result<ManaCost, String> {
         quote_face_cast_cost(self, viewer, card, face, x)
+    }
+
+    /// Preserve the route even if pricing this proposal fails (CR 601.2b, f).
+    #[inline]
+    pub(super) fn cast_route_quote(
+        &self,
+        viewer: PlayerId,
+        card: &ObjectHandle,
+        face: CardFace,
+        x: Option<&Quantity>,
+    ) -> Result<(costs::CastRoute, Result<ManaCost, String>), String> {
+        cast_route_quote(self, viewer, card, face, x)
     }
 
     #[inline]
@@ -555,6 +568,17 @@ impl RulesTxn {
     ) -> Result<(), String> {
         reverse_cast(self, cast, reason, undo_mana)
     }
+}
+
+#[inline]
+fn quote_face_cast_cost(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    card: &ObjectHandle,
+    face: CardFace,
+    x: Option<&Quantity>,
+) -> Result<ManaCost, String> {
+    txn.cast_route_quote(viewer, card, face, x)?.1
 }
 
 fn announcement_mana_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, String> {
@@ -914,13 +938,13 @@ fn quote_cast_cost(
 ) -> Result<ManaCost, String> {
     txn.quote_face_cast_cost(viewer, card, CardFace::Front, x)
 }
-fn quote_face_cast_cost(
+fn cast_route_quote(
     txn: &RulesTxn,
     viewer: PlayerId,
     card: &ObjectHandle,
     face: CardFace,
     x: Option<&Quantity>,
-) -> Result<ManaCost, String> {
+) -> Result<(costs::CastRoute, Result<ManaCost, String>), String> {
     let object = txn.resolve_handle(viewer, card)?;
     let proposal = txn.priority_spell_announcement(viewer, object.card, face, false)?;
     let source = ObjectId {
@@ -928,22 +952,38 @@ fn quote_face_cast_cost(
         ..proposal.original_object
     };
     let definition = txn.proposal_definition(source, proposal.face_down)?;
-    txn.validate_ordinary_cast_quote(definition, viewer)?;
-    if !proposal.ordinary_graveyard()
-        && matches!(proposal.cast_from, Zone::Graveyard { .. })
-        && let Some(amount) = definition.graveyard_costs.iter().find_map(CostTerm::life)
-        && !txn.can_pay_life(viewer, amount)?
-    {
-        return Err("insufficient life for graveyard cast".into());
-    }
-    txn.casting_cost(
+    let (route, _) = costs::cast_route(
+        txn,
         source,
-        viewer,
         proposal.cast_from,
+        definition,
+        &costs::SpellCostChoices {
+            cost: PlayCost::Printed,
+            permission: proposal.play_permission,
+            ..Default::default()
+        },
         x,
-        &PlayCost::Printed,
-        proposal.play_permission,
-    )
+        None,
+    )?;
+    let price = || -> Result<ManaCost, String> {
+        txn.validate_ordinary_cast_quote(definition, viewer)?;
+        if !proposal.ordinary_graveyard()
+            && matches!(proposal.cast_from, Zone::Graveyard { .. })
+            && let Some(amount) = definition.graveyard_costs.iter().find_map(CostTerm::life)
+            && !txn.can_pay_life(viewer, amount)?
+        {
+            return Err("insufficient life for graveyard cast".into());
+        }
+        txn.casting_cost(
+            source,
+            viewer,
+            proposal.cast_from,
+            x,
+            &PlayCost::Printed,
+            proposal.play_permission,
+        )
+    };
+    Ok((route, price()))
 }
 fn validate_ordinary_cast_quote(
     txn: &RulesTxn,
