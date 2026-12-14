@@ -79,6 +79,12 @@ pub enum SelfReference<'a> {
     StaticEffectCommanderPregameChoiceWhat(&'a mut StaticEffectCommanderPregameChoiceWhat),
 }
 
+/// A sentence list or a step list, for a typed fold that joins or removes items.
+pub enum StepList<'a> {
+    Sentences(&'a mut Vec<Sentence>),
+    Steps(&'a mut Vec<Effect>),
+}
+
 /// A word or phrase whose semantic carrier is certified at an archive path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrintedClause {
@@ -283,6 +289,11 @@ impl Ability {
     /// Visit every printed `{"ref":"self"}` carrier mutably at its block-relative path.
     pub fn rewrite_self_references<E>(&mut self, mut f: impl FnMut(&str, SelfReference<'_>) -> Result<(), E>) -> Result<(), E> {
         self.rewrite(&mut String::new(), &mut f)
+    }
+    /// Visit every sentence list and step list mutably at its block-relative
+    /// path, inner lists before the list that holds them.
+    pub fn rewrite_step_lists(&mut self, mut f: impl FnMut(&str, StepList<'_>)) {
+        self.rewrite_lists(&mut String::new(), &mut f)
     }
 }
 
@@ -2232,6 +2243,173 @@ rewrite! { AbilityAnchorWordsOptionsItemAbility, |this, path, f| match this { Ab
 rewrite! { Ability, |this, path, f| match this { Ability::Keywords(member) => member.rewrite(path, f), Ability::Activated(member) => member.rewrite(path, f), Ability::Loyalty(member) => member.rewrite(path, f), Ability::Triggered(member) => member.rewrite(path, f), Ability::Static(member) => member.rewrite(path, f), Ability::Spell(member) => member.rewrite(path, f), Ability::Chapter(member) => member.rewrite(path, f), Ability::MaxSpeed(member) => member.rewrite(path, f), Ability::Infinity(member) => member.rewrite(path, f), Ability::Visit(member) => member.rewrite(path, f), Ability::Sticker(member) => member.rewrite(path, f), Ability::ExertOnAttack(member) => member.rewrite(path, f), Ability::LinkedTriggers(member) => member.rewrite(path, f), Ability::ClassLevelBar(member) => member.rewrite(path, f), Ability::CaseSolve(member) => member.rewrite(path, f), Ability::CaseSolved(member) => member.rewrite(path, f), Ability::AnchorWords(member) => member.rewrite(path, f), Ability::AdditionalCost(member) => member.rewrite(path, f), } }
 rewrite! { ParsedLine, |this, path, f| match this { ParsedLine::True(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ParseCardResult, |this, path, f| match this { ParseCardResult::True(member) => member.rewrite(path, f), ParseCardResult::False(member) => member.rewrite(path, f), } }
+
+trait RewriteLists {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>));
+}
+
+impl<T: RewriteLists> RewriteLists for Box<T> {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>)) {
+        (**self).rewrite_lists(path, f)
+    }
+}
+
+impl<T: RewriteLists> RewriteLists for Option<T> {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>)) {
+        if let Some(child) = self {
+            child.rewrite_lists(path, f)
+        }
+    }
+}
+
+impl<T: RewriteLists> RewriteLists for Vec<T> {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>)) {
+        for (index, child) in self.iter_mut().enumerate() {
+            at(path, index, |path| child.rewrite_lists(path, f));
+        }
+    }
+}
+
+macro_rules! rewrite_lists {
+    ($name:ident, |$this:ident, $path:ident, $f:ident| $body:expr) => {
+        impl RewriteLists for $name {
+            #[allow(unused_braces)]
+            fn rewrite_lists(&mut self, $path: &mut String, $f: &mut dyn FnMut(&str, StepList<'_>)) {
+                let $this = self;
+                $body
+            }
+        }
+    };
+}
+
+rewrite_lists! { EffectForEach, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { DiceResultTableRowsItem, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { DiceResultTable, |this, path, f| { at(path, "rows", |path| this.rows.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectRollDice, |this, path, f| { at(path, "table", |path| this.table.rewrite_lists(path, f)); } }
+rewrite_lists! { CoinFlipOutcome, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { EffectFlipCoin, |this, path, f| { at(path, "outcomes", |path| this.outcomes.rewrite_lists(path, f)); } }
+rewrite_lists! { GainedAbilityQuoted, |this, path, f| { at(path, "ability", |path| this.ability.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectGetEmblem, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectCreateDelayedTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { EffectCreateReflexiveTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { TokenSpecSpecifiedTokenSpec, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { CopyCharacteristicChangeAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { BecomeSpec, |this, path, f| { at(path, "copyExceptions", |path| this.copy_exceptions.rewrite_lists(path, f)); } }
+rewrite_lists! { CopyModificationCharacteristics, |this, path, f| { at(path, "spec", |path| this.spec.rewrite_lists(path, f)); } }
+rewrite_lists! { CopyModificationAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { TokenSpecCopyOf, |this, path, f| { at(path, "modifications", |path| this.modifications.rewrite_lists(path, f)); } }
+rewrite_lists! { ReplacementInstructionReplaceAugmentTokens, |this, path, f| { at(path, "token", |path| this.token.rewrite_lists(path, f)); } }
+rewrite_lists! { ReplacementInstructionReplaceReplaceTokenSpec, |this, path, f| { at(path, "token", |path| this.token.rewrite_lists(path, f)); } }
+rewrite_lists! { ReplacementInstructionReplaceSkip, |this, path, f| { if let Some(list) = &mut this.after { at(path, "after", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } } }
+rewrite_lists! { ReplacementInstructionReplaceEffects, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { ReplacementInstruction, |this, path, f| { at(path, "replace", |path| this.replace.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectCreateReplacement, |this, path, f| { at(path, "replacement", |path| this.replacement.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectSelfReplacementOriginalInstructionSequence, |this, path, f| { let list = &mut this.sequence; at(path, "sequence", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { EffectSelfReplacementInsteadInstructionSequence, |this, path, f| { let list = &mut this.sequence; at(path, "sequence", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { EffectSelfReplacement, |this, path, f| { at(path, "original", |path| this.original.rewrite_lists(path, f)); at(path, "instead", |path| this.instead.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectOptionalGroup, |this, path, f| { let list = &mut this.steps; at(path, "steps", |path| { list.rewrite_lists(path, f); f(path, StepList::Steps(list)) }); } }
+rewrite_lists! { EffectChoice, |this, path, f| { at(path, "options", |path| this.options.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectVillainousChoice, |this, path, f| { at(path, "options", |path| { at(path, 0, |path| this.options.0.rewrite_lists(path, f)); at(path, 1, |path| this.options.1.rewrite_lists(path, f)); }); } }
+rewrite_lists! { EffectSimultaneous, |this, path, f| { let list = &mut this.steps; at(path, "steps", |path| { list.rewrite_lists(path, f); f(path, StepList::Steps(list)) }); } }
+rewrite_lists! { PermissionRiderCastOffSorceryTiming, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { PermissionRiderGainAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { PermissionRiderUseTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { CardPlayInstruction, |this, path, f| { at(path, "riders", |path| this.riders.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectPlayCard, |this, path, f| { at(path, "instruction", |path| this.instruction.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectGrantPlayPermission, |this, path, f| { at(path, "permission", |path| this.permission.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectCreateToken, |this, path, f| { at(path, "token", |path| this.token.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityRemovalListed, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectLoseAbilities, |this, path, f| { at(path, "removal", |path| this.removal.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectGainAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectPlayerGainAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { ManaSpendingRiderEffect, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { ManaSpendingRiderDelayedTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { EffectAddMana, |this, path, f| { at(path, "riders", |path| this.riders.rewrite_lists(path, f)); } }
+rewrite_lists! { ModalOption, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { EffectModal, |this, path, f| { at(path, "options", |path| this.options.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectCopyStackObjectCopyGrant, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectCopyStackObject, |this, path, f| { at(path, "copyExceptions", |path| this.copy_exceptions.rewrite_lists(path, f)); at(path, "copyGrant", |path| this.copy_grant.rewrite_lists(path, f)); } }
+rewrite_lists! { DamagePrevention, |this, path, f| { if let Some(list) = &mut this.after { at(path, "after", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } } }
+rewrite_lists! { EffectPreventDamage, |this, path, f| { at(path, "prevention", |path| this.prevention.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectModifySpellsCastModifiersItemAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectModifySpellsCast, |this, path, f| { at(path, "modifiers", |path| this.modifiers.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectBecome, |this, path, f| { at(path, "spec", |path| this.spec.rewrite_lists(path, f)); } }
+rewrite_lists! { ResolvingCharacteristicModifierAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { ResolvingCharacteristicModifierLoseAbilities, |this, path, f| { at(path, "removal", |path| this.removal.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectModifyCharacteristics, |this, path, f| { at(path, "modifiers", |path| this.modifiers.rewrite_lists(path, f)); } }
+rewrite_lists! { SentenceOtherwise, |this, path, f| { let list = &mut this.steps; at(path, "steps", |path| { list.rewrite_lists(path, f); f(path, StepList::Steps(list)) }); } }
+rewrite_lists! { Sentence, |this, path, f| { let list = &mut this.steps; at(path, "steps", |path| { list.rewrite_lists(path, f); f(path, StepList::Steps(list)) }); at(path, "otherwise", |path| this.otherwise.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityActivated, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { AbilityLoyalty, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { AbilityTriggered, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { StaticEffectGroup, |this, path, f| { at(path, "effects", |path| this.effects.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectEntryCopy, |this, path, f| { at(path, "changes", |path| this.changes.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectLevelBand, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectStationBand, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectReplacement, |this, path, f| { at(path, "replacement", |path| this.replacement.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectAsEnters, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { StaticEffectAsTurnedFaceUp, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { StaticEffectAsTransforms, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { StaticEffectPreventDamage, |this, path, f| { at(path, "prevention", |path| this.prevention.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectPlayPermission, |this, path, f| { at(path, "permission", |path| this.permission.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectPlayPermissionChoice, |this, path, f| { at(path, "permissions", |path| this.permissions.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectCommanderPregameChoice, |this, path, f| { at(path, "linked", |path| this.linked.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectReveal, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { StaticEffectPregameDeckReveal, |this, path, f| { at(path, "effects", |path| this.effects.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectCastSpellAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectPlayerAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticModifierLoseAbilities, |this, path, f| { at(path, "removal", |path| this.removal.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticModifierAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectModify, |this, path, f| { at(path, "modifiers", |path| this.modifiers.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectConditional, |this, path, f| { at(path, "effect", |path| this.effect.rewrite_lists(path, f)); at(path, "otherwise", |path| this.otherwise.rewrite_lists(path, f)); } }
+rewrite_lists! { StaticEffectEntersWithAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityStatic, |this, path, f| { at(path, "effect", |path| this.effect.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilitySpell, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); if let Some(list) = &mut this.cleaved { at(path, "cleaved", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } } }
+rewrite_lists! { AbilityChapter, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { AbilityMaxSpeed, |this, path, f| { at(path, "ability", |path| this.ability.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityInfinity, |this, path, f| { at(path, "ability", |path| this.ability.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityVisit, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { AbilityStickerStickerAbility, |this, path, f| { at(path, "ability", |path| this.ability.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilitySticker, |this, path, f| { at(path, "sticker", |path| this.sticker.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityExertOnAttack, |this, path, f| { if let Some(list) = &mut this.reflexive { at(path, "reflexive", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } } }
+rewrite_lists! { StaticAbility, |this, path, f| { at(path, "effect", |path| this.effect.rewrite_lists(path, f)); } }
+rewrite_lists! { TriggeredAbility, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { AbilityLinkedTriggers, |this, path, f| { at(path, "static", |path| this.r#static.rewrite_lists(path, f)); at(path, "triggers", |path| this.triggers.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityClassLevelBar, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityCaseSolvedAbilityActivated, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { AbilityCaseSolvedAbilityLoyalty, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { AbilityCaseSolvedAbilityTriggered, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { AbilityCaseSolvedAbilityStatic, |this, path, f| { at(path, "effect", |path| this.effect.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityCaseSolved, |this, path, f| { at(path, "ability", |path| this.ability.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityAnchorWordsOptionsItemAbilityActivated, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { AbilityAnchorWordsOptionsItemAbilityTriggered, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { AbilityAnchorWordsOptionsItemAbilityStatic, |this, path, f| { at(path, "effect", |path| this.effect.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityAnchorWordsOptionsItem, |this, path, f| { at(path, "ability", |path| this.ability.rewrite_lists(path, f)); } }
+rewrite_lists! { AbilityAnchorWords, |this, path, f| { at(path, "options", |path| this.options.rewrite_lists(path, f)); } }
+rewrite_lists! { ParsedLineTrue, |this, path, f| { at(path, "ability", |path| this.ability.rewrite_lists(path, f)); } }
+rewrite_lists! { ParseCardResultTrue, |this, path, f| { at(path, "lines", |path| this.lines.rewrite_lists(path, f)); at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { ParseCardResultFalse, |this, path, f| { at(path, "lines", |path| this.lines.rewrite_lists(path, f)); } }
+rewrite_lists! { GainedAbility, |this, path, f| match this { GainedAbility::Quoted(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { CopyCharacteristicChange, |this, path, f| match this { CopyCharacteristicChange::Abilities(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { CopyModification, |this, path, f| match this { CopyModification::Characteristics(member) => member.rewrite_lists(path, f), CopyModification::Abilities(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { TokenSpec, |this, path, f| match this { TokenSpec::SpecifiedTokenSpec(member) => member.rewrite_lists(path, f), TokenSpec::CopyOf(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { ReplacementInstructionReplace, |this, path, f| match this { ReplacementInstructionReplace::AugmentTokens(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::ReplaceTokenSpec(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Skip(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Effects(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { EffectSelfReplacementOriginal, |this, path, f| match this { EffectSelfReplacementOriginal::Effect(member) => member.rewrite_lists(path, f), EffectSelfReplacementOriginal::InstructionSequence(member) => member.rewrite_lists(path, f), } }
+rewrite_lists! { EffectSelfReplacementInstead, |this, path, f| match this { EffectSelfReplacementInstead::Array(member) => member.rewrite_lists(path, f), EffectSelfReplacementInstead::InstructionSequence(member) => member.rewrite_lists(path, f), } }
+rewrite_lists! { PermissionRider, |this, path, f| match this { PermissionRider::CastOffSorceryTiming(member) => member.rewrite_lists(path, f), PermissionRider::GainAbilities(member) => member.rewrite_lists(path, f), PermissionRider::UseTrigger(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { AbilityRemoval, |this, path, f| match this { AbilityRemoval::Listed(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { ManaSpendingRider, |this, path, f| match this { ManaSpendingRider::Effect(member) => member.rewrite_lists(path, f), ManaSpendingRider::DelayedTrigger(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { EffectModifySpellsCastModifiersItem, |this, path, f| match this { EffectModifySpellsCastModifiersItem::Abilities(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { ResolvingCharacteristicModifier, |this, path, f| match this { ResolvingCharacteristicModifier::Abilities(member) => member.rewrite_lists(path, f), ResolvingCharacteristicModifier::LoseAbilities(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { Effect, |this, path, f| match this { Effect::ForEach(member) => member.rewrite_lists(path, f), Effect::RollDice(member) => member.rewrite_lists(path, f), Effect::FlipCoin(member) => member.rewrite_lists(path, f), Effect::GetEmblem(member) => member.rewrite_lists(path, f), Effect::CreateDelayedTrigger(member) => member.rewrite_lists(path, f), Effect::CreateReflexiveTrigger(member) => member.rewrite_lists(path, f), Effect::CreateReplacement(member) => member.rewrite_lists(path, f), Effect::SelfReplacement(member) => member.rewrite_lists(path, f), Effect::OptionalGroup(member) => member.rewrite_lists(path, f), Effect::Choice(member) => member.rewrite_lists(path, f), Effect::VillainousChoice(member) => member.rewrite_lists(path, f), Effect::Simultaneous(member) => member.rewrite_lists(path, f), Effect::PlayCard(member) => member.rewrite_lists(path, f), Effect::GrantPlayPermission(member) => member.rewrite_lists(path, f), Effect::CreateToken(member) => member.rewrite_lists(path, f), Effect::LoseAbilities(member) => member.rewrite_lists(path, f), Effect::GainAbilities(member) => member.rewrite_lists(path, f), Effect::PlayerGainAbilities(member) => member.rewrite_lists(path, f), Effect::AddMana(member) => member.rewrite_lists(path, f), Effect::Modal(member) => member.rewrite_lists(path, f), Effect::CopyStackObject(member) => member.rewrite_lists(path, f), Effect::PreventDamage(member) => member.rewrite_lists(path, f), Effect::ModifySpellsCast(member) => member.rewrite_lists(path, f), Effect::Become(member) => member.rewrite_lists(path, f), Effect::ModifyCharacteristics(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { StaticModifier, |this, path, f| match this { StaticModifier::LoseAbilities(member) => member.rewrite_lists(path, f), StaticModifier::Abilities(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { StaticEffect, |this, path, f| match this { StaticEffect::Group(member) => member.rewrite_lists(path, f), StaticEffect::EntryCopy(member) => member.rewrite_lists(path, f), StaticEffect::LevelBand(member) => member.rewrite_lists(path, f), StaticEffect::StationBand(member) => member.rewrite_lists(path, f), StaticEffect::Replacement(member) => member.rewrite_lists(path, f), StaticEffect::AsEnters(member) => member.rewrite_lists(path, f), StaticEffect::AsTurnedFaceUp(member) => member.rewrite_lists(path, f), StaticEffect::AsTransforms(member) => member.rewrite_lists(path, f), StaticEffect::PreventDamage(member) => member.rewrite_lists(path, f), StaticEffect::PlayPermission(member) => member.rewrite_lists(path, f), StaticEffect::PlayPermissionChoice(member) => member.rewrite_lists(path, f), StaticEffect::CommanderPregameChoice(member) => member.rewrite_lists(path, f), StaticEffect::Reveal(member) => member.rewrite_lists(path, f), StaticEffect::PregameDeckReveal(member) => member.rewrite_lists(path, f), StaticEffect::CastSpellAbilities(member) => member.rewrite_lists(path, f), StaticEffect::PlayerAbilities(member) => member.rewrite_lists(path, f), StaticEffect::Modify(member) => member.rewrite_lists(path, f), StaticEffect::Conditional(member) => member.rewrite_lists(path, f), StaticEffect::EntersWithAbilities(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { AbilityStickerSticker, |this, path, f| match this { AbilityStickerSticker::Ability(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { AbilityCaseSolvedAbility, |this, path, f| match this { AbilityCaseSolvedAbility::Activated(member) => member.rewrite_lists(path, f), AbilityCaseSolvedAbility::Loyalty(member) => member.rewrite_lists(path, f), AbilityCaseSolvedAbility::Triggered(member) => member.rewrite_lists(path, f), AbilityCaseSolvedAbility::Static(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { AbilityAnchorWordsOptionsItemAbility, |this, path, f| match this { AbilityAnchorWordsOptionsItemAbility::Activated(member) => member.rewrite_lists(path, f), AbilityAnchorWordsOptionsItemAbility::Triggered(member) => member.rewrite_lists(path, f), AbilityAnchorWordsOptionsItemAbility::Static(member) => member.rewrite_lists(path, f), } }
+rewrite_lists! { Ability, |this, path, f| match this { Ability::Activated(member) => member.rewrite_lists(path, f), Ability::Loyalty(member) => member.rewrite_lists(path, f), Ability::Triggered(member) => member.rewrite_lists(path, f), Ability::Static(member) => member.rewrite_lists(path, f), Ability::Spell(member) => member.rewrite_lists(path, f), Ability::Chapter(member) => member.rewrite_lists(path, f), Ability::MaxSpeed(member) => member.rewrite_lists(path, f), Ability::Infinity(member) => member.rewrite_lists(path, f), Ability::Visit(member) => member.rewrite_lists(path, f), Ability::Sticker(member) => member.rewrite_lists(path, f), Ability::ExertOnAttack(member) => member.rewrite_lists(path, f), Ability::LinkedTriggers(member) => member.rewrite_lists(path, f), Ability::ClassLevelBar(member) => member.rewrite_lists(path, f), Ability::CaseSolved(member) => member.rewrite_lists(path, f), Ability::AnchorWords(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { ParsedLine, |this, path, f| match this { ParsedLine::True(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { ParseCardResult, |this, path, f| match this { ParseCardResult::True(member) => member.rewrite_lists(path, f), ParseCardResult::False(member) => member.rewrite_lists(path, f), } }
 
 impl<'a> Walk<'_, 'a> {
     fn node(&mut self, path: &str, node: AbilityNode<'a>) {

@@ -15,6 +15,7 @@ const LIGHT_UP_THE_STAGE: &str = record!("8d286376-f386-43ab-a9bd-8478fb9e2497")
 const DUALCASTER: &str = record!("8eb7c0a5-6190-40de-b473-2d1daa3bbe28");
 const CHAIN: &str = record!("ea14c26b-bf2f-48b4-b879-6e63069ded1f");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+const MIRARI: &str = record!("8f6a2fce-719e-4745-80d3-aabce5c9bafa");
 
 // CR 601.2i, 603.3, 608.2h, 707.10c: keep the cast's X and latest
 // targets after the original leaves. Each copy may change its own target.
@@ -78,11 +79,11 @@ fn storm_disturb_chain_of_smog_and_dualcaster_scenarios() {
             "life 0=52",
         ),
         (
-            "dualcaster copies live bolt",
-            &[DUALCASTER, COUNTER],
-            "any; profile=r4-cost-witness; 0H Lightning Bolt; 0H Dualcaster Mage; 0H Counterspell; 0B Mountain*4; 0B Island*2; libs Island*3",
-            "cast 0; t p1; pay 3; cast 1; pay 4..=6; choice; chk reason=Targets; t s0; choice; chk reason=ResolveEntityChoice; recover; pick -; settle",
-            "life 1=34",
+            "dualcaster copies live bolt; mirari's copy retargets",
+            &[DUALCASTER, COUNTER, MIRARI],
+            "any; profile=r4-cost-witness; 0H Lightning Bolt; 0H Dualcaster Mage; 0H Counterspell; 0B Mountain*4; 0B Island*2; 0B Mirari; 0B Mountain*3; libs Island*3",
+            "cast 0; t p1; pay 3; choice; opt y; pay 10..=12; choice; chk reason=ResolveEntityChoice; pickp 2; cast 1; pay 4..=6; choice; chk reason=Targets; t s0; choice; chk reason=ResolveEntityChoice; recover; pick -; settle",
+            "life 1=34; life 2=37",
         ),
         (
             "dualcaster fizzles when target bolt countered",

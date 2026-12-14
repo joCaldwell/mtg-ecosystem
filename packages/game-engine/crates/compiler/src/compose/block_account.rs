@@ -133,6 +133,7 @@ use crate::resolution::{
 };
 use crate::rules::{each_other_player, listed_player_group};
 
+mod copy_retarget;
 mod discourse;
 mod groups;
 use groups::{SpellMention, spell_mentions};
@@ -202,9 +203,10 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     if !face.ok || face.lines.iter().any(|line| !line.ok) {
         return Ok(Err(no("face:unparsed")));
     }
-    let Ok(typed) = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities") else {
+    let Ok(mut typed) = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities") else {
         return Ok(Err(no("face:abilities")));
     };
+    copy_retarget::join_copy_retargets(&mut typed);
     kept_unit_rule(&typed)?;
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
