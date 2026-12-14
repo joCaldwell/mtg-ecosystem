@@ -4446,6 +4446,7 @@ $.state.visibility[].handles.v3-o9.card: number
 $.state.visibility[].handles.v3-o9.incarnation: number
 $.state.visibility[].history_digest: string
 $.state.visibility[].history_len: number
+$.state.visibility[].last_view {active,choosing,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,effects,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,emblems,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,known_library_positions,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
@@ -4453,6 +4454,9 @@ $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer,votes}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view.active: number
+$.state.visibility[].last_view.choosing {chooser,member}
+$.state.visibility[].last_view.choosing.chooser: number
+$.state.visibility[].last_view.choosing.member: number
 $.state.visibility[].last_view.combat: []
 $.state.visibility[].last_view.combat[] {attacker,blocked,blockers,defender}
 $.state.visibility[].last_view.combat[].attacker: string
