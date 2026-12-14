@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+# Integration tests (`rules`, `recovery`) are compiled by `mtg-core-tests` at
+# opt-level = 0 while this crate's library keeps opt-level = 1.
+autotests = false
 
 [dependencies]
 mtg-view.workspace = true
@@ -30,11 +33,3 @@ testkit = ["mtg-view/test-intents"]
 
 [dev-dependencies]
 mtg-view = { workspace = true, features = ["test-intents"] }
-
-[[test]]
-name = "rules"
-required-features = ["testkit"]
-
-[[test]]
-name = "recovery"
-required-features = ["testkit"]
