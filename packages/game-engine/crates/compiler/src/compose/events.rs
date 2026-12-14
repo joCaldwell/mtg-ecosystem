@@ -850,7 +850,7 @@ pub(super) fn pattern(
             }),
             &none,
         ),
-        T::Cast(cast) => tiers(None, cast_trigger(cast), &none),
+        T::Cast(cast) => tiers(None, cast_trigger(cast, Context::Triggered), &none),
         T::Copy(copy) => tiers(None, copy_trigger(copy), &none),
         T::Plays(plays) => tiers(None, plays_trigger(plays), &none),
         T::Draws(draw) => {

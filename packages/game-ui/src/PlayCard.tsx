@@ -3,7 +3,7 @@ import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace, type PlayManaColor } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
-import { PlayManaSymbol } from './PlayMana.tsx';
+import { PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import styles from './PlayCard.module.css';
@@ -95,9 +95,9 @@ export function preloadFaces(card: PlayCard) {
 
 function DefaultText({ face }: { face: PlayFace }) {
   return <>
-    <span className={styles.textName}>{face.name}{face.manaCost && <span className={styles.textCost}>{face.manaCost}</span>}</span>
+    <span className={styles.textName}>{face.name}{face.manaCost && <span className={styles.textCost}><PlayManaText text={face.manaCost} /></span>}</span>
     {face.typeLine && <span className={styles.textType}>{face.typeLine}</span>}
-    {face.text && <span className={styles.textRules}>{face.text}</span>}
+    {face.text && <span className={styles.textRules}><PlayManaText text={face.text} /></span>}
     {face.stats && <span className={styles.textStats}>{face.stats}</span>}
   </>;
 }

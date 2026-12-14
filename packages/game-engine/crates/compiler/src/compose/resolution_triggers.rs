@@ -1,6 +1,7 @@
 //! Resolution-created abilities (CR 400.7j, 603.7, 603.12).
 //! Delayed step triggers lower a one-shot body through the shared verb lowerer,
 //! or move the objects the immediately preceding creation made (CR 603.7c).
+//! Turn watches follow a targeted permanent dying or the next matching cast.
 //! A reflexive trigger after a resolution payment is that payment's body
 //! (`control::peel`); one after an action reads that action's result.
 //! Departure-trigger returns require a captured object and are rejected until
@@ -30,12 +31,37 @@ pub(crate) fn delayed(
     let event = match effect.duration.as_deref() {
         None => delayed_step(effect, context, false)?,
         Some(ast::Duration::ThisTurn(_)) => {
-            if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
-                || effect.next_only.is_some()
-            {
-                return Err(reject("occurrence"));
+            // CR 603.7b, d–e: "next" consumes the watch once even with
+            // a duration. A repeating cast watch has no representation.
+            if let ast::Trigger::Cast(cast) = effect.trigger.as_ref() {
+                if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next
+                    || effect.next_only.is_none()
+                {
+                    return Err(reject("occurrence"));
+                }
+                if !matches!(cast.who.as_ref(), ast::PlayerRef::You(_))
+                    || effect
+                        .trigger
+                        .first_unread_field(&["who", "what", "from", "notFrom"])
+                        .is_some()
+                {
+                    return Err(reject("trigger"));
+                }
+                DelayedEvent {
+                    pattern: crate::rules::cast_trigger(cast, context)?,
+                    next_turn_only: false,
+                    this_turn: true,
+                }
+            } else {
+                if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+                    || effect.next_only.is_some()
+                {
+                    return Err(reject("occurrence"));
+                }
+                DelayedEvent::target_dies_this_turn(
+                    watched_target.ok_or_else(|| reject("duration"))?,
+                )
             }
-            DelayedEvent::target_dies_this_turn(watched_target.ok_or_else(|| reject("duration"))?)
         }
         Some(_) => return Err(reject("duration")),
     };

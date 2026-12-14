@@ -96,6 +96,15 @@ fn storm_disturb_chain_of_smog_and_dualcaster_scenarios() {
             "life 0=52",
         ),
         (
+            "only the next matching cast this turn is copied",
+            &[record!("c51ed6e3-813b-49c4-b1de-7f92a77f8f6e")],
+            "any; 0H Galvanic Iteration*2; 0H Lightning Bolt*3; 0B Island*2; 0B Mountain*4; libs Island*8",
+            "play 0 pay=5,7 check; play 2 t=p1 pay=8 prio; recover; choice; pick -; settle; \
+             play 3 t=p1 pay=9 check; chk life 1=31; play 1 pay=6,10 check; \
+             to_turn 0; to_main 0; play 4 t=p2 pay=7 check",
+            "life 1=31; life 2=37",
+        ),
+        (
             "dualcaster copies live bolt; mirari's copy retargets",
             &[DUALCASTER, COUNTER, MIRARI],
             "any; profile=r4-cost-witness; 0H Lightning Bolt; 0H Dualcaster Mage; 0H Counterspell; 0B Mountain*4; 0B Island*2; 0B Mirari; 0B Mountain*3; libs Island*3",
