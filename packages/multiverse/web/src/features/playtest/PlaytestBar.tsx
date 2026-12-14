@@ -149,7 +149,7 @@ function useTrack(p: TableBarProps & { seat: number }) {
   ];
   return {
     lead: <div className={styles.turnRow} onContextMenu={openMenu}>
-      {p.seat > 0 && <><span className={styles.who}>{seatName(p.view, p.seat)}</span><TableBarRule className={styles.narrowHidden} /></>}
+      {p.seat > 0 && <><span className={styles.who}>{seatName(p.view, p.seat)}</span><TableBarRule /></>}
       <DayNightMark value={(f.day_night ?? "neither") as DayNight} />
       <TableBarLabel>{f.turn ? <>Turn <b>{f.turn}</b></> : <b>Opening hand</b>}</TableBarLabel>
     </div>,
@@ -160,7 +160,7 @@ function useTrack(p: TableBarProps & { seat: number }) {
       }))} />
     </div>,
     trail: <div className={styles.turnRow} onContextMenu={openMenu}>
-      <TableBarRule className={styles.narrowHidden} />
+      <TableBarRule />
       <TableBarPrimary keys={["N"]} disabled={p.busy} onClick={() => p.act(nextTurn(t))}>Next turn</TableBarPrimary>
       <span ref={point} className={styles.point} style={at ? { left: at.x, top: at.y } : undefined} />
       <TableMenu label="Steps" items={items} open={at !== null} anchor={at ? point.current : null} enter={enter} align="start"
