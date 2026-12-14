@@ -793,7 +793,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const next = chooseTablePick(asked, state.picks, options, pick.single ? 0 : targetSlots(asked, explanation) ? state.armed : null);
     if (next) draftStep({ picks: next, focus: null, armed: null });
   }
-  // Whether `take` would change the answer: a held pick gives itself back;
+  // Whether `take` would change the answer: a held pick stays lit as chosen;
   // otherwise core's bounds, such as a slot at its max, must leave it room.
   const takes = (options: readonly TableOption[]) => !asked || !pick || pick.single || openingAction
     || options.some((option) => state.picks[option.slot]?.includes(option.index))
@@ -1124,7 +1124,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (set) return [{ id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
         media: media(option), members: groups.get(set.first)!.map(button) }];
       const same = option.handle ? offered(option.handle) : [option];
-      const card: RowAction = same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), disabled: !current || !takes(same), onSelect: () => take(same) } : button(option);
+      const card: RowAction = same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), disabled: !current || short.includes(option.index) || !takes(same), onSelect: () => take(same) } : button(option);
       return [...(seat && seat !== before ? [{ id: `seat:${seat}`, heading: chipNames.get(seat) ?? 'Opponent' } as const] : []), card];
     });
     // Modes (CR 700.2) and additional costs (CR 601.2b): a row per printed
