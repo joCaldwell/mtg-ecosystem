@@ -302,6 +302,19 @@ fn request(frame: &Frame) -> Option<&ReplacementChoice> {
     Some(&order.request.as_ref()?.choice)
 }
 
+/// CR 614.12c: an anchor-word option is labelled with its printed word.
+pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8) -> Option<String> {
+    let Some(ReplacementChoice::Entry {
+        spec: EntryChoiceSpec::Anchor { options },
+    }) = request(frame)
+    else {
+        return None;
+    };
+    options
+        .get(usize::from(index))
+        .map(|option| option.word.clone())
+}
+
 pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
     use ReplacementChoice::*;
     match request(frame) {
@@ -312,6 +325,7 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
                 EntryChoiceSpec::CreatureType => "Choose a creature type",
                 EntryChoiceSpec::Player { opponent: true } => "Choose an opponent",
                 EntryChoiceSpec::Player { .. } => "Choose a player",
+                EntryChoiceSpec::Anchor { .. } => "Choose one",
             },
             "Choose",
         ),

@@ -324,6 +324,7 @@ fn bind_mana_production(
         let chosen = txn
             .current(source)?
             .entry_selection
+            .as_ref()
             .and_then(EntrySelection::color);
         ability.production = ability.production.bind_color(chosen);
     }

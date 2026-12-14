@@ -1855,11 +1855,12 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
                 .records
                 .keys()
                 .position(|card| *card == id.card);
-            let selection = match object.and_then(|row| row.entry_selection) {
-                Some(EntrySelection::Color { color }) => (Some(color), None, None),
-                Some(EntrySelection::CreatureType { kind }) => (None, Some(kind), None),
-                Some(EntrySelection::Player { player }) => (None, None, Some(player)),
-                None => (None, None, None),
+            let selection = match object.and_then(|row| row.entry_selection.as_ref()) {
+                Some(EntrySelection::Color { color }) => (Some(*color), None, None, None),
+                Some(EntrySelection::CreatureType { kind }) => (None, Some(*kind), None, None),
+                Some(EntrySelection::Player { player }) => (None, None, Some(*player), None),
+                Some(EntrySelection::Anchor { word }) => (None, None, None, Some(word.clone())),
+                None => (None, None, None, None),
             };
             // A generated definition's Oracle ID embeds an engine ID. Its
             // visible template has a name and public printed characteristics.
@@ -1896,7 +1897,7 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
             (key, id)
         })
         .collect::<Vec<_>>();
-    rows.sort_by_key(|(key, _)| *key);
+    rows.sort_by(|(a, _), (b, _)| a.cmp(b));
     rows.into_iter().map(|(_, successor)| successor).collect()
 }
 

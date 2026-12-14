@@ -291,7 +291,7 @@ fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
             .any(|pair| pair[0].permission >= pair[1].permission)
             || uses.iter().map(|used| u64::from(used.count)).sum::<u64>() > casts as u64
             || !uses.iter().all(|used| {
-                txn.play_permission_limit(used.permission)
+                txn.play_permission_limit(&used.permission)
                     .is_some_and(|limit| {
                         used.count > 0
                             && used.count <= limit.maximum

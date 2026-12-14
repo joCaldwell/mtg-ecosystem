@@ -42,9 +42,35 @@ pub enum EntryChoiceSpec {
     Player {
         opponent: bool,
     },
+    /// CR 614.12c, 607.2m: one of the printed anchor words. Each word's
+    /// linked triggered abilities (indices into the definition's
+    /// `triggered`) exist only while it is the permanent's entry choice.
+    Anchor {
+        options: Vec<AnchorOption>,
+    },
+}
+
+/// CR 614.12c: one anchor word and the triggered abilities it marks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnchorOption {
+    pub word: String,
+    pub triggered: Vec<u32>,
 }
 
 impl EntryChoiceSpec {
+    /// CR 614.12c: the word whose choice keeps triggered ability `index`,
+    /// if an anchor word marks it.
+    pub fn linked_word(&self, index: u32) -> Option<&str> {
+        let Self::Anchor { options } = self else {
+            return None;
+        };
+        options
+            .iter()
+            .find(|option| option.triggered.contains(&index))
+            .map(|option| option.word.as_str())
+    }
+
     /// Whether the entering controller chooses a color (CR 105.1).
     pub fn is_color(&self) -> bool {
         matches!(self, Self::Color { .. })
@@ -2570,6 +2596,27 @@ impl crate::StaticAbility {
                         != excluding.len()) =>
             {
                 invalid("entry-choice:excluding")
+            }
+            // CR 614.12c: two distinct words, each marking triggered
+            // abilities of this definition that no other word marks.
+            StaticEffect::ChooseOnEntry {
+                choice: EntryChoiceSpec::Anchor { options },
+            } if !on_battlefield
+                || options.len() != 2
+                || options[0].word == options[1].word
+                || options.iter().any(|o| {
+                    o.word.trim().is_empty()
+                        || o.triggered.is_empty()
+                        || o.triggered
+                            .iter()
+                            .any(|&i| i as usize >= definition.triggered.len())
+                })
+                || options[0]
+                    .triggered
+                    .iter()
+                    .any(|i| options[1].triggered.contains(i)) =>
+            {
+                invalid("entry-choice:anchor")
             }
             StaticEffect::ChooseOnEntry { .. } if on_battlefield => Ok(()),
             StaticEffect::ChooseOnEntry { .. } => invalid("entry-choice"),
