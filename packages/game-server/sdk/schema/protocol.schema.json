@@ -27547,6 +27547,13 @@
               "null"
             ]
           },
+          "permission_oracle_id": {
+            "description": "Card supplying the static cast permission, including a card's own permission.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "source": {
             "anyOf": [
               {
@@ -27556,6 +27563,13 @@
                 "type": "null"
               }
             ]
+          },
+          "terms": {
+            "description": "Nonmana terms of the graveyard route or permission, excluding the\nspell's own additional costs (CR 601.2f, 118.8).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "text": {
             "type": "string"
@@ -45401,6 +45415,13 @@
               }
             ]
           },
+          "permission_oracle_id": {
+            "description": "Another card whose static permission was used for this cast (CR 601.2a).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "player_targets": {
             "items": {
               "format": "uint8",
@@ -48744,6 +48765,13 @@
               "null"
             ]
           },
+          "permission_oracle_id": {
+            "description": "Card supplying the static cast permission, including a card's own permission.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "source": {
             "anyOf": [
               {
@@ -48753,6 +48781,13 @@
                 "type": "null"
               }
             ]
+          },
+          "terms": {
+            "description": "Nonmana terms of the graveyard route or permission, excluding the\nspell's own additional costs (CR 601.2f, 118.8).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "text": {
             "type": "string"
@@ -67070,6 +67105,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "permission_oracle_id": {
+            "description": "Another card whose static permission was used for this cast (CR 601.2a).",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "player_targets": {

@@ -56,17 +56,17 @@ fn alternative_cost_and_graveyard_scenarios() {
             "zone 0=B; zone 1=G0; zone 2=G0",
         ),
         (
-            "granted flashback casts for the mana cost and exiles",
-            &[LIER],
-            "0B Lier, Disciple of the Drowned; 0G Lightning Bolt; 0B Mountain",
-            "cast 1; t p1; pay 2; settle",
+            "printed and granted flashback show the chosen cost and grantor",
+            &[LIER, THINK_TWICE],
+            "0B Lier, Disciple of the Drowned; 0G Lightning Bolt; 0B Mountain; 0G Think Twice",
+            "chk can_cast 3=Flashback=2+U@-; chk can_cast_grant 3=Flashback=1+U@Lier, Disciple of the Drowned; cast 1; t p1; pay 2; recover; chk stack_cast 1=flashback@Lier, Disciple of the Drowned; settle",
             "zone 1=E; life 1=37",
         ),
         (
             "graveyard permission added cost pays life and discards",
             &[DEMONIC_EMBRACE],
             "0G Demonic Embrace; 0B Grizzly Bears; 0B Swamp*3; 0H Island",
-            "cast 0; t 1; pay 2,3,4; req; pickc 5; settle",
+            "chk can_cast 0=Cast Demonic Embrace=1+B,B=Pay 3 life|Discard a card@Demonic Embrace; cast 0; t 1; pay 2,3,4; req; pickc 5; settle",
             "zone 0=B; zone 5=G0; life 0=37",
         ),
         (

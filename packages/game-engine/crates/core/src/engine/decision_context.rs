@@ -862,15 +862,30 @@ fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<C
 
 /// CR 601.2b, f: label a visible priority cast by the route it will take.
 /// A target-dependent reduction makes the pre-target quote a ceiling.
+struct ZoneCastOffer {
+    keyword: Option<&'static str>,
+    mana: Option<ManaCost>,
+    terms: Vec<String>,
+    permission_oracle_id: Option<String>,
+}
+
 fn zone_cast_offer(
     txn: &RulesTxn,
     viewer: PlayerId,
     action: &Action<Viewer>,
-) -> Option<(Option<&'static str>, Option<ManaCost>)> {
-    let (card, face) = match action {
-        Action::Cast { card } => (card, CardFace::Front),
-        Action::CastBackFace { card } => (card, CardFace::Back),
-        Action::CastGranted { card, face, .. } => (card, *face),
+) -> Option<ZoneCastOffer> {
+    use casting::GrantChoice;
+    let (card, face, grant) = match action {
+        Action::Cast { card } => (card, CardFace::Front, GrantChoice::Printed),
+        Action::CastBackFace { card } => (card, CardFace::Back, GrantChoice::Printed),
+        Action::CastGranted { card, face, source } => (
+            card,
+            *face,
+            match source {
+                Some(handle) => GrantChoice::Limited(txn.resolve_handle(viewer, handle).ok()?),
+                None => GrantChoice::Unlimited,
+            },
+        ),
         _ => return None,
     };
     let id = txn.resolve_handle(viewer, card).ok()?;
@@ -878,24 +893,21 @@ fn zone_cast_offer(
     if matches!(object.zone, Zone::Hand { .. } | Zone::Command { .. }) {
         return None;
     }
-    let (name, quote) = if let Action::CastGranted { source, .. } = action {
-        (
-            None,
-            txn.quote_granted_cast_cost(viewer, card, face, source.as_ref()),
-        )
-    } else {
-        let (route, quote) = txn.cast_route_quote(viewer, card, face, None).ok()?;
-        (wording::cast_route(route), quote)
-    };
+    let offer = casting::cast_offer_route(txn, viewer, id.card, face, grant, None).ok()?;
     // No selected X or hybrid payments are available at priority. The
     // ordinary quote may still return a total with these parts left out.
-    let mana = quote.ok().filter(|cost| {
+    let mana = offer.quote.ok().filter(|cost| {
         txn.proposal_definition(ObjectId { face, ..id }, false)
             .is_ok_and(|d| !d.cost_announces_x() && d.characteristics.hybrid_mana.is_empty())
             && txn.cast_cost_reduced_by_targets(viewer, card, face) == Ok(false)
             && !mana_symbols(cost).is_empty()
     });
-    Some((name, mana))
+    Some(ZoneCastOffer {
+        keyword: wording::cast_route(offer.route),
+        mana,
+        terms: wording::term_words(offer.terms).unwrap_or_default(),
+        permission_oracle_id: casting::permission_oracle_id(txn, offer.permission.as_ref(), None),
+    })
 }
 
 fn candidate_label(
@@ -911,6 +923,8 @@ fn candidate_label(
     let mut source = None;
     let mut hit = None;
     let mut mana = None;
+    let mut terms = Vec::new();
+    let mut permission_oracle_id = None;
     let mut text = match candidate {
         Candidate::CostTerm { order } => txn
             .payment_order_label(order)
@@ -1226,18 +1240,22 @@ fn candidate_label(
     };
     if let Candidate::Action { action } = candidate
         && matches!(txn.state.rules.frame, Frame::Priority)
-        && let Some((keyword, quote)) = zone_cast_offer(txn, viewer, action)
+        && let Some(offer) = zone_cast_offer(txn, viewer, action)
     {
-        if let Some(word) = keyword {
+        if let Some(word) = offer.keyword {
             text = word.into();
         }
-        mana = quote;
+        mana = offer.mana;
+        terms = offer.terms;
+        permission_oracle_id = offer.permission_oracle_id;
     }
     CandidateLabel {
         text,
         source,
         hit,
         mana,
+        terms,
+        permission_oracle_id,
         ..CandidateLabel::default()
     }
 }

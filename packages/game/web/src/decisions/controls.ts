@@ -192,10 +192,13 @@ export function candidateOption(
   const name = seat || label?.text || '';
   const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
   const mana = label?.mana ? ` ${costText(label.mana)}` : '';
+  const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
+  const permission = label?.permission_oracle_id;
+  const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
   const detail = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf), label?.hit?.label ?? source?.text].filter(Boolean).join(' ');
   return {
-    id: String(index), label: name + ordinal + mana, detail: detail || (c?.candidate === 'object' ? c.object : ''),
+    id: String(index), label: name + ordinal + (grantor ? ` (${grantor})` : '') + mana + terms, detail: detail || (c?.candidate === 'object' ? c.object : ''),
     ...(object ? { object } : {}), ...(source && !label?.hit ? { oracle: source.oracle_id } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : {}),
   };
