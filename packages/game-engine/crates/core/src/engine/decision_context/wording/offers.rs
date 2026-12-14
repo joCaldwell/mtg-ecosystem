@@ -283,7 +283,7 @@ pub(super) fn chosen(
                 .map_or(String::new(), |c| format!("{} ", counter_name(c)));
             return (
                 if *amount == Quantity::from(1) {
-                    format!("Remove a {kind}counter")
+                    format!("Remove {} {kind}counter", article(&kind))
                 } else {
                     format!("Remove {amount} {kind}counters")
                 },
