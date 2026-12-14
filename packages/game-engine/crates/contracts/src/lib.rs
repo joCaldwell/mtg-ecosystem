@@ -1988,6 +1988,10 @@ pub struct ActivationCostChange {
     pub multiplier: Option<kir::Amount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<kir::Cond>,
+    /// CR 601.2c, 602.2b: the change applies only when some object target
+    /// the activation chose is in this scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<kir::Scope>,
 }
 impl ActivationRestriction {
     /// CR 602.5b: how many times each turn one object may activate the

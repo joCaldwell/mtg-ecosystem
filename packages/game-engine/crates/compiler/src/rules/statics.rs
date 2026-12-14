@@ -459,6 +459,33 @@ pub(crate) fn lower_static(
                     return Ok(abilities);
                 }
             }
+            // CR 601.2c, 601.2f: "[this spell] costs {N} less to cast if it
+            // targets [a permanent]" waits on the spell's own targets.
+            if let Some(wanted) = own_targets(&x.condition) {
+                let wanted = wanted?;
+                let mut abilities = lower_static(&x.effect, site)?;
+                let [
+                    StaticAbility {
+                        effect:
+                            StaticEffect::Rule {
+                                rule:
+                                    StaticRule::SpellCost {
+                                        affects: Scope::Source,
+                                        change: SpellCostChange::Reduce { .. },
+                                        targets: targets @ None,
+                                        ..
+                                    },
+                                condition: None,
+                            },
+                        ..
+                    },
+                ] = abilities.as_mut_slice()
+                else {
+                    return Err(gap("cost-modification:targets"));
+                };
+                *targets = Some(wanted);
+                return Ok(abilities);
+            }
             let guard = condition(&x.condition)?;
             let mut abilities = lower_static(&x.effect, site)?;
             for a in &mut abilities {
@@ -3097,9 +3124,53 @@ fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<StaticAbility, Fa
             caster,
             change,
             multiplier,
+            targets: None,
         },
         x.condition.as_deref().map(condition).transpose()?,
     ))
+}
+
+/// CR 601.2c, 601.2f, 602.2b: "if it targets [an object]": the spell or
+/// ability whose total cost is being determined chose some object target
+/// the filter matches. It reads the targets the announcement chose, so
+/// only a reduction waits on them; a count, "up to" or a player rejects.
+fn own_targets(clause: &ast::Condition) -> Option<Result<Scope, Failure>> {
+    let ast::Condition::Targets(t) = clause else {
+        return None;
+    };
+    let reject = || gap("cost-modification:targets");
+    Some(match (t.what.as_ref(), t.target.as_ref()) {
+        (ast::ObjectRef::It(_), ast::AmountCounterCountOn::ObjectRef(target)) => {
+            match target.as_ref() {
+                ast::ObjectRef::Filter(f)
+                    if matches!(f.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
+                        && f.up_to.is_none()
+                        && f.group_constraints.is_none()
+                        && f.random.is_none()
+                        && on_battlefield(&f.filter) =>
+                {
+                    static_filter(&f.filter).map(Scope::matching)
+                }
+                _ => Err(reject()),
+            }
+        }
+        _ => Err(reject()),
+    })
+}
+
+/// CR 110.1, 115.1: an object target the filter names is a permanent; a
+/// spell, card or ability class at any depth reads another zone.
+fn on_battlefield(filter: &ast::ObjectFilter) -> bool {
+    use ast::ObjectFilterCls as C;
+    !matches!(
+        filter.cls,
+        Some(C::Spell | C::Card | C::Ability | C::Source)
+    ) && filter
+        .any_of
+        .iter()
+        .chain(filter.all_of.iter())
+        .flatten()
+        .all(on_battlefield)
 }
 
 /// CR 601.2f, 602.2b, 605.1a: "Activated abilities of [permanents] cost
@@ -3264,10 +3335,16 @@ pub(crate) fn activation_cost_change(
     };
     let (change, multiplier) =
         bound_cost_change(change, bindings.as_deref(), multiplier.as_deref())?;
+    let (targets, clause) = match clause.as_deref().and_then(own_targets) {
+        Some(targets) if matches!(change, SpellCostChange::Reduce { .. }) => (Some(targets?), None),
+        Some(_) => return Err(gap("cost-modification:targets")),
+        None => (None, clause.as_deref().map(condition).transpose()?),
+    };
     Ok(mtg_contracts::ActivationCostChange {
         change,
         multiplier,
-        condition: clause.as_deref().map(condition).transpose()?,
+        condition: clause,
+        targets,
     })
 }
 
