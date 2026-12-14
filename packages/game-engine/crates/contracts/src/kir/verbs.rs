@@ -1585,10 +1585,6 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         count: Option<Amount>,
         what: SetExpr,
-        /// CR 608.2h: only the highest-power members of each chooser's
-        /// controlled set are eligible, including every tied member.
-        #[serde(default, skip_serializing_if = "is_false")]
-        greatest_power: bool,
     },
     /// CR 106.4.
     AddMana {

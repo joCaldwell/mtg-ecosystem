@@ -46,7 +46,7 @@ pub(super) fn lower(
         {
             return Err(step("sacrifice", "all_controller"));
         }
-        return all(cx, who, player, &set.filter);
+        return all(cx, player, &set.filter);
     }
     let ast::ObjectRef::Filter(selection) = what.as_ref() else {
         let subjects = match referent::pronoun(cx, what)? {
@@ -122,7 +122,6 @@ pub(super) fn lower(
 /// each-player instruction (CR 608.2c), or "you" of your own.
 fn all(
     cx: &mut StepCx<'_>,
-    who: &ast::PlayerRef,
     player: PlayerExpr,
     printed: &ast::ObjectFilter,
 ) -> Result<Instruction, Failure> {

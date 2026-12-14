@@ -4297,7 +4297,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                             player: PlayerExpr::EachPlayer,
                             count: None,
                             what: SetExpr::Captured {},
-                            greatest_power: false,
                         }) => true,
                         Node::Do(Verb::Destroy {
                             what: SetExpr::Captured {},

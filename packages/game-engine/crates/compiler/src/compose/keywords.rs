@@ -2891,7 +2891,6 @@ pub(super) fn encore(
             player: PlayerExpr::you(Context::Triggered),
             what: SetExpr::Captured {},
             count: None,
-            greatest_power: false,
         },
     );
     Ok(ActivatedAbility {
@@ -3593,7 +3592,6 @@ pub(super) fn triggered(
                     player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
                     count: Some(kir::Amount::fixed(i64::from(n))),
                     what: SetExpr::battlefield(Pred::default()),
-                    greatest_power: false,
                 }),
                 block,
             ));

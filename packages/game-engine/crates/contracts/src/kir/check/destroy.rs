@@ -44,9 +44,8 @@ impl VerbDesc for Destroy {
                     player,
                     count,
                     what,
-                    greatest_power,
                 },
-            )) => walk.audit_evaluated_sacrifice(&operands, player, count, what, greatest_power),
+            )) => walk.audit_evaluated_sacrifice(&operands, player, count, what),
             Some((
                 _,
                 Evaluated::Destroy {
@@ -156,15 +155,11 @@ impl Walk<'_, '_> {
         player: &PlayerExpr,
         count: Option<&Amount>,
         what: &SetExpr,
-        greatest_power: bool,
     ) -> Result<Tiers, KirError> {
         self.audit_evaluated_player(player)?;
         match count {
             Some(Amount::Fixed { value }) if *value >= Quantity::from(1) => {}
             Some(Amount::Fixed { .. }) => return unaudited("sacrifice count"),
-            // CR 701.21a: "sacrifices all" takes every qualifying permanent
-            // each player controls; nobody chooses among them.
-            None if greatest_power => return unaudited("sacrifice all greatest power"),
             _ => {}
         }
         if matches!(what, SetExpr::Captured {}) && count.is_none() {
@@ -172,7 +167,7 @@ impl Walk<'_, '_> {
         }
         let count = count.and_then(Amount::as_fixed);
         if let Some(object) = operands.designated() {
-            if count != Some(&Quantity::from(1)) || greatest_power {
+            if count != Some(&Quantity::from(1)) {
                 return unaudited("designated sacrifice count");
             }
             // CR 113.7a, 400.7: a granted ability's grantor is the exact
@@ -190,19 +185,34 @@ impl Walk<'_, '_> {
         else {
             return unaudited("sacrifice permanent set");
         };
+        let mut measured = false;
         for atom in &filter.0 {
             // CR 608.2c-d: a resolution choice's value is read as the one
             // type atom it names before the candidates are evaluated.
             if matches!(atom, Atom::ChosenValue { .. }) {
                 continue;
             }
+            // CR 608.2h: a computed stat comparison is measured once, as the
+            // sacrifice is performed, before each chooser's candidates are
+            // read.
+            if let Atom::Power { value, .. }
+            | Atom::Toughness { value, .. }
+            | Atom::ManaValue { value, .. } = atom
+                && value.as_fixed().is_none()
+            {
+                Self::audit_set_filter(
+                    &ZoneExpr::Battlefield,
+                    &Pred(vec![atom.clone()]),
+                    true,
+                    &self.bound,
+                )?;
+                measured = true;
+                continue;
+            }
             // Top-level source exclusion is evaluated by exact object ID.
             battlefield_target_atom(atom, true, None)?;
         }
-        if greatest_power && *filter != Pred::creatures() {
-            return unaudited("sacrifice greatest power");
-        }
-        if !greatest_power
+        if !measured
             && count == Some(&Quantity::from(1))
             && matches!(
                 self.player_target(player)?,

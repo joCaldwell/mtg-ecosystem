@@ -737,7 +737,6 @@ pub enum Evaluated<'a> {
         /// `None`: every qualifying permanent, without a choice.
         count: Option<&'a Amount>,
         what: &'a SetExpr,
-        greatest_power: bool,
     },
     Tokens {
         controller: &'a PlayerExpr,
@@ -1139,14 +1138,12 @@ impl Verb {
                 player,
                 count,
                 what,
-                greatest_power,
             } => Some((
                 &SACRIFICE,
                 Evaluated::Sacrifice {
                     player,
                     count: count.as_ref(),
                     what,
-                    greatest_power: *greatest_power,
                 },
             )),
             Self::CreateTokens {
@@ -1198,7 +1195,6 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
                     zone: ZoneExpr::Battlefield,
                     ..
                 },
-            greatest_power: false,
         } => (player, count),
         _ => return None,
     };
