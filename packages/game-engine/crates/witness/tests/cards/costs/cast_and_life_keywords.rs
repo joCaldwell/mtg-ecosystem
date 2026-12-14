@@ -30,6 +30,23 @@ fn counted_spell_copies() {
             "tok 0:Angel Token=3",
         ),
         (
+            "the permanent spell copy enters before the original and each triggers",
+            &[record!("92ac307e-6531-4465-8870-07988458f5d4")],
+            "any; 0C! Isamaru, Hound of Konda; 0H Hatut Zeraze Strike Force; 1B Sol Ring; 2B Sol Ring; 0B Plains*5",
+            "play 0 pay=4; play 1 pay=5..=8 prio; choice; chk zone 1=S; t 2; choice; t 3; settle",
+            "zone 1=B; tok 0:Hatut Zeraze Strike Force=1; zone 2=G1; zone 3=G2",
+        ),
+        (
+            "the first spell with X keeps its announced value on the optional copy",
+            &[
+                record!("36d6d6c0-721c-40c3-b81f-4f027fcf847e"),
+                record!("3428287b-cfd5-45bc-b5f9-1e3f5a425a68"),
+            ],
+            "0B Owlin Spiralmancer; 0H Mind Spring; 0B Island*4; libs Island*6",
+            "play 1 x=2 pay=2..=5 prio; choice; opt y; settle",
+            "hand 0=4; lib 0=2; zone 1=G0",
+        ),
+        (
             "two copies after Redirect and Counterspell",
             &[
                 record!("a5424e33-ff4e-4c82-8aa9-9d25ced7830a"),

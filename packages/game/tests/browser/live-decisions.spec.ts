@@ -52,7 +52,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'search' || mode === 'scry') for (const object of hand.slice(1)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
-  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry') {
+  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search') {
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
@@ -496,7 +496,7 @@ test('a library search submits the card chosen in the library panel', async ({ p
   const proof = await host(page, 'search');
   const bar = page.getByRole('region', { name: 'Library', exact: true });
   await expect(bar.getByText('Find up to 2 cards', { exact: true })).toBeVisible();
-  const cards = page.getByRole('list', { name: 'Your library', exact: true }).getByRole('listitem');
+  const cards = page.getByRole('group', { name: 'Library, 6 shown', exact: true }).getByRole('button', { name: /^Choosable: Find/ });
   await expect(cards).toHaveCount(6);
   await expect(bar.getByRole('button', { name: 'Find nothing', exact: true })).toBeEnabled();
   await cards.nth(1).click();

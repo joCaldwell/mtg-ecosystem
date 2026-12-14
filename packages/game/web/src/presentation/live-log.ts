@@ -2,7 +2,7 @@ import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk
 import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair, rollLine } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { follows, revealsBetween } from './reveal-feed.ts';
+import { revealsIn } from './reveal-feed.ts';
 import { faceOf, keywordText, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
 /* The live table's log, read from the committed views this page saw. The wire
@@ -155,11 +155,11 @@ function advance(log: LiveLog, cursor: string, view: View, events: readonly Visi
     since = view.setup ? null : view.turn.number;
     rolled = newestRoll(view);
     casting = castingIn(view);
-    if (view.setup) opening(lines, null, view);
+    if (view.setup) opening(lines, null, view, []);
   } else {
-    if (before.setup || view.setup) opening(lines, before, view);
+    if (before.setup || view.setup) opening(lines, before, view, events);
     // Hands are reshuffled and redrawn during the opening: only its result counts.
-    if (!before.setup && !view.setup) casting = table(lines, before, view, casting, events, follows(log.cursor, cursor));
+    if (!before.setup && !view.setup) casting = table(lines, before, view, casting, events);
     rolled = rolls(lines, view, rolled);
     // CR 701.38a: a vote grows by one public ballot per voter. A resume
     // can add several ballots, even across votes with the same options.
@@ -193,7 +193,7 @@ export function voteProgress(view: View, names: ReadonlyMap<string, string>): st
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
  * seven; CR 103.5c: a Commander game's first mulligan is free, so a kept hand
  * bottoms one card fewer than its mulligans (core: setup.rs, Bottom). */
-function opening(lines: Lines, before: View | null, view: View): void {
+function opening(lines: Lines, before: View | null, view: View, events: readonly VisibleTableEvent[]): void {
   const was = new Map((before?.setup?.players ?? []).map((p) => [p.player, p]));
   // The opening ends once every player kept.
   const now = view.setup?.players ?? before?.setup?.players.map((p) => ({ ...p, kept: true })) ?? [];
@@ -205,9 +205,8 @@ function opening(lines: Lines, before: View | null, view: View): void {
       lines.add(p.player, [`Kept ${kept}`], { kept });
     }
   }
-  // CR 103.6b, 701.20a: a card revealed from its owner's opening hand is
-  // known to every player, by Oracle identity.
-  revealed(lines, before, view, true);
+  // CR 103.6b: a card revealed from its owner's opening hand.
+  revealed(lines, before, view, events);
   // CR 103.6a: a card begun on the battlefield from its owner's opening hand.
   const begun = new Set((before?.objects ?? []).filter((o) => o.zone.zone === 'battlefield').map((o) => o.handle));
   for (const object of view.objects) {
@@ -215,10 +214,15 @@ function opening(lines: Lines, before: View | null, view: View): void {
   }
 }
 
-/** "Revealed A, B" from a hand; "… from the library" while a spell resolves. */
-function revealed(lines: Lines, before: View | null, view: View, whole: boolean): void {
-  for (const { player, from, cards } of revealsBetween(before, view, whole)) {
-    lines.add(player, ['Revealed ', ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(from === 'library' ? [' from the library'] : [])]);
+/** The zones a reveal names, as the table labels them. */
+export const ZONE_NAMES: Record<ZoneName, string> = {
+  battlefield: 'Battlefield', graveyard: 'Graveyard', exile: 'Exile', library: 'Library', hand: 'Hand', command: 'Command zone', stack: 'Stack',
+};
+/** "Hand: A, B · Source" for each reveal or look core sent this seat; core
+ * says no verb yet, so the line adds none. */
+function revealed(lines: Lines, before: View | null, view: View, events: readonly VisibleTableEvent[]): void {
+  for (const { player, from, cards, source } of revealsIn(events, view, before)) {
+    lines.add(player, [`${ZONE_NAMES[from]}: `, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(source ? [' · ', { object: source }] : [])]);
   }
 }
 
@@ -273,7 +277,7 @@ const STEPS: readonly View['turn']['step'][] = ['untap', 'upkeep', 'draw', 'prec
 const FROM_LIBRARY = ' into hand from the library';
 
 /** What changed on the table between two views of the game. */
-function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['casting'], events: readonly VisibleTableEvent[], whole: boolean): LiveLog['casting'] {
+function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['casting'], events: readonly VisibleTableEvent[]): LiveLog['casting'] {
   const casting = { ...wasCasting };
   const viewer = view.viewer;
   // Library objects are known cards in a hidden pile, not moves anyone saw.
@@ -424,8 +428,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     delete casting[entry.spell];
   }
   abilities(lines, before, view, was, now);
-  // CR 701.20a: cards revealed from a hand or from a library while a spell resolves.
-  revealed(lines, before, view, whole);
+  revealed(lines, before, view, events);
   combat(lines, before, view, was, now);
   players(lines, before, view);
   return casting;
