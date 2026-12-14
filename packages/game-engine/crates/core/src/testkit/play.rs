@@ -124,6 +124,27 @@ impl Game {
                 .collect()
         })
     }
+    /// Each seat's published `Moved` table events from `script`, as
+    /// `(from, to, previous is set, successor is set)`.
+    pub fn capture_moves(
+        &mut self,
+        script: impl FnOnce(&mut Self),
+    ) -> [Vec<(Zone, Zone, bool, bool)>; 4] {
+        self.capture_table_events(script).map(|seat| {
+            seat.into_iter()
+                .filter_map(|event| match event {
+                    VisibleTableEvent::Moved {
+                        from,
+                        to,
+                        previous,
+                        successor,
+                        ..
+                    } => Some((from, to, previous.is_some(), successor.is_some())),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
     /// Request the next decision, assert `(seat, reason)`, and verify restorability.
     #[track_caller]
     pub fn expect_decision(&mut self, seat: u8, reason: Reason<Rules>) -> Decision<Rules> {

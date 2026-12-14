@@ -48,7 +48,21 @@ fn untap_step_statics_join_limits_and_skips() {
     );
     exec(&mut g, "play 0 t=1 pay=2,6,7; settle_stack");
     check(&g, "tap 1=y");
-    exec(&mut g, "atk 3->1,4->1; to_main 1; to_main 0; recover");
+    let events = g.capture_table_events(|g| exec(g, "atk 3->1,4->1; to_main 1"));
+    // CR 120.3a, 504.1, 402.3: combat damage and the draw-step draw, public in every stream.
+    for seat in events {
+        use VisibleTableEvent::{Drawn, LifeChanged};
+        let kept: Vec<_> = seat
+            .iter()
+            .filter(|e| matches!(e, LifeChanged { .. } | Drawn { .. }))
+            .collect();
+        assert!(
+            matches!(kept[..], [LifeChanged { player: PlayerId(1), previous, current }, Drawn { player: PlayerId(1), count }]
+                if *previous == 40.into() && *current == 32.into() && *count == 1.into()),
+            "{seat:?}"
+        );
+    }
+    exec(&mut g, "to_main 0; recover");
     check(&g, "tap 1=y; tap 2=y; tap 3=y; tap 4=n; tap 6=n; tap 7=n");
     exec(&mut g, "use 2 pay=6,7,8; settle_stack");
     check(&g, "tap 2=n");
@@ -64,19 +78,7 @@ fn untap_step_statics_join_limits_and_skips() {
         "play 3 t=1 pay=5,6,7; settle_stack; play 4 t=2 pay=8,9,10,11; settle_stack",
     );
     check(&g, "tap 1=y; tap 2=y; ctr 2:stun=1; tap 5=y; tap 11=y");
-    let events = g.capture_table_events(|g| exec(g, "to_main 1"));
-    // CR 504.1, 402.3: seat 1's draw-step draw is one public Drawn in every stream.
-    for seat in events {
-        let drawn: Vec<_> = seat
-            .iter()
-            .filter(|e| matches!(e, VisibleTableEvent::Drawn { .. }))
-            .collect();
-        assert!(
-            matches!(drawn[..], [VisibleTableEvent::Drawn { player: PlayerId(1), count }] if *count == 1.into()),
-            "{seat:?}"
-        );
-    }
-    exec(&mut g, "recover");
+    exec(&mut g, "to_main 1; recover");
     check(&g, "tap 1=n; tap 5=n; tap 11=n; tap 2=y; ctr 2:stun=0");
 
     // Static Orb (max 2 permanents) + Winter Moon (max 1 nonbasic land) bind together, then Icy taps Orb.

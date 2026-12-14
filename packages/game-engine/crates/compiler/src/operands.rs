@@ -580,8 +580,8 @@ pub(crate) struct Scope {
     /// CR 603.7c: the account's slot of the creator's target this delayed
     /// ability captured (`Node::Delayed::capture_target`).
     pub(crate) captured_target: Option<i64>,
-    /// CR 113.6m: the ability functions from its card's graveyard.
-    pub(crate) graveyard_source: bool,
+    /// CR 113.6m: the ability functions from its card's graveyard or hand.
+    pub(crate) own_zone_source: bool,
     /// CR 107.3a, 602.2b: the activation's X is the number of counters its
     /// "Remove X counters" cost removed.
     pub(crate) counter_x: bool,

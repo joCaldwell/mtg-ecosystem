@@ -690,6 +690,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (ordering && !listOpen) { orderOpened.current = true; setListOpen(true); }
     else if (!ordering && orderOpened.current) { orderOpened.current = false; setListOpen(false); }
   }, [ordering]);
+  // So does a choice among stack objects alone (PlayAdapter.stackChoice);
+  // a list the player opened stays theirs.
+  const aiming = peeking && busy && Boolean(adapter.stackChoice);
+  const aimOpened = useRef(false);
+  useLayoutEffect(() => {
+    if (aiming && !listOpen) { aimOpened.current = true; setListOpen(true); }
+    else if (!aiming && aimOpened.current) { aimOpened.current = false; setListOpen(false); }
+  }, [aiming]);
   const peekButton = useRef<HTMLButtonElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const listId = useId();
@@ -708,9 +716,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     wasListed.current = Boolean(listed);
   }, [listed]);
-  // While triggers are ordered only the peek or Esc closes the list: a press
-  // on the bar must not move the bar from under it.
-  useOverlayDismiss(asideRef, Boolean(listed), closeList, peekButton, ordering);
+  // A press on the bar or the stage leaves the list open: closing it under
+  // the press recentres them, and the click lands beside its button or card.
+  // While triggers are ordered only the peek or Esc closes it.
+  const listKept = useMemo(() => [peekButton, promptRef, stageBarRef, stageRef], []);
+  useOverlayDismiss(asideRef, Boolean(listed), closeList, listKept, ordering);
   // The list hangs under the peek, over the board's right side; opened from
   // the keyboard, focus moves to its first object.
   const [listTop, setListTop] = useState(0);
@@ -723,7 +733,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     focusList.current = false;
   }, [listed, box, fit]);
   const peek = peeking && stack ? <PlayStackPeek key="peek" zone={stack} order={stackOrder} busy={busy} open={Boolean(listed)} list={listId} button={peekButton}
-    onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} /> : null;
+    onToggle={(keyboard) => { focusList.current = keyboard && !listed; aimOpened.current = false; setListOpen(!listed); }} /> : null;
   // The peek closes the band's first row: one keyed list with the seats, so
   // a row that reflows moves it without remounting it.
   const firstBreak = fit?.seatBreaks.indexOf(true) ?? -1;
@@ -948,7 +958,7 @@ function withPanels(items: readonly PlayMenuItem[], counters: () => void): reado
 }
 
 function menuTitle(target: PlayMenuTarget, cards: ReadonlyMap<string, PlayCard>): string {
-  const name = cards.get(target.id)?.face.name ?? 'Card';
+  const name = cards.get(target.id)?.face.name ?? target.name ?? 'Card';
   if (target.ids.length > 1) return `${target.ids.length} selected`;
   return target.group.length > 1 ? `${target.group.length} × ${name}` : name;
 }

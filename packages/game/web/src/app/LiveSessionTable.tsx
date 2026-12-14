@@ -159,7 +159,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const outcome = snapshot.read?.outcome;
   // An ended game says who won in the bar; a stale connection line or seat
   // still "deciding" would only mislead.
-  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === snapshot.binding?.viewer ? 'You win' : `Seat ${outcome.player + 1} wins`
+  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `Seat ${outcome.player + 1} wins`
     : stopped ?? null;
   // Before a table shows: still on the way to one, or stopped.
   const waiting = waitingMessage(snapshot);
@@ -194,7 +194,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         gallery={gallery} onGalleryChange={(next) => { setGallery(next); saveGallery(account, next); }}
         checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote} over={over}
         beats={beats}
-        menu={snapshot.connection === 'idle' ? [] : [
+        // The session, not the shown snapshot: a kept final table has no running seat to release.
+        menu={session.getSnapshot().connection === 'idle' ? [] : [
           ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const, { kind: 'separator', id: 'concede-rule' } as const] : []),
           { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop },
         ]} />

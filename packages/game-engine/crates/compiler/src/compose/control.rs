@@ -3223,7 +3223,6 @@ mod tests {
             player: ty.clone(),
             count: Some(kir::Amount::fixed(1)),
             what: SetExpr::battlefield(kir::Pred(vec![])),
-            greatest_power: false
         })));
         assert!(!feas(&Node::Optional {
             chooser: ty,

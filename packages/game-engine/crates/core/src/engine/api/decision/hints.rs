@@ -27,9 +27,19 @@ fn short(
     } else {
         0
     };
+    bound_short(cost, (total.saturating_add(taps.len()), colors), grave)
+}
+
+// CR 601.2h, 602.2b: compare the quote with the most the player could
+// produce. A surplus in one colour cannot cover another colour's deficit.
+fn bound_short(
+    cost: &ManaCost,
+    (total, mut colors): (usize, [usize; 6]),
+    grave: usize,
+) -> Option<bool> {
     let generic = cost.generic.to_usize()?.saturating_sub(grave);
     Some(
-        generic.saturating_add(cost.colored.len()) > total.saturating_add(taps.len())
+        generic.saturating_add(cost.colored.len()) > total
             || cost.colored.iter().any(|c| {
                 let n = &mut colors[*c as usize];
                 if *n == 0 {
@@ -61,7 +71,8 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         (Reason::Priority, _) => None,
         _ => return None,
     };
-    let mana = chosen_cost::mana_ceiling(txn, player)?;
+    let ceiling = chosen_cost::mana_ceiling(txn, player)?;
+    let mana = ceiling.all;
     if let Some((def, cost)) = spell {
         return short(txn, player, def, cost, mana)?.then_some(ManaHint::Insufficient);
     }
@@ -70,10 +81,28 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         .iter()
         .enumerate()
         .filter_map(|(i, c)| {
-            let Candidate::Action {
-                action: Action::Cast { card },
-            } = c
-            else {
+            let Candidate::Action { action } = c else {
+                return None;
+            };
+            if let Action::ActivateAbility { object, ability } = action {
+                let activated = txn.object_activated(*object, *ability).ok()?;
+                if !activated
+                    .cost
+                    .0
+                    .iter()
+                    .all(|term| matches!(term, CostTerm::Mana { .. } | CostTerm::TapSource))
+                {
+                    return None;
+                }
+                let cost = txn.activation_quote(*object, player, activated).ok()??;
+                let available = if activated.cost.taps_source() {
+                    ceiling.reserving(*object)
+                } else {
+                    mana
+                };
+                return bound_short(&cost, available, 0)?.then_some(i as u32);
+            }
+            let Action::Cast { card } = action else {
                 return None;
             };
             if txn.current(*card).ok()?.zone != (Zone::Hand { owner: player }) {
@@ -102,7 +131,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
     let player = d.player;
     let entry = txn.top().ok()?;
     let def = txn.stack_definition(entry).ok()?;
-    let mana = chosen_cost::mana_ceiling(txn, player)?;
+    let mana = chosen_cost::mana_ceiling(txn, player)?.all;
     let outcomes = mtg_contracts::hybrid_outcomes(txn.entry_hybrid_symbols(entry).ok()?).ok()?;
     let mut unpayable = vec![];
     let mut open = vec![];
