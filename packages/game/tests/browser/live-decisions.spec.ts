@@ -512,6 +512,13 @@ test('Settings edits every stop in one dialog: presets, cells and stop rules', a
   await expect(dialog).toHaveCount(0);
 });
 
+test('pointing at a stack row previews its card, though the row is wider than the preview', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page, 'aim');
+  await page.locator('[data-stack-rows] [data-play-card]').first().hover();
+  await expect(page.locator('[data-play-popup][aria-hidden="true"]')).toBeVisible();
+});
+
 test('another seat\'s trigger stops; Always pass from its menu passes it now and lists it', async ({ page }) => {
   const proof = await host(page, 'trigger');
   await page.waitForTimeout(200);
