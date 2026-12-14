@@ -91,7 +91,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    scroll. A face-down exiled card shows its face,
    corner-marked, only to a viewer core lets look. Top bar: Back; steps (clickable stop dots, Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
-   Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
+   Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
    steps hold the bar's midline and never move: the turn grows leftward, the
    primary and notes rightward, and combat opens as a tray over the track. Browser
    owns stops (Standard; held Ctrl = full control) and trigger rules; host sees

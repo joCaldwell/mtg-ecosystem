@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { TableVoidEngine, VOID_LAYERS } from './table-void.ts';
 import styles from './TableVoid.module.css';
 
@@ -11,8 +11,6 @@ const VoidSlot = createContext<TableVoidEngine | null>(null);
 export function TableVoid({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<TableVoidEngine | null>(null);
-  // The threads' shimmer keeps the clock's phase, whenever the slot mounts.
-  const [at] = useState(() => `${-(performance.now() % 5200).toFixed(0)}ms`);
   useLayoutEffect(() => {
     if (typeof ResizeObserver === 'undefined' || typeof IntersectionObserver === 'undefined') return;
     const made = new TableVoidEngine(root.current!);
@@ -20,7 +18,7 @@ export function TableVoid({ children }: { children: ReactNode }) {
     return () => made.dispose();
   }, []);
   return <VoidSlot.Provider value={engine}>
-    <div ref={root} className={`${styles.void} ${styles.void}`} aria-hidden="true" style={{ '--game-void-at': at } as CSSProperties}>
+    <div ref={root} className={`${styles.void} ${styles.void}`} aria-hidden="true">
       {VOID_LAYERS.map((layer) => <canvas key={layer} className={styles[layer]} />)}
     </div>
     {children}

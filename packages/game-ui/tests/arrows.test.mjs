@@ -7,7 +7,7 @@ const ys = (route) => [...route.path.matchAll(/[ ,]([-\d.]+)(?= |$|[A-Z])|V([-\d
 
 test("stack arrows meet the centre of the target's facing edge and pass under the seat chips", () => {
   const start = { x: 1157, y: 101 }, chip = { x: 840, y: 17, width: 275, height: 60 };
-  // A player: up into the middle of the chip's ring, never above the gap under the band.
+  // A player: up to the middle of the chip's bottom edge, never above the gap under the band.
   const seat = toSeat(start, chip, 77 + LANE, riseAt(chip, []));
   assert.deepEqual(tip(seat), [977.5, 81]);
   assert.ok(Math.min(...ys(seat)) >= 81 && ys(seat).includes(77 + LANE));

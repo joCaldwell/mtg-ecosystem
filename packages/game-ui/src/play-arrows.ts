@@ -36,7 +36,7 @@ export function toBox(start: Point, box: Box): Route {
 }
 
 /** A seat chip above the stack, by the gap under the whole chip band
- * (`lane`): along it, then up at `x` into the bottom edge of the chip's ring.
+ * (`lane`): along it, then up at `x` to a ring's width under the chip.
  * Null when
  * the chip lies below the start or not left of it. */
 export function toSeat(start: Point, chip: Box, lane: number, x: number): Route | null {

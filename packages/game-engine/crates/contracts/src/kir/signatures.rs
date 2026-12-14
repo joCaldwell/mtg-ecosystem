@@ -1238,6 +1238,8 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                 Verb::RestrictCombat { .. } | Verb::Continuous { .. } =>
                     verb.member_result_step().and_then(|step| steps.get(step as usize)).is_some_and(|step|
                         matches!(step, Node::Do(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
+                // CR 702.144a, 707.10: the member copies the spell.
+                Verb::CopyStackObject { copier, .. } => member(copier),
                 // CR 121.2c, 608.2h: each member's count is read before
                 // the first draw; the members then draw in APNAP order.
                 Verb::Draw { player, amount } => {
