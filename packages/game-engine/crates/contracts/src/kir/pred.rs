@@ -633,7 +633,16 @@ impl SetExpr {
     }
 }
 
-/// CR 601.2b-c: the invocation's X binds this top-level target term.
-pub fn mana_value_at_most_announced_x(atom: &Atom) -> bool {
-    matches!(atom, Atom::ManaValue { cmp: Cmp::AtMost, value } if value.is_announced_x())
+/// CR 107.3a, 601.2b–c: a power, toughness or mana-value comparison
+/// reads the invocation's X, including a strict inequality's offset.
+/// `computed_bounds` supplies the comparisons under every alternative.
+pub(crate) fn bound_reads_announced_x(value: &Amount) -> bool {
+    match value {
+        Amount::Sum { terms } => terms.iter().any(bound_reads_announced_x),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => bound_reads_announced_x(minuend) || bound_reads_announced_x(subtrahend),
+        _ => value.is_announced_x(),
+    }
 }

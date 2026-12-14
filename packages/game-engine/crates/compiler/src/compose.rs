@@ -750,15 +750,15 @@ fn activation(
     vars: &VarIds,
 ) -> Result<ActivatedAbility, Failure> {
     let mut ability = activation_header(costs, timing, printed)?;
-    let graveyard_source = moves_own_card_from_graveyard(effects);
-    if graveyard_source {
+    let own_zone = own_card_zone(effects);
+    if let Some(zone) = own_zone {
         if ability.functioning_zone != FunctioningZone::Battlefield {
             return Err(unsupported(
                 "compose.cost",
-                "graveyard move with a zone cost",
+                "own-card move with a zone cost",
             ));
         }
-        ability.functioning_zone = FunctioningZone::Graveyard;
+        ability.functioning_zone = zone;
     }
     append_effects(
         &mut ability.program,
@@ -767,13 +767,13 @@ fn activation(
         &mut BTreeMap::new(),
         Context::Activated,
         Scope {
-            graveyard_source,
+            own_zone_source: own_zone.is_some(),
             counter_x: costs.iter().any(crate::rules::removes_x_counters),
             ..Scope::default()
         },
         vars,
     )?;
-    if graveyard_source && !ability.moves_own_graveyard_card() {
+    if own_zone.is_some() && !ability.moves_own_zone_card() {
         return Err(unsupported("compose.effects", "graveyard ability shape"));
     }
     Ok(ability)
@@ -784,24 +784,35 @@ fn activation(
 /// which functions on the battlefield and finds the card the Aura became
 /// (CR 400.7f, 603.6e).
 pub(crate) fn graveyard_source(pattern: &kir::EventPattern, effects: &[ast::Sentence]) -> bool {
-    moves_own_card_from_graveyard(effects) && !pattern.host_departs()
+    own_card_zone(effects) == Some(FunctioningZone::Graveyard) && !pattern.host_departs()
 }
 
 /// CR 113.6m: an ability whose effect moves its own card "from your
-/// graveyard" functions from that graveyard.
-pub(crate) fn moves_own_card_from_graveyard(effects: &[ast::Sentence]) -> bool {
-    effects
+/// graveyard" or "from your hand" functions from that zone; `None` when no
+/// step names one, or steps name both.
+pub(crate) fn own_card_zone(effects: &[ast::Sentence]) -> Option<FunctioningZone> {
+    let mut zones = effects
         .iter()
         .flat_map(|sentence| &sentence.steps)
-        .any(|step| {
+        .filter_map(|step| {
             let (what, from) = match step {
                 ast::Effect::MoveZone(movement) => (&movement.what, &movement.from),
                 ast::Effect::ReturnToHand(movement) => (&movement.what, &movement.from),
-                _ => return false,
+                _ => return None,
             };
-            from.as_deref().is_some_and(costs::your_graveyard)
-                && crate::references::names_source(what)
-        })
+            let from = from.as_deref()?;
+            if !crate::references::names_source(what) {
+                None
+            } else if costs::your_graveyard(from) {
+                Some(FunctioningZone::Graveyard)
+            } else if costs::your_hand(from) {
+                Some(FunctioningZone::Hand)
+            } else {
+                None
+            }
+        });
+    let first = zones.next()?;
+    zones.all(|zone| zone == first).then_some(first)
 }
 
 fn activation_header(

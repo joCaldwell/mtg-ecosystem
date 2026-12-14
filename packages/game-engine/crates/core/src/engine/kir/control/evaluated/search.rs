@@ -6,7 +6,7 @@
 //! before it can move their cards (CR 800.4a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::engine::kir::exec::library::{EntryQuestion, EntryReveals};
+use crate::engine::kir::exec::library::{EntryQuestion, EntryReveals, SearchBounds};
 use crate::engine::replacement::ReplacementChoice;
 use mtg_contracts::kir::{SearchSpec, SelectionZone};
 
@@ -246,6 +246,31 @@ impl RulesTxn {
     }
 }
 
+/// CR 107.3a, 701.23a: use the same announced X for the offer,
+/// the answer and recovery. Only the main filter can have a bound.
+fn measured_search_bounds(
+    txn: &RulesTxn,
+    task: &Task,
+    chooser: PlayerId,
+    search: &SearchSpec,
+    maximum: u32,
+) -> Result<SearchBounds, String> {
+    if search.filter.computed_bounds().next().is_none() {
+        return txn.search_bounds(chooser, search, maximum);
+    }
+    let Resolved::Present(filter) = txn.measured_filter(task, &search.filter)? else {
+        return Err("missing announced X in search filter".into());
+    };
+    txn.search_bounds(
+        chooser,
+        &SearchSpec {
+            filter,
+            ..search.clone()
+        },
+        maximum,
+    )
+}
+
 fn begin_search(
     txn: &mut RulesTxn,
     task: Task,
@@ -276,7 +301,7 @@ fn begin_search(
         Resolved::Present(count) => RulesTxn::search_count(&count),
         Resolved::Absent(_) => 0,
     };
-    let bounds = txn.search_bounds(chooser, search, maximum)?;
+    let bounds = measured_search_bounds(txn, &task, chooser, search, maximum)?;
     // CR 701.23a, d: nothing to choose when every card must be found,
     // including from an empty library. A search for zero cards finds none;
     // its maximum is public, so skipping the choice reveals nothing.
@@ -358,7 +383,7 @@ fn search_request(
     };
     Ok(match &progress.phase {
         SearchPhase::Pick { found } => {
-            let mut bounds = txn.search_bounds(chooser, search, progress.maximum)?;
+            let mut bounds = measured_search_bounds(txn, task, chooser, search, progress.maximum)?;
             if let Some(group) = &search.group {
                 txn.grouped_search_offer(chooser, group, found, &mut bounds)?;
             }
@@ -420,7 +445,7 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
             let chosen = input.ok_or("missing search choice")?.objects()?;
             let stop = chosen.is_empty();
             found.extend(chosen);
-            let bounds = txn.search_bounds(chooser, &search, maximum)?;
+            let bounds = measured_search_bounds(txn, &task, chooser, &search, maximum)?;
             if !txn.valid_search_answer(chooser, &search, &bounds, &found)? {
                 return Err("invalid search answer".into());
             }
@@ -872,7 +897,7 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
     let valid_found =
         |found: &[ObjectId]| txn.valid_looked(txn.kernel_root()?, chooser, found, &locked);
     let bounds = live
-        .then(|| txn.search_bounds(chooser, search, maximum))
+        .then(|| measured_search_bounds(txn, task, chooser, search, maximum))
         .transpose()?;
     let lawful_answer = |found: &[ObjectId]| match &bounds {
         Some(bounds) => txn.valid_search_answer(chooser, search, bounds, found),

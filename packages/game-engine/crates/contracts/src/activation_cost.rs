@@ -333,13 +333,12 @@ impl ActivationCost {
                                         | [CostTerm::Mana { .. }, CostTerm::TapSource]
                                 )
                         }
-                        ChosenCostAction::Sacrifice => battlefield,
+                        ChosenCostAction::Sacrifice | ChosenCostAction::ReturnToHand => battlefield,
                         // CR 602.2a, 701.20a: a hand card reveals itself.
                         ChosenCostAction::Reveal => zone == FunctioningZone::Hand,
                         ChosenCostAction::Exile {
                             from: CostCardZone::Hand,
                         }
-                        | ChosenCostAction::ReturnToHand
                         | ChosenCostAction::Tap => false,
                     },
                 ),

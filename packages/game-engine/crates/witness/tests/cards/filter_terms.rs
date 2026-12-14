@@ -179,7 +179,7 @@ fn put_there_from_the_battlefield_this_turn() {
         &[FAITHS_REWARD, SMALLPOX],
         "0H Faith's Reward; 0H Smallpox; 0H Grizzly Bears; 0G Grizzly Bears; 0B Grizzly Bears; \
          0B Swamp*2; 0B Plains*4; libs Forest*92",
-        "cast 1; pay 5,6; to_choice; pickc 2; to_choice; pickc 4; to_choice; pickc 5; settle",
+        "cast 1; pay 5,6; to_choice; pickc 2; to_choice; pickc 5; settle",
         "zone 4=G0; zone 5=G0",
     );
     let (mut sample, root_map) = super::search_projection::sampled_root(&live);
