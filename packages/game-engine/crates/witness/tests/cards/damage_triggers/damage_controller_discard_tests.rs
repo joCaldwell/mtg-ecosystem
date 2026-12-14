@@ -106,7 +106,8 @@ fn damage_controller_discard_draws_before_private_choice_and_commander_replaceme
     check(&g, "zone 1=G0; stack=0; hand 0=1; hand 1=1");
     assert!(g.is_live(PlayerId(0)));
 
-    // Hidden commander draw replacement resumes cleanly at ResolveDiscard for both CommandZone and Destination.
+    // Hidden commander draw replacement resumes cleanly for both CommandZone and Destination;
+    // only Destination leaves a ResolveDiscard choice (CR 608.2d).
     for to_cmd in [false, true] {
         let mut g = game(true);
         exec(&mut g, "atk 0->1");
@@ -148,7 +149,6 @@ fn damage_controller_discard_draws_before_private_choice_and_commander_replaceme
             },
         });
         answer(&mut g, ans);
-        // CR 608.2d: with the commander in the command zone, the one card left goes unasked.
         if !to_cmd {
             assert!(matches!(
                 settle(&mut g),
