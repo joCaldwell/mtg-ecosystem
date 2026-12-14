@@ -27,9 +27,14 @@ export function useNoticePlacement(frame: RefObject<HTMLElement | null>, panel: 
         .find((element) => element.dataset.playSeat === dockSeat)
         ?.getBoundingClientRect();
       const strip = parent.querySelector('[data-play-seats]')?.getBoundingClientRect();
-      const table = parent.closest('[data-play-table]') ?? parent;
-      const limit = Math.min(bounds.width, ...[...table.querySelectorAll(':scope > aside, [data-play-rail]')]
-        .map((element) => element.getBoundingClientRect()).filter((box) => box.width > 0).map((box) => box.left - bounds.left));
+      // A drawer is measured where it settles, not where its slide-in starts.
+      const table = parent.closest<HTMLElement>('[data-play-table]') ?? parent;
+      const rail = parent.querySelector('[data-play-rail]')?.getBoundingClientRect();
+      const drawers = [...table.querySelectorAll<HTMLElement>(':scope > aside')].flatMap((aside) => {
+        const base = aside.offsetParent;
+        return base && aside.offsetWidth > 0 ? [base.getBoundingClientRect().left + base.clientLeft + aside.offsetLeft] : [];
+      });
+      const limit = Math.min(bounds.width, ...[...(rail && rail.width > 0 ? [rail.left] : []), ...drawers].map((left) => left - bounds.left));
       const { width, height } = node.getBoundingClientRect();
       const right = card ? card.right - bounds.left + GAP : 0;
       const left = card
