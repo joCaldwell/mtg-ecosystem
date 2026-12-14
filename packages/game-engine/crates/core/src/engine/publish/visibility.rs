@@ -1462,6 +1462,16 @@ fn visible_ability_oracle_id(txn: &RulesTxn, object: ObjectId) -> Result<&str, S
     if !effective.oracle_id.starts_with("token:") {
         return Ok(&effective.oracle_id);
     }
+    // CR 707.2, 707.10a: a copy, on the stack, on the battlefield or ceased
+    // to exist, names the card its values came from as it was made; a
+    // face-down one, or a copy of a face-down original, names none (CR 708.2).
+    let copied = match txn.state.rules.tokens.get(&object.card) {
+        _ if txn.is_face_down(object) => None,
+        token => token.and_then(|token| token.spec.copied_oracle_id()),
+    };
+    if let Some(copied) = copied {
+        return Ok(copied);
+    }
     let original = txn.physical_definition(object.card)?;
     Ok(if original.oracle_id.starts_with("token:") {
         ""
