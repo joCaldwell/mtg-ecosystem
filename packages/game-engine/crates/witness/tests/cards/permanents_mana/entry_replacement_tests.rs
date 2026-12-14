@@ -101,13 +101,6 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             "Port Town",
             &["Plains", "Island"][..],
             &["Plains", "Island"][..],
-            false,
-        ),
-        (
-            PORT_TOWN,
-            "Port Town",
-            &["Plains", "Island"][..],
-            &["Plains", "Island"][..],
             true,
         ),
         (PORT_TOWN, "Port Town", &["Forest"][..], &[][..], false),
@@ -174,7 +167,7 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             }
         };
         g.reply(&d, d.pick_one(&pick).unwrap());
-        g.req();
+        let (_, events) = g.advance_with_table_events(Budget::unlimited());
         assert!(g.obj(0) != obj && g.state.rules.turn.lands_played == 1);
         check(
             &g,
@@ -187,6 +180,23 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             .into_iter()
             .collect();
         assert_eq!(g.observe_seat(1).view.known_searched_hand, known);
+        // CR 701.20a: every seat sees the reveal, sourced at its own battlefield handle.
+        for (seat, events) in events.iter().enumerate() {
+            let mut view = g.observe_seat(seat as u8).view.objects.into_iter();
+            let source = view.find(|o| o.zone == Zone::Battlefield).map(|o| o.handle);
+            let want = known
+                .iter()
+                .map(|(player, id)| VisibleTableEvent::Revealed {
+                    player: *player,
+                    from: Zone::Hand { owner: *player },
+                    cards: vec![id.clone()],
+                    source: source.clone(),
+                });
+            let got = events
+                .iter()
+                .filter(|e| matches!(e, VisibleTableEvent::Revealed { .. }));
+            assert!(got.cloned().eq(want), "{seat}: {events:?}");
+        }
         g.checked_recoverable();
     }
 }

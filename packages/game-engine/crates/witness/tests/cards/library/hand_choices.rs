@@ -128,9 +128,20 @@ fn distress_reveals_and_discards_castigate_exiles_and_extortion_looks_privately(
         &[EXTORTION],
         "profile=r4-library-witness; empty; 0H Extortion; 0B Swamp*5; 1H Forest; 1H Island; 1H Plains",
     );
+    exec(&mut g, "cast 0; t p1; pay 1..=5; pass 4");
+    let (_, events) = g.advance_with_table_events(Budget::unlimited());
+    // CR 701.20e: a look at another hand reaches the looker alone.
+    let looks = |s: &[_]| {
+        s.iter().filter(|e| matches!(e, VisibleTableEvent::Revealed { player: PlayerId(1), cards, .. } if cards.len() == 3)).count()
+    };
+    assert_eq!(
+        events.each_ref().map(|s| looks(s)),
+        [1, 0, 0, 0],
+        "{events:?}"
+    );
     exec(
         &mut g,
-        "cast 0; t p1; pay 1..=5; choice; chk reason=0:ChooseInspected; chk offer_count=3; chk offer_slot 0=0..2",
+        "chk reason=0:ChooseInspected; chk offer_count=3; chk offer_slot 0=0..2",
     );
     assert!(shown(&g, 0) == 3 && shown(&g, 2) == 0 && shown(&g, 3) == 0);
     exec(&mut g, "pickc 6,7; settle");
