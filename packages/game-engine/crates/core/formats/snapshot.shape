@@ -4668,7 +4668,13 @@ $.state.visibility[].last_view.stack[].flashback: bool
 $.state.visibility[].last_view.stack[].handle: string
 $.state.visibility[].last_view.stack[].mode_mask: number
 $.state.visibility[].last_view.stack[].player_targets[]: number
-$.state.visibility[].last_view.stack[].selected_additional_costs[]: string
+$.state.visibility[].last_view.stack[].selected_additional_costs[] {id,mana,text}
+$.state.visibility[].last_view.stack[].selected_additional_costs[].id: string
+$.state.visibility[].last_view.stack[].selected_additional_costs[].mana {colored,generic}
+$.state.visibility[].last_view.stack[].selected_additional_costs[].mana.colored: []
+$.state.visibility[].last_view.stack[].selected_additional_costs[].mana.colored[]: string
+$.state.visibility[].last_view.stack[].selected_additional_costs[].mana.generic: string
+$.state.visibility[].last_view.stack[].selected_additional_costs[].text: string
 $.state.visibility[].last_view.stack[].spell: null
 $.state.visibility[].last_view.stack[].spell: string
 $.state.visibility[].last_view.stack[].spell_copy: bool

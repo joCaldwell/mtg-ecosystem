@@ -1,40 +1,26 @@
 #!/bin/sh
-# Cargo as seen through scripts/engine-env.sh: building subcommands wait for one
-# of MTG_ENGINE_BUILD_SLOTS (default 3) machine-wide slots, so concurrent
-# worktrees queue instead of swapping (one mtg_core compile peaks near 3 GB on a
-# 30 GiB host; 7 at once exhausted RAM and swap on 2026-12-12). A slot is held
-# for the whole Cargo process; Cargo started beneath a slot holder runs
-# directly, as does a server release (it sets MTG_ENGINE_BUILD_SLOT itself).
-# MTG_ENGINE_BUILD_SLOTS=0, or no flock(1), disables the wait.
+# Cargo as seen through scripts/engine-env.sh: building subcommands wait in FIFO
+# order for one of MTG_ENGINE_BUILD_SLOTS (default 3) machine-wide slots, seed a
+# fresh worktree target if needed, and lease a private jobserver FIFO from
+# scripts/engine-jobserver.py so killed builds cannot permanently leak tokens.
+# Non-building subcommands (`fmt`, `metadata`, `tree`, ...) exec real Cargo directly.
 set -u
 real=${MTG_ENGINE_REAL_CARGO:?engine-env.sh sets MTG_ENGINE_REAL_CARGO}
-slots=${MTG_ENGINE_BUILD_SLOTS:-3}
 subcommand=
 for arg in "$@"; do
-    case $arg in -* | +*) ;; *) subcommand=$arg; break ;; esac
+    case $arg in
+        --) break ;;
+        -V | --version | -h | --help) exec "$real" "$@" ;;
+        -* | +*) ;;
+        *) [ -z "$subcommand" ] && subcommand=$arg ;;
+    esac
 done
 case $subcommand in
     build | b | check | c | test | t | clippy | doc | d | bench | rustc | rustdoc | install) ;;
     *) exec "$real" "$@" ;;
 esac
-if [ -n "${MTG_ENGINE_BUILD_SLOT:-}" ] || [ "$slots" -le 0 ] || ! command -v flock >/dev/null 2>&1; then
-    exec "$real" "$@"
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ -f "$here/engine-cargo.py" ] && command -v python3 >/dev/null 2>&1; then
+    exec python3 -B "$here/engine-cargo.py" "$@"
 fi
-locks=${MTG_ENGINE_BUILD_SLOT_DIR:-"$HOME/.local/share/mtg-ecosystem/engine-verification/locks"}
-mkdir -p "$locks"
-waited=
-while :; do
-    slot=0
-    while [ "$slot" -lt "$slots" ]; do
-        # -o: the lock stays with flock(1), never with Cargo's children.
-        MTG_ENGINE_BUILD_SLOT=$slot flock -n -o -E 213 "$locks/build-slot-$slot.lock" "$real" "$@"
-        status=$?
-        [ "$status" -eq 213 ] || exit "$status"
-        slot=$((slot + 1))
-    done
-    if [ -z "$waited" ]; then
-        echo "engine: all $slots build slots are busy; waiting (MTG_ENGINE_BUILD_SLOTS)" >&2
-        waited=1
-    fi
-    sleep 2
-done
+exec "$real" "$@"
