@@ -54,7 +54,12 @@ pub(crate) fn shell(
     };
     let labels = SourceLabels {
         text: source.oracle_text.clone(),
-        blocks: result.lines.iter().map(|l| l.text.clone()).collect(),
+        blocks: result
+            .lines
+            .iter()
+            .map(|line| line.printed(0..line.text.len()))
+            .collect::<Option<_>>()
+            .ok_or_else(|| unsupported("labels.blocks", "unprintable self-reference"))?,
         ..SourceLabels::default()
     };
     let loyalty = source

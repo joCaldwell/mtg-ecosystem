@@ -16954,7 +16954,7 @@
       },
       "SourceLabels": {
         "additionalProperties": false,
-        "description": "CR702.3: defender is a static prohibition on declaring this creature as\nan attacker. Power and continuous-control eligibility do not override it.\nExact normalized source blocks and compiler index bindings, never executable text.",
+        "description": "Exact printed source blocks and compiler index bindings, never executable text.",
         "properties": {
           "activated": {
             "items": {

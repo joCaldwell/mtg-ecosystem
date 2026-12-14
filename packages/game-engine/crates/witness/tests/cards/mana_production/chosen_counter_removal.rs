@@ -106,7 +106,7 @@ fn rasputin_offers_and_pays_one_to_its_dream_counter_balance() {
         1,
         3,
         "c16fd2b9-9147-43bc-aa08-6d1bddf1d3e8",
-        "{T}, Remove one or more dream counters from ~: Add that much {C}.",
+        "{T}, Remove one or more dream counters from Rasputin: Add that much {C}.",
     );
     let g = restore_snapshot(&g, &g.snapshot().unwrap());
     assert_eq!(Driver::request(&mut g.fork(), 1), d);
