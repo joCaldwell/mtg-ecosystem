@@ -107,7 +107,6 @@ impl VerbDesc for Player {
                                             player: PlayerExpr::EachPlayer,
                                             what: SetExpr::Captured {},
                                             count: None,
-                                            greatest_power: false
                                         }
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }

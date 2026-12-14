@@ -234,7 +234,7 @@
 .peekButton:disabled .peekName { color: var(--game-muted); }
 /* A departing name's copy, lifting out of its slot (departPeek). */
 .peekGhost { position: absolute; pointer-events: none; }
-/* A choice answered in the stack: the peek's own ask, since it never opens by itself. */
+/* A choice answered in the stack: the peek's own ask, as a mixed choice leaves it closed. */
 .peek[data-wants] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-horizon-amber) 70%, transparent); }
 .peek[data-eligible] { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }
 .peek[data-target] { background-color: rgb(255 255 255 / .08); }
