@@ -36,6 +36,8 @@ const FIND_FROM = 10;
 const NONE: ReadonlySet<string> = new Set();
 /** Zones whose cards a small pick shows on the centred stage. */
 const PILED: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile']);
+/** Zones off the table, whose cards' choices name them. */
+const OFF_TABLE: ReadonlySet<string> = new Set([...PILED, 'command']);
 
 /** The live game on the shared table under one top bar. Core supplies
  * every choice: the table lights exactly the candidates it offers, a click
@@ -1248,11 +1250,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
-    // Choices on more than one card each name their card, after a "Cast".
+    // Choices name their card, after a "Cast", when they span more than one
+    // card or come from off the table (a graveyard, exile, library or command zone).
     const cardsListed = new Set(matching.flatMap((option) => option.handle ? [option.handle] : [])).size > 1;
+    const offTable = (handle: string) => OFF_TABLE.has(view.objects.find((o) => o.handle === handle)?.zone.zone ?? '');
     const named = (option: TableOption): TableOption => {
       const said = explanation.candidates?.[option.index]?.text, card = option.handle ? cardAt(option.handle)?.face.name : undefined;
-      if (!cardsListed || !said || !card || said.includes(card) || !option.label.startsWith(said)) return option;
+      if (!said || !card || !(cardsListed || offTable(option.handle!)) || said.includes(card) || !option.label.startsWith(said)) return option;
       const words = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : `${said} ${card}`;
       return { ...option, label: words + option.label.slice(said.length) };
     };
