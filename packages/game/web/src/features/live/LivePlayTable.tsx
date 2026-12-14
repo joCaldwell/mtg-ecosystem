@@ -1710,8 +1710,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {
-    const waits = acting === null || !shown.opponents ? shown
-      : { ...shown, opponents: shown.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
+    const waits = !shown.opponents ? shown
+      : { ...shown, opponents: shown.opponents.map((seat) => ({ ...seat, acting: acting !== null && seat.id === seatHandle(acting) })) };
     // Life and hand size a beat has still to land read as they were until then.
     const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
       ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
