@@ -30,14 +30,17 @@ export function TableDice({ result, landedId, turn, onLand, onClear }: {
   }, [id, dice, current]);
   const clear = () => {
     if (!current) return;
-    setDice({ current: null, leaving: current });
-    onClear(current.id);
+    const gone = current;
+    // A roll thrown in the same render already set these dice leaving.
+    setDice((old) => old.current === gone ? { current: null, leaving: gone } : old);
+    onClear(gone.id);
   };
+  // Landed dice clear at the next turn; dice still in the air stay for it.
   const thrownOn = useRef(turn);
   useLayoutEffect(() => {
     if (thrownOn.current === turn) return;
     thrownOn.current = turn;
-    clear();
+    if (current && landedId === current.id) clear();
   }, [turn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <>
@@ -67,11 +70,12 @@ export function TableThrow({ result, onFinish, onLane, fading, leaving = false }
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const initial = useRef(result);
-  const playback = useRef<{ scene: ThrowScene; frame: number; view?: { x: number; y: number; unit: number } } | null>(null);
+  const playback = useRef<{ scene: ThrowScene; frame: number; lane?: Lane; unit?: number } | null>(null);
   const laneTo = useRef(onLane);
   const finish = useRef(onFinish);
   useLayoutEffect(() => {
     finish.current = onFinish;
+    laneTo.current = onLane;
   });
   useLayoutEffect(() => {
     const el = canvas.current,
@@ -84,20 +88,35 @@ export function TableThrow({ result, onFinish, onLane, fading, leaving = false }
     const aspect = Math.max(0.45, Math.min(3, el.clientWidth / (el.clientHeight || 1)));
     const state = playback.current ??= (() => {
       if (!laneTo.current) return { scene: simulate(initial.current, aspect), frame: 0 };
-      // Dice keep the size a whole-canvas throw gives them; only their walls move.
+      // Dice keep the size a whole-canvas throw gives them, shrunk only when
+      // the lane lacks about 6 square units per die; their walls move to it.
       const lane = diceLane(el), whole = sceneSize(initial.current, aspect);
-      const unit = Math.min(el.clientWidth / (whole.width + 1), el.clientHeight / (whole.height + 1.5));
-      laneTo.current(lane);
-      return { scene: simulate(initial.current, aspect, { width: Math.max(2.4, lane.w / unit - 1), height: Math.max(2.4, lane.h / unit - 1.5) }),
-        frame: 0, view: { x: lane.x + lane.w / 2, y: lane.y + lane.h / 2 + 0.4 * unit, unit } };
+      let unit = Math.min(el.clientWidth / (whole.width + 1), el.clientHeight / (whole.height + 1.5));
+      const room = () => ({ width: lane.w / unit - 1, height: lane.h / unit - 1.5 });
+      const need = 6 * Math.max(1, initial.current.dice?.length ?? 0), has = Math.max(0.05, room().width) * Math.max(0.05, room().height);
+      if (has < need) unit *= Math.sqrt(has / need);
+      const box = room();
+      return { scene: simulate(initial.current, aspect, { width: Math.max(2.4, box.width), height: Math.max(2.4, box.height) }), frame: 0, lane, unit };
     })();
+    // The lane moves (never re-lays out) to stay inside a canvas that shrinks.
+    let at: Lane | undefined;
     const end = (state.scene.bodies[0]?.frames.length ?? 1) - 1;
     const reduce = view.matchMedia('(prefers-reduced-motion: reduce)');
     const start = performance.now();
     let exit = 0, ticket = 0;
     let density = 1;
-    const draw = () => drawThrow(ctx, state.scene, state.frame, exit, state.view && { x: state.view.x * density, y: state.view.y * density, unit: state.view.unit * density });
+    const draw = () => drawThrow(ctx, state.scene, state.frame, exit, at && state.unit
+      ? { x: (at.x + at.w / 2) * density, y: (at.y + at.h / 2 + 0.4 * state.unit) * density, unit: state.unit * density } : undefined);
     const resize = () => {
+      const lane = state.lane;
+      if (lane) {
+        const w = Math.min(lane.w, el.clientWidth), h = Math.min(lane.h, el.clientHeight);
+        const moved = { x: Math.max(0, Math.min(lane.x, el.clientWidth - w)), y: Math.max(0, Math.min(lane.y, el.clientHeight - h)), w, h };
+        if (!at || moved.x !== at.x || moved.y !== at.y || w !== at.w || h !== at.h) {
+          at = moved;
+          laneTo.current?.(moved);
+        }
+      }
       density = Math.min(2, view.devicePixelRatio);
       el.width = Math.round(el.clientWidth * density);
       el.height = Math.round(el.clientHeight * density);

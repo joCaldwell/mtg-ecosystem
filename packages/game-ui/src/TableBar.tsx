@@ -215,7 +215,8 @@ export function TableSteps({ label, steps, onStep, chip }: {
       </div>
       {chip && !open && (() => {
         const { label: chipLabel, ...trigger } = chip, now = steps.find((x) => x.current);
-        return <button type="button" className={`${styles.step} ${styles.stepNow}`} aria-label={chipLabel} title={chipLabel} {...trigger}>
+        // Named by the step it shows; the menu's name is its tooltip.
+        return <button type="button" className={`${styles.step} ${styles.stepNow}`} title={chipLabel} {...trigger}>
           {now && text(now)}<TableBarIcon name="down" className={styles.stepChevron} />
         </button>;
       })()}
