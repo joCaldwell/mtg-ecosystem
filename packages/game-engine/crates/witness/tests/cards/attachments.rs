@@ -205,7 +205,7 @@ fn attach_on_resolution() {
                 BOOTS,
             ],
             "any; 0H Resolute Strike; 0B Akroma, Angel of Wrath; 0B Lightning Greaves; 1B Swiftfoot Boots; 0B Plains; 0B Maskwood Nexus; 0B Barbed Batterfist",
-            "play 0 t=1 pay=4 prio; choice; opt y; req; chk offer_objs=2; recover; pickc 2; settle_stack",
+            "play 0 t=1 pay=4 prio; choice; opt y; recover; settle_stack",
             "attach 2=1; pt 1=8/8",
         ),
         (

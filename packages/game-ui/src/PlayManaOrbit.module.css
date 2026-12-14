@@ -43,7 +43,7 @@
   translate: -50% 0;
   padding: 1px .3125rem;
   border-radius: .25rem;
-  background: rgb(10 11 9 / .66);
+  background: rgb(6 7 6 / .93);
   color: var(--game-muted, #b0b0b0);
   font: 600 .6875rem/1.25 var(--game-sans, system-ui, sans-serif);
 }
