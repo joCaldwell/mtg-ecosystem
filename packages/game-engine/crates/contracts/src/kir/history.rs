@@ -136,6 +136,11 @@ pub enum HistoryZone {
 }
 
 impl HistoryZone {
+    /// CR 603.6a: origins supported by an enters-the-battlefield trigger.
+    pub fn is_entry_origin(self) -> bool {
+        self.is_graveyard() || self == Self::Exile
+    }
+
     pub fn is_graveyard(self) -> bool {
         matches!(self, Self::Graveyard | Self::OwnGraveyard)
     }

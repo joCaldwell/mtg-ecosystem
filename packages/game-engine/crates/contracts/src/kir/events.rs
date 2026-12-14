@@ -156,7 +156,11 @@ pub enum EventPattern {
     },
     /// CR 603.6a: a permanent enters the battlefield. Its object is matched
     /// on the battlefield the event results in.
-    Enters { object: Pred },
+    Enters {
+        object: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<HistoryZone>,
+    },
     /// CR 700.4, 603.10a: a permanent is put into a graveyard from the
     /// battlefield. Its object is matched on the battlefield immediately
     /// before the event, including a source that dies at the same time.
@@ -411,7 +415,7 @@ impl EventPattern {
         match self {
             Self::CounterThreshold { object, .. }
             | Self::CountersPlaced { object, .. }
-            | Self::Enters { object }
+            | Self::Enters { object, .. }
             | Self::Dies { object }
             | Self::BecomesTapped { object, .. }
             | Self::KeywordAction {
@@ -683,7 +687,7 @@ impl EventPattern {
                 },
                 Role::AbilitySource,
             )
-            | (Self::Enters { object }, Role::Entered)
+            | (Self::Enters { object, .. }, Role::Entered)
             | (Self::Dies { object }, Role::Died)
             | (Self::LeavesBattlefield { object, .. }, Role::LeftBattlefield)
             | (Self::Sacrifices { object, .. }, Role::Sacrificed)
@@ -935,7 +939,7 @@ impl EventPattern {
     /// The predicate on the event's object, when the event has one.
     pub fn object(&self) -> Option<&Pred> {
         match self {
-            Self::Enters { object }
+            Self::Enters { object, .. }
             | Self::CounterThreshold { object, .. }
             | Self::CountersPlaced { object, .. }
             | Self::Dies { object }
@@ -1002,12 +1006,14 @@ impl EventPattern {
     /// "When this permanent enters" (CR 603.6a, 201.5).
     pub fn self_enters() -> Self {
         Self::Enters {
+            from: None,
             object: Pred::source(),
         }
     }
     /// "Whenever another creature enters" (CR 603.6a, 201.5).
     pub fn other_creature_enters() -> Self {
         Self::Enters {
+            from: None,
             object: Pred(vec![
                 Atom::Type {
                     kind: CardKind::Creature,
@@ -1021,6 +1027,7 @@ impl EventPattern {
     /// "Whenever a land you control enters" (CR 603.6a, 109.5).
     pub fn controlled_land_enters() -> Self {
         Self::Enters {
+            from: None,
             object: Pred::lands_you_control(Context::Triggered),
         }
     }
@@ -1281,7 +1288,7 @@ pub fn check_additional_trigger_cause(cause: &EventPattern) -> Result<(), KirErr
     let identity = |pred: &Pred| mentions(pred, Ref::Source) || mentions(pred, Ref::AttachedTo);
     for event in cause.alternatives() {
         let reads_identity = match event {
-            EventPattern::Enters { object } => identity(object),
+            EventPattern::Enters { object, .. } => identity(object),
             EventPattern::Cast {
                 spell,
                 targets_source,
@@ -1329,7 +1336,7 @@ fn check_event_branches(
             let entry = *by == EventGroupBy::Event
                 && pattern
                     .alternatives()
-                    .all(|leaf| matches!(leaf, EventPattern::Enters { .. }));
+                    .all(|leaf| matches!(leaf, EventPattern::Enters { from: None, .. }));
             // CR 603.2c, 603.10a: one card filter and one observer view.
             // The leaf audit above proves the specified zone is a graveyard.
             let moved = *by == EventGroupBy::Event
@@ -1343,6 +1350,19 @@ fn check_event_branches(
                     "event lacks a supported group membership".into(),
                 ))
             };
+        }
+        EventPattern::Enters {
+            object,
+            from: Some(zone),
+        } => {
+            if !zone.is_entry_origin() {
+                return Err(KirError::Unaudited("entry origin".into()));
+            }
+            if mentions(object, Ref::AttachedTo) {
+                return Err(KirError::Unaudited(
+                    "entry origin on an attachment host".into(),
+                ));
+            }
         }
         // CR 607.2d: the becomes-target matcher reads no linked answer, so
         // a chosen type there would match nothing.
