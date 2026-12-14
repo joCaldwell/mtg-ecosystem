@@ -656,11 +656,26 @@ fn delve_convoke_and_improvise_payments() {
     assert!(!g.state.rules.objects[&CardId(3)].attack_ready);
     let prep = g.prepared.clone();
     let mut strat = Strategy::new(&prep.catalog, Policy::Develop, [0; 4]);
-    exec(&mut g, "cast 0; req");
-    crate::payment_advice::assert_no_advice(&g, PlayerId(0));
-    exec(&mut g, "mana 10; pickc 2; col G; req");
-    assert!(matches!(g.observe_seat(0).decision.unwrap().shape,
-        Shape::Pay { step: PayStep::Produce { tap_payers, .. }, .. } if tap_payers.len() == 6));
+    exec(&mut g, "cast 0; req; mana 10; pickc 2; col G; req");
+    let view = g.observe_seat(0);
+    use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
+    let Some(PaymentAdvice::Plan {
+        activations, taps, ..
+    }) = payment_advice(&prep.catalog, &view)
+    else {
+        panic!()
+    };
+    let staged =
+        mtg_core::staged_payment(view.decision.as_ref().unwrap(), &[], &[], &taps).unwrap();
+    assert!(
+        activations.is_empty()
+            && taps.len() == 6
+            && staged.taps == taps
+            && staged.projected.unwrap().covered
+    );
+    for symbol in [TapSymbol::Generic, TapSymbol::Color(Color::W)] {
+        assert_eq!(taps.iter().filter(|p| p.symbol == Some(symbol)).count(), 3);
+    }
     for _ in 0..3 {
         let d = g.req();
         let ans = strat.choose_with_game(&g.observe_seat(0), &g).unwrap();

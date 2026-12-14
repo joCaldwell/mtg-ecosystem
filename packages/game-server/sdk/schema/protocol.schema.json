@@ -735,6 +735,13 @@
               "null"
             ]
           },
+          "taps": {
+            "description": "Explicit reservations for this plan. Empty keeps the current choices.",
+            "items": {
+              "$ref": "#/definitions/TapPick"
+            },
+            "type": "array"
+          },
           "token": {
             "type": "string"
           }
@@ -744,6 +751,17 @@
           "token"
         ],
         "type": "object"
+      },
+      "Color": {
+        "enum": [
+          "W",
+          "U",
+          "B",
+          "R",
+          "G",
+          "C"
+        ],
+        "type": "string"
       },
       "DecimalU64Counter": {
         "maxLength": 20,
@@ -882,6 +900,53 @@
           "others"
         ],
         "type": "string"
+      },
+      "TapPick": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
+          }
+        },
+        "required": [
+          "candidate"
+        ],
+        "type": "object"
+      },
+      "TapSymbol": {
+        "oneOf": [
+          {
+            "enum": [
+              "generic"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/definitions/Color"
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TriggerKey": {
         "description": "What identifies one triggered ability across its appearances (CR 603):\nan intrinsic ability by card and index, a static's grant by grantor card,\nstatic ability and change, an effect's grant by installer card, step and\nchange, a rule trigger by label.",
@@ -23185,46 +23250,6 @@
         ],
         "type": "object"
       },
-      "ManaPool": {
-        "additionalProperties": false,
-        "properties": {
-          "restricted": {
-            "description": "Eligible buckets in canonical rule and color order (CR 106.6).",
-            "items": {
-              "$ref": "#/definitions/RestrictedMana"
-            },
-            "type": "array"
-          },
-          "unrestricted": {
-            "additionalProperties": false,
-            "properties": {
-              "B": {
-                "$ref": "#/definitions/ExactQuantity"
-              },
-              "C": {
-                "$ref": "#/definitions/ExactQuantity"
-              },
-              "G": {
-                "$ref": "#/definitions/ExactQuantity"
-              },
-              "R": {
-                "$ref": "#/definitions/ExactQuantity"
-              },
-              "U": {
-                "$ref": "#/definitions/ExactQuantity"
-              },
-              "W": {
-                "$ref": "#/definitions/ExactQuantity"
-              }
-            },
-            "type": "object"
-          }
-        },
-        "required": [
-          "unrestricted"
-        ],
-        "type": "object"
-      },
       "ManaSpendEffect": {
         "description": "CR 106.6, 101.2: an effect on the spell the unit was spent to cast.",
         "oneOf": [
@@ -23661,17 +23686,13 @@
               "null"
             ]
           },
-          "pool_after": {
-            "$ref": "#/definitions/ManaPool"
-          },
           "source": {
             "type": "string"
           }
         },
         "required": [
           "source",
-          "option",
-          "pool_after"
+          "option"
         ],
         "type": "object"
       },
@@ -23699,7 +23720,6 @@
                   "$ref": "#/definitions/PaymentActivation"
                 },
                 "maxItems": 32,
-                "minItems": 1,
                 "type": "array"
               },
               "kind": {
@@ -23708,12 +23728,20 @@
               },
               "stack": {
                 "type": "string"
+              },
+              "taps": {
+                "description": "Explicit replacement reservations, at most one per cost symbol.\nAt least one activation or tap is required for a plan.",
+                "items": {
+                  "$ref": "#/definitions/TapPick"
+                },
+                "type": "array"
               }
             },
             "required": [
               "kind",
               "stack",
-              "activations"
+              "activations",
+              "taps"
             ],
             "type": "object"
           },
@@ -24620,7 +24648,7 @@
                 "type": "null"
               }
             ],
-            "description": "The staged activations followed by `fill`, when `fill` is not empty."
+            "description": "The staged activations followed by the proposed fill and taps."
           },
           "recommended": {
             "description": "Per offered source not yet staged: the one activation a click\ncommits. None for a tie, a side effect, mana chosen on activation,\nor restricted mana this purchase can't spend.",
@@ -24628,11 +24656,19 @@
               "$ref": "#/definitions/PlannedMana"
             },
             "type": "array"
+          },
+          "taps": {
+            "description": "Full replacement reservations for this fill, including existing taps.\nEmpty leaves reservations unchanged.",
+            "items": {
+              "$ref": "#/definitions/TapPick"
+            },
+            "type": "array"
           }
         },
         "required": [
           "paid",
           "fill",
+          "taps",
           "recommended"
         ],
         "type": "object"

@@ -696,9 +696,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const advised = startAutoPay(offeredAdvice, asked, view, revision);
   const suggested = offeredAs(staging?.fill ?? []);
   const fill = [...manual, ...suggested];
-  const plan = edited?.picks ?? suggested;
-  const paid = staging && (edited?.picks ? staging.paid : staging.projected ?? staging.paid);
-  const projected = !running && suggested.length ? staging?.projected ?? null : null;
+  // Core pairs a covered tap proposal with its exact fill, even when
+  // all it needs beyond the manual sources is a reservation.
+  const useFill = !edited?.picks || !!staging?.taps.length;
+  const plan = useFill ? fill : manual;
+  const paid = staging && (useFill ? staging.projected ?? staging.paid : staging.paid);
+  const projected = running ? null : staging?.projected ?? null;
   // While core's own fill auto-pays, its projection is what's committed.
   const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
   const hint = asked?.mana_hint?.kind;
@@ -738,14 +741,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     setNote(null);
     setRun(next);
     hostSent.current = hostKey;
-    void exchange({ stops: hostStops, pay: { revision, token: next.token, ...(explicit && { plan: [...next.plan] }) } }).then(
+    void exchange({ stops: hostStops, pay: { revision, token: next.token, ...(explicit && { plan: [...next.plan], taps: next.taps }) } }).then(
       (result) => { if (!result) stopRun(next, 'Host unavailable'); else if (!result.paying) stopRun(next, 'Payment stopped'); });
   };
   const attempted = useRef('');
   useEffect(() => {
     if (equivalent && !run && ready && asked && attempted.current !== identity) {
       attempted.current = identity;
-      runPlan({ stack: payStack!, resolving: payResolving, token: asked.token, plan: [] }, false);
+      runPlan({ stack: payStack!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
     }
   });
   // Without a stack entry the server accepts one activation per decision.
@@ -803,7 +806,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pay = () => {
     if (!ready || !asked) return;
     if (pilot && payStack) {
-      runPlan({ stack: payStack, resolving: payResolving, token: asked.token, plan: plan.map(p => p.plan) }, true);
+      const proposal = useFill && answered ? staging : null;
+      runPlan({ stack: payStack, resolving: payResolving, token: asked.token,
+        plan: [...stagedPlan, ...(proposal?.fill ?? [])], taps: proposal?.taps ?? [] }, true);
     } else {
       // Standalone mana abilities and off-stack costs have no autopilot
       // anchor. Confirm the atomic activation for the offered source.
@@ -1708,10 +1713,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     : { open: effectsShown, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); releaseStack(); setHot(null); },
     content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
-  // The table waits on another seat: its chip says so.
+  // The table waits on another seat: its chip says so, and every other
+  // opponent says it does not, so its chip keeps room for the tag.
   const table = useMemo(() => {
-    const waits = acting === null || !shown.opponents ? shown
-      : { ...shown, opponents: shown.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
+    const waits = !shown.opponents ? shown
+      : { ...shown, opponents: shown.opponents.map((seat) => ({ ...seat, acting: acting !== null && seat.id === seatHandle(acting) })) };
     // Life and hand size a beat has still to land read as they were until then.
     const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
       ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;

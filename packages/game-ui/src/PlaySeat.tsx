@@ -62,8 +62,9 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   const opened = useRef<HTMLButtonElement>(null);
   // The commander's full name shows while it fits the name's room (the free
   // space after it included), else its short name, else none (the title
-  // keeps it whole): never an ellipsis. Another seat's room reserves the
-  // Acting tag, so the choice holds as the table waits on one seat, then the next.
+  // keeps it whole): never an ellipsis. On a table that waits on players, another
+  // seat's room reserves the Acting tag, so the choice holds as the table waits
+  // on one seat, then the next.
   // For one room, text and font the choice only ever shortens, so a
   // measure that shifts with what it shows settles instead of looping.
   const nameRef = useRef<HTMLElement>(null);
@@ -97,9 +98,9 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
       probe.remove();
       return taken;
     };
-    const rest = range.getBoundingClientRect().width + (seat.acting || self ? 0 : span(styles.acting!, 'Acting'));
+    const rest = range.getBoundingClientRect().width + (seat.acting === false && !self ? span(styles.acting!, 'Acting') : 0);
     const room = name.getBoundingClientRect().width + (parseFloat(getComputedStyle(name).marginInlineEnd) || 0);
-    const fits = tiers.findIndex((text) => rest + span(styles.commander!, text) <= room + .5);
+    const fits = tiers.findIndex((text) => rest + span(styles.commander!, text) <= room);
     const key = [room, seat.name, full, !!seat.acting, page.fonts?.status].join('|');
     const next = Math.max(fits < 0 ? 2 : fits, key === settled.current ? brief : 0) as 0 | 1 | 2;
     settled.current = key;

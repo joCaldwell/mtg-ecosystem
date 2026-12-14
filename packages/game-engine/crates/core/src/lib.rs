@@ -89,4 +89,6 @@ pub use engine::{
 };
 pub use engine::{CounterChange, CounterCost, CounterHolder};
 pub use mtg_view::{CostChoiceAction, pick_feasible, pick_permits};
-pub use mtg_view::{ManaAmount, PaymentProgress, PlannedMana, StagedPayment, staged_payment};
+pub use mtg_view::{
+    ManaAmount, PaymentProgress, PlannedMana, StagedPayment, TapPick, staged_payment,
+};

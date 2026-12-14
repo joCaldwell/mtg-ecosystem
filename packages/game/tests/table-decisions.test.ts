@@ -350,8 +350,8 @@ test('auto-pay starts only from advice for the open decision and ends when the h
     shape: { shape: 'pay', cost, pool: pool(unrestricted), step: { step: 'produce', tap_payers: [], tapped: [], sources: objects.map((_, i) => ({ candidate: i, options: [] })), equivalent: false } },
   });
   const common = (token: string, revision = '7') => ({ protocol_version: 2, revision, token });
-  const plan = (token: string): PaymentAdviceResponse => ({ ...common(token), advice: { kind: 'plan', stack: 'stack-1', activations: [
-    { source: 'land-a', option: 0, color: 'G', pool_after: pool({ G: '1' }) },
+  const plan = (token: string): PaymentAdviceResponse => ({ ...common(token), advice: { kind: 'plan', stack: 'stack-1', taps: [], activations: [
+    { source: 'land-a', option: 0, color: 'G' },
   ] } });
   const finish = (token: string): PaymentAdviceResponse => ({ ...common(token), advice: { kind: 'answer', stack: 'stack-1', answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } } });
 
