@@ -470,7 +470,7 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
       return p != null && t != null ? `base power and toughness ${p}/${t}` : p != null ? `base power ${p}` : t != null ? `base toughness ${t}` : null;
     }
     case 'add_keywords':
-      return change.keywords.length ? `${verb('gains', 'gain')} ${list(change.keywords.map(keyword))}` : null;
+      return change.keywords.length ? `${verb('gains', 'gain')} ${list(granted(change.keywords))}` : null;
     case 'grant_ability':
       return `${verb('gains', 'gain')} an ability`;
     case 'remove_all_abilities':
@@ -613,6 +613,17 @@ function damageKind(kind: Arm<'prevent_damage'>['kind']): string {
 function keyword(name: Keyword): string {
   if (name === 'protection_from_everything') return 'protection from everything';
   return name.replaceAll('_', ' ');
+}
+
+/** A grant's keywords, its colour protections as one (CR 702.16g-h): "protection
+ * from white and from blue", all five "protection from each color". */
+function granted(names: readonly Keyword[]): string[] {
+  const hue = (name: Keyword) => /^protection_from_(white|blue|black|red|green)$/u.exec(name)?.[1];
+  const hues = [...new Set(names.flatMap((name) => hue(name) ?? []))];
+  if (hues.length < 2) return names.map(keyword);
+  const first = names.findIndex((name) => hue(name));
+  const one = hues.length === 5 ? 'protection from each color' : `protection from ${list(hues.map((h, i) => (i ? `from ${h}` : h)))}`;
+  return names.flatMap((name, i) => (i === first ? [one] : hue(name) ? [] : [keyword(name)]));
 }
 
 const COLORS: Record<Color, string> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green', C: 'colorless' };
