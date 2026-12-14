@@ -5,8 +5,8 @@
 //! command path as a human seat.
 use mtg_contracts::{CardKind, Color, Quantity};
 use mtg_core::{
-    Action, Answer, Candidate, Decision, Flag, JointRule, ObjectHandle, Observation, PayAnswer,
-    PayStep, PermittedView, Reason, Shape, Slot, TurnStep, Viewer, VisibleObject, Zone,
+    Action, Answer, Candidate, Decision, Flag, JointRule, ManaHint, ObjectHandle, Observation,
+    PayAnswer, PayStep, PermittedView, Reason, Shape, Slot, TurnStep, Viewer, VisibleObject, Zone,
 };
 use std::collections::BTreeMap;
 use std::{
@@ -37,10 +37,11 @@ pub trait SeatPolicy: Send {
 /// expensive spell its mana could cover, then activates offered abilities;
 /// it attacks the lowest-life opponent when no untapped blocker there would
 /// eat the attacker, blocks when the blocker survives or a lethal attack
-/// must be chumped, and points targets and choices at opponents. Each
-/// priority action is tried once a turn, so a cast whose payment rewinds is
-/// never offered again in a loop. Anything it can't answer goes to
-/// [`fallback`].
+/// must be chumped, and points targets and choices at opponents. It skips
+/// casts core's hint marks short, and each priority action is tried once a
+/// turn, so a cast whose payment rewinds is never offered again in a loop.
+/// A payment still open after [`PAY_FINISHES`] finishes is cancelled.
+/// Anything it can't answer goes to [`fallback`].
 #[derive(Default)]
 pub struct Scripted {
     /// The turn `tried` belongs to.
@@ -50,7 +51,13 @@ pub struct Scripted {
     tried: Vec<String>,
     /// Colors the payment in progress still lacks, for a mana color choice.
     needed: Vec<Color>,
+    /// Finishes answered since the seat's last priority decision.
+    finishes: u32,
 }
+/// A payment, nested mana-ability payments included, that is still open
+/// after this many finishes is cancelled (CR 734.1). A source whose own
+/// cost can't be met otherwise rewinds and is offered again forever.
+pub const PAY_FINISHES: u32 = 8;
 impl SeatPolicy for Scripted {
     fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
         let observation = input.observation;
@@ -176,7 +183,7 @@ impl SeatPolicy for Scripted {
             _ => fallback(input),
         };
         match answer {
-            Ok(answer) if d.shape.check(&answer).is_ok() => Ok(answer),
+            Ok(answer) if d.check(&answer).is_ok() => Ok(answer),
             _ => fallback(input),
         }
     }
@@ -184,10 +191,15 @@ impl SeatPolicy for Scripted {
 impl Scripted {
     fn priority(&mut self, table: &Table<'_>, d: &Decision<Viewer>) -> Result<Answer, String> {
         let v = table.v();
+        self.finishes = 0;
         if self.turn != v.turn.number {
             self.turn = v.turn.number;
             self.tried.clear();
         }
+        let short = match &d.mana_hint {
+            Some(ManaHint::ShortCasts { candidates }) => candidates.as_slice(),
+            _ => &[],
+        };
         let key = |action: &Action<Viewer>| match action {
             Action::Cast { card }
             | Action::CastBackFace { card }
@@ -201,8 +213,13 @@ impl Scripted {
         let offered: Vec<&Action<Viewer>> = d
             .candidates
             .iter()
-            .filter_map(|c| match c {
-                Candidate::Action { action } if !self.tried.contains(&key(action)) => Some(action),
+            .enumerate()
+            .filter_map(|(i, c)| match c {
+                Candidate::Action { action }
+                    if !self.tried.contains(&key(action)) && !short.contains(&(i as u32)) =>
+                {
+                    Some(action)
+                }
                 _ => None,
             })
             .collect();
@@ -251,7 +268,7 @@ impl Scripted {
     }
     /// CR 601.2g-h: tap sources until the pool covers the cost, sources of a
     /// still-missing color first; with nothing left, finish and let the
-    /// engine rewind the unpaid cast.
+    /// engine rewind the unpaid cast. Past [`PAY_FINISHES`], cancel.
     fn pay(
         &mut self,
         table: &Table<'_>,
@@ -260,6 +277,9 @@ impl Scripted {
         pool: &mtg_core::ManaPool,
         step: &PayStep,
     ) -> Result<Answer, String> {
+        if self.finishes >= PAY_FINISHES && d.cancel {
+            return Ok(Answer::Cancel);
+        }
         let finish = Answer::Pay {
             pay: PayAnswer::Finish {
                 undo_on_failure: true,
@@ -269,7 +289,8 @@ impl Scripted {
             let pay = pool.spend(cost).ok_or("pool cannot pay the cost")?;
             return Ok(Answer::Pay { pay });
         };
-        if pool.spend(cost).is_some() {
+        if pool.spend(cost).is_some() || self.finishes >= PAY_FINISHES {
+            self.finishes += 1;
             return Ok(finish);
         }
         let mut available = pool.available();
@@ -310,7 +331,10 @@ impl Scripted {
             Some(source) => Answer::Pay {
                 pay: PayAnswer::activate(source),
             },
-            None => finish,
+            None => {
+                self.finishes += 1;
+                finish
+            }
         })
     }
 }
@@ -940,13 +964,9 @@ impl Seats {
             seed,
             deadline: Instant::now() + *budget,
         };
-        let shape = &observation
-            .decision
-            .as_ref()
-            .ok_or("no pending decision")?
-            .shape;
+        let decision = observation.decision.as_ref().ok_or("no pending decision")?;
         match policy.decide(&input) {
-            Ok(answer) if Instant::now() <= input.deadline && shape.check(&answer).is_ok() => {
+            Ok(answer) if Instant::now() <= input.deadline && decision.check(&answer).is_ok() => {
                 Ok(answer)
             }
             _ => fallback(&input),
@@ -957,6 +977,32 @@ impl Seats {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scripted_cancels_a_payment_that_keeps_rewinding() {
+        use serde_json::json;
+        let opening = include_str!("../../game/fixtures/foundations-opening/opening-seat0.json");
+        let mut fixture: serde_json::Value = serde_json::from_str(opening).unwrap();
+        let o = &mut fixture["resume"]["state"]["observation"];
+        o["decision"]["reason"] = json!({"reason": "mana"});
+        o["decision"]["cancel"] = true.into();
+        o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "activate_mana", "object": "prism"}}]);
+        let mut seats = Seats::scripted(Automation::parse("0@0").unwrap());
+        let mut answer = |sources: serde_json::Value| {
+            o["decision"]["shape"] = json!({"shape": "pay", "cost": {"generic": "0", "colored": ["U"]}, "pool": {"unrestricted": {}},
+                "step": {"step": "produce", "sources": sources, "tap_payers": [], "tapped": [], "equivalent": false}});
+            let observation = serde_json::from_value(o.clone()).unwrap();
+            let v = serde_json::to_value(seats.decide(0, &observation, 0).unwrap()).unwrap();
+            v["pay"].get("step").unwrap_or(&v["answer"]).clone()
+        };
+        let (s, n) = (json!([{"candidate": 0, "options": []}]), json!([]));
+        for _ in 0..PAY_FINISHES {
+            assert_eq!(
+                [answer(s.clone()), answer(n.clone())],
+                ["activate", "finish"]
+            );
+        }
+        assert_eq!([answer(n), answer(s)], ["cancel", "cancel"]);
+    }
     // Two targets that must differ (CR 115.3): each slot's first candidate
     // collides, so the alternatives start with a distinct pair.
     #[test]
