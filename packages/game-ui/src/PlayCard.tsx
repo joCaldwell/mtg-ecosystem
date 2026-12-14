@@ -306,7 +306,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // A text-only face holds its badges in one row in its foot, an art face in
   // a column under its top, and a split's tapped part in a column on its edge:
   // the ones that do not fit, from the end, fold into a "⋯N" chip that opens
-  // the preview. The seat it attacks (or the player it is attached to) never folds.
+  // the preview. The seat it attacks (or the player it is attached to) folds only as a split aim too wide for the badges.
   const badgesRef = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(0);
   // The sizes whose badges sit beside the card (not in it, not hidden).
@@ -324,15 +324,19 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       const items = [...row.children].flatMap((item) => item.hasAttribute('data-counters') ? [...item.children] : [item])
         .filter((item): item is HTMLElement => item instanceof HTMLElement && !item.hasAttribute('data-fold'));
       const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0;
-      const kept = items.filter((item) => item.hasAttribute('data-aim') || (column && item.hasAttribute('data-identity')));
+      // The fold chip's width is fixed (.fold), so each fit needs one pass.
+      const wide = (column ? parseFloat(style.maxInlineSize) : row.clientWidth) + .5, chip = parseFloat(style.fontSize) * 2.6 + gap;
+      // The aim stays out; only a split aim too wide for the badges beside the chip folds like the rest.
+      const aim = (item: HTMLElement) => item.hasAttribute('data-aim') && (!item.hasAttribute('data-split') || item.offsetWidth <= (column ? wide : wide - chip));
+      const kept = items.filter((item) => aim(item) || (column && item.hasAttribute('data-identity')));
       const rest = items.filter((item) => !kept.includes(item));
       let over: HTMLElement[];
       if (column) {
-        // A column (an art face's, or the edge's): its count and aim always
+        // A column (an art face's, or the edge's): its count and aim
         // show; another badge (on the edge the power/toughness too) wider than
         // the column folds, and from the first that passes its height (less the
         // chip's, a badge high), the rest.
-        const wide = parseFloat(style.maxInlineSize) + .5, high = parseFloat(style.maxBlockSize) + .5;
+        const high = parseFloat(style.maxBlockSize) + .5;
         const fits = (room: number) => {
           let used = kept.reduce((sum, item) => sum + item.offsetHeight + gap, -gap);
           return rest.filter((item) => item.offsetWidth > wide || (used += item.offsetHeight + gap) > room);
@@ -340,12 +344,10 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         over = fits(high);
         if (over.length) over = fits(high - gap - Math.max(...items.map((item) => item.offsetHeight)));
       } else {
-        const room = row.clientWidth + .5, widths = rest.map((item) => item.offsetWidth);
+        const widths = rest.map((item) => item.offsetWidth);
         let used = kept.reduce((sum, item) => sum + item.offsetWidth + gap, 0), shown = rest.length;
-        if (widths.reduce((sum, w) => sum + w, used + gap * (rest.length - 1)) > room) {
-          // The chip's width is fixed (.fold), so the fit needs one pass.
-          const chip = parseFloat(style.fontSize) * 2.6 + gap;
-          for (shown = 0; shown < rest.length && used + widths[shown]! + chip <= room; shown++) used += widths[shown]! + gap;
+        if (widths.reduce((sum, w) => sum + w, used + gap * (rest.length - 1)) > wide) {
+          for (shown = 0; shown < rest.length && used + widths[shown]! + chip <= wide; shown++) used += widths[shown]! + gap;
         }
         over = rest.slice(shown);
       }
