@@ -2818,6 +2818,7 @@ fn may_move(node: &Node) -> bool {
             | ResolutionCost::RemovePlayerCounters { .. }
             | ResolutionCost::RemoveSourceCounters { .. }
             | ResolutionCost::PlaceCounters { .. }
+            | ResolutionCost::RemoveChosenCounters { .. }
             | ResolutionCost::Loyalty { .. } => false,
         },
         _ => false,
@@ -3222,7 +3223,6 @@ mod tests {
             player: ty.clone(),
             count: Some(kir::Amount::fixed(1)),
             what: SetExpr::battlefield(kir::Pred(vec![])),
-            greatest_power: false
         })));
         assert!(!feas(&Node::Optional {
             chooser: ty,

@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::{Notify, Semaphore, oneshot, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
 // Two per seat: one commit wakes every seat's resume long-poll at once, and a
 // status or page-load read may overlap it.
@@ -79,6 +79,12 @@ pub struct Broker {
     notify: Arc<Notify>,
     reader: Arc<Mutex<Option<Reader>>>,
     reader_admission: Arc<Semaphore>,
+    /// The lifecycle's own reads: a reserved permit that HTTP readers never
+    /// take, so a full `reader_admission` cannot fail the host's seat-0 loop.
+    host_admission: Arc<Semaphore>,
+    /// The operator's supervision reads, reserved apart from both HTTP readers
+    /// and the lifecycle loop so relayed reads never starve them.
+    supervisor_admission: Arc<Semaphore>,
     advice_admission: Arc<Semaphore>,
     /// Committed per-seat stream heads from the worker's replies; None once the
     /// broker is finished. Long-polls wait here instead of re-querying.
@@ -106,6 +112,8 @@ impl Broker {
             notify: Arc::new(Notify::new()),
             reader: Arc::new(Mutex::new(Some(process.resume_reader()))),
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
+            host_admission: Arc::new(Semaphore::new(1)),
+            supervisor_admission: Arc::new(Semaphore::new(1)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
             heads: Arc::new(watch::Sender::new(Some(process.ready().heads))),
             running: Arc::new(watch::Sender::new(false)),
@@ -179,15 +187,49 @@ impl Broker {
         }
     }
     pub(crate) async fn resume(&self, seat: u8) -> Result<SeatResume, BrokerError> {
-        self.read_committed(&self.reader_admission, move |reader| reader.read(seat))
+        let permit = Self::admit(&self.reader_admission)?;
+        self.read_committed(permit, move |reader| reader.read(seat))
             .await
     }
 
-    pub(crate) async fn clock_expired(&self, seat: u8) -> Result<bool, BrokerError> {
-        self.read_committed(&self.reader_admission, move |reader| {
-            reader.clock_expired(seat)
-        })
-        .await
+    /// The lifecycle's resume: waits for its reserved permit, never Busy.
+    pub(crate) async fn host_resume(&self, seat: u8) -> Result<SeatResume, BrokerError> {
+        let permit = self.host_permit().await?;
+        self.read_committed(permit, move |reader| reader.read(seat))
+            .await
+    }
+
+    /// The operator's supervision read of `seat`: waits for its own reserved permit.
+    pub(crate) async fn supervise(&self, seat: u8) -> Result<SeatResume, BrokerError> {
+        let permit = Self::reserved(&self.supervisor_admission).await?;
+        self.read_committed(permit, move |reader| reader.read(seat))
+            .await
+    }
+
+    /// The lifecycle's clock read, on the same reserved permit.
+    pub(crate) async fn host_clock_expired(&self, seat: u8) -> Result<bool, BrokerError> {
+        let permit = self.host_permit().await?;
+        self.read_committed(permit, move |reader| reader.clock_expired(seat))
+            .await
+    }
+
+    async fn host_permit(&self) -> Result<OwnedSemaphorePermit, BrokerError> {
+        Self::reserved(&self.host_admission).await
+    }
+
+    async fn reserved(admission: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, BrokerError> {
+        admission
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| BrokerError::Unavailable)
+    }
+
+    fn admit(admission: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, BrokerError> {
+        admission
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| BrokerError::Busy)
     }
 
     pub(crate) async fn advise<T: Send + 'static>(
@@ -195,7 +237,8 @@ impl Broker {
         seat: u8,
         advice: impl FnOnce(SeatResume) -> T + Send + 'static,
     ) -> Result<T, BrokerError> {
-        self.read_committed(&self.advice_admission, move |reader| {
+        let permit = Self::admit(&self.advice_admission)?;
+        self.read_committed(permit, move |reader| {
             reader.read_for_advice(seat).map(advice)
         })
         .await
@@ -203,13 +246,9 @@ impl Broker {
 
     async fn read_committed<T: Send + 'static>(
         &self,
-        admission: &Arc<Semaphore>,
+        permit: OwnedSemaphorePermit,
         read: impl FnOnce(Reader) -> Result<T, String> + Send + 'static,
     ) -> Result<T, BrokerError> {
-        let permit = admission
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| BrokerError::Busy)?;
         let reader = self
             .reader
             .lock()
@@ -461,6 +500,8 @@ mod tests {
             notify: Arc::new(Notify::new()),
             reader: Arc::new(Mutex::new(None)),
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
+            host_admission: Arc::new(Semaphore::new(1)),
+            supervisor_admission: Arc::new(Semaphore::new(1)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
             heads: Arc::new(watch::Sender::new(Some([0; 4]))),
             running: Arc::new(watch::Sender::new(false)),
@@ -588,6 +629,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(broker.resume(0).await, Err(BrokerError::Busy));
+        // The lifecycle's reads keep their reserved permit under a full house,
+        // and supervision keeps its own while the lifecycle holds that one.
+        assert!(broker.host_resume(0).await.is_ok());
+        let host = broker.host_permit().await.unwrap();
+        assert!(broker.supervise(0).await.is_ok());
+        drop(host);
         assert!(broker.queue.lock().unwrap().requests.is_empty());
         drop(permits);
         assert!(broker.resume(0).await.is_ok());

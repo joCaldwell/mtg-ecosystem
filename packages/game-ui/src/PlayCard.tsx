@@ -162,18 +162,21 @@ export function FaceDownMark() {
 export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked' | 'banner' | 'stack' | 'row';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
-export function PlayCardView({ card, zone, size = 'field', group, attacks, lifted = false, spent = 0, style, body, children }: {
+export function PlayCardView({ card, zone, size = 'field', group, attacks, lifted = false, spent = 0, edge = false, style, body, children }: {
   card: PlayCard;
   zone: string;
   size?: PlayCardSize;
   /** Every handle in this card's stack, this card last. */
-  group?: readonly string[];
+  group?: readonly string[] | undefined;
   /** The stack's attackers by seat, when they attack more than one. */
   attacks?: readonly PlayAttackCount[];
   /** Held over its own row during a drag: its place closes up. */
   lifted?: boolean;
   /** How many of its stack are committed to a cost being paid. */
   spent?: number;
+  /** The tapped part of a partly tapped stack: only its edge shows, behind
+   * the untapped part, and holds its badges in a column. */
+  edge?: boolean;
   style?: CSSProperties;
   /** Drawn in place of the card's face, such as a stack row. */
   body?: ReactNode;
@@ -191,6 +194,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // The face spends the next copy not yet picked. Each staged pip can undo its own copy.
   const chosen = ids.reduce((last, id, i) => offers[i] && !offers[i]?.output && !offers[i]?.picked ? id : last, card.id);
   const candidate = offers[ids.indexOf(chosen)] ?? offer(chosen);
+  // A stack with a copy picked shows it while it still offers another.
+  const copyPicked = ids.length > 1 && offers.some((o) => o?.picked && !o.quiet && !o.output);
   // A card holding an amount stands alone (candidateSplit).
   const amount = play.adapter.amount?.(card.id) ?? null;
   // The host's suggested mana, over the whole stack.
@@ -210,14 +215,15 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
   // The host's own menu on a stack object replaces the card menu there.
   const stackMenu = zone === play.stackZone && (play.adapter.stackMenu?.has(card.id) ?? false);
-  function openMenu(element: HTMLElement, x: number, y: number) {
+  /** With `id`, the menu of that one candidate's choices, not the selection's. */
+  function openMenu(element: HTMLElement, x: number, y: number, id?: string) {
     play.hover(null, null);
     if (stackMenu) { play.adapter.stackMenu!.open(card.id, element); return; }
-    play.openMenu({ id: card.id, ids: menuIds(), group: ids, zone }, x, y, element);
+    play.openMenu({ id: id ?? card.id, ids: id ? [id] : menuIds(), group: ids, zone, name: card.face.name }, x, y, element);
   }
   function click(e: MouseEvent<HTMLElement>) {
     if (suppressClick.current) { suppressClick.current = false; return; }
-    if (candidate) { play.adapter.choose?.(chosen); return; }
+    if (candidate) { if (play.adapter.choose?.(chosen) === 'menu') openMenu(e.currentTarget, e.clientX, e.clientY, chosen); return; }
     if (e.ctrlKey || e.metaKey || e.shiftKey) { play.select(ids, 'toggle'); return; }
     // The host decides per zone what a click means; the setting marks which
     // gesture is primary.
@@ -237,7 +243,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       openMenu(e.currentTarget, box.left + box.width / 2, box.top + box.height / 2);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (candidate) play.adapter.choose?.(chosen);
+      if (candidate) { if (play.adapter.choose?.(chosen) === 'menu') { const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.top, chosen); } }
       // Enter on a stack object opens its menu: its actions are never one key away.
       else if (zone === play.stackZone) { const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.bottom); }
       else if (!play.adapter.activate(card.id, zone, play.settings.activation, true)) play.select([card.id], 'replace');
@@ -296,40 +302,66 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       : enchanting ? <span className={styles.attack} data-attached="" title={enchanting.label}>
         <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
       </span> : null;
-  // A text-only face holds its badges in one row in its foot: the ones that
-  // do not fit, from the end, fold into a "⋯N" chip that opens the preview.
+  // A text-only face holds its badges in one row in its foot, an art face in
+  // a column under its top, and a split's tapped part in a column on its edge:
+  // the ones that do not fit, from the end, fold into a "⋯N" chip that opens
+  // the preview.
   const badgesRef = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(0);
   // The sizes whose badges sit beside the card (not in it, not hidden).
-  const oneRow = showText && size !== 'mini' && size !== 'hand' && size !== 'row' && size !== 'tucked';
+  const beside = size !== 'mini' && size !== 'hand' && size !== 'row' && size !== 'tucked';
+  const oneRow = showText && beside, column = !showText && beside || edge;
+  const folds = oneRow || column;
   const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.length}` : '', tucked.length, ids.length, spent,
     marks.map((m) => `${m.key}:${m.value}`).join(), effects.map((e) => e.id).join(), counterButton, counters.map((c) => `${c.key}:${c.value}`).join()].join('/');
   useLayoutEffect(() => {
     const row = badgesRef.current;
-    if (!oneRow || !row) { setFolded(0); return; }
+    if (!folds || !row) { setFolded(0); return; }
     function fit(row: HTMLElement) {
-      const items = [...row.children].filter((item): item is HTMLElement => item instanceof HTMLElement && !item.hasAttribute('data-fold'));
-      for (const item of items) item.removeAttribute('data-over');
-      const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0, room = row.clientWidth + .5;
-      const widths = items.map((item) => item.offsetWidth);
-      let shown = items.length;
-      if (widths.reduce((sum, w) => sum + w, gap * (items.length - 1)) > room) {
-        // The chip's width is fixed (.fold), so the fit needs one pass.
-        const chip = parseFloat(style.fontSize) * 2.6 + gap;
-        let used = 0;
-        for (shown = 0; shown < items.length && used + widths[shown]! + chip <= room; shown++) used += widths[shown]! + gap;
+      // Each counter folds on its own, not the counters button whole.
+      for (const item of row.querySelectorAll('[data-over]')) item.removeAttribute('data-over');
+      const items = [...row.children].flatMap((item) => item.hasAttribute('data-counters') ? [...item.children] : [item])
+        .filter((item): item is HTMLElement => item instanceof HTMLElement && !item.hasAttribute('data-fold'));
+      const style = getComputedStyle(row), gap = parseFloat(style.columnGap) || 0;
+      let over: HTMLElement[];
+      if (column) {
+        // A column (an art face's, or the edge's): its count always shows;
+        // another badge (on the edge the power/toughness too) wider than the
+        // column folds, and from the first that passes its height (less the
+        // chip's, a badge high), the rest.
+        const wide = parseFloat(style.maxInlineSize) + .5, high = parseFloat(style.maxBlockSize) + .5;
+        const count = items.find((item) => item.hasAttribute('data-identity'));
+        const fits = (room: number) => {
+          let used = count ? count.offsetHeight : -gap;
+          return items.filter((item) => item !== count && (item.offsetWidth > wide || (used += item.offsetHeight + gap) > room));
+        };
+        over = fits(high);
+        if (over.length) over = fits(high - gap - Math.max(...items.map((item) => item.offsetHeight)));
+      } else {
+        const room = row.clientWidth + .5, widths = items.map((item) => item.offsetWidth);
+        let shown = items.length;
+        if (widths.reduce((sum, w) => sum + w, gap * (items.length - 1)) > room) {
+          // The chip's width is fixed (.fold), so the fit needs one pass.
+          const chip = parseFloat(style.fontSize) * 2.6 + gap;
+          let used = 0;
+          for (shown = 0; shown < items.length && used + widths[shown]! + chip <= room; shown++) used += widths[shown]! + gap;
+        }
+        over = items.slice(shown);
       }
-      for (const item of items.slice(shown)) item.setAttribute('data-over', '');
-      setFolded(items.length - shown);
+      for (const item of over) item.setAttribute('data-over', '');
+      for (const group of row.querySelectorAll(':scope > [data-counters]')) if (![...group.children].some((c) => !c.hasAttribute('data-over'))) group.setAttribute('data-over', '');
+      setFolded(over.length);
     }
     fit(row);
     const resize = new ResizeObserver(() => fit(row));
     resize.observe(row.parentElement!);
     return () => {
       resize.disconnect();
-      for (const item of row.children) item.removeAttribute('data-over');
+      for (const item of row.querySelectorAll('[data-over]')) item.removeAttribute('data-over');
     };
-  }, [oneRow, badgeKey]);
+  }, [folds, column, badgeKey, stats]);
+  // On a split's edge the power/toughness is the column's first badge, folding like the rest.
+  const statsPill = stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>;
   // A hand card carries its badges inside it, so they turn and rise with
   // the card in a fanned hand.
   const overlays = <>
@@ -341,7 +373,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         which peek out above it anyway. A
         token is a small mark in the top-left corner's notch. */}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
-    {(aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats ? '' : undefined} ref={badgesRef}>
+    {((edge && stats) || aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats && !edge ? '' : undefined} ref={badgesRef}>
+      {edge && statsPill}
       {aim}
       {ids.length > 1 && <span className={styles.mark} data-identity="">
         <span className={styles.count} aria-hidden="true">{spent ? `${ids.length - spent}/${ids.length}` : `×${ids.length}`}</span>
@@ -350,24 +383,24 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {effects.length > 0 && <PlayEffectMarks effects={effects} place="card"
         onTip={(group, element) => play.tip(group ? { cards: ids, group } : null, element)} />}
       {counters.length > 0 && (counterButton
-        ? <button type="button" className={styles.counters} aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
+        ? <button type="button" className={styles.counters} data-counters="" aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
           aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}
           onClick={(e) => { e.stopPropagation(); editCounters(); }}>
           {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
         </button>
-        : <span className={styles.counters}>{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
+        : <span className={styles.counters} data-counters="">{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
       {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
         <PlayIcon name="link" />{tucked.length}
       </span>}
-      {oneRow && folded > 0 && <button type="button" className={`${styles.mark} ${styles.fold}`} data-fold="" tabIndex={-1}
+      {folds && folded > 0 && <button type="button" className={`${styles.mark} ${styles.fold}`} data-fold="" tabIndex={-1}
         aria-label={`${folded} more on ${card.face.name}`} title={`${folded} more`}
         onClick={(e) => { e.stopPropagation(); if (cardRef.current) play.inspect(card, cardRef.current); }}>
         <PlayIcon name="more" />{folded}
       </button>}
     </div>}
-    {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
+    {!edge && statsPill}
   </>;
-  return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
+  return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-edge={edge || undefined} data-stacked={ids.length > 1 || undefined}
     data-committed={card.committed || undefined} data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined}
     data-tone={(attack ?? enchanting)?.tone ?? card.onStack?.tone} data-casting={card.onStack?.casting || undefined} data-lifted={lifted || undefined}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
@@ -377,7 +410,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {children}
     {offerList && <span id={offersId} hidden>{offerList}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked ? 'picked' : candidate && !candidate.quiet ? '' : undefined} data-suggested={suggest.length ? '' : undefined}
+      data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet ? '' : undefined} data-suggested={suggest.length ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={cardRef}
       {...drop.state} {...drop.handlers}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest)}

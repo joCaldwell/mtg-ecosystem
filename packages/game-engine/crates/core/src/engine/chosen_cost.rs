@@ -3,7 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
-use mtg_contracts::kir::{Atom, Pred};
+use activation_payment::PaymentBinding;
+use mtg_contracts::kir::{Atom, CounterKind, Pred, ValueKind};
 
 pub(super) mod contribution;
 mod mana;
@@ -57,11 +58,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn invocation_counter_placement(
+    pub(super) fn invocation_counter_term(
         &self,
         entry: &StackInstance,
     ) -> Result<Option<CostTerm>, String> {
-        invocation_counter_placement(self, entry)
+        invocation_counter_term(self, entry)
     }
     #[inline]
     pub(super) fn chosen_cost_frame(cast: Casting) -> Frame {
@@ -339,7 +340,41 @@ fn counter_cost_choices(txn: &RulesTxn, player: PlayerId, filter: &Pred) -> Vec<
         .collect()
 }
 
-fn invocation_counter_placement(
+/// CR 118.3, 601.2h: an open removal sees all counters before selection.
+/// After binding, only the exact kind the payer chose can fund the cost.
+pub(super) fn counter_term_recipient(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: ObjectId,
+    term: &CostTerm,
+    bound: Option<&CounterKind>,
+) -> bool {
+    counter_cost_recipient(txn, player, object, term.chosen_counter_subject())
+        && match term {
+            CostTerm::RemoveChosenCounters {
+                counter, amount, ..
+            } => txn
+                .current(object)
+                .is_ok_and(|row| row.counters_of(counter.as_ref().or(bound)) >= *amount),
+            _ => true,
+        }
+}
+
+pub(super) fn counter_term_choices(
+    txn: &RulesTxn,
+    player: PlayerId,
+    term: &CostTerm,
+) -> Vec<ObjectId> {
+    txn.state
+        .rules
+        .objects
+        .values()
+        .filter(|row| counter_term_recipient(txn, player, row.id, term, None))
+        .map(|row| row.id)
+        .collect()
+}
+
+fn invocation_counter_term(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Option<CostTerm>, String> {
@@ -350,7 +385,7 @@ fn invocation_counter_placement(
     };
     Ok(terms
         .into_iter()
-        .find(|term| term.chosen_counter_placement().is_some()))
+        .find(|term| term.chosen_counter_subject().is_some()))
 }
 
 fn chosen_cost_frame(cast: Casting) -> Frame {
@@ -454,8 +489,10 @@ fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTer
     if let (Some(modal), Some(mask)) = (&definition.modal_spell, entry.mode_mask) {
         terms.extend(modal.selected_cost_terms(mask, is_copy)?);
     }
-    if entry.uses_printed_graveyard_route() && !is_copy {
-        terms.extend_from_slice(&definition.graveyard_costs);
+    if matches!(entry.cast_from, Zone::Graveyard { .. }) && !is_copy {
+        terms.extend_from_slice(
+            txn.graveyard_route_terms(definition, entry.play_permission.as_ref()),
+        );
     }
     Ok(terms)
 }
@@ -706,28 +743,66 @@ fn next_chosen_objects(
     eligible.truncate(eligible.len().saturating_sub(count - prefix.len() - 1));
     Ok(eligible)
 }
+/// CR 601.2h, 122.1: after selecting the permanent, only distinct kinds
+/// require another decision. Rebuild this same offer for a saved prefix.
+fn counter_cost_request(
+    txn: &RulesTxn,
+    player: PlayerId,
+    term: &CostTerm,
+    selected: &[ObjectId],
+) -> Result<Option<Decision<Rules>>, String> {
+    if let [object] = selected
+        && matches!(term, CostTerm::RemoveChosenCounters { counter: None, .. })
+        && counter_term_recipient(txn, player, *object, term, None)
+    {
+        let candidates: Vec<_> = txn
+            .current(*object)?
+            .counter_kinds()
+            .map(|counter| Candidate::CounterKind { counter })
+            .collect();
+        return Ok((candidates.len() > 1).then(|| {
+            txn.pick(
+                player,
+                Reason::ChooseValue {
+                    kind: ValueKind::CounterKind,
+                },
+                candidates,
+                1,
+                1,
+            )
+        }));
+    }
+    if !selected.is_empty() {
+        return Ok(None);
+    }
+    let eligible = counter_term_choices(txn, player, term);
+    let action = match term {
+        CostTerm::RemoveChosenCounters {
+            counter, amount, ..
+        } => CostChoiceAction::RemoveCounters {
+            counter: counter.clone(),
+            amount: amount.clone(),
+        },
+        _ => {
+            let (_, counter, amount) =
+                term.chosen_counter_placement().ok_or("counter cost term")?;
+            CostChoiceAction::PlaceCounters {
+                counter: counter.clone(),
+                amount: amount.clone(),
+            }
+        }
+    };
+    Ok((!eligible.is_empty())
+        .then(|| txn.pick_objects(player, Reason::ChosenObjectCost { action }, eligible, 1)))
+}
+
 fn chosen_cost_request(
     txn: &RulesTxn,
     selected: &[ObjectId],
 ) -> Result<Option<Decision<Rules>>, String> {
     let entry = txn.top()?;
-    if let Some(term) = txn.invocation_counter_placement(entry)?
-        && let Some((filter, counter, amount)) = term.chosen_counter_placement()
-    {
-        let eligible = txn.counter_cost_choices(entry.controller, filter);
-        return Ok((selected.is_empty() && !eligible.is_empty()).then(|| {
-            txn.pick_objects(
-                entry.controller,
-                Reason::ChosenObjectCost {
-                    action: CostChoiceAction::PlaceCounters {
-                        counter: counter.clone(),
-                        amount: amount.clone(),
-                    },
-                },
-                eligible,
-                1,
-            )
-        }));
+    if let Some(term) = txn.invocation_counter_term(entry)? {
+        return counter_cost_request(txn, entry.controller, &term, selected);
     }
     let cost = txn
         .invocation_chosen_cost(entry)?
@@ -780,23 +855,40 @@ fn chosen_cost_step(
     mut selected: Vec<ObjectId>,
 ) -> Result<(), String> {
     let entry = txn.top()?;
-    if let Some(term) = txn.invocation_counter_placement(entry)?
-        && let Some((filter, ..)) = term.chosen_counter_placement()
-    {
-        let eligible = txn.counter_cost_choices(entry.controller, filter);
-        if eligible.is_empty() {
-            return reverse_unpayable_choice(txn, cast, "counter placement cost no longer payable");
-        }
-        let object = txn
+    if let Some(term) = txn.invocation_counter_term(entry)? {
+        let Some(offer) = counter_cost_request(txn, entry.controller, &term, &selected)? else {
+            return reverse_unpayable_choice(txn, cast, "counter cost no longer payable");
+        };
+        let pending = txn
             .rules_mut()
             .pending
             .take()
-            .ok_or("missing cost selection")?
-            .object()?;
-        if !selected.is_empty() || eligible.binary_search(&object).is_err() {
-            return Err("ineligible counter placement cost selection".into());
+            .ok_or("missing counter cost selection")?;
+        let pick = pending.one()?;
+        if !offer.candidates.contains(pick) {
+            return Err("ineligible counter cost selection".into());
         }
-        return txn.payment_step_with_objects(cast, &[object]);
+        let counter = match pick {
+            Candidate::Object { object } => {
+                selected.push(*object);
+                if matches!(term, CostTerm::RemoveChosenCounters { counter: None, .. }) {
+                    let kinds: Vec<_> = txn.current(*object)?.counter_kinds().collect();
+                    match kinds.as_slice() {
+                        [] => return Err("missing counter kind".into()),
+                        [only] => Some(only.clone()),
+                        _ => {
+                            txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
+                            return Ok(());
+                        }
+                    }
+                } else {
+                    None
+                }
+            }
+            Candidate::CounterKind { counter } => Some(counter.clone()),
+            _ => return Err("unexpected counter cost selection".into()),
+        };
+        return txn.payment_step_with_objects(cast, &PaymentBinding { selected, counter });
     }
     let cost = txn
         .invocation_chosen_cost(entry)?
@@ -833,7 +925,7 @@ fn chosen_cost_step(
             return Ok(());
         }
         if picked.is_empty() && complete {
-            return txn.payment_step_with_objects(cast, &selected);
+            return txn.payment_step_with_objects(cast, &PaymentBinding::objects(selected));
         }
         txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
         return Ok(());
@@ -855,7 +947,7 @@ fn chosen_cost_step(
         .ok_or("missing cost selection")?
         .object()?;
     if extend_chosen_objects(&cost, &eligible, &mut selected, object)? {
-        txn.payment_step_with_objects(cast, &selected)
+        txn.payment_step_with_objects(cast, &PaymentBinding::objects(selected))
     } else {
         txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
         Ok(())
@@ -1125,8 +1217,7 @@ fn validate_chosen_cost_frame(
     cast: &Casting,
     prefix: &[ObjectId],
 ) -> Result<(), String> {
-    if txn.invocation_counter_placement(entry)?.is_none()
-        && txn.invocation_chosen_cost(entry)?.is_none()
+    if txn.invocation_counter_term(entry)?.is_none() && txn.invocation_chosen_cost(entry)?.is_none()
     {
         return Err("snapshot lacks chosen-object cost".into());
     }

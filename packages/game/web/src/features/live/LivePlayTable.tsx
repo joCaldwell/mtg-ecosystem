@@ -306,10 +306,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
   const carried = current && asked && kept.current && kept.current.tried !== requestKey ? stagedOrder(asked, kept.current.staged) : null;
-  // The stack replays each view's events (design E); the rest follows the latest view.
+  // The stack replays each view's events (design E); the rest follows the
+  // latest view. An ended game shows its final board at once: automated
+  // seats can queue turns of beats after the viewer is out.
   const tones = useMemo(() => seatTones(view), [view]);
   const beat = useStackBeats({ scope, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
-    speed: beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects });
+    speed: over !== null ? 'instant' : beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects });
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
   // Stops changed while a decision is open govern later steps only: that
@@ -434,6 +436,30 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     splitShown.current = identity;
     setFocus(splitBoard);
   }, [identity, splitBoard]);
+  // So does a pick whose every candidate sits on one other seat's board, such
+  // as a set kept for that player; the table comes back to the viewer's own
+  // board when the decision moves on, unless they looked elsewhere.
+  const pickBoards = current && pick && asked?.reason.reason !== 'priority'
+    ? new Set(pick.options.map((option) => (option.handle ? opponentCards.get(option.handle) : undefined) ?? null)) : null;
+  const pickBoard = pickBoards?.size === 1 ? [...pickBoards][0] : null;
+  const pickOpened = useRef<{ identity: string; board: string } | null>(null);
+  useEffect(() => {
+    const opened = pickOpened.current;
+    if (pickBoard) {
+      if (opened?.identity === identity) return;
+      pickOpened.current = { identity, board: pickBoard };
+      setFocus(pickBoard);
+    } else if (opened && splitBoard === undefined && (opened.identity !== identity || (!current && request?.player !== view.viewer))) {
+      // Moved on: a new decision, or another seat's turn to decide.
+      pickOpened.current = null;
+      setFocus((focus) => (focus === opened.board ? null : focus));
+    }
+  }, [identity, pickBoard, splitBoard, current, request?.player, view.viewer]);
+  // A pick whose every candidate is an object on the stack, open until a
+  // single pick is made: a narrow table opens its stack list for it (PlayAdapter.stackChoice).
+  const stackCards = new Set(model.stack?.cards.map((card) => card.id));
+  const stackOffers = current && pick && asked?.reason.reason !== 'priority' ? pick.options.filter((option) => option.index !== pick.pass) : [];
+  const stackChoice = stackOffers.length > 0 && stackOffers.every((option) => option.handle && stackCards.has(option.handle)) && (!pick?.single || state.picks.every((slot) => !slot?.length));
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
@@ -888,8 +914,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [found, setFound] = useState({ key: '', text: '' });
   const [keysOpen, setKeysOpen] = useState(false);
   const [alternate, setAlternate] = useState(false);
+  // The open Gallery's tile copies, by member (set below, read by the adapter).
+  const tileCopies = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
   const adapter = useMemo((): PlayAdapter => ({
     canAct: (seat) => seat === own,
+    stackChoice,
     // Live cards move only by core's answers: no manual edit.
     activate: () => true,
     menu: ({ id, ids, group }) => {
@@ -988,6 +1017,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const here = offered(id);
       if (!here.length) return null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
+      // One pick from a Gallery tile's copies: the picked copy alone answers, so the tile gives it back.
+      if (pick.single && !picked && (tileCopies.current.get(id) ?? []).some((copy) => copy !== id && offered(copy).some((o) => state.picks[o.slot]?.includes(o.index)))) return null;
       // No slot can take it and it holds no pick: unlit until a pick is removed.
       if (!takes(here)) return null;
       const verbs = [...new Set(here.map((option) => option.verb))];
@@ -1019,10 +1050,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const here = offered(id);
       // Several candidates on one card (two costs of one spell, two
       // triggers of one object) each stay selectable by index from the bar.
-      if (new Set(here.map((option) => option.index)).size > 1) { draftStep({ focus: id }); return; }
+      // In an open panel of the viewer's own zone they open in the card's
+      // menu, at the card, and the panel's bar stays.
+      if (new Set(here.map((option) => option.index)).size > 1) {
+        if (browse && model.piles.some((pile) => pile.id === browse.pile) && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
+        draftStep({ focus: id });
+        return;
+      }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, formDraft]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, browse, model.piles, formDraft, stackChoice]);
 
   const media = (option: Option | TableOption) => option.color
     ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
@@ -1070,12 +1107,27 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const galleryIds = useMemo(() => {
     if (!pick || !asked || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
     const seen = new Set<string>();
-    for (const [i, c] of asked.candidates.entries()) {
+    for (const c of asked.candidates) {
       const id = c.candidate === 'object' ? aliases.get(c.object) ?? c.object : null;
-      if (id && !reachable.has(id) && !explanation?.candidates?.[i]?.group && cardAt(id)) seen.add(id);
+      if (id && !reachable.has(id) && cardAt(id)) seen.add(id);
     }
     return [...seen];
-  }, [pick, asked, passing, forcing, pairing, sources, running, aliases, reachable, explanation, cards]);
+  }, [pick, asked, passing, forcing, pairing, sources, running, aliases, reachable, cards]);
+  // Core's identical search candidates (one oracle card and face) show as
+  // one tile ×N, the group's first; a pick takes any copy.
+  const galleryGroups = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const [i, c] of asked?.candidates.entries() ?? []) {
+      const set = explanation?.candidates?.[i]?.group, first = asked!.candidates[set?.first ?? -1];
+      if (!set || c.candidate !== 'object' || first?.candidate !== 'object') continue;
+      const tile = aliases.get(first.object) ?? first.object, id = aliases.get(c.object) ?? c.object;
+      const members = groups.get(tile) ?? [];
+      if (id !== tile) members.push(id);
+      groups.set(tile, members);
+    }
+    return new Map([...groups].map(([tile, members]) => [tile, [...members, tile]]));
+  }, [asked, explanation, aliases]);
+  const galleryCopies = useMemo(() => new Map([...galleryGroups.values()].flatMap((ids) => ids.map((id) => [id, ids] as const))), [galleryGroups]);
   // A search, or five or more off-table candidates. The candidates' zone when
   // they share one: a searched library shows every card core lets the viewer
   // see in it, those it does not offer dimmed; a public pile in its own
@@ -1090,9 +1142,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const shown = !pile ? galleryIds.map((id) => cardAt(id)!)
       // A library's browse list holds backs; a decision shows core's objects.
       : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
-    return { title: pile ? pileTitle(pile) : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null, cards: shown };
-  }, [galleryIds, searching, pileCards, view, chipNames, cards]);
+    const tucked = new Set([...galleryGroups.values()].flatMap((ids) => ids.slice(0, -1)));
+    return { title: pile ? pileTitle(pile) : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
+      cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };
+  }, [galleryIds, galleryGroups, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
+  tileCopies.current = galleryOn ? galleryCopies : new Map();
   const galleryOpen = galleryOn && galleryAway !== requestKey;
   const eligible = useMemo(() => new Set(pick?.options.flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : []) ?? []), [pick, aliases]);
   const toggleGallery = () => setGalleryAway(galleryOpen ? requestKey : null);
@@ -1100,7 +1155,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // finds its search, filters and scroll as they were.
   const decisionGallery = galleryShown && !onStage ? <div key="decision" className={styles.held} data-held={browsed ? '' : undefined} inert={!!browsed}>
     <Gallery key={requestKey} title={galleryShown.title} detail={explanation?.detail} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
-      eligible={eligible} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
+      eligible={eligible} groups={galleryGroups} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
   // Whether core admits declaring nothing, read while the draft was empty:
   // "No attacks" is enabled from open and disabled only once core says no.
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
@@ -1167,7 +1222,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // any board and seats are picked in place; another seat's board shows
     // from its chip's count.
     const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
-      .filter((option, i, all) => !option.handle || all.findIndex((other) => other.handle === option.handle) === i)
       .filter((option) => option.index !== pick.pass && !(galleryOn && option.handle && galleryIds.includes(option.handle)));
     // Several targets: a button per slot, named by its spec; the active one
     // takes the next click on a card, and a click on a slot makes it active.
@@ -1194,11 +1248,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
-    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map<RowOption>((option) => {
+    // Choices on more than one card each name their card, after a "Cast".
+    const cardsListed = new Set(matching.flatMap((option) => option.handle ? [option.handle] : [])).size > 1;
+    const named = (option: TableOption): TableOption => {
+      const said = explanation.candidates?.[option.index]?.text, card = option.handle ? cardAt(option.handle)?.face.name : undefined;
+      if (!cardsListed || !said || !card || said.includes(card) || !option.label.startsWith(said)) return option;
+      const words = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : `${said} ${card}`;
+      return { ...option, label: words + option.label.slice(said.length) };
+    };
+    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map(named).map<RowOption>((option) => {
       const set = group(option);
       if (set) return { id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
         media: media(option), members: groups.get(set.first)!.map(button) };
-      const same = option.handle ? offered(option.handle) : [option];
+      const same = option.handle ? offered(option.handle).filter((other) => other.index === option.index) : [option];
       return same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), disabled: !current || short.includes(option.index) || !takes(same), onSelect: () => take(same) } : button(option);
     });
     // Modes (CR 700.2) and additional costs (CR 601.2b): a row per printed
@@ -1514,7 +1576,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation]);
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
@@ -1542,12 +1604,20 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
       }
     });
+    // A set kept one pick at a time: core's earlier picks show where they sit,
+    // so a card kept for one slot does not read as fresh for the next.
+    if (asked.reason.reason === 'choose_for_each') {
+      for (const [member, handle] of asked.reason.previous) {
+        const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
+        mark(handle, { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' });
+      }
+    }
     if (!marks.size) return table;
     const marked = (card: PlayCard) => {
       const rows = marks.get(card.id);
       if (!rows) return card;
       // Identical sources need separate badges even when normally piled.
-      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit');
+      const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit' || row.key === 'kept');
       return { ...card, ...(split ? { stackKey: null } : {}), marks: [...rows, ...(card.marks ?? [])] };
     };
     const next = mapCards(table, marked);
@@ -1623,7 +1693,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals}
       onLight={(line) => setLogLit(line?.lights ? { id: `log:${line.key}`, text: '', source: { name: '' }, ends: 'ongoing', endsLabel: '', duration: '', cards: line.lights.cards ?? [], seats: line.lights.seats ?? [] } : null)} /> }
     : { open: effectsShown, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); releaseStack(); setHot(null); },
-    content: <PlayEffects effects={effects} empty={stackHeld ? 'No ongoing effects' : undefined} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
+    content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {

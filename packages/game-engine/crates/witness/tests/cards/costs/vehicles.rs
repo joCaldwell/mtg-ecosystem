@@ -72,18 +72,12 @@ fn crew_checks_total_power_uses_stack_and_obeys_summoning_sickness() {
                 let d = g.expect_decision(0, reason.clone());
                 assert!(
                     d.objects_offered() == members[..members.len() - idx]
-                        && g.respond(
-                            d.player,
-                            d.id,
-                            Answer::Pick {
-                                picks: vec![vec![]]
-                            }
-                        )
-                        .is_err()
+                        && g.respond(d.player, d.id, d.pick_objects(vec![])).is_err()
                 );
                 Driver::pick_object(&mut g, obj);
             }
-            pick(&mut g, 0, reason.clone(), &[]);
+            let d = g.expect_decision(0, reason.clone());
+            g.reply(&d, d.pick_objects(vec![]));
             g.expect_decision(0, Reason::Priority);
             assert!(
                 members.iter().all(|id| g.current(*id).unwrap().tapped)

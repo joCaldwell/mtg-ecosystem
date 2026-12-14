@@ -1201,7 +1201,12 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 || a.restriction.is_some()
                 || a.keyword.is_some())
     {
-        return cell("cost", "activation_terms");
+        return cell(
+            "cost",
+            a.cost
+                .competing_counter_cost()
+                .unwrap_or("activation_terms"),
+        );
     }
     if a.cost.chosen_counter_removal().is_some()
         && (a.cost.has_source_object_cost(ChosenCostAction::Sacrifice)
@@ -2056,11 +2061,40 @@ fn validate_face(d: &Definition, source: Option<&serde_json::Value>) -> Result<(
                 .chain(d.activated.iter().flat_map(ActivatedAbility::programs))
                 .chain(d.triggered.iter().flat_map(TriggeredAbility::programs))
                 .flat_map(|program| &program.instructions)
-                .any(|instruction| instruction.source_block() as usize >= labels.blocks.len()))
+                .any(|instruction| instruction.source_block() as usize >= labels.blocks.len())
+            || !labels.clauses.is_sorted_by(|a, b| a.at < b.at)
+            || labels
+                .clauses
+                .iter()
+                .any(|clause| clause.text.is_empty() || !clause_in_range(d, labels, clause.at)))
     {
         return Err("invalid source label provenance".into());
     }
     surfaces(d)
+}
+
+/// Whether a clause key names a block, or a grant change, of `d`.
+fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::ClauseAt) -> bool {
+    let grant = |changes: &[kir::Change], change: u32| {
+        matches!(
+            changes.get(change as usize),
+            Some(kir::Change::GrantAbility { .. })
+        )
+    };
+    match at {
+        crate::ClauseAt::Followup { block } => (block as usize) < labels.blocks.len(),
+        crate::ClauseAt::Static {
+            static_ability,
+            change,
+        } => matches!(
+            d.static_abilities.get(static_ability as usize).map(|s| &s.effect),
+            Some(StaticEffect::Continuous { changes, .. }) if grant(changes, change)
+        ),
+        crate::ClauseAt::Step { step, change } => matches!(
+            d.grant_steps().get(step as usize),
+            Some((_, Verb::Continuous { changes, .. })) if grant(changes, change)
+        ),
+    }
 }
 
 /// CR 107.4e-f: a two-color hybrid symbol names two distinct colors and a
@@ -2473,6 +2507,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         || d.escape.is_some()
         || d.graveyard_costs
             .iter()
+            .chain(d.play_permission_cost().into_iter().flat_map(|c| &c.terms))
             .any(|term| term.chosen_object().is_some());
     if chosen_graveyard_cost
         && d.spell_programs().any(|p| {

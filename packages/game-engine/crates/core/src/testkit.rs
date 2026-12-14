@@ -794,6 +794,7 @@ impl GameTestkit for Game {
                 activated_ability: None,
                 granted: None,
                 source_key,
+                face: None,
                 stack_id: StackId(0),
                 source: object,
                 controller: player,
@@ -1061,7 +1062,7 @@ impl GameTestkit for Game {
         RulesTxn::offer_commander_sba(self, resume)
     }
     fn pay_announcement_costs(&mut self, cast: &Casting) -> Result<AnnouncementPayment, String> {
-        RulesTxn::pay_announcement_costs(self, cast, &[])
+        RulesTxn::pay_announcement_costs(self, cast, &Default::default())
     }
     fn payment_pool(
         &self,

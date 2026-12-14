@@ -231,6 +231,8 @@ export interface PlayPlayer {
   readonly active?: boolean;
   /** The seat colour, 0–5, when the viewer plays another seat's side. */
   readonly tone?: number;
+  /** Set once the viewer has left the game: their chip becomes a pill, as `PlaySeat.out`. */
+  readonly out?: PlaySeat['out'];
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -351,6 +353,8 @@ export interface PlayMenuTarget {
   /** Every card in the stack the menu was opened on. */
   readonly group: readonly string[];
   readonly zone: string;
+  /** The card's name where the table holds no copy of it, such as a Gallery card. */
+  readonly name?: string;
 }
 
 export type PlayGesture = 'click' | 'double';
@@ -443,7 +447,12 @@ export interface PlayAdapter {
    * `choose` before anything else, even on a card or seat the viewer may not
    * act for: choosing an opponent's creature as a target is the viewer's own act. */
   candidate?(id: string): PlayCandidate | null;
-  choose?(id: string): void;
+  /** `'menu'`: the card's choices open in its menu, at the card. */
+  choose?(id: string): void | 'menu';
+  /** The host's current choice offers only objects on the stack, such as a
+   * counterspell's target: a narrow table opens its stack peek for it and
+   * closes it again once this is false, unless the player opened it. */
+  readonly stackChoice?: boolean;
   /** An amount the viewer sets on this card for the host's current
    * decision, such as damage assigned to a blocker: a stepper on it. */
   amount?(id: string): PlayAmountStep | null;
@@ -492,6 +501,8 @@ export interface PlayEffect {
   readonly id: string;
   /** What it does, tersely: `+3/+3`, `Can't attack or block`. */
   readonly text: string;
+  /** Its controller's name when another player's: their "you" in `text`. */
+  readonly by?: string | null;
   /** Its source; `id` is the source's card on the table, when it is there. */
   readonly source: { readonly name: string; readonly image?: string | null; readonly id?: string | null };
   /** What it applies to, after the source's name: `Baneslayer Angel`, `everyone`. */
@@ -850,6 +861,7 @@ export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): Fit
     tucked: Math.max(0, ...groups.map(({ card }) => attachmentTree(card).length)),
     attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
     stacked: groups.filter(({ ids }) => ids.length > 1).length,
+    split: groups.filter((group) => tappedParts(group)).length,
   };
 }
 
@@ -862,5 +874,6 @@ function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
     keywords: player.keywords ?? [], designations: player.designations, cards, attackers: player.attackers ?? 0,
     ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
     ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}),
+    ...(player.out ? { out: player.out } : {}),
   };
 }
