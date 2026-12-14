@@ -285,7 +285,9 @@ export interface PlaySeat {
   /** This player takes the current turn. */
   readonly active?: boolean;
   /** The table waits on this player now, such as for a priority answer:
-   * the chip carries an Acting tag in its colour. */
+   * the chip carries an Acting tag in its colour. `false` on a table that
+   * waits on players (the chip keeps room for the tag); left out where none
+   * ever shows, as in the playtester. */
   readonly acting?: boolean;
   /** The player's unspent mana: the chip shows it while there is any. */
   readonly pool?: PlayManaPool;
