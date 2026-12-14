@@ -338,8 +338,8 @@ test('core\'s damage reads per hit before the life it costs; alike hits say each
     ({ kind: 'damage_dealt' as const, source, ...(source === 'z' && { oracle_id: 'bolt' }), controller, recipient, amount: String(amount), combat });
   const [a, b] = steps(view({ objects }), view({ objects, players: [seat(0), seat(1, { life: '37' })] }));
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [hit('x', 1, { entity: 'player', player: 1 }), hit('w', 1, { entity: 'player', player: 1 }), hit('v', 1, { entity: 'player', player: 1 }), hit('y', 2, { entity: 'player', player: 1 }),
-    hit('z', 3, { entity: 'object', object: 'x' }, 1, false), { kind: 'life_changed', player: 1, previous: '40', current: '37' }] }])), [
-    'You: [Alpha] ×3 dealt 1 combat damage each to Seat 2', 'You: [Bravo] dealt 2 combat damage to Seat 2', 'Seat 2: [Zap] dealt 3 damage to [Alpha]', 'Seat 2: Lost 3 life (37)',
+    hit('z', 3, { entity: 'object', object: 'x' }, 1, false), hit('q', 2, { entity: 'object', object: 'w' }, 1, false), hit('q', 2, { entity: 'object', object: 'v' }, 1, false), { kind: 'life_changed', player: 1, previous: '40', current: '37' }] }])), [
+    'You: [Alpha] ×3 dealt 1 combat damage each to Seat 2', 'You: [Bravo] dealt 2 combat damage to Seat 2', 'Seat 2: [Zap] dealt 3 damage to [Alpha]', 'Seat 2: Dealt 2 damage each to [Alpha] ×2', 'Seat 2: Lost 3 life (37)',
   ]);
   for (const owner of [0, 1]) {
     const [c, d] = steps(view(), view({ objects: [card('e1', '', exile, owner, down)], players: [seat(0, { library_count: 80 - (owner ? 0 : 1) }), seat(1, { library_count: 80 - owner })] }));
