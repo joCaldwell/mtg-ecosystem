@@ -66,6 +66,9 @@ export interface PlayTableProps {
    * FIT.seatEndUntil) instead of opening in the drawer: a host holds no
    * panel of its own open for the stack while it does. */
   onStackPeek?: (peeking: boolean) => void;
+  /** Whether the table is narrower than FIT.seatEndUntil, where the drawer
+   * lies over the board's and hand's end instead of beside them. */
+  onNarrow?: (narrow: boolean) => void;
   /** A host panel over the table, such as a zone viewer. */
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
@@ -129,7 +132,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, onStackClose, onStackPeek, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, onStackClose, onStackPeek, onNarrow, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -372,6 +375,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     observer.observe(table);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => onNarrow?.(narrow), [narrow, onNarrow]);
   const opening = model.handReveal === 'full';
   // In play the prompt takes a row of its own; the cards are fitted to what
   // it leaves, as measured, so none sits under it.
