@@ -1068,9 +1068,7 @@ fn check_one(g: &Game, raw: &str) {
                 assert_eq!(g.card_zone(card.0), Some(parse_zone(rhs)), "{raw}");
             }
         }
-        "inc" => {
-            assert_eq!(resolve_obj(g, arg).incarnation, parse_u32(rhs), "{raw}");
-        }
+        "inc" => assert_eq!(resolve_obj(g, arg).incarnation, parse_u32(rhs), "{raw}"),
         "pt" => {
             let (p, t) = rhs
                 .split_once('/')
@@ -1123,6 +1121,12 @@ fn check_one(g: &Game, raw: &str) {
         // `instr S=T`: seat S's pending decision shows instruction text T.
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
+        // `choosing V=C,M,N`: seat V sees C choose for M, N picks shown; `-` if none.
+        "choosing" => {
+            let c = g.observe_seat(parse_u8(arg)).view.choosing;
+            let got = c.map(|c| format!("{},{},{}", c.chooser.0, c.member.0, c.picks.len()));
+            assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");
+        }
         // `seen V,O=N`: seat V identifies N cards in seat O's hand.
         "seen" => {
             let (viewer, owner) = arg.split_once(',').expect("seen V,O=N");
@@ -1572,9 +1576,7 @@ fn check_one(g: &Game, raw: &str) {
         "live" => {
             assert_eq!(g.is_live(PlayerId(parse_u8(arg))), parse_bool(rhs), "{raw}");
         }
-        "step" => {
-            assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}");
-        }
+        "step" => assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}"),
         "turn" => {
             assert_eq!(
                 g.state.rules.turn.number,

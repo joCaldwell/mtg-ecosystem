@@ -772,6 +772,28 @@ impl<O> VisibleAttacker<O> {
         }
     }
 }
+/// CR 101.4, 101.4b, 608.2d: an open choice among public objects made in
+/// APNAP order: who chooses now, the player it is made for, and the choices
+/// already announced, each with the player it was made for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleChoosing")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub struct VisibleChoosing<O = ObjectHandle> {
+    pub chooser: PlayerId,
+    pub member: PlayerId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picks: Vec<(PlayerId, O)>,
+}
+impl<O> VisibleChoosing<O> {
+    pub fn convert<T: for<'a> From<&'a O>>(&self) -> VisibleChoosing<T> {
+        VisibleChoosing {
+            chooser: self.chooser,
+            member: self.member,
+            picks: self.picks.iter().map(|(p, o)| (*p, T::from(o))).collect(),
+        }
+    }
+}
 /// CR 708.9: a face-down card revealed as its owner left the game, named by
 /// the viewer's handle for that spell or permanent just before it left.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -811,8 +833,8 @@ pub struct PermittedView<O = ObjectHandle> {
     /// left the game, by owner and Oracle identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revealed_face_down: Vec<RevealedFaceDown>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sacrifice_choices: Vec<(PlayerId, O)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choosing: Option<VisibleChoosing<O>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<VisibleSetup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

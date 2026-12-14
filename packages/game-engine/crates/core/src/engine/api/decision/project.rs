@@ -116,26 +116,8 @@ fn viewer_reason(
         Reason::Sacrifice => Reason::Sacrifice,
         Reason::SacrificeCost => Reason::SacrificeCost,
         Reason::ChosenObjectCost { action } => Reason::ChosenObjectCost { action },
-        Reason::ForcedSacrifice { previous } => Reason::ForcedSacrifice {
-            previous: previous
-                .into_iter()
-                .filter(|(p, o)| txn.is_live(*p) && txn.current(*o).is_ok())
-                .map(|(p, o)| Ok((p, object(o)?)))
-                .collect::<Result<_, String>>()?,
-        },
-        Reason::ChooseForEach {
-            member,
-            slot,
-            previous,
-        } => Reason::ChooseForEach {
-            member,
-            slot,
-            previous: previous
-                .into_iter()
-                .filter(|(_, o)| txn.current(*o).is_ok())
-                .map(|(p, o)| Ok((p, object(o)?)))
-                .collect::<Result<_, String>>()?,
-        },
+        Reason::ForcedSacrifice => Reason::ForcedSacrifice,
+        Reason::ChooseForEach { member, slot } => Reason::ChooseForEach { member, slot },
         Reason::AnnounceX => Reason::AnnounceX,
         Reason::CounterRemovalCost { source, counter } => Reason::CounterRemovalCost {
             source: object(source)?,

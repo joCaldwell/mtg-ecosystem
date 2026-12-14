@@ -72,7 +72,7 @@ pub use engine::{
     TOKEN_CAPACITY, TargetEntity, TraceEvidence, TraceMode, TraceRecord, TraceVerification,
     TriggerEventRead, TriggerEventWitness, TriggerHandle, TriggerId, TriggerOccurrenceId,
     TriggerPlacementFailure, TriggerSourceRef, TurnBefore, TurnState, TurnStep, ValidatedPod,
-    ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker, VisibleCommander,
+    ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker, VisibleChoosing, VisibleCommander,
     VisibleCommanderReturnChoice, VisibleDamageEffectCandidate, VisibleDuration, VisibleEffect,
     VisibleEffectSource, VisibleEmblem, VisibleEntityTarget, VisibleGrantedAbility, VisibleObject,
     VisiblePaidCosts, VisiblePaidObject, VisiblePendingTrigger, VisiblePlayer, VisibleSetup,

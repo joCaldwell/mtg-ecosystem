@@ -1456,13 +1456,18 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const held = yields.at(-1);
   const yieldPrimary = held ? { kind: 'yield', held, onCancel: () => setYields(yields.filter((other) => other !== held)) } as const : null;
   const waiting = !request || forcing || (!asked && !catching);
-  // Another seat holds priority, or declares its attackers (a turn-based
-  // action, CR 508.1, with no priority): the bar names it and takes its colour.
+  // Another seat holds priority, makes a public choice (CR 101.4, 608.2d) or
+  // declares its attackers (a turn-based action, CR 508.1, with no priority):
+  // the bar names it and takes its colour.
   const othersDeclare = view.priority === null && view.turn.step === 'declare_attackers';
+  const choosing = view.priority === null && view.choosing?.chooser !== view.viewer ? view.choosing ?? null : null;
   const acting = !waiting || view.setup ? null
     : view.priority !== null ? (view.priority === view.viewer ? null : view.priority)
+    : choosing ? choosing.chooser
     : othersDeclare && view.turn_owner !== view.viewer ? view.turn_owner : null;
   const seatOf = (player: number) => model.opponents?.find((seat) => seat.id === seatHandle(player));
+  const forWhom = ({ chooser, member }: NonNullable<View['choosing']>) => member === chooser ? ''
+    : member === view.viewer ? ' for you' : chipNames.has(seatHandle(member)) ? ` for ${chipNames.get(seatHandle(member))}` : '';
   const actingSeat = acting === null ? undefined : seatOf(acting);
   // A held yield stays in the bar while it answers priority for the player,
   // its pass in flight included.
@@ -1470,9 +1475,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || askState === 'sent' || !current)));
   const primary: LivePrimary = over !== null ? { kind: 'status', text: <b>{over}</b> }
     : holding ? yieldPrimary! : waiting ? (actingSeat
-      ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1, title: declaring ? undefined : `${actingSeat.name} has priority`,
-        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring ? 'declaring attackers' : 'deciding'}</> }
-      : { kind: 'status', busy: true, text: waitingTitle(view) })
+      ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1,
+        title: declaring ? undefined : choosing ? `${actingSeat.name} is choosing${forWhom(choosing)}` : `${actingSeat.name} has priority`,
+        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring ? 'declaring attackers' : choosing ? `choosing${forWhom(choosing)}` : 'deciding'}</> }
+      : { kind: 'status', busy: true, text: waitingTitle(view, chipNames) })
     : running ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
     : passing || move?.to === 'pass' || askState === 'sent' ? { kind: 'status', busy: true, text: 'Passing' }
@@ -1557,7 +1563,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames]);
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
@@ -1588,7 +1594,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // A set kept one pick at a time: core's earlier picks show where they sit,
     // so a card kept for one slot does not read as fresh for the next.
     if (asked.reason.reason === 'choose_for_each') {
-      for (const [member, handle] of asked.reason.previous) {
+      for (const [member, handle] of view.choosing?.picks ?? []) {
         const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
         mark(handle, { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' });
       }
@@ -2078,9 +2084,10 @@ function tableCards(model: LiveTableModel): Map<string, PlayCard> {
   return all;
 }
 
-function waitingTitle(view: View): string {
+function waitingTitle(view: View, names: ReadonlyMap<string, string>): string {
   if (view.setup) return 'Waiting for opening hands';
-  if (view.priority === null) return 'Waiting for the game';
+  const chooser = view.choosing && view.choosing.chooser !== view.viewer && names.get(seatHandle(view.choosing.chooser));
+  if (view.priority === null) return chooser ? `${chooser} is choosing` : 'Waiting for the game';
   return view.priority === view.viewer ? 'Waiting for the table' : `Seat ${view.priority + 1} has priority`;
 }
 

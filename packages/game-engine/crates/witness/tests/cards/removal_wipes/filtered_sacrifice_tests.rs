@@ -24,15 +24,13 @@ fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
     let first = g.req();
     let myr = g.obj(3);
     assert_eq!(first.player, PlayerId(1));
-    assert!(matches!(&first.reason, Reason::ForcedSacrifice { previous } if previous.is_empty()));
+    check(&g, "choosing 0=1,1,0");
     assert_eq!(first.objects_offered(), [myr]);
     exec(&mut g, "pickc 3");
     let second = g.req();
     let sharuum = g.obj(5);
     assert_eq!(second.player, PlayerId(3));
-    assert!(
-        matches!(&second.reason, Reason::ForcedSacrifice { previous } if previous == &[(PlayerId(1), myr)])
-    );
+    check(&g, "choosing 0=3,3,1");
     assert_eq!(second.objects_offered(), [sharuum]);
     check(&g, "zone 3=B");
     let mut restored = restore_snapshot(&g, &g.snapshot().unwrap());
@@ -68,13 +66,8 @@ fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
     exec(&mut g, "pickc 6,7");
     let c = g.req();
     let last = g.obj(9);
-    let prev = [
-        (PlayerId(0), first),
-        (PlayerId(1), offers[0]),
-        (PlayerId(1), offers[1]),
-    ];
     assert_eq!((c.player, c.objects_offered()), (PlayerId(3), vec![last]));
-    assert!(matches!(&c.reason, Reason::ForcedSacrifice { previous } if previous == &prev));
+    check(&g, "choosing 2=3,3,3");
     exec(&mut g, "recover");
     let mut restored = restore_snapshot(&g, &g.snapshot().unwrap());
     assert_eq!(restored.req(), c);

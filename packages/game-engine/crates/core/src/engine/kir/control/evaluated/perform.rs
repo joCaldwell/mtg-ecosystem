@@ -1739,10 +1739,7 @@ fn kernel_sacrifice_candidates(
 }
 fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
     let Stage::Step(StepProgress::Collect {
-        remaining,
-        chosen,
-        count,
-        ..
+        remaining, count, ..
     }) = &task.stage
     else {
         return Ok(None);
@@ -1762,9 +1759,7 @@ fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>
         Evaluated::Sacrifice { player, .. }
             if player.is_group() || txn.player_action_scope(task)?.is_some() =>
         {
-            Reason::ForcedSacrifice {
-                previous: chosen.clone(),
-            }
+            Reason::ForcedSacrifice
         }
         _ => Reason::Sacrifice,
     };

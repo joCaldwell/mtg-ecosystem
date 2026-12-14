@@ -26,7 +26,7 @@ fn color_cardinality_player_antecedents_and_private_draw_discard() {
          0B Plains*2; 0B Forest*2",
     );
     exec(&mut g, "play 0 pay=4,5 prio; choice");
-    let d = g.expect_decision(0, Reason::ForcedSacrifice { previous: vec![] });
+    let d = g.expect_decision(0, Reason::ForcedSacrifice);
     assert_eq!(d.objects_offered(), [g.obj(1)]);
     exec(&mut g, "recover; pickc 1; settle");
     check(&g, "zone 1=G0; zone 2=B; zone 3=B");

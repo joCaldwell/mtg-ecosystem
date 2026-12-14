@@ -142,8 +142,8 @@ fn group_discard_smallpox_random_hymn_and_short_library_mill() {
             assert_eq!(d.player, PlayerId(seat));
             match (act, &d.reason) {
                 (0, Reason::ResolveDiscard) => {}
-                (1 | 2, Reason::ForcedSacrifice { previous }) => {
-                    assert_eq!(previous.len(), seat as usize)
+                (1 | 2, Reason::ForcedSacrifice) => {
+                    check(&g, &format!("choosing 0={seat},{seat},{seat}"))
                 }
                 _ => panic!("unexpected {d:?}"),
             }

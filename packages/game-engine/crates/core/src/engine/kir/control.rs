@@ -668,14 +668,28 @@ impl Task {
                 if *shown_to == Shown::All || *shown_to == Shown::Only(viewer))
         })
     }
-    pub(in crate::engine) fn sacrifice_choices(&self) -> &[(PlayerId, ObjectId)] {
+    /// CR 101.4, 101.4b, 608.2d: an open APNAP choice among public objects:
+    /// the chooser, the player it is made for, and the announced picks.
+    pub(in crate::engine) fn public_choice(
+        &self,
+    ) -> Option<(PlayerId, PlayerId, &[(PlayerId, ObjectId)])> {
         match &self.stage {
             Stage::Step(StepProgress::Collect {
+                remaining,
                 chosen,
                 private: false,
                 ..
-            }) => chosen,
-            _ => &[],
+            }) => remaining.first().map(|&p| (p, p, chosen.as_slice())),
+            Stage::Ask(AskKind::Each {
+                decider,
+                remaining,
+                picks,
+                ..
+            }) => {
+                let member = *remaining.first()?;
+                Some((decider.unwrap_or(member), member, picks.as_slice()))
+            }
+            _ => None,
         }
     }
 
