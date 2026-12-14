@@ -1804,6 +1804,15 @@ impl Site<'_> {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
         if self.context == Context::Triggered
+            && let Some((_, query)) = super::turn_facts::paid_cost_read(condition)
+            && let ast::Ability::Triggered(ability) = self.typed
+            && matches!(&*ability.trigger, ast::Trigger::Enters(_))
+            && let refs = self.resolution.block_refs(self.index)?
+            && super::turn_facts::names_own_entry(refs, path)
+        {
+            return Ok(Some(query.compare(kir::Cmp::AtLeast, Quantity::from(1))));
+        }
+        if self.context == Context::Triggered
             && matches!(condition, C::ManaSpentToCast(_))
             && let ast::Ability::Triggered(ability) = self.typed
             && let refs = self.resolution.block_refs(self.index)?
