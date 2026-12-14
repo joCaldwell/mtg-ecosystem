@@ -213,7 +213,7 @@ fn within(path: &str, ancestor: &str) -> bool {
 /// The contents of each pair of double quotes in `text`.
 fn quotes(text: &str) -> Vec<std::ops::Range<usize>> {
     let marks: Vec<usize> = text.match_indices('"').map(|(i, _)| i).collect();
-    marks.chunks_exact(2).map(|m| m[0] + 1..m[1]).collect()
+    marks.as_chunks::<2>().0.iter().map(|[open, close]| open + 1..*close).collect()
 }
 
 /// CR 113.10: the text between the quote marks around `start..end`, when
