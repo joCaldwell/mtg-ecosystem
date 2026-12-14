@@ -174,19 +174,18 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
   </div>;
 }
 
-/** Both of the Gallery's show/hide labels in one cell, so the bar never
- * changes width as it toggles. */
+/** The Gallery's way between it and the table. */
 function GalleryToggle({ open, noun, onToggle }: { readonly open: boolean; readonly noun: string; readonly onToggle: () => void }) {
   const back = `Return to ${noun}`;
   return <TableAction aria-pressed={!open} onClick={onToggle}>
-    <span className={styles.labels}><span aria-hidden={!open || undefined}>View table</span><span aria-hidden={open || undefined}>{back}</span></span>
+    {open ? 'View table' : back}
   </TableAction>;
 }
 
 /** The decision bar while a pile is browsed: its name and count, the
  * show/hide toggle and Close; `options` adds the host's own, such as moves.
- * It answers nothing. `hold` keeps the outline of the bar it stands in for. */
-export function GalleryBar({ title, noun = title.toLocaleLowerCase(), count, selected, open, options, onToggle, onClose, hold, className }: {
+ * It answers nothing. */
+export function GalleryBar({ title, noun = title.toLocaleLowerCase(), count, selected, open, options, onToggle, onClose, className }: {
   readonly title: string;
   /** What the toggle returns to, such as "graveyard" for "Opal, Graveyard". */
   readonly noun?: string | undefined;
@@ -197,10 +196,9 @@ export function GalleryBar({ title, noun = title.toLocaleLowerCase(), count, sel
   readonly options?: ReactNode;
   readonly onToggle: () => void;
   readonly onClose: () => void;
-  readonly hold?: boolean | undefined;
   readonly className?: string | undefined;
 }) {
-  return <TableDecisionBar className={className} label={`Browsing ${title}`} layoutKey={`gallery:${title}`} hold={hold}
+  return <TableDecisionBar className={className} label={`Browsing ${title}`} layoutKey={`gallery:${title}`}
     name="Browsing" progress={selected ? `${selected} selected` : `${count} ${count === 1 ? 'card' : 'cards'}`} prompt={title}
     options={<>{options}<GalleryToggle open={open} noun={noun} onToggle={onToggle} /></>}
     commits={<TableAction tone="go" onClick={onClose}>Close</TableAction>} stack />;

@@ -46,7 +46,8 @@ export function applyViewChanges(base: Observation, changes: ViewChanges): Obser
   return top as unknown as Observation;
 }
 
-/** Only a resolved delta carries events. They never enter the base view. */
+/** A live view's events, from its delta or full form; a resume read has none.
+ * They never enter the base view. */
 export type ResolvedEntry = StreamEntry & { readonly events?: readonly VisibleTableEvent[] };
 export type ResolvedPage = Omit<StreamPage, 'entries'> & { entries: ResolvedEntry[] };
 
@@ -62,12 +63,13 @@ export async function resolvePage(base: Observation | null, page: StreamPage): P
       if (!view) throw new ViewMismatch('View changes without a base view');
       view = applyViewChanges(view, publication.changes);
       if (await viewDigest(view) !== publication.digest) throw new ViewMismatch('View changes do not match their digest');
-      entries.push({ cursor: entry.cursor, publication: { kind: 'view_replaced', observation: view },
-        ...(publication.events ? { events: publication.events } : {}) });
-    } else {
-      if (publication.kind === 'view_replaced') view = publication.observation;
+    } else if (publication.kind === 'view_replaced') view = publication.observation;
+    else {
       entries.push(entry);
+      continue;
     }
+    entries.push({ cursor: entry.cursor, publication: { kind: 'view_replaced', observation: view },
+      ...(publication.events ? { events: publication.events } : {}) });
   }
   return { ...page, entries };
 }

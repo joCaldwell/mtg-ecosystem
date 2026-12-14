@@ -438,6 +438,7 @@ const NAMED: &[&str] = &[
     "mentor",
     "ravenous",
     "hideaway",
+    "demonstrate",
 ];
 
 /// CR 702.124a: the partner abilities, by the parser's names. They modify
@@ -841,6 +842,7 @@ pub(super) fn crew(
     });
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Crew),
+        name: None,
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -882,6 +884,7 @@ pub(super) fn equip(
     });
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Equip),
+        name: None,
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -918,6 +921,7 @@ pub(super) fn outlast(
     ));
     Ok(ActivatedAbility {
         keyword: None,
+        name: None,
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -1237,6 +1241,7 @@ pub(super) fn cycling(
     ));
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Cycling),
+        name: Some("Cycling".into()),
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -1289,6 +1294,7 @@ pub(super) fn ninjutsu(
     ));
     Ok(ActivatedAbility {
         keyword: None,
+        name: Some("Ninjutsu".into()),
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -1383,6 +1389,7 @@ pub(super) fn typecycling(
     ];
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Cycling),
+        name: Some(name),
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -2131,6 +2138,7 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("mentor", false),
     ("ravenous", false),
     ("hideaway", true),
+    ("demonstrate", false),
 ];
 
 pub(super) fn is_triggered(keyword: &ast::KeywordInstance) -> bool {
@@ -2908,6 +2916,7 @@ pub(super) fn encore(
         modal: None,
         cost_changes: vec![],
         keyword: None,
+        name: None,
     })
 }
 
@@ -3002,6 +3011,59 @@ pub(crate) fn cast_keyword_trigger(
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     match keyword {
         "storm" if !permanent => program.instructions.push(kernel(storm_copies(), block)),
+        // CR 702.144a: "When you cast this spell, you may copy it and you may
+        // choose new targets for the copy. If you copy the spell, choose an
+        // opponent. That player copies the spell and may choose new targets
+        // for that copy."
+        "demonstrate" if !permanent => {
+            let copy = |copier| {
+                kir::Node::Do(kir::Verb::CopyStackObject {
+                    what: Ref::EventStackObject,
+                    copier,
+                    count: kir::Amount::fixed(1),
+                    may_retarget: true,
+                })
+            };
+            // "If you copy the spell" reads the optional's recorded decision
+            // (CR 118.12); the opponent's copy is a separate choice.
+            program.instructions.push(kernel(
+                kir::Node::Seq(vec![
+                    kir::Node::Optional {
+                        chooser: you.clone(),
+                        up_to: false,
+                        node: Box::new(copy(you.clone())),
+                    },
+                    kir::Node::If {
+                        condition: kir::Cond::Decision {
+                            step: 0,
+                            is: kir::StepDecision::Accepted,
+                        },
+                        then: Box::new(kir::Node::Choose {
+                            var: 0,
+                            chooser: kir::ChoiceBy::decision(you.clone()),
+                            domain: kir::ChoiceDomain::Players {
+                                minimum: kir::Amount::fixed(1),
+                                maximum: kir::Amount::fixed(1),
+                                players: PlayerExpr::opponents(Context::Triggered),
+                            },
+                            body: Box::new(kir::Node::ForEach {
+                                var: 1,
+                                over: kir::Domain::Players {
+                                    players: PlayerExpr::Is {
+                                        who: Ref::BoundVar { id: 0 },
+                                    },
+                                },
+                                body: Box::new(copy(PlayerExpr::Is {
+                                    who: Ref::BoundVar { id: 1 },
+                                })),
+                            }),
+                        }),
+                        otherwise: None,
+                    },
+                ]),
+                block,
+            ));
+        }
         // CR 702.85a, 202.3e: exile until a nonland card with lesser mana
         // value than the cast spell; it may be cast free while the trigger
         // resolves (only its front face, so the resulting spell has that

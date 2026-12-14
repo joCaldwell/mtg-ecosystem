@@ -197,6 +197,10 @@ test("library tools: draw from the bottom, mill, reveal and the revealed top car
   assert.equal(shown(t)[0].position, "bottom");
   t.act({ type: "undo" });
   assert.equal(t.view.session.frame.player.top_revealed, false);
+  const drawn = ids(t).hand.slice(-1);
+  assert.throws(() => t.act({ type: "reveal", ids: [ids(t).library[0]!] }), /from your hand/);
+  t.act({ type: "reveal", ids: drawn });
+  assert.deepEqual([shown(t).at(-1)!.from, shown(t).at(-1)!.cards, ids(t).hand.slice(-1)], ["hand", [cards(drawn[0]!)], drawn]);
 });
 test("phasing by hand: battlefield only, saved until phased in or moved off, logged each way", () => {
   const t = table();
@@ -851,6 +855,7 @@ test("an ability goes on the stack with its source's card, and is gone once it l
   t.act({ type: "ability", source: hawk, kind: "triggered", text: "Search for a card." });
   t.act({ type: "ability", source: ids(t).stack[0]!, kind: "triggered", text: "Search for a card." });
   const copy = reload(t).frame.zones.stack[1]!;
+  assert.deepEqual([reload(t).frame.objects[ids(t).stack[0]!]!.ability!.copy, reload(t).frame.objects[copy]!.ability!.copy], [undefined, true]);
   assert.throws(() => t.act({ type: "token", copy_id: copy }), /onto the stack/);
   t.act({ type: "move", ids: [copy], zone: "graveyard", intent: "resolve" });
   t.act({ type: "move", ids: [ids(t).stack[0]!], zone: "battlefield" });

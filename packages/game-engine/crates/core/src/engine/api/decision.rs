@@ -260,6 +260,12 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 *player,
                 Reason::ManaColor {
                     source: Some(*source),
+                    amount: mana_permanents::tap_mana_amount(
+                        txn,
+                        *player,
+                        *source,
+                        Quantity::from(1),
+                    )?,
                 },
                 candidates,
                 1,

@@ -416,6 +416,13 @@ impl RulesTxn {
         look_tops(self, prior)
     }
 
+    /// CR 401.5: the live look-at-top grants, held at an announcement's
+    /// recorded tops.
+    #[inline]
+    pub(in crate::engine) fn visible_tops(&self) -> Result<Vec<(PlayerId, ObjectId)>, String> {
+        visible_tops(self)
+    }
+
     #[inline]
     pub(in crate::engine) fn valid_look_tops(
         &self,

@@ -479,8 +479,8 @@ function counters(object: VisibleObject): PlayBadge[] {
     if (kind.counter === 'minus_one_minus_one') return counterBadge('m1m1', '−1/−1', counter.count);
     if (kind.counter === 'loyalty') return counterBadge('loyalty', 'Loyalty', counter.count);
     if (kind.counter === 'shield') return counterBadge('shield', 'Shield', counter.count);
-    const label = kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name
-      : kind.counter[0]!.toUpperCase() + kind.counter.slice(1);
+    const name = kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name : kind.counter;
+    const label = name[0]!.toUpperCase() + name.slice(1);
     return counterBadge(kind.counter === 'named' ? kind.name : JSON.stringify(kind), label, counter.count);
   });
 }
