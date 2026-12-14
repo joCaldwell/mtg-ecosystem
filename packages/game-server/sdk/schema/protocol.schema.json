@@ -3925,7 +3925,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -8002,7 +8001,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -8018,6 +8017,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -13540,7 +13557,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -23053,7 +23069,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -27685,7 +27700,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -27701,6 +27716,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -30361,7 +30394,6 @@
               "prevent_damage",
               "modify_damage",
               "redirect_damage",
-              "protection_from_each_color",
               "protection_from_everything",
               "protection_from_color"
             ],
@@ -33967,7 +33999,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -43634,7 +43665,7 @@
       },
       "VisibleChoosing": {
         "additionalProperties": false,
-        "description": "CR 101.4, 101.4b, 608.2d: an open choice among public objects made in\nAPNAP order: who chooses now, the player it is made for, and the choices\nalready announced, each with the player it was made for.",
+        "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for. A decision whose existence is hidden (CR 702.94a) is absent.",
         "properties": {
           "chooser": {
             "format": "uint8",
@@ -45349,6 +45380,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "copy": {
+            "type": "boolean"
+          },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
             "items": {
@@ -45438,9 +45472,6 @@
               "string",
               "null"
             ]
-          },
-          "spell_copy": {
-            "type": "boolean"
           },
           "stack_targets": {
             "items": {
@@ -48896,7 +48927,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Layer 6.",
+            "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
                 "const": "add_keywords",
@@ -48912,6 +48943,24 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one\nseparate quality per colour. A chosen colour is named as the effect\nis applied and saved with it (CR 608.2d, 105.4).",
+            "properties": {
+              "change": {
+                "const": "color_protection",
+                "type": "string"
+              },
+              "colors": {
+                "$ref": "#/definitions/ColorsValue"
+              }
+            },
+            "required": [
+              "change",
+              "colors"
             ],
             "type": "object"
           },
@@ -51572,7 +51621,6 @@
               "prevent_damage",
               "modify_damage",
               "redirect_damage",
-              "protection_from_each_color",
               "protection_from_everything",
               "protection_from_color"
             ],
@@ -55178,7 +55226,6 @@
           "protection_from_black",
           "protection_from_red",
           "protection_from_green",
-          "protection_from_each_color",
           "protection_from_everything",
           "intimidate",
           "shadow",
@@ -65227,7 +65274,7 @@
       },
       "VisibleChoosing": {
         "additionalProperties": false,
-        "description": "CR 101.4, 101.4b, 608.2d: an open choice among public objects made in\nAPNAP order: who chooses now, the player it is made for, and the choices\nalready announced, each with the player it was made for.",
+        "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for. A decision whose existence is hidden (CR 702.94a) is absent.",
         "properties": {
           "chooser": {
             "format": "uint8",
@@ -67025,6 +67072,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "copy": {
+            "type": "boolean"
+          },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
             "items": {
@@ -67115,9 +67165,6 @@
               "null"
             ]
           },
-          "spell_copy": {
-            "type": "boolean"
-          },
           "stack_targets": {
             "items": {
               "$ref": "#/definitions/VisibleStackTarget"
@@ -67160,7 +67207,7 @@
         "type": "object"
       },
       "VisibleStackOutcome": {
-        "description": "CR 608.2a-b, 701.6a-b. Removed includes reversals and effects that\nreturn a spell to hand without countering it.\nhttps://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
+        "description": "CR 608.2a–b, 701.6a–b. Removed includes spells returned without being countered.\nhttps://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -67210,6 +67257,20 @@
             "properties": {
               "result": {
                 "const": "removed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 603.3d, 734.1: placement failed or the announcement was reversed.",
+            "properties": {
+              "result": {
+                "const": "withdrawn",
                 "type": "string"
               }
             },
@@ -67268,18 +67329,55 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 602.2a, 603.3: the viewer's stack identity at announcement.\nTargets and costs may still be undecided.",
             "properties": {
+              "ability": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleAbility"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "copy": {
+                "type": "boolean"
+              },
               "handle": {
                 "type": "string"
               },
               "kind": {
                 "const": "pushed",
                 "type": "string"
+              },
+              "spell": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "triggered": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleTriggered"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
               "kind",
-              "handle"
+              "handle",
+              "controller"
             ],
             "type": "object"
           },

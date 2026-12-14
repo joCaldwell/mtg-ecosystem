@@ -4446,12 +4446,12 @@ $.state.visibility[].handles.v3-o9.card: number
 $.state.visibility[].handles.v3-o9.incarnation: number
 $.state.visibility[].history_digest: string
 $.state.visibility[].history_len: number
+$.state.visibility[].last_view {active,choosing,combat,commanders,known_library_positions,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
+$.state.visibility[].last_view {active,choosing,combat,commanders,live_turn_order,objects,players,priority,setup,stack,turn,turn_owner,viewer}
+$.state.visibility[].last_view {active,choosing,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer,votes}
 $.state.visibility[].last_view {active,choosing,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,effects,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,emblems,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
-$.state.visibility[].last_view {active,combat,commanders,known_library_positions,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
-$.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,setup,stack,turn,turn_owner,viewer}
-$.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer,votes}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view.active: number
 $.state.visibility[].last_view.choosing {chooser,member}
@@ -4681,7 +4681,7 @@ $.state.visibility[].last_view.setup.round: number
 $.state.visibility[].last_view.stack: []
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,entity_targets,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,handle,spell,targets}
-$.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,entity_targets,handle,mode_mask,spell,spell_copy,targets}
+$.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,copy,entity_targets,handle,mode_mask,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,entity_targets,handle,mode_mask,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,entity_targets,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,flashback,handle,spell,targets}
@@ -4704,6 +4704,7 @@ $.state.visibility[].last_view.stack[].cast_complete: bool
 $.state.visibility[].last_view.stack[].chosen_mode_labels[]: string
 $.state.visibility[].last_view.stack[].chosen_modes[]: number
 $.state.visibility[].last_view.stack[].controller: number
+$.state.visibility[].last_view.stack[].copy: bool
 $.state.visibility[].last_view.stack[].entity_targets[] {entity,player}
 $.state.visibility[].last_view.stack[].entity_targets[].entity: string
 $.state.visibility[].last_view.stack[].entity_targets[].player: number
@@ -4721,7 +4722,6 @@ $.state.visibility[].last_view.stack[].selected_additional_costs[].mana.generic:
 $.state.visibility[].last_view.stack[].selected_additional_costs[].text: string
 $.state.visibility[].last_view.stack[].spell: null
 $.state.visibility[].last_view.stack[].spell: string
-$.state.visibility[].last_view.stack[].spell_copy: bool
 $.state.visibility[].last_view.stack[].stack_targets[] {announced,current,legal}
 $.state.visibility[].last_view.stack[].stack_targets[].announced: string
 $.state.visibility[].last_view.stack[].stack_targets[].current: string

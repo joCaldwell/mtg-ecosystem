@@ -628,8 +628,18 @@ impl RulesTxn {
     fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
         &self,
         viewer: PlayerId,
+        decider: Option<&Decider>,
     ) -> Result<PermittedView<O>, String> {
-        view_header::<O>(self, viewer)
+        view_header::<O>(self, viewer, decider)
+    }
+
+    #[inline]
+    pub(super) fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
+        &self,
+        viewer: PlayerId,
+        decider: Option<&Decider>,
+    ) -> Option<VisibleChoosing<O>> {
+        view_choosing::<O>(self, viewer, decider)
     }
 
     #[inline]
@@ -664,8 +674,9 @@ impl RulesTxn {
         effects: &[EffectKey],
         visible: &[&Object],
         clean_except: Option<&BTreeSet<CardId>>,
+        decider: Option<&Decider>,
     ) -> Result<StoredPermittedView, String> {
-        stored_view(self, viewer, arg1, effects, visible, clean_except)
+        stored_view(self, viewer, arg1, effects, visible, clean_except, decider)
     }
 
     /// The complete projection: every handle, decision token and view row is
@@ -1051,7 +1062,7 @@ fn visible_pending_trigger(
         .transpose()?;
     let label = match trigger.ability {
         EffectiveTriggerAbility::Rule { ability } => Some(ability.label().into()),
-        _ => txn.trigger_source_label(trigger.source_key, trigger.ability),
+        _ => txn.trigger_source_label(trigger.source_key, trigger.ability, trigger.own_grant()),
     };
     Ok(VisiblePendingTrigger {
         label: label.map(std::borrow::Cow::into_owned),
@@ -1966,7 +1977,10 @@ fn object_core(
         granted: txn
             .granted_abilities(object.id, static_sources)?
             .into_iter()
-            .map(|(grant, ability)| (grant, ability.clone(), txn.granted_line(grant, None)))
+            .map(|(grant, ability)| {
+                let own = ability_layers::grant_source(txn, grant) == Some(object.id);
+                (grant, ability.clone(), txn.granted_line(grant, None, own))
+            })
             .collect(),
         statics: if printed_active {
             static_rows(definition)
@@ -1987,54 +2001,24 @@ fn visible_stack(
 ) -> Result<VisibleStackEntry, String> {
     txn.project_stack_entry(viewer, index)
 }
-fn project_stack_entry<
+
+type StackIdentity<H, O, E> = (
+    Option<O>,
+    Option<VisibleAbility<H, O, E>>,
+    Option<VisibleTriggered<H, O, E>>,
+    bool,
+);
+
+/// CR 602.2a, 603.3: the viewer's stack identity is available before targets and costs are chosen.
+pub(super) fn stack_identity<
     H: for<'a> From<&'a HandleId<b's'>>,
     O: for<'a> From<&'a HandleId<b'o'>>,
     E: for<'a> From<&'a HandleId<b'e'>>,
 >(
     txn: &RulesTxn,
     viewer: PlayerId,
-    index: usize,
-) -> Result<VisibleStackEntry<H, O, E>, String> {
-    let instance = txn
-        .state
-        .rules
-        .stack
-        .get(index)
-        .ok_or("missing stack projection row")?;
-    let announced = instance
-        .announced_targets
-        .get(viewer.0 as usize)
-        .ok_or("missing announcement viewer")?;
-    // CR 608.2b. Reuse the resolution predicates, keeping presence separate
-    // from legality. Mixed announcements interleave two dense columns.
-    let (mut stack_legal, mut entity_legal) = (Vec::new(), Vec::new());
-    if !instance.stack_targets.is_empty() || !instance.entity_targets.is_empty() {
-        let bindings =
-            choices::target_bindings(txn.program_for(instance)?, txn.bound_target_count(instance))?;
-        for ((_, route, _), legal) in bindings.zip(txn.announced_target_legality(instance)?) {
-            if matches!(route, TargetRoute::Stack | TargetRoute::StackOrBattlefield) {
-                stack_legal.push(legal);
-            } else {
-                entity_legal.push(legal);
-            }
-        }
-    }
-    let targets = instance
-        .targets
-        .iter()
-        .enumerate()
-        .map(|(slot, target)| {
-            Ok(VisibleTarget {
-                legal: Some(txn.object_target_legal(instance, slot, *target)?),
-                announced: announced
-                    .get(slot)
-                    .ok_or("missing announced target handle")?
-                    .into(),
-                current: txn.object_handle_id(viewer, *target).map(O::from).ok(),
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    instance: &StackInstance,
+) -> Result<StackIdentity<H, O, E>, String> {
     let (spell, ability, triggered) = match &instance.kind {
         StackKind::Spell => (
             Some(
@@ -2127,6 +2111,60 @@ fn project_stack_entry<
             None,
         ),
     };
+    // CR 707.10: neither spell nor ability copies are cast or activated.
+    let copy = txn.is_spell_copy(instance) || instance.copy_of.is_some();
+    Ok((spell, ability, triggered, copy))
+}
+
+fn project_stack_entry<
+    H: for<'a> From<&'a HandleId<b's'>>,
+    O: for<'a> From<&'a HandleId<b'o'>>,
+    E: for<'a> From<&'a HandleId<b'e'>>,
+>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    index: usize,
+) -> Result<VisibleStackEntry<H, O, E>, String> {
+    let instance = txn
+        .state
+        .rules
+        .stack
+        .get(index)
+        .ok_or("missing stack projection row")?;
+    let announced = instance
+        .announced_targets
+        .get(viewer.0 as usize)
+        .ok_or("missing announcement viewer")?;
+    // CR 608.2b. Reuse the resolution predicates, keeping presence separate
+    // from legality. Mixed announcements interleave two dense columns.
+    let (mut stack_legal, mut entity_legal) = (Vec::new(), Vec::new());
+    if !instance.stack_targets.is_empty() || !instance.entity_targets.is_empty() {
+        let bindings =
+            choices::target_bindings(txn.program_for(instance)?, txn.bound_target_count(instance))?;
+        for ((_, route, _), legal) in bindings.zip(txn.announced_target_legality(instance)?) {
+            if matches!(route, TargetRoute::Stack | TargetRoute::StackOrBattlefield) {
+                stack_legal.push(legal);
+            } else {
+                entity_legal.push(legal);
+            }
+        }
+    }
+    let targets = instance
+        .targets
+        .iter()
+        .enumerate()
+        .map(|(slot, target)| {
+            Ok(VisibleTarget {
+                legal: Some(txn.object_target_legal(instance, slot, *target)?),
+                announced: announced
+                    .get(slot)
+                    .ok_or("missing announced target handle")?
+                    .into(),
+                current: txn.object_handle_id(viewer, *target).map(O::from).ok(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let (spell, ability, triggered, copy) = stack_identity(txn, viewer, instance)?;
     let stack_targets = instance
         .stack_targets
         .iter()
@@ -2230,9 +2268,9 @@ fn project_stack_entry<
         player_targets: instance.player_targets.clone(),
         controller: instance.controller,
         cast_complete: txn.stack_entry_complete(instance),
-        spell_copy: txn.is_spell_copy(instance),
+        copy,
         flashback: casting::cast_with_flashback(txn, instance),
-        permission_oracle_id: if instance.kind.is_spell() && !txn.is_spell_copy(instance) {
+        permission_oracle_id: if instance.kind.is_spell() && !copy {
             casting::permission_oracle_id(
                 txn,
                 instance.play_permission.as_ref(),
@@ -2246,11 +2284,52 @@ fn project_stack_entry<
     })
 }
 fn blank_view(txn: &RulesTxn, viewer: PlayerId) -> Result<PermittedView, String> {
-    txn.view_header(viewer)
+    let decider = txn.state.rules.frame.decider(txn)?;
+    txn.view_header(viewer, decider.as_ref())
+}
+/// CR 101.4, 608.2d: an open APNAP choice among public objects, shown only
+/// while chooser and member are live and every announced pick is a current
+/// object the viewer can see; else the seat that owes a decision whose
+/// existence is public, choosing for themselves.
+fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    decider: Option<&Decider>,
+) -> Option<VisibleChoosing<O>> {
+    let kernel = || {
+        let Frame::Kernel { task } = &txn.state.rules.frame else {
+            return None;
+        };
+        let (chooser, member, picks) = task.public_choice()?;
+        (txn.is_live(chooser) && txn.is_live(member)).then_some(())?;
+        let picks = picks
+            .iter()
+            .map(|&(p, o)| {
+                let seen =
+                    txn.is_live(p) && txn.current(o).is_ok_and(|ob| txn.visible_to(viewer, ob));
+                seen.then_some(())?;
+                Some((p, O::from(txn.object_handle_id(viewer, o).ok()?)))
+            })
+            .collect::<Option<_>>()?;
+        Some(VisibleChoosing {
+            chooser,
+            member,
+            picks,
+        })
+    };
+    kernel().or_else(|| {
+        let decider = decider.filter(|_| txn.state.rules.frame.announces_decider())?;
+        Some(VisibleChoosing {
+            chooser: decider.player,
+            member: decider.player,
+            picks: vec![],
+        })
+    })
 }
 fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
     txn: &RulesTxn,
     viewer: PlayerId,
+    decider: Option<&Decider>,
 ) -> Result<PermittedView<O>, String> {
     if viewer.0 >= 4 {
         return Err("invalid viewer".into());
@@ -2262,29 +2341,7 @@ fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
         revealed_face_down: txn.state.knowledge.visibility[viewer.0 as usize]
             .revealed_face_down
             .clone(),
-        // CR 101.4, 608.2d: shown only while chooser and member are live and
-        // every announced pick is a current object the viewer can see.
-        choosing: (|| {
-            let Frame::Kernel { task } = &txn.state.rules.frame else {
-                return None;
-            };
-            let (chooser, member, picks) = task.public_choice()?;
-            (txn.is_live(chooser) && txn.is_live(member)).then_some(())?;
-            let picks = picks
-                .iter()
-                .map(|&(p, o)| {
-                    let seen =
-                        txn.is_live(p) && txn.current(o).is_ok_and(|ob| txn.visible_to(viewer, ob));
-                    seen.then_some(())?;
-                    Some((p, O::from(txn.object_handle_id(viewer, o).ok()?)))
-                })
-                .collect::<Option<_>>()?;
-            Some(VisibleChoosing {
-                chooser,
-                member,
-                picks,
-            })
-        })(),
+        choosing: txn.view_choosing(viewer, decider),
         setup: txn.visible_setup(),
         effects: vec![],
         random_outcomes: txn.random_outcomes(viewer)?,
@@ -2395,8 +2452,9 @@ fn stored_view(
     effects: &[EffectKey],
     visible: &[&Object],
     clean_except: Option<&BTreeSet<CardId>>,
+    decider: Option<&Decider>,
 ) -> Result<StoredPermittedView, String> {
-    let header = txn.view_header(viewer)?;
+    let header = txn.view_header(viewer, decider)?;
     let effects = txn.visible_effects_from(viewer, effects)?;
     let mut players = Vec::with_capacity(4);
     for player in 0..4 {
@@ -2714,6 +2772,7 @@ fn publish_full(
             &effects,
             &current,
             clean_except.filter(|_| reuse_viewer[v as usize]),
+            decider,
         )?;
         _txn.state.knowledge.visibility[v as usize].record_view(view)?;
     }
