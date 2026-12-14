@@ -1,7 +1,7 @@
 //! Triggered abilities owned by a resolving invocation.
 //!
 //! Step watchers consume committed step-beginning occurrences.
-//! Turn watches observe the death of a captured announced permanent.
+//! Turn watches observe a captured permanent dying or the next matching cast.
 //! Reflexive watchers fire on the invocation's actual payment or move. A permanent
 //! spell's paid alternative cost can register a step watcher against the
 //! battlefield incarnation produced by resolution. An opening-hand reveal
@@ -326,10 +326,9 @@ impl ResolutionTrigger {
         }
     }
 
-    /// CR 603.7c: a "this turn" watch ends with its registering turn.
+    /// CR 603.7b–c: a "this turn" watch ends with its registering turn.
     fn watch_expired(&self, txn: &RulesTxn, turn: u64) -> bool {
         self.turn < turn
-            && matches!(self.capture, Some(Capture::Watched { .. }))
             && matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { event, .. }) if event.this_turn)
     }
 
@@ -632,7 +631,7 @@ impl RulesTxn {
     pub(super) fn collect_delayed_triggers(
         &mut self,
         before: &RulesTxn,
-        event: &OccurrenceId,
+        event: &TriggerOccurrenceId,
         witness: &TriggerEventWitness,
     ) -> Result<(), String> {
         collect_delayed_triggers(self, before, event, witness)
@@ -1322,12 +1321,38 @@ fn collect_reflexive_performed(
 fn collect_delayed_triggers(
     txn: &mut RulesTxn,
     before: &RulesTxn,
-    event: &OccurrenceId,
+    event: &TriggerOccurrenceId,
     witness: &TriggerEventWitness,
 ) -> Result<(), String> {
-    if !matches!(witness, TriggerEventWitness::StepBegan { .. }) && !witness.dies() {
+    if !matches!(
+        witness,
+        TriggerEventWitness::StepBegan { .. } | TriggerEventWitness::SpellCast { .. }
+    ) && !witness.dies()
+    {
         return Ok(());
     }
+    let observes = |row: &ResolutionTrigger, watch: &DelayedEvent| match (event, witness) {
+        (TriggerOccurrenceId::Batch(id), _) => {
+            row.observes_step(watch, id, witness)
+                || row.observes_death(watch, id, witness, txn.state.rules.turn.number)
+        }
+        // CR 603.7a–b: only registrations already present at the paid cast
+        // can see it. A cast has no batch of its own, so use the live cursor.
+        (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
+            id.cast == cast.stack_id
+                && row.turn == txn.state.rules.turn.number
+                && txn.state.rules.next_batch_id >= row.first_batch
+                && triggers::cast_spell_holds(
+                    txn,
+                    &watch.pattern,
+                    cast,
+                    row.controller,
+                    true,
+                    &|_| None,
+                )
+        }
+        _ => false,
+    };
     let mut ready = Vec::new();
     let unreserved = txn.remaining_stack_slots();
     let mut overflow = false;
@@ -1336,8 +1361,7 @@ fn collect_delayed_triggers(
             continue;
         }
         if let Node::Delayed { event: pattern, .. } = txn.resolution_trigger_node(row)?
-            && (row.observes_step(pattern, event, witness)
-                || row.observes_death(pattern, event, witness, txn.state.rules.turn.number))
+            && observes(row, pattern)
         {
             if ready.len() == unreserved {
                 overflow = true;
@@ -1353,14 +1377,19 @@ fn collect_delayed_triggers(
         return Ok(());
     }
     txn.preflight_trigger_emission(ready.len())?;
+    let frozen;
+    let witness = if let TriggerEventWitness::SpellCast { cast } = witness {
+        // CR 707.10: the spell may leave the stack before the copy resolves.
+        let mut cast = cast.clone();
+        cast.announcement = Some(txn.freeze_spell_announcement(txn.top()?)?);
+        frozen = TriggerEventWitness::SpellCast { cast };
+        &frozen
+    } else {
+        witness
+    };
     let binding = triggers::EventBinding::from_witness(witness, None, before, txn, &[])?;
     for key in ready {
-        txn.fire_resolution_trigger(
-            key,
-            TriggerOccurrenceId::Batch(event.clone()),
-            witness.clone(),
-            binding.clone(),
-        )?;
+        txn.fire_resolution_trigger(key, event.clone(), witness.clone(), binding.clone())?;
     }
     Ok(())
 }
@@ -1689,6 +1718,63 @@ fn validate_target_capture(
     Ok(())
 }
 
+/// CR 603.7a–b, 707.10: replay proves the first matching cast after
+/// registration. Its announcement receipt lasts only while in flight.
+fn validate_cast_watch(
+    txn: &RulesTxn,
+    row: &ResolutionTrigger,
+    event: &DelayedEvent,
+) -> Result<(), String> {
+    if row.capture.is_some() {
+        return Err("delayed cast cannot capture an object".into());
+    }
+    let Some(firing) = &row.firing else {
+        return Ok(());
+    };
+    let (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) =
+        (&firing.occurrence, &firing.witness)
+    else {
+        return Err("invalid delayed cast occurrence".into());
+    };
+    let rules = &txn.state.rules;
+    if id.cast != cast.stack_id
+        || id.cast.0 >= rules.next_stack_id
+        || cast.caster != row.controller
+        || cast.spell.controller != row.controller
+        || cast.spell.zone != Zone::Stack
+        || !valid_capture_incarnation(txn, cast.spell.object)
+        || !cast.comparison_types.is_empty()
+        || !cast.target_facts.is_empty()
+        || cast.announcement.is_none()
+    {
+        return Err("delayed cast witness invariant".into());
+    }
+    // The ledger keeps the current and preceding turns. Retired rows
+    // outlive both the announcement digest and eventually the ledger.
+    if row.turn >= rules.turn.number.saturating_sub(1)
+        && !rules.history.records.iter().any(|r| {
+            r.id == HistoryId::Cast(id.cast) && r.turn == row.turn && r.player == row.controller
+        })
+    {
+        return Err("delayed cast turn invariant".into());
+    }
+    if !row.retired
+        && (!txn.valid_cast_facts(cast)?
+            || !txn.validate_frozen_announcement(cast, true)?
+            || !triggers::cast_spell_holds(
+                txn,
+                &event.pattern,
+                cast,
+                row.controller,
+                true,
+                &|_| None,
+            ))
+    {
+        return Err("delayed cast evidence invariant".into());
+    }
+    Ok(())
+}
+
 fn validate_death_watch(
     txn: &RulesTxn,
     creator: StackId,
@@ -1883,6 +1969,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
             return Err("duplicate or invalid resolution trigger firing".into());
         }
         match txn.resolution_trigger_node(row)? {
+            Node::Delayed { event, .. } if matches!(event.pattern, EventPattern::Cast { .. }) => {
+                validate_cast_watch(txn, row, event)?;
+            }
             Node::Delayed {
                 event,
                 capture_from: None,

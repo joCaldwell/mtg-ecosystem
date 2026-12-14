@@ -657,6 +657,24 @@ fn created_token(sentence: &ast::Sentence) -> Option<usize> {
     one_step(sentence, |step| matches!(step, ast::Effect::CreateToken(_)))
 }
 
+/// CR 707.10c: a trailing retarget sentence continues the copy, even
+/// when that instruction ends the body of a delayed trigger.
+fn optional_retarget(mut sentence: &ast::Sentence) -> bool {
+    while let [ast::Effect::CreateDelayedTrigger(delayed)] = sentence.steps.as_slice() {
+        let Some(last) = delayed.effects.last() else {
+            return false;
+        };
+        sentence = last;
+    }
+    one_step(sentence, |step| {
+        matches!(step, ast::Effect::CopyStackObject(copy)
+        if copy.retarget.as_ref().is_some_and(|choice| {
+            choice.optional.is_some() && matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
+        }))
+    })
+    .is_some()
+}
+
 fn one_step(sentence: &ast::Sentence, predicate: impl Fn(&ast::Effect) -> bool) -> Option<usize> {
     let mut matching = sentence
         .steps
@@ -3287,10 +3305,27 @@ impl<'a> Walker<'a> {
 
     /// The object named directly by this trigger, outside any nested event.
     fn trigger_subject_role(&self) -> Option<EventObjectRole> {
-        self.event_objects
+        Self::subject_role(&self.event_objects)
+    }
+
+    fn subject_role(mentions: &[(String, EventObjectRole)]) -> Option<EventObjectRole> {
+        mentions
             .iter()
             .find(|(path, _)| path == "/trigger/what")
             .map(|(_, role)| *role)
+    }
+
+    /// CR 603.7: the innermost delayed event shadows the printed trigger.
+    fn cast_subject(&self, path: &str) -> bool {
+        let delayed;
+        let (trigger, mentions) = if let Some((_, body)) = self.delayed_body(path) {
+            delayed = trigger_object_mentions(&body.trigger, "/trigger");
+            (Some(body.trigger.as_ref()), &delayed)
+        } else {
+            (self.trigger, &self.event_objects)
+        };
+        matches!(trigger, Some(ast::Trigger::Cast(_)))
+            && Self::subject_role(mentions) == Some(EventObjectRole::CastSpell)
     }
 
     fn source_event_role(&self) -> Option<EventObjectRole> {
@@ -3591,9 +3626,7 @@ impl<'a> Walker<'a> {
                 Reference::Object(ObjectRef::TriggerEventObject(object))
                     if object.event == ast::ObjectRefTriggerEventObjectEvent::Cast
                         && self.printed_block
-                        && matches!(self.trigger, Some(ast::Trigger::Cast(_)))
-                        && self.delayed_body(path).is_none()
-                        && self.trigger_subject_role() == Some(EventObjectRole::CastSpell) =>
+                        && self.cast_subject(path) =>
                 {
                     self.refer(path.to_owned(), event_object(EventObjectRole::CastSpell));
                 }
@@ -4824,16 +4857,7 @@ fn spans(
                         "You may choose new targets for the copy."
                             | "You may choose new targets for the copies."
                             | "You may choose a new target for the copy."
-                    ) && effects.get(kept_len - 1).is_some_and(|before| {
-                        one_step(before, |step| {
-                            matches!(step, ast::Effect::CopyStackObject(copy)
-                            if copy.retarget.as_ref().is_some_and(|choice| {
-                                choice.optional.is_some()
-                                    && matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
-                            }))
-                        })
-                        .is_some()
-                    })
+                    ) && effects.get(kept_len - 1).is_some_and(optional_retarget)
                 }) {
                     // CR 707.10c: a printed retarget sentence can continue
                     // the preceding instruction's copy.
