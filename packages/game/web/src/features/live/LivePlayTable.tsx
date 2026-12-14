@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -18,7 +18,7 @@ import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } f
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import { voteProgress, type LiveLogPanel } from '../../presentation/live-log.ts';
 import { artOf, decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
-import type { BeatSpeed } from '../../presentation/live-beats.ts';
+import { heldSeat, type BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
@@ -1475,12 +1475,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const base = focus && model.seatPiles.has(focus) ? { ...shown, piles: model.seatPiles.get(focus)! } : shown;
     const waits = acting === null || !base.opponents ? base
       : { ...base, opponents: base.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
-    // Life a beat has still to land reads as it was until then.
-    const before = <T extends { readonly id?: string | undefined; readonly life: PlayAmount }>(seat: T): T => {
-      const owed = beat.owed.get(seat.id ?? '');
-      return owed ? { ...seat, life: typeof seat.life === 'number' ? seat.life - owed : String(BigInt(seat.life) - BigInt(owed)) } : seat;
-    };
-    const held = beat.owed.size ? { ...waits, player: before(waits.player), ...(waits.opponents ? { opponents: waits.opponents.map(before) } : {}) } : waits;
+    // Life and hand size a beat has still to land read as they were until then.
+    const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
+      ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
     return beat.stack && held.stack ? { ...held, stack: { ...held.stack, cards: beat.stack } } : held;
   }, [shown, acting, focus, model.seatPiles, beat.stack, beat.owed]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.

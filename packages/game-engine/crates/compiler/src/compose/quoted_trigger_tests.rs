@@ -9,7 +9,7 @@ fn quoted_trigger_lowers_and_rejects_unsupported_clauses() {
     assert_eq!(composed(scarring).static_abilities.len(), 1);
 
     let cut = accepted_manifest(CURRENT).unwrap();
-    let check = |edit: fn(&mut serde_json::Value), what: &str| {
+    let code = |edit: fn(&mut serde_json::Value)| {
         let ed = changed(scarring, |r| {
             let ab = &mut r["faces"][0]["result"]["abilities"][1]["effect"]["modifiers"][1]["abilities"]
                 [0]["ability"];
@@ -24,8 +24,11 @@ fn quoted_trigger_lowers_and_rejects_unsupported_clauses() {
             .or(found.bindings.first())
             .or(found.card.as_ref())
             .unwrap();
+        crate::coverage::reason_code(&f.path, &f.reason, None)
+    };
+    let check = |edit: fn(&mut serde_json::Value), what: &str| {
         assert_eq!(
-            crate::coverage::reason_code(&f.path, &f.reason, None),
+            code(edit),
             format!("static:modifier:grant:quoted:trigger:{what}")
         );
     };
@@ -39,5 +42,14 @@ fn quoted_trigger_lowers_and_rejects_unsupported_clauses() {
     check(
         |a| a["limit"] = json!({"maximum": 1, "period": "turn"}),
         "limit",
+    );
+    // CR 107.3j: a granted cast trigger announces no X, even for a spell
+    // whose mana cost contains {X}.
+    assert_eq!(
+        code(|a| {
+            a["trigger"] = json!({"trigger":"cast","who":{"player":"you"},"what":{"cls":"spell","manaCostContains":["X"]}});
+            a["effects"][0]["steps"][0]["amount"] = json!({"amount":"x"});
+        }),
+        "account:account_binding_x_unannounced"
     );
 }

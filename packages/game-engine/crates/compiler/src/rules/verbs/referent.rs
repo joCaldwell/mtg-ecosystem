@@ -599,6 +599,8 @@ fn bound_ref(
 fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
     Ok(match of {
         ResolvedRef::Source(_) => Ref::Source,
+        // CR 603.7c, 608.2h: the creator's target this delayed ability captured.
+        ResolvedRef::Target(target) if cx.captured_target == Some(target.slot) => Ref::Captured,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
         },
@@ -637,6 +639,9 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
             Ref::Grantor
         }
         ResolvedRef::Source(_) => Ref::Source,
+        ResolvedRef::Target(target) if !acting && cx.captured_target == Some(target.slot) => {
+            Ref::Captured
+        }
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
         },

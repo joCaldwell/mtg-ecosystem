@@ -266,7 +266,7 @@ fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
         }
     }
     if !rules.resolution_triggers.is_empty() {
-        for row in rules.resolution_triggers.values_mut() {
+        for row in rules.resolution_triggers.values_mut().flatten() {
             row.refresh_source(fact);
         }
     }
