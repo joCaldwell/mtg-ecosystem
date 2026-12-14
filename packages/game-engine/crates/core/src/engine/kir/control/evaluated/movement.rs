@@ -185,7 +185,8 @@ fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> 
 fn move_event_successor_present(txn: &RulesTxn, id: ObjectId) -> bool {
     txn.current(id).is_ok_and(|row| {
         row.present_on_battlefield()
-            || (matches!(row.zone, Zone::Graveyard { .. })
+            || ((matches!(row.zone, Zone::Graveyard { .. })
+                || row.zone == Zone::Exile && row.exiled_face_down.is_none())
                 && !txn.state.rules.tokens.contains_key(&id.card))
     })
 }

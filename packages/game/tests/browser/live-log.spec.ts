@@ -18,17 +18,20 @@ const presentationSha = createHash('sha256').update(presentation).digest('hex');
 const shots = process.env.LOG_SHOTS;
 type View = Observation['view'];
 type VisibleObject = View['objects'][number];
+type Step = { observation: Observation; events?: { kind: 'drawn'; player: number; count: string }[] };
 
-/** The opening, then a game: each step is one committed view. */
-function game(read: SeatResume & { state: { status: 'available' } }): Observation[] {
-  const views: Observation[] = [];
+/** The opening, then a game: each step is one committed view and core's drawn events. */
+function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
+  const views: Step[] = [];
+  let events: NonNullable<Step['events']> = [];
   let current = read.state.observation;
   const step = (edit: (view: View) => void) => {
     const next = structuredClone(current);
     next.decision = null;
     next.decision_context = null;
+    events = [];
     edit(next.view);
-    views.push(next);
+    views.push({ observation: next, ...(events.length ? { events } : {}) });
     current = next;
   };
   const find = (view: View, handle: string) => view.objects.find((o) => o.handle === handle)!;
@@ -39,7 +42,7 @@ function game(read: SeatResume & { state: { status: 'available' } }): Observatio
     view.active = view.turn_owner = view.priority = player;
     view.combat = [];
   };
-  const draw = (view: View, player: number) => { view.players[player]!.hand_count += 1; view.players[player]!.library_count -= 1; };
+  const draw = (view: View, player: number) => { view.players[player]!.hand_count += 1; view.players[player]!.library_count -= 1; events.push({ kind: 'drawn', player, count: '1' }); };
   const cast = (view: View, handle: string, to: string, controller: number) => {
     move(view, handle, to, { zone: 'stack' });
     view.stack = [{ spell: to, controller, cast_complete: true, targets: [], handle: null }];
@@ -74,10 +77,10 @@ async function host(page: Page) {
   const { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 } = read;
   const identity = { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 };
   const publications: StreamPage['entries'] = [];
-  const publish = (observation: Observation) => {
-    publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'view_replaced', observation } });
+  const publish = (observation: Observation, events?: Step['events']) => {
+    publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'view_replaced', observation, ...(events ? { events } : {}) } });
   };
-  for (const observation of game(read as SeatResume & { state: { status: 'available' } })) publish(observation);
+  for (const { observation, events } of game(read as SeatResume & { state: { status: 'available' } })) publish(observation, events);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   await page.route('**/v1/**', async route => {

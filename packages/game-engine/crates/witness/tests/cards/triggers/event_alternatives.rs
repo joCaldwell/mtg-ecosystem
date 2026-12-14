@@ -1,5 +1,5 @@
 //! Disjoint trigger alternatives (attack/block, self/other dies, enters/leaves), per-blocker
-//! blocking pairs, and cast-spell-targeting-filtered-creature triggers.
+//! blocking pairs, cast-spell-targeting-filtered-creature triggers, and leaves to a named zone.
 //! CR 115.1, 508.3a, 509.3a/d, 601.2c/i, 603.2c, 603.6a/c, 603.10a, 700.7.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
@@ -10,6 +10,9 @@ const ZULAPORT_CUTTHROAT: &str = record!("76b003e0-15af-4f22-bdf2-1ade5430964a")
 const CAVE_TIGER: &str = record!("d3bac8b8-0b2a-4c67-b087-7a0bf1359468");
 const MOCKINGBIRD: &str = record!("1fd00656-83ba-4feb-b089-224007936b99");
 const REHEARSED_DEBATER: &str = record!("e30ccf07-0969-4e81-ba43-c50a2ff9c040");
+const SOULHERDER: &str = record!("92019547-f6db-4ea6-8356-d0a90ace5662");
+const ASHNODS_INTERVENTION: &str = record!("c1a7d108-8073-42a5-ade0-a0643d078268");
+const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
 
 fn collected(g: &Game, source: ObjectId) -> usize {
     g.trace()
@@ -51,14 +54,18 @@ fn event_alternatives_and_blocking_or_targeting_pairs() {
     check(&g, "zone 0=G0; zone 1=G0; zone 2=G1");
 
     // Brandywine Farmer: enters and Unsummon bounce each trigger the single enters-or-leaves ability.
+    // Soulherder counts the exile, not the bounce; the granted leave trigger returns the exiled card.
     let mut g = setup(
-        &[BRANDYWINE_FARMER],
-        "0H Brandywine Farmer; 0B Forest*3; 1H Unsummon; 1B Island; libs Island*6",
+        &[BRANDYWINE_FARMER, SOULHERDER, ASHNODS_INTERVENTION, SWORDS],
+        "0H Brandywine Farmer; 0B Forest*3; 1H Unsummon; 1B Island; libs Island*6; 0B Soulherder; \
+         1B Grizzly Bears; 0H Ashnod's Intervention; 0H Swords to Plowshares; 0B Swamp; 0B Plains",
     );
     exec(&mut g, "play 0 pay=1,2,3 check");
     check(&g, "tok 0=1");
     exec(&mut g, "pass; play 4 t=0 pay=5 check");
-    check(&g, "zone 0=H0; hand 0=1; tok 0=2");
+    check(&g, "zone 0=H0; hand 0=3; tok 0=2; ctr 6:+1=0");
+    exec(&mut g, "play 8 t=7 pay=10 check; play 9 t=7 pay=11 check");
+    check(&g, "ctr 6:+1=1; zone 7=H1");
 
     // Cave Tiger: BlockingPair(Attacker) triggers once per blocking creature (2 blockers -> 2 triggers).
     let mut g = setup(
