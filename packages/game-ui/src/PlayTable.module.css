@@ -437,9 +437,12 @@
 .cascade { display: flex; flex-direction: column; }
 .cascade > [data-play-slot] + [data-play-slot] { margin-block-start: calc(var(--game-title) - var(--game-pile-w) * 1.396); }
 .cascade > [data-play-slot]:hover { z-index: 3; }
-/* A covered partner's strip is too short for its printed words: they show
-   once it is raised whole, so its title is never cut. */
-.cascade > [data-play-slot]:not(:last-child, :hover, :focus-within) [data-face-text] { visibility: hidden; }
+/* A covered card's strip is too short for its printed words, so only the
+   card in front shows them: the one focused, else the one under the pointer,
+   else the last. No title is ever cut. */
+.cascade > [data-play-slot]:not(:last-child, :hover, :focus-within) [data-face-text],
+.cascade:not(:has(> [data-play-slot]:focus-within)):has(> [data-play-slot]:hover) > [data-play-slot]:not(:hover) [data-face-text],
+.cascade:has(> [data-play-slot]:focus-within) > [data-play-slot]:not(:focus-within) [data-face-text] { visibility: hidden; }
 /* The card reached by keyboard stays on top of one under a resting pointer. */
 .cascade > [data-play-slot]:focus-within { z-index: 4; }
 /* Pile-sized, not the stack's width: a wider label must not grow the card. */
