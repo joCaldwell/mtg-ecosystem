@@ -190,12 +190,14 @@ pub(super) enum StepProgress {
         players: Vec<PlayerId>,
     },
     /// CR 101.4: collect choices in APNAP order before a simultaneous move.
-    /// Discard choices and their earlier picks stay private (CR 101.4a).
+    /// `shown` is the public picks' fate, set by the installer; `None` keeps
+    /// discard choices and their earlier picks private (CR 101.4a).
     Collect {
         remaining: Vec<PlayerId>,
         chosen: Vec<(PlayerId, ObjectId)>,
         count: Quantity,
-        private: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shown: Option<mtg_contracts::PickFate>,
     },
     /// One seeded word at a time, with the sampled membership held privately
     /// until each denoted player has a complete selection (CR 701.9b).
