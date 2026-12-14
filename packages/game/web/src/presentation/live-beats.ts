@@ -1,5 +1,5 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
-import type { PlayCard, PlayStackDot } from '@multiverse/game-ui';
+import type { PlayAmount, PlayBadge, PlayCard, PlayStackDot } from '@multiverse/game-ui';
 import { seatHandle, type View } from './live-play.ts';
 
 type Zone = Extract<VisibleTableEvent, { kind: 'moved' }>['to'];
@@ -11,6 +11,7 @@ export type BeatLanding =
   | { readonly kind: 'appear'; readonly id: string; readonly creator?: number }
   | { readonly kind: 'counter'; readonly object: string | null; readonly player: number | null; readonly delta: number; readonly counter: Counter }
   | { readonly kind: 'drawn'; readonly player: number; readonly count: number }
+  | { readonly kind: 'hand'; readonly player: number; readonly delta: number }
   | { readonly kind: 'life'; readonly player: number; readonly delta: number }
   | { readonly kind: 'left'; readonly id: string; readonly to: Zone };
 
@@ -104,6 +105,8 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
       case 'moved':
         if (e.to.zone === 'battlefield' && e.successor) land({ kind: 'appear', id: e.successor });
         else if (e.from.zone === 'battlefield' && e.previous) land({ kind: 'left', id: e.previous, to: e.to });
+        if (e.from.zone === 'hand') land({ kind: 'hand', player: e.from.owner, delta: -1 });
+        if (e.to.zone === 'hand') land({ kind: 'hand', player: e.to.owner, delta: 1 });
         break;
       case 'token_created': land({ kind: 'appear', id: e.object, creator: e.creator }); break;
       case 'counters_changed': land({ kind: 'counter', object: e.holder.entity === 'object' ? e.holder.object : null,
@@ -122,6 +125,38 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
       holder: before.view.priority, departing: null, lands: [], own: false, passes: true });
   }
   return beats;
+}
+
+/** Life and hand size a seat's queued landings have still to change. */
+export interface Owed { readonly life: number; readonly hand: number }
+
+/** What the queued beats have still to land, by seat handle; `landed`: the
+ * first one already has. Only published events count: a hidden move no
+ * event names shows at once. */
+export function owedBy(queue: readonly StackBeat[], landed: boolean): ReadonlyMap<string, Owed> {
+  const owed = new Map<string, Owed>();
+  const add = (player: number, life: number, hand: number) => {
+    const was = owed.get(seatHandle(player)) ?? { life: 0, hand: 0 };
+    owed.set(seatHandle(player), { life: was.life + life, hand: was.hand + hand });
+  };
+  queue.forEach((beat, i) => {
+    if (i === 0 && landed) return;
+    for (const land of beat.lands) {
+      if (land.kind === 'life') add(land.player, land.delta, 0);
+      else if (land.kind === 'drawn') add(land.player, 0, land.count);
+      else if (land.kind === 'hand') add(land.player, 0, land.delta);
+    }
+  });
+  return owed;
+}
+
+/** A seat chip as it read before what `owed` holds: life and its hand badge. */
+export function heldSeat<T extends { readonly id?: string | undefined; readonly life: PlayAmount; readonly counters: readonly PlayBadge[] }>(seat: T, owed: ReadonlyMap<string, Owed>): T {
+  const held = owed.get(seat.id ?? '');
+  if (!held) return seat;
+  const less = (value: PlayAmount, by: number): PlayAmount => typeof value === 'number' ? value - by : String(BigInt(value) - BigInt(by));
+  return { ...seat, life: less(seat.life, held.life),
+    counters: held.hand ? seat.counters.map((badge) => badge.key === 'hand' && badge.value !== undefined ? { ...badge, value: less(badge.value, held.hand) } : badge) : seat.counters };
 }
 
 /** The beats with `arrives` set where one opens on an object `shown` (the
