@@ -2677,7 +2677,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 scope("history prefix requires a cast event")
             }
-            HistoryWindow::CommittedCast if self.env.context != Context::Spell => {
+            HistoryWindow::CommittedCast
+                if self.env.context != Context::Spell
+                    && !(query.paid_identity().is_some()
+                        && self.env.event.is_some_and(|event| {
+                            *event.pattern() == EventPattern::self_enters()
+                        })) =>
+            {
                 scope("committed cast history requires a spell invocation")
             }
             HistoryWindow::CastInProgress => scope("history window outside resolution"),

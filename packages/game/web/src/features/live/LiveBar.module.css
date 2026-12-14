@@ -18,6 +18,7 @@
 .notes:has(> .passedChip) > .notice { max-inline-size: calc(100% - 3.5rem - 6px); }
 .notes > .passedChip { min-inline-size: 2.75rem; }
 .notes > .passedChip:has(img) { min-inline-size: 3.5rem; }
+.passedChip [data-bare] { max-inline-size: 0; margin-inline-start: -6px; }
 .full { flex: none; }
 .clip { min-inline-size: 0; overflow: hidden; line-height: 1.3; text-overflow: ellipsis; }
 

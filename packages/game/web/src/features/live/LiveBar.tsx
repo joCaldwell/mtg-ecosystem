@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus,
   TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
@@ -235,13 +235,38 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   }, [passed?.total]);
   const preset = presetName(stops);
   const lastPassed = passed?.last ? `${passed.last.name}${passed.last.times > 1 ? ` ×${passed.last.times}` : ''}` : '';
+  // A ↷ name the notes can't hold whole shows only the chip's mark and
+  // image, never a cut word; the name stays in its title and label.
+  const notesRef = useRef<HTMLSpanElement>(null);
+  const [bare, setBare] = useState(false);
+  const need = useRef({ name: '', width: 0 });
+  useLayoutEffect(() => {
+    const notes = notesRef.current;
+    if (!notes) return;
+    const fit = () => {
+      const chip = notes.querySelector<HTMLElement>(`.${styles.passedChip}`), label = chip?.querySelector<HTMLElement>('[data-passed-name]');
+      if (!chip || !label) return;
+      const notice = notes.querySelector<HTMLElement>(`.${styles.notice}`);
+      // The whole chip's width is measured while its name shows; a new name
+      // shows again to be measured.
+      if (label.dataset.bare === undefined) need.current = { name: label.textContent ?? '', width: chip.offsetWidth - label.clientWidth + label.scrollWidth };
+      else if (need.current.name !== label.textContent) return setBare(false);
+      const cap = parseFloat(getComputedStyle(chip).maxInlineSize);
+      const room = Math.min(notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0), Number.isNaN(cap) ? Infinity : cap);
+      setBare(need.current.width > room + 0.5);
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(notes);
+    return () => watch.disconnect();
+  }, [notice?.text, passed?.running, lastPassed, bare]);
   const chip = passed && (passed.running !== null || passed.last) ? <>
     <TableBarChip {...passedMenu.trigger}
-      aria-label={`Passed for you: ${passed.running ?? lastPassed}`} title={passed.running === null ? passed.last!.title : 'Passed for you'}
+      aria-label={`Passed for you: ${passed.running ?? lastPassed}`} title={passed.running !== null ? 'Passed for you' : bare ? `${lastPassed}: ${passed.last!.title}` : passed.last!.title}
       media={passed.running === null ? passed.last!.media : undefined} className={styles.passedChip}>
       {flash > 0 && <span key={flash} className={styles.flash} aria-hidden="true" />}
       <span aria-hidden="true">↷</span>
-      <span className={styles.clip}>{passed.running ?? lastPassed}</span>
+      <span className={styles.clip} data-passed-name="" data-bare={bare || undefined}>{passed.running ?? lastPassed}</span>
     </TableBarChip>
     <TableMenu label="Passed for you" {...passedMenu.menu} items={passed.entries.length ? [
       { kind: 'heading', id: 'passed', label: 'Passed for you this turn' },
@@ -258,7 +283,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
           ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
             onClick={onCancelFull}>Full control</TableBarChip>
           : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
-        <span className={styles.notes}>
+        <span ref={notesRef} className={styles.notes}>
           {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.text} className={styles.notice}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
           {chip}
         </span>

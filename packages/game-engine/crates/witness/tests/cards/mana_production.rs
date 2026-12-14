@@ -133,7 +133,8 @@ fn mana_flare_and_multiplicative_replacements() {
             (
                 PlayerId(0),
                 &Reason::ManaColor {
-                    source: Some(flare)
+                    source: Some(flare),
+                    amount: Some(Quantity::from(1)),
                 }
             )
         );
@@ -362,10 +363,10 @@ fn mana_in_any_combination_splits_as_it_resolves() {
         ),
         (
             "sanctum weaver adds one chosen color per enchantment",
-            &[SANCTUM_WEAVER],
-            "any; profile=mana-production; 0B Sanctum Weaver*2",
-            "mana 0; col G; req",
-            "mana 0=G:2",
+            &[SANCTUM_WEAVER, MANA_REFLECTION],
+            "any; profile=mana-production; 0B Sanctum Weaver*2; 0H Mana Reflection; 0B Forest*4",
+            "mana 0; chk reason 2=ManaColor; col G; req; chk mana 0=G:2; play 2 pay=3..=6; mana 1; chk reason -=ManaColor; col G; req",
+            "mana 0=G:6",
         ),
         (
             // CR 608.2h: the sacrificed Blossom's petals are last known.

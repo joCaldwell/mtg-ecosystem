@@ -11,7 +11,7 @@ const RIFT: &str = record!("d75b9c82-1b49-4c3e-a1b5-aeef57d6644b");
 const HEMORRHAGE: &str = record!("21465dcd-c93a-4a2c-ae10-e22ebd5cae2f");
 const HERALD: &str = record!("e1890cbc-b15b-44bc-b1c0-ca3d9fd6028a");
 const SENTINELS_EYES: &str = record!("0a7d6489-b239-4ce8-aea3-7b5d0e436f70");
-const VELOCITY: &str = record!("2db4c197-982b-4c23-88e7-6ddf17378bb4");
+const STRIDER: &str = record!("3adbd963-e85d-4569-963a-4472594f06f9");
 
 #[test]
 fn entwine_escalate_overload_and_escape_scenarios() {
@@ -59,11 +59,11 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "zone 0=B; zone 2=E; zone 3=E; zone 4=G1",
         ),
         (
-            "escape exiles only other own graveyard cards (1R)",
-            &[VELOCITY],
-            "any; 0G Escape Velocity; 0B Grizzly Bears; 0G Forest; 0G Island; 1G Forest; 0B Mountain*2; libs Forest*4",
-            "cast 0; t 1; pay 5,6; chk reason=0:ChosenObjectCost; chk offer_count=1; chk no_offer=4; pickc 2; chk offer_count=1; chk no_offer=4; pickc 3; settle",
-            "zone 0=B; zone 2=E; zone 3=E; zone 4=G1",
+            "escaped creature enters with its escape counters",
+            &[STRIDER],
+            "any; 0G Woe Strider; 0G Forest*4; 0B Swamp*5; libs Forest*4",
+            "cast 0; pay 5..=9; chk reason=0:ChosenObjectCost; chk no_offer=0; pickc 1; pickc 2; pickc 3; pickc 4; settle",
+            "zone 0=B; ctr 0:+1=2; zone 1=E",
         ),
     ]);
 }
