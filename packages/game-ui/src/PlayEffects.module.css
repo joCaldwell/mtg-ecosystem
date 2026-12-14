@@ -117,6 +117,9 @@
 .tipGroup + .tipGroup { margin-block-start: .5rem; padding-block-start: .5rem; border-block-start: 1px solid rgb(255 255 255 / .08); }
 .tipHead { display: flex; align-items: center; gap: .5rem; margin-block-end: .375rem; color: var(--game-text); font-weight: 600; }
 .tipHead > .art { inline-size: 1.875rem; flex: none; }
+/* No image, no frame: a chip or tip shows its name alone, a line keeps its column. */
+.chipArt:empty, .tipHead > .art:empty { display: none; }
+.line .art:empty { background: none; }
 .tipLines { margin: 0; padding-inline-start: .875rem; color: var(--game-soft); }
 .tipEnds { margin: .375rem 0 0; color: var(--game-muted); font-size: .6875rem; }
 .empty { margin: 0; padding: .5rem; color: var(--game-muted); }

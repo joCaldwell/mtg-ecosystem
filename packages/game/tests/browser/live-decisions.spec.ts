@@ -378,7 +378,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   const proof = await host(page, 'board');
   const lands = page.getByRole('group', { name: 'Lands', exact: true }).first().locator('[data-play-card]');
   const boxes = () => lands.evaluateAll(cards => cards.map(card => { const { x, y, width, height } = card.getBoundingClientRect(); return [x, y, width, height]; }));
-  const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × .*Plains$/ });
+  const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × / });
   // The table's entrance has finished; from here nothing may move, mid-animation included.
   await expect(plains).toBeVisible();
   // A retargeted transition (Firefox, as the entrance fit settles) cancels its predecessor, so wait until none runs

@@ -3,13 +3,20 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-pub(super) fn alternative_cost_in_zone(
-    definition: &Definition,
+/// CR 118.9a: a cast under a permission whose own cost is an alternative
+/// takes no printed alternative.
+pub(super) fn alternative_cost_in_zone<'d>(
+    txn: &RulesTxn,
+    definition: &'d Definition,
     zone: Zone,
-    ordinary_graveyard: bool,
-) -> Option<&OptionalCostDeclaration> {
+    permission: Option<casting::PlayPermissionId>,
+) -> Option<&'d OptionalCostDeclaration> {
+    let granted = permission.is_some_and(|id| {
+        txn.permission_cost(id)
+            .is_none_or(|cost| cost.alternative.is_none())
+    });
     if matches!(zone, Zone::Hand { .. } | Zone::Command { .. })
-        || ((zone == Zone::Exile || ordinary_graveyard)
+        || ((zone == Zone::Exile || granted)
             && definition.alternative_cost.as_ref().is_some_and(|cost| {
                 cost.identity == mtg_contracts::SPECTACLE_COST
                     || definition.alternative_spell.is_some()
@@ -53,9 +60,9 @@ impl RulesTxn {
         definition: &'a Definition,
         zone: Zone,
         player: PlayerId,
-        ordinary_graveyard: bool,
+        permission: Option<casting::PlayPermissionId>,
     ) -> Result<Option<&'a OptionalCostDeclaration>, String> {
-        alternative_cost_offer(self, definition, zone, player, ordinary_graveyard)
+        alternative_cost_offer(self, definition, zone, player, permission)
     }
 
     /// CR 601.2b: an original cast reads its alternative cost's printed
@@ -216,9 +223,9 @@ fn alternative_cost_offer<'a>(
     definition: &'a Definition,
     zone: Zone,
     player: PlayerId,
-    ordinary_graveyard: bool,
+    permission: Option<casting::PlayPermissionId>,
 ) -> Result<Option<&'a OptionalCostDeclaration>, String> {
-    let Some(cost) = alternative_cost_in_zone(definition, zone, ordinary_graveyard) else {
+    let Some(cost) = alternative_cost_in_zone(txn, definition, zone, permission) else {
         return Ok(None);
     };
     Ok(match &cost.condition {
@@ -238,7 +245,7 @@ fn announced_condition<'t>(
     }
     let definition = txn.stack_definition(entry)?;
     Ok(
-        alternative_cost_in_zone(definition, entry.cast_from, entry.play_permission.is_some())
+        alternative_cost_in_zone(txn, definition, entry.cast_from, entry.play_permission)
             .and_then(|cost| cost.condition.as_ref()),
     )
 }
@@ -309,7 +316,7 @@ fn offered_alternative_cost<'txn>(
         definition.alternative_cost.as_ref()
     } else {
         let Some(cost) =
-            alternative_cost_in_zone(definition, entry.cast_from, entry.play_permission.is_some())
+            alternative_cost_in_zone(txn, definition, entry.cast_from, entry.play_permission)
         else {
             return Ok(None);
         };
