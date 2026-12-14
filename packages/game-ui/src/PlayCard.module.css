@@ -70,7 +70,7 @@
 .card[data-selected] { --game-ring: var(--game-accent); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card:focus-visible { --game-ring: var(--game-text); }
 /* Keyboard focus stands off the card, so it never reads as a selection. */
-:where(.slot:not([data-size='hand'], [data-size='stack'])) > .card:focus-visible { outline-offset: 2px; }
+:where(.slot:not([data-size='hand'], [data-size='stack'], [data-size='banner'])) > .card:focus-visible { outline-offset: 2px; }
 .card[data-selected]:focus-visible { --game-ring: var(--game-accent); }
 /* A choice the rules host offers (a legal target, a castable card) glows;
    one already chosen in the answer being built is filled. */
@@ -474,17 +474,18 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .plan button:is(:hover, :focus-visible) { outline: 2px solid var(--game-text); }
 .plan svg { inline-size: 1.125rem; block-size: 1.125rem; padding: 2px; fill: currentColor; }
 
-/* The stack section (PlayStack). Its top object is a card at 7.5rem, ringed
-   in its controller's colour, with the accent ring just outside that while
-   the viewer holds priority; still being cast, a dashed ghost. */
+/* The stack section (PlayStack). Its top object is a banner of its art, the
+   section's width; with no art, a card at 7.5rem. Its seat is the section's
+   edge, so it takes no ring of its own; still being cast, a dashed ghost in
+   its seat's colour. */
+.slot[data-size='banner'] { --game-w: 100%; --game-h: 8rem; inline-size: 100%; transition: none; }
+.slot[data-size='banner'] > .card { --game-card-radius: .625rem; background: var(--game-raised); }
 .slot[data-size='stack'] { --game-w: 7.5rem; }
-.slot[data-size='stack'] > .card { --game-face-edge: transparent; }
-.slot[data-size='stack'] > .card:not([data-candidate]) { --game-ring: var(--game-seat, var(--game-seat-0)); }
-.slot[data-size='stack'] > .card[data-current]:not([data-candidate]) { box-shadow: 0 0 0 4px var(--game-accent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.slot:is([data-size='stack'], [data-size='banner']) > .card { --game-face-edge: transparent; }
 .slot[data-casting] > .card { opacity: .72; }
-.slot[data-casting] > .card:not([data-candidate]) { outline-style: dashed; }
+.slot[data-casting] > .card:not([data-candidate]) { --game-ring: var(--game-seat); outline-style: dashed; }
 /* A row is the section's width and the rows' height (PlayStack sets it). */
 .slot[data-size='row'] { --game-w: 100%; --game-h: var(--game-row-h, 2.375rem); flex: none; inline-size: 100%; transition: none; }
-.slot[data-size='row'] > .card { border-radius: .375rem; background: var(--game-panel-tile); box-shadow: none; outline-offset: -2px; }
+.slot[data-size='row'] > .card { border-radius: .375rem; background: transparent; box-shadow: none; outline-offset: -2px; }
 .slot[data-size='row'] > .card:hover { background: rgb(255 255 255 / .1); box-shadow: none; }
 .slot[data-size='row'] > .corner { inset-block-start: 50%; translate: 0 -50%; inline-size: 1.5rem; block-size: 1.5rem; }

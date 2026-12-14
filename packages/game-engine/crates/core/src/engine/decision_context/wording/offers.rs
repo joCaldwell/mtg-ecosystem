@@ -190,6 +190,19 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
     }
 }
 
+pub(super) fn tap_payment(txn: &RulesTxn) -> (&'static str, &'static str) {
+    if txn
+        .top()
+        .ok()
+        .and_then(|e| txn.stack_definition(e).ok())
+        .is_some_and(|d| d.convoke)
+    {
+        ("Tap creatures for convoke", "Convoke")
+    } else {
+        ("Tap artifacts for improvise", "Improvise")
+    }
+}
+
 pub(super) fn chosen(
     txn: &RulesTxn,
     action: &CostChoiceAction,
@@ -197,18 +210,7 @@ pub(super) fn chosen(
     use CostChoiceAction::*;
     let spending = matches!(txn.state.rules.frame, Frame::SpendMana { .. });
     let (prompt, action) = match action {
-        Tap if spending => {
-            if txn
-                .top()
-                .ok()
-                .and_then(|e| txn.stack_definition(e).ok())
-                .is_some_and(|d| d.convoke)
-            {
-                ("Tap creatures for convoke", "Convoke")
-            } else {
-                ("Tap artifacts for improvise", "Improvise")
-            }
-        }
+        Tap if spending => tap_payment(txn),
         Tap if matches!(txn.state.rules.frame, Frame::ChosenObjectCost { .. })
             && txn
                 .top()
@@ -584,7 +586,7 @@ pub(super) fn optional(
     ctx: &mut DecisionContext,
     node: Option<&Node>,
     object: Option<ObjectId>,
-) -> String {
+) -> (String, String) {
     let frame = &txn.state.rules.frame;
     let mut mana = None;
     let (prompt, yes, no) = if let Some((choice, forced)) =
@@ -680,7 +682,7 @@ pub(super) fn optional(
             _ => {}
         }
     }
-    prompt
+    (prompt, yes)
 }
 
 /// The same ordered choices and output quotes as the mana window, including costs and riders.

@@ -76,8 +76,6 @@ pub enum ManaHint {
         only: Option<u32>,
     },
     Insufficient,
-    Convoke,
-    Improvise,
     Delve,
 }
 

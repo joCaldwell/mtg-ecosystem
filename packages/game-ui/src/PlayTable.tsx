@@ -4,6 +4,7 @@ import { useDrop } from './play-drop.tsx';
 import { attachmentTree, bandSeats, boardSeats, candidateSplit, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
 import { TableDice } from './TableThrow.tsx';
+import { TableVoid } from './TableVoid.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FaceDownMark, PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { seenFaceDown } from './play-badges.ts';
@@ -583,7 +584,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           layoutKey={seats.map(({ seat }, i) => `${seat.id}:${seat.active ? 1 : 0}:${fit?.seatWidths[i] ?? ''}`).join()} />}
         {opening ? <div className={styles.opening}>
           {hand}
-          {prompt && <div className={styles.openingPrompt}>{prompt}</div>}
+          {prompt && <div className={styles.openingPrompt}><TableVoid>{prompt}</TableVoid></div>}
         </div> : <>
           <Battlefield seat={board}>
             {joinRows([front, ...rest], fit?.rows ?? (settings.rows === 2 ? 2 : 3))
@@ -591,7 +592,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
                 {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r]?.[i]} />)}
               </div>)}
           </Battlefield>
-          {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt="">{prompt}</div>}
+          {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt=""><TableVoid>{prompt}</TableVoid></div>}
           <div className={styles.handRow}>{hand}</div>
           {model.player.pool && <PlayManaPoolView className={mana.shelf} pool={model.player.pool} label={`${model.player.name}: mana pool`}
             onAdjust={adapter.adjustMana && ((delta) => adapter.adjustMana!(delta))} />}

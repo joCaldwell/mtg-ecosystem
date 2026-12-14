@@ -298,10 +298,14 @@
   min-inline-size: 0;
   max-inline-size: 100%;
   pointer-events: none;
-  /* Clear of the hand's fan, which rises 13px over the shelf's rim. A
-     pointed-at hand card that rises further passes under the prompt, which
-     stays above every table card so its text is always readable. */
-  padding-block-end: .5rem;
+  /* Clear of the hand's fan, which rises 13px over the shelf's rim, and of
+     a pointed-at card's further 10% lift, so it never meets the void's rim
+     (TableVoid). The prompt stays above every table card, so its text is
+     always readable. */
+  padding-block-end: 1.25rem;
+  /* Room at the sides for the void's ends, so a bar as wide as the slot
+     still keeps its first and last items clear of the rim. */
+  padding-inline: max(min(3rem, 5%), 1rem);
   position: relative;
   z-index: 9;
 }
@@ -323,7 +327,7 @@
 .opening > .hand { flex: none; inline-size: 100%; }
 /* The choice row spans the column, so a decision bar measures the room it
    has (never its own width); its content is centred in it. */
-.openingPrompt { align-self: stretch; display: flex; flex-direction: column; align-items: center; min-inline-size: 0; }
+.openingPrompt { align-self: stretch; display: flex; flex-direction: column; align-items: center; min-inline-size: 0; position: relative; z-index: 9; padding-inline: max(min(3rem, 5%), 1rem); }
 .openingPrompt > * { max-inline-size: 100%; }
 
 /* One compact rail under the band: the command zone, then the piles. Life
@@ -589,4 +593,13 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* A hand card pointed at beside the open void (TableVoid) catches its amber
+   on the edge that faces it: the top in play, the bottom when opening. */
+.layout:has(> .prompt > [data-open]) .handRow [data-play-slot]:is(:hover, :focus-within) > [data-play-card] {
+  filter: drop-shadow(0 -1px 0 #ffdfab) drop-shadow(0 -7px 6px rgb(252 149 54 / .32));
+}
+.opening:has(> .openingPrompt > [data-open]) > .hand [data-play-slot]:is(:hover, :focus-within) > [data-play-card] {
+  filter: drop-shadow(0 1px 0 #ffdfab) drop-shadow(0 7px 6px rgb(252 149 54 / .32));
 }

@@ -6,9 +6,9 @@ import styles from './PlayEffects.module.css';
 
 /** A source's full print, including its credit. Without an
  * image it is a blank tile, never stand-in art. */
-export function PlayEffectArt({ image, className }: { image?: string | null | undefined; className?: string | undefined }) {
+export function PlayEffectArt({ image, className, onError }: { image?: string | null | undefined; className?: string | undefined; onError?: (() => void) | undefined }) {
   return <span className={className ? `${styles.art} ${className}` : styles.art} aria-hidden="true">
-    {image && <img src={image} alt="" loading="lazy" decoding="async" draggable={false} />}
+    {image && <img src={image} alt="" loading="lazy" decoding="async" draggable={false} onError={onError} />}
   </span>;
 }
 

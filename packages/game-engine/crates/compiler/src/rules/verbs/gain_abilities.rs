@@ -155,6 +155,8 @@ fn object_recipient(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExp
         SetExpr::One { object }
     } else if let Some(set) = card_result::battlefield_result(cx, what)? {
         set
+    } else if let Some(set) = card_result::acted_selection(cx, what)? {
+        set
     } else if let Some(set) = referent::pronoun(cx, what)? {
         set
     } else {

@@ -1,14 +1,13 @@
 import { PlaySetup } from "./PlaySetup.tsx";
 import { lazy, useEffect, type ReactNode } from "react";
-import { ButtonLink, EmptyState, Page } from "../ui/index.ts";
 import { AppShell } from "./AppShell.tsx";
 import { useIsPhone } from "./breakpoints.ts";
 import { clearDeckImageCache } from "./deck-image-cache.ts";
 import { cancelStartingLaunch, clearSessionGameState, loadedLiveGameModule, markLiveGameModule, registerLiveGameLoader, useStartingLaunch } from "./game-host.ts";
 import { useSession } from "./Session.tsx";
-import { href, parseRoute, type Route } from "./routes.ts";
+import { parseRoute, type Route } from "./routes.ts";
 
-import { useMediaQuery, PANEL_QUERY, PHONE_QUERY } from "./breakpoints.ts";
+import { PHONE_QUERY } from "./breakpoints.ts";
 // Every screen is a route boundary. Visiting Home must not download the editor,
 // review workflow, or phone-only composition before the owner asks for them.
 const chunks = {
@@ -82,7 +81,7 @@ function screen(route: Route): ReactNode {
     case "server-connect": return <ConnectServerPage />;
     case "servers": return <ServersPage deckId={route.deckId} server={route.server} />;
     case "playtest":
-      return <DesktopPlaytest deckId={route.deckId} key={route.deckId} />;
+      return <PlaytestPage deckId={route.deckId} key={route.deckId} />;
     case "deck":
       return <DeckPage deckId={route.deckId} key={route.deckId} />;
     case "review":
@@ -136,10 +135,4 @@ export function SignedIn({ route }: { route: Route }) {
     : screen(route);
   const shell = phone ? <PhoneApp route={route} /> : <AppShell route={route} startingGame={showStarting}>{content}</AppShell>;
   return route.page === "play" || route.page === "servers" ? <PlaySetup>{shell}</PlaySetup> : shell;
-}
-
-function DesktopPlaytest({ deckId }: { deckId: number }) {
-  const narrow = useMediaQuery(PANEL_QUERY);
-  return narrow ? <Page><EmptyState heading="h1" icon="play" title="The playtester needs a window at least 1100 px wide"
-    action={<ButtonLink href={href({ page: "deck", deckId })}>Back to the deck</ButtonLink>} /></Page> : <PlaytestPage deckId={deckId} />;
 }

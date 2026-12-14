@@ -5,6 +5,25 @@ use mtg_contracts::{Color, ManaCost};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
+impl TapSymbol {
+    /// CR 702.51a and 702.126a: one tap pays one generic or matching coloured symbol.
+    pub fn deduct(self, cost: &mut ManaCost) -> Result<(), String> {
+        match self {
+            Self::Color(color) if color != Color::C => {
+                let i = cost
+                    .colored
+                    .iter()
+                    .position(|c| *c == color)
+                    .ok_or("unmatched tap payment color")?;
+                cost.colored.remove(i);
+            }
+            Self::Generic if cost.generic > Quantity::zero() => cost.generic.subtract(&1.into()),
+            _ => return Err("invalid tap payment".into()),
+        }
+        Ok(())
+    }
+}
+
 impl Shape {
     pub fn check(&self, answer: &Answer) -> Result<(), String> {
         match (self, answer) {
@@ -36,6 +55,43 @@ impl Shape {
             (Self::Number { min, max }, Answer::Number { value })
                 if value >= min && max.as_ref().is_none_or(|upper| value <= upper) =>
             {
+                Ok(())
+            }
+            (
+                Self::Pay {
+                    cost,
+                    step:
+                        PayStep::Produce {
+                            tap_payers, tapped, ..
+                        },
+                    ..
+                },
+                Answer::Pay {
+                    pay: PayAnswer::Tap { picks },
+                },
+            ) => {
+                if (tap_payers.is_empty() && tapped.is_empty())
+                    || !distinct(picks.iter().map(|p| &p.candidate))
+                {
+                    return Err("tap payment not offered or duplicated".into());
+                }
+                let mut due = cost.clone();
+                for pick in tapped {
+                    match pick.symbol {
+                        TapSymbol::Color(c) => due.colored.push(c),
+                        TapSymbol::Generic => due.generic.add(&1.into()),
+                    }
+                }
+                for pick in picks {
+                    if !tapped.contains(pick)
+                        && !tap_payers
+                            .iter()
+                            .any(|p| p.candidate == pick.candidate && p.pays.contains(&pick.symbol))
+                    {
+                        return Err("tap payment symbol not offered".into());
+                    }
+                    pick.symbol.deduct(&mut due)?;
+                }
                 Ok(())
             }
             (
