@@ -357,9 +357,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const knownAt = (owner: number, position: number): PlayCard | null => {
     const row = view.known_library_positions?.find((known) => known.library_owner === owner && known.position === position);
     // The top core sends as an object (one this seat may cast, as with
-    // Mystic Forge) is that object, so it acts like any card.
-    const object = row && position === 1 ? inZone('library', owner).find((o) => o.oracle_id === row.oracle_id) : undefined;
-    if (object) return card(object);
+    // Mystic Forge) is that object, so it acts like any card; never a guess
+    // among copies.
+    const tops = row && position === 1 ? inZone('library', owner).filter((o) => o.oracle_id === row.oracle_id) : [];
+    if (tops.length === 1) return card(tops[0]!);
     const face = row ? printed.cards.get(row.oracle_id)?.faces[0] : undefined;
     return face ? { id: `known:${owner}:${position}`, face: { name: face.name, image: face.image_url ? images(face.image_url, 'library') : null,
       manaCost: face.mana_cost ?? null, typeLine: face.type_line ?? null, text: face.oracle_text ?? null, stats: null } } : null;
