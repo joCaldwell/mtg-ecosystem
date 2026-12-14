@@ -183,6 +183,11 @@ test('a trigger the host and bots pass in one page arrives and resolves at speed
   assert.equal(decisionBudget(beats, new Set(['k9']), 'normal', false), 250);
 });
 
+test('on another seat\'s turn, each player\'s losses read under their own name, yours under You', () => {
+  const players = [0, 1, 2, 3].map((p) => seat(p)), at = { players, turn_owner: 1, active: 1 };
+  const log = read(view({ ...at, objects: [card('p', 'alpha', field, 1), card('q', 'bravo', field, 3), card('m', 'bear', field)] }), view(at));
+  assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.flatMap((r) => r.turns ?? [r]).flatMap((t) => t.runs().map((run) => run.name)), ['Seat 2', 'Seat 4', 'You']);
+});
 test('deaths, discards, mills and tokens read by where a card came from; one view\'s like deaths read as one', () => {
   const a = view({ objects: [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1)], players: [seat(0), seat(1, { hand_count: 5, library_count: 40 })] });
   // Seat 2's hand shrank by one: one card was discarded; the other left the library.

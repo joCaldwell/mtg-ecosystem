@@ -704,10 +704,12 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
       counts,
       played: lines.flatMap((e) => (e.played ? [{ card: card(e.played), seat: seat(e.player) }] : [])),
       runs: () => {
-        const runs: { seat: number; name: string; lines: PlayLogLine[]; hidden: number }[] = [];
+        const runs: { player: number; seat: number; name: string; lines: PlayLogLine[]; hidden: number }[] = [];
         for (const e of lines) {
           let run = runs.at(-1);
-          if (!run || run.seat !== seat(e.player) || run.name !== `Seat ${e.player + 1}`) runs.push(run = { seat: seat(e.player), name: `Seat ${e.player + 1}`, lines: [], hidden: 0 });
+          // Your lines read unnamed only as the first run of your own turn.
+          const name = e.player !== view.viewer ? `Seat ${e.player + 1}` : runs.length || ![undefined, view.viewer].includes(owner(turn)) ? 'You' : '';
+          if (!run || run.player !== e.player) runs.push(run = { player: e.player, seat: seat(e.player), name, lines: [], hidden: 0 });
           // Consecutive unnamed draws read as one line ("Drew 3 cards").
           if (e.hidden && run.hidden) {
             const n = run.hidden + e.hidden, prev = run.lines.at(-1)!;
