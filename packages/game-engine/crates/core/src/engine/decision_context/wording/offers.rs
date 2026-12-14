@@ -2,7 +2,7 @@
 use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
-    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, Ref, SelectionZone},
+    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr},
 };
 use replacement::ReplacementChoice;
 
@@ -87,6 +87,23 @@ fn moves_chosen(what: &SetExpr, var: u32) -> bool {
     }
 }
 
+/// The choice's domain holds only permanents on the battlefield.
+fn from_battlefield(node: Option<&Node>) -> bool {
+    matches!(
+        node,
+        Some(Node::Choose {
+            domain: ChoiceDomain::Objects {
+                set: SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                },
+                ..
+            },
+            ..
+        })
+    )
+}
+
 type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
@@ -140,6 +157,17 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             },
             "Take",
             "Take none",
+        ),
+        // A permanent is returned to its owner's hand; cards from other
+        // zones are put there.
+        Some(OwnerHand) if from_battlefield(node) => (
+            if max == 1 {
+                "Return a permanent to hand"
+            } else {
+                "Return permanents to hand"
+            },
+            "Return",
+            "Return none",
         ),
         Some(OwnerHand) => (
             if max == 1 {
@@ -302,6 +330,19 @@ fn request(frame: &Frame) -> Option<&ReplacementChoice> {
     Some(&order.request.as_ref()?.choice)
 }
 
+/// CR 614.12c: an anchor-word option is labelled with its printed word.
+pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8) -> Option<String> {
+    let Some(ReplacementChoice::Entry {
+        spec: EntryChoiceSpec::Anchor { options },
+    }) = request(frame)
+    else {
+        return None;
+    };
+    options
+        .get(usize::from(index))
+        .map(|option| option.word.clone())
+}
+
 pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
     use ReplacementChoice::*;
     match request(frame) {
@@ -312,6 +353,7 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
                 EntryChoiceSpec::CreatureType => "Choose a creature type",
                 EntryChoiceSpec::Player { opponent: true } => "Choose an opponent",
                 EntryChoiceSpec::Player { .. } => "Choose a player",
+                EntryChoiceSpec::Anchor { .. } => "Choose one",
             },
             "Choose",
         ),

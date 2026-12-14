@@ -224,7 +224,7 @@ export function createPrivateDiagnostics(directory: string): { path: string; dia
           || !["aborted", "identity_failure", "state_unavailable", "child_already_exited", "private_file", "status_decode", "http_failure", "schema_failure", "transport_failure", "adapter_failure", "startup_protocol", "startup_failure", "presentation_failure", "token_mismatch", "token_mismatch_exhausted", "cleanup_started", "cleanup_succeeded", "cleanup_failed", "child_exit", "child_exit_during_stop", "child_error", "status_timing"].includes(event.cause)) return;
         if (event.attempt !== undefined && (event.cause !== "token_mismatch" || ![1, 2, 3, 4].includes(event.attempt))) return;
         const { file_scope, file_step, file_check, file_links } = event;
-        if (file_scope !== undefined && (event.cause !== "private_file" || !["bootstrap_guard", "bootstrap_seat", "status"].includes(file_scope))) return;
+        if (file_scope !== undefined && (event.cause !== "private_file" || !["bootstrap_guard", "bootstrap_seat", "operator", "status"].includes(file_scope))) return;
         if (file_step !== undefined && (event.cause !== "private_file" || !["guard", "lstat", "metadata", "read"].includes(file_step))) return;
         if (file_check !== undefined && (event.cause !== "private_file" || !["identity", "lifecycle", "owner", "links", "type", "mode", "size"].includes(file_check))) return;
         if (file_links !== undefined && (event.cause !== "private_file" || !["zero", "one", "multiple", "invalid"].includes(file_links))) return;

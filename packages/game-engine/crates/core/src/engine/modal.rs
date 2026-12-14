@@ -324,7 +324,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
         SpellCostChoices {
             mode_mask: Some(mask),
             cost: entry.play_cost.clone(),
-            permission: entry.play_permission,
+            permission: entry.play_permission.clone(),
             ..SpellCostChoices::default()
         },
         None,

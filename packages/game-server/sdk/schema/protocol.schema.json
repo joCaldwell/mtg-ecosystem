@@ -6492,6 +6492,28 @@
           }
         ]
       },
+      "AnchorOption": {
+        "additionalProperties": false,
+        "description": "CR 614.12c: one anchor word and the triggered abilities it marks.",
+        "properties": {
+          "triggered": {
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "word": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "word",
+          "triggered"
+        ],
+        "type": "object"
+      },
       "Atom": {
         "description": "One conjunct of an object predicate. Card types, supertypes and subtypes\nare the object's current ones (CR 205, 613.1d); colors are current colors\n(CR 105, 613.1e); power, toughness and keywords are fully derived\n(CR 613.4, 613.1f).",
         "oneOf": [
@@ -8668,6 +8690,80 @@
             },
             "required": [
               "exile"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ClauseAt": {
+        "description": "Where a clause belongs on its face: a block's delayed or reflexive\ntrigger, or one grant change of a static ability or of a grant step\n(`Definition::grant_steps`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "block": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "followup",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "block"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "static",
+                "type": "string"
+              },
+              "static_ability": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "static_ability",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "step",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "step",
+              "change"
             ],
             "type": "object"
           }
@@ -11142,6 +11238,27 @@
             "required": [
               "choose",
               "opponent"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12c, 607.2m: one of the printed anchor words. Each word's\nlinked triggered abilities (indices into the definition's\n`triggered`) exist only while it is the permanent's entry choice.",
+            "properties": {
+              "choose": {
+                "const": "anchor",
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "$ref": "#/definitions/AnchorOption"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "choose",
+              "options"
             ],
             "type": "object"
           }
@@ -16726,6 +16843,23 @@
         ],
         "type": "string"
       },
+      "SourceClause": {
+        "additionalProperties": false,
+        "description": "The printed text of one ability within its block.",
+        "properties": {
+          "at": {
+            "$ref": "#/definitions/ClauseAt"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
       "SourceLabels": {
         "additionalProperties": false,
         "description": "CR702.3: defender is a static prohibition on declaring this creature as\nan attacker. Power and continuous-control eligibility do not override it.\nExact normalized source blocks and compiler index bindings, never executable text.",
@@ -16741,6 +16875,13 @@
           "blocks": {
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "clauses": {
+            "description": "CR 603.7, 603.12, 113.10: a block's own printed clause for a\nfollow-up trigger or a quoted grant, sorted by `at`; a block with\nnone shows its line.",
+            "items": {
+              "$ref": "#/definitions/SourceClause"
             },
             "type": "array"
           },
@@ -19706,10 +19847,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "greatest_power": {
-                "description": "CR 608.2h: only the highest-power members of each chooser's\ncontrolled set are eligible, including every tied member.",
-                "type": "boolean"
               },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
@@ -25963,6 +26100,29 @@
           }
         ]
       },
+      "AnchorOption": {
+        "additionalProperties": false,
+        "description": "CR 614.12c: one anchor word and the triggered abilities it marks.",
+        "properties": {
+          "triggered": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "word": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "word",
+          "triggered"
+        ],
+        "type": "object"
+      },
       "Atom": {
         "description": "One conjunct of an object predicate. Card types, supertypes and subtypes\nare the object's current ones (CR 205, 613.1d); colors are current colors\n(CR 105, 613.1e); power, toughness and keywords are fully derived\n(CR 613.4, 613.1f).",
         "oneOf": [
@@ -31025,6 +31185,27 @@
               "opponent"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12c, 607.2m: one of the printed anchor words. Each word's\nlinked triggered abilities (indices into the definition's\n`triggered`) exist only while it is the permanent's entry choice.",
+            "properties": {
+              "choose": {
+                "const": "anchor",
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "$ref": "#/definitions/AnchorOption"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "choose",
+              "options"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -31116,6 +31297,24 @@
             "required": [
               "chosen",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12c: the chosen anchor word.",
+            "properties": {
+              "chosen": {
+                "const": "anchor",
+                "type": "string"
+              },
+              "word": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "chosen",
+              "word"
             ],
             "type": "object"
           }
@@ -42815,10 +43014,6 @@
                   }
                 ]
               },
-              "greatest_power": {
-                "description": "CR 608.2h: only the highest-power members of each chooser's\ncontrolled set are eligible, including every tied member.",
-                "type": "boolean"
-              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -47063,6 +47258,29 @@
             "type": "object"
           }
         ]
+      },
+      "AnchorOption": {
+        "additionalProperties": false,
+        "description": "CR 614.12c: one anchor word and the triggered abilities it marks.",
+        "properties": {
+          "triggered": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "word": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "word",
+          "triggered"
+        ],
+        "type": "object"
       },
       "Atom": {
         "description": "One conjunct of an object predicate. Card types, supertypes and subtypes\nare the object's current ones (CR 205, 613.1d); colors are current colors\n(CR 105, 613.1e); power, toughness and keywords are fully derived\n(CR 613.4, 613.1f).",
@@ -52126,6 +52344,27 @@
               "opponent"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12c, 607.2m: one of the printed anchor words. Each word's\nlinked triggered abilities (indices into the definition's\n`triggered`) exist only while it is the permanent's entry choice.",
+            "properties": {
+              "choose": {
+                "const": "anchor",
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "$ref": "#/definitions/AnchorOption"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "choose",
+              "options"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -52217,6 +52456,24 @@
             "required": [
               "chosen",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12c: the chosen anchor word.",
+            "properties": {
+              "chosen": {
+                "const": "anchor",
+                "type": "string"
+              },
+              "word": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "chosen",
+              "word"
             ],
             "type": "object"
           }
@@ -63992,10 +64249,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "greatest_power": {
-                "description": "CR 608.2h: only the highest-power members of each chooser's\ncontrolled set are eligible, including every tied member.",
-                "type": "boolean"
               },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"

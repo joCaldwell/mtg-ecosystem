@@ -677,7 +677,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
             // payloads), so the host's stderr tail says which read gave up.
             match broker.call(WorkerCommand::Clock { control: ClockControl::Resume }).await.map_err(|e| format!("native clock resume after lifetime pause failed: {e:?}"))? {
                 WorkerReply::Clocked { .. } => save(&root.join("resume-lifetime.json"), &false)?,
-                WorkerReply::Error { code } => return Err(format!("native clock resume after lifetime pause refused: {code:?}").into()),
+                WorkerReply::Error { code } => return Err(format!("native clock resume after lifetime pause refused: {code:?}")),
                 _ => return Err("native clock resume after lifetime pause refused: unexpected reply".into()),
             }
         }

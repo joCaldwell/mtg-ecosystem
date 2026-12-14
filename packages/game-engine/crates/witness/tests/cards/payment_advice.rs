@@ -1,5 +1,6 @@
 //! Read-only payment advice preview: plan execution, privacy, Blood Moon, and restricted mana.
 //! CR 601.2g-h, 605.3.
+use PayAnswer::{Finish, Spend};
 use mtg_core::mana_advice::{
     ActivationAdvice, PaymentAdvice, payment_advice, payment_advice_with_limit,
 };
@@ -14,7 +15,8 @@ const AINOK_SURVIVALIST: &str = record!("7a5dae5f-29ab-4996-b236-c754de8769bc");
 const LAPIS_ORB: &str = record!("c61ab8e1-ef23-465d-bcd3-f771434988b2");
 const ANCIENT_ZIGGURAT: &str = record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361");
 const DRAGON_HATCHLING: &str = record!("3f48f6a7-906d-4287-8440-06bfabc93b89");
-const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
+pub(super) const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
+pub(super) const GLORIOUS_ANTHEM: &str = record!("e3886fe8-9b76-4613-8891-4ec74657c087");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const MANA_LEAK: &str = record!("c61fe162-2202-4e56-9ba0-393547f9875f");
 const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
@@ -49,11 +51,10 @@ fn answer(g: &mut Game, view: &Observation, ans: Answer) {
 }
 
 fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
-    let Shape::Pay {
-        step: PayStep::Produce { sources, .. },
-        ..
-    } = &d.shape
-    else {
+    let Shape::Pay { step, .. } = &d.shape else {
+        return None;
+    };
+    let PayStep::Produce { sources, .. } = step else {
         return None;
     };
     let i = d.index(&Candidate::Action {
@@ -112,15 +113,68 @@ fn produce(g: &mut Game, mut view: Observation, names: &[&str]) -> Observation {
     view
 }
 
-fn activate(g: &mut Game, view: Observation, step: &ActivationAdvice) -> Observation {
-    let source = source_index(view.decision.as_ref().unwrap(), &step.source).unwrap();
-    let pay = PayAnswer::Activate {
-        source,
-        option: Some(step.option),
-        output: step.output,
+/// The advised entry is still on the stack, with payment complete.
+fn assert_complete(view: &Observation, stack: &StackHandle) {
+    let entries = &view.view.stack;
+    assert!(
+        entries
+            .iter()
+            .any(|r| r.handle.as_ref() == Some(stack) && r.cast_complete)
+    );
+}
+
+/// Read the next finish or spend answer, bound to its stack entry.
+fn advised_answer(g: &Game, view: &Observation) -> (StackHandle, Answer) {
+    let Some(PaymentAdvice::Answer { stack, answer }) = advice(g, view) else {
+        panic!("expected payment answer")
     };
-    answer(g, &view, Answer::Pay { pay });
-    read(g, view.view.viewer.0)
+    (stack, answer)
+}
+
+/// Follow the complete plan on fresh offers, checking the quote and stale answers.
+fn pay_by_advice(g: &mut Game, mut view: Observation) -> (ManaCost, Vec<ActivationAdvice>) {
+    let Some(PaymentAdvice::Plan { stack, activations }) = advice(g, &view) else {
+        panic!("expected plan")
+    };
+    let quote = current_quote(&view, &stack).unwrap().0.clone();
+    let pay = Finish {
+        undo_on_failure: true,
+    };
+    let undo = Answer::Pay { pay };
+    for step in &activations {
+        let d = view.decision.as_ref().unwrap();
+        let old = d.id.clone();
+        let pay = PayAnswer::Activate {
+            source: source_index(d, &step.source).unwrap(),
+            option: Some(step.option),
+            output: step.output,
+        };
+        answer(g, &view, Answer::Pay { pay });
+        view = read(g, 0);
+        assert_eq!(
+            current_quote(&view, &stack),
+            Some((&quote, &step.pool_after))
+        );
+        assert!(matches!(
+            g.player_session(PlayerId(0))
+                .check_response(old, undo.clone(), Budget::unlimited()),
+            QueryResult::Rejected(_)
+        ));
+    }
+    for finish in [true, false] {
+        let (bound, next) = advised_answer(g, &view);
+        assert!(bound == stack && current_quote(&view, &stack).unwrap().0 == &quote);
+        if finish {
+            assert_eq!(next, undo);
+        } else {
+            assert!(matches!(next, Answer::Pay { pay: Spend { .. } }));
+        }
+        answer(g, &view, next);
+        view = read(g, 0);
+    }
+    assert_complete(&view, &stack);
+    assert_eq!(advice(g, &view), None);
+    (quote, activations)
 }
 
 /// CR 602.2b, 608.2d: an ability's mana cost and a resolving "unless pays" get advice on their entry.
@@ -161,68 +215,24 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     let prio = read(&mut g, 0);
     assert_eq!(advice(&g, &prio), None);
     exec(&mut g, "cast 0; x 4; hyb G,U");
-    let mut view = read(&mut g, 0);
-    let Some(PaymentAdvice::Plan { stack, activations }) = advice(&g, &view) else {
-        panic!("expected plan")
-    };
-    let quote = current_quote(&view, &stack).unwrap().0.clone();
-    assert!(quote.generic == 4.into() && quote.colored == [Color::G, Color::U]);
+    let view = read(&mut g, 0);
     let lotus = source_named(&view, "Gilded Lotus");
+    assert_recoverable_pending(&g);
+    let (quote, steps) = pay_by_advice(&mut g, view);
+    assert!(quote.generic == 4.into() && quote.colored == [Color::G, Color::U]);
     assert!(
-        activations.len() == 4
-            && activations
+        steps.len() == 4
+            && steps
                 .iter()
                 .any(|s| s.source == lotus && s.color.is_some() && s.option == 0)
     );
-    assert_recoverable_pending(&g);
-    let undo = Answer::Pay {
-        pay: PayAnswer::Finish {
-            undo_on_failure: true,
-        },
-    };
-    for step in &activations {
-        let old = view.decision.as_ref().unwrap().id.clone();
-        view = activate(&mut g, view, step);
-        assert_eq!(
-            current_quote(&view, &stack),
-            Some((&quote, &step.pool_after))
-        );
-        assert!(matches!(
-            g.player_session(PlayerId(0))
-                .check_response(old, undo.clone(), Budget::unlimited()),
-            QueryResult::Rejected(_)
-        ));
-    }
-    for want_finish in [true, false] {
-        let Some(PaymentAdvice::Answer {
-            stack: bound,
-            answer: next,
-        }) = advice(&g, &view)
-        else {
-            panic!()
-        };
-        assert!(bound == stack && current_quote(&view, &stack).unwrap().0 == &quote);
-        assert!(if want_finish {
-            next == undo
-        } else {
-            matches!(
-                next,
-                Answer::Pay {
-                    pay: PayAnswer::Spend { .. }
-                }
-            )
-        });
-        answer(&mut g, &view, next);
-        view = read(&mut g, 0);
-    }
-    assert!(
-        view.view
-            .stack
-            .iter()
-            .any(|r| r.handle.as_ref() == Some(&stack) && r.cast_complete)
-            && advice(&g, &view).is_none()
-    );
     exec(&mut g, "recover");
+
+    let anthem = "any; empty; 0H Colossal Dreadmaw; 0B Forest*4; 0B Plains*2; 1B Glorious Anthem";
+    let mut g = setup(&[GLORIOUS_ANTHEM], anthem);
+    exec(&mut g, "cast 0");
+    let view = read(&mut g, 0);
+    pay_by_advice(&mut g, view);
 
     // Blood Moon: Crumbling Necropolis offered -> advice is None; manual pay still works.
     let mut g = setup(
@@ -246,31 +256,16 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     source_named(&view, "Lapis Orb of Dragonkind");
     assert_eq!(advice(&g, &view), None);
     view = produce(&mut g, view, &["Lapis Orb of Dragonkind", "Mountain"]);
-    let Some(PaymentAdvice::Answer { answer: fin, .. }) = advice(&g, &view) else {
-        panic!()
-    };
+    let (_, fin) = advised_answer(&g, &view);
     answer(&mut g, &view, fin);
     view = read(&mut g, 0);
-    let Some(PaymentAdvice::Answer {
-        stack,
-        answer: spend,
-    }) = advice(&g, &view)
-    else {
-        panic!()
-    };
+    let (stack, spend) = advised_answer(&g, &view);
     assert!(
         matches!(&spend, Answer::Pay { pay: PayAnswer::SpendRestricted { restricted, .. } } if restricted.len() == 1)
     );
     answer(&mut g, &view, spend);
     view = read(&mut g, 0);
-    assert!(
-        view.view
-            .stack
-            .iter()
-            .find(|e| e.handle.as_ref() == Some(&stack))
-            .unwrap()
-            .cast_complete
-    );
+    assert_complete(&view, &stack);
     exec(&mut g, "recover");
 
     // Auto-pay over floating G (game-server `autopilot::pay`): the run's
@@ -290,10 +285,10 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
     let view = produce(&mut g, view, &["Lapis Orb of Dragonkind", "Mountain"]);
     let (cost, now) = pool(&view);
     assert!(now.since(&kept).spend(&cost).is_some());
-    let finish = PayAnswer::Finish {
+    let pay = Finish {
         undo_on_failure: true,
     };
-    answer(&mut g, &view, Answer::Pay { pay: finish });
+    answer(&mut g, &view, Answer::Pay { pay });
     let view = read(&mut g, 0);
     let (cost, now) = pool(&view);
     let pay = now.spend_keeping(&cost, &kept).unwrap();
@@ -328,26 +323,20 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
             s.recommended.iter().any(|r| r.source == ziggurat),
         )
     };
-    assert_eq!(
-        staged("Think Twice", 1, &[]),
-        (false, 1, vec![Color::U], false)
-    );
-    assert_eq!(
-        staged("Think Twice", 1, &["Ancient Ziggurat"]),
-        (false, 1, vec![Color::U], false)
-    );
+    let both = &["Ancient Ziggurat", "Forest"];
+    let first = &both[..1];
+    for picked in [&both[..0], first] {
+        assert_eq!(
+            staged("Think Twice", 1, picked),
+            (false, 1, vec![Color::U], false)
+        );
+    }
     assert_eq!(
         staged("Grizzly Bears", 4, &[]),
         (false, 1, vec![Color::G], true)
     );
-    assert_eq!(
-        staged("Grizzly Bears", 4, &["Ancient Ziggurat"]),
-        (false, 1, vec![], false)
-    );
-    assert_eq!(
-        staged("Grizzly Bears", 0, &["Ancient Ziggurat", "Forest"]),
-        (true, 0, vec![], false)
-    );
+    assert_eq!(staged("Grizzly Bears", 4, first), (false, 1, vec![], false));
+    assert_eq!(staged("Grizzly Bears", 0, both), (true, 0, vec![], false));
 
     // Privacy: unseen hand card, library order, and morph identity yield identical view & plan.
     let obs = [(false, false, false), (true, false, false), (false, true, false), (false, false, true)].map(|(hand, ord, morph)| {
@@ -384,11 +373,10 @@ fn payment_advice_prefers_harmless_options_and_funds_signets() {
             panic!("expected plan")
         };
         let named = source_named(&view, name);
-        let rows: Vec<_> = activations
+        activations
             .iter()
             .map(|s| (s.source == named, s.option))
-            .collect();
-        rows
+            .collect::<Vec<_>>()
     };
     let talisman = plan(
         "0H Grizzly Bears; 0B Forest; 0B Talisman of Creativity",

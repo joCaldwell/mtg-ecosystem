@@ -319,7 +319,6 @@ impl TriggeredAbility {
                 },
                 count: Some(kir::Amount::fixed(1)),
                 what: kir::SetExpr::source(),
-                greatest_power: false,
             }),
         });
         Self {
@@ -358,7 +357,6 @@ impl TriggeredAbility {
                     player: you,
                     count: Some(kir::Amount::fixed(1)),
                     what: kir::SetExpr::source(),
-                    greatest_power: false,
                 })),
             },
         });
