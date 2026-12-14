@@ -11,7 +11,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
-use history_query::{ExilingInstruction, HistoryFact, HistoryId};
+use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{
     self, DelayedEvent, EventObjectRole, EventPattern, Node, PlayerExpr, TokenPart, TokenSpec,
 };
@@ -1152,12 +1152,13 @@ fn execute_delayed_trigger(
                 return Err("invalid delayed capture creation".into());
             }
             (path.is_empty() || !created.is_empty()).then_some(Capture::Created { created })
-        } else if let Some(slot) = instruction.battlefield_exile_target(&program.targets) {
-            let target = *txn
-                .bound_object_target(entry, slot as usize)
-                .ok_or("missing delayed capture target")?;
-            let exiled = exiled_member(outcome, target)?;
-            let recorded = recorded_exile(
+        } else if instruction.battlefield_exile_set(&program.targets) {
+            // CR 400.7j, 603.7c, 608.2f: every actual battlefield-to-exile
+            // successor of the producer, none, one or many, matching its
+            // committed exile receipts.
+            let mut exiled = Vec::new();
+            exiled_members(outcome, &mut exiled);
+            let mut recorded = recorded_exile(
                 txn,
                 frame.stack_id,
                 producer,
@@ -1166,12 +1167,13 @@ fn execute_delayed_trigger(
                 txn.state.rules.turn.number,
                 txn.state.rules.next_batch_id,
             )?;
-            if exiled != recorded.map(|receipt| receipt.successor) {
+            let mut sorted = exiled.clone();
+            sorted.sort();
+            recorded.sort();
+            if sorted != recorded {
                 return Err("delayed capture differs from committed exile".into());
             }
-            Some(Capture::Exiled {
-                exiled: exiled.into_iter().collect(),
-            })
+            Some(Capture::Exiled { exiled })
         } else {
             let landed = if instruction.is_entry_effect_move() {
                 RulesTxn::entry_move_outcome(entry, outcome)?
@@ -1192,80 +1194,28 @@ fn execute_delayed_trigger(
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
 }
 
-/// CR 400.7j, 614.6: only the successor in the zone the effect specified.
-fn exiled_member(
-    outcome: &InstructionOutcome,
-    target: ObjectId,
-) -> Result<Option<ObjectId>, String> {
+/// CR 400.7j, 614.6: each successor a battlefield departure left in
+/// exile, wherever the outcome tree records it.
+fn exiled_members(outcome: &InstructionOutcome, out: &mut Vec<ObjectId>) {
+    let mut push = |movement: &MoveOutcome| {
+        if movement.from == Zone::Battlefield && movement.destination == Zone::Exile {
+            out.push(movement.successor);
+        }
+    };
     match outcome {
-        InstructionOutcome::Moved { movement }
-            if movement.previous == target && movement.from == Zone::Battlefield =>
-        {
-            Ok((movement.destination == Zone::Exile).then_some(movement.successor))
+        InstructionOutcome::Moved { movement } => push(movement),
+        InstructionOutcome::SetMoved { movements } => movements.iter().for_each(push),
+        InstructionOutcome::Kernel { outcomes } => {
+            for outcome in outcomes {
+                exiled_members(outcome, out);
+            }
         }
-        InstructionOutcome::IllegalTarget { target: prior }
-        | InstructionOutcome::ObjectNoLongerPresent { target: prior }
-            if *prior == target =>
-        {
-            Ok(None)
-        }
-        _ => Err("invalid delayed exile outcome".into()),
+        _ => {}
     }
 }
 
-#[cfg(test)]
-#[test]
-fn exiling_instruction_captures_only_the_actual_exile() {
-    let prev = ObjectId {
-        card: CardId(1),
-        incarnation: 2,
-        face: CardFace::Front,
-    };
-    let succ = ObjectId {
-        incarnation: 3,
-        ..prev
-    };
-    let mv = MoveOutcome {
-        previous: prev,
-        successor: succ,
-        from: Zone::Battlefield,
-        destination: Zone::Exile,
-        redirect: None,
-    };
-    assert_eq!(
-        exiled_member(
-            &InstructionOutcome::Moved {
-                movement: mv.clone()
-            },
-            prev
-        ),
-        Ok(Some(succ))
-    );
-    let gy = Zone::Graveyard { owner: PlayerId(0) };
-    let redir = ZoneRedirect {
-        proposed_destination: Zone::Exile,
-        destination: gy,
-        applied: vec![MoveReplacementKey::Commander],
-    };
-    let rep = InstructionOutcome::Moved {
-        movement: MoveOutcome {
-            destination: gy,
-            redirect: Some(redir),
-            ..mv
-        },
-    };
-    assert_eq!(exiled_member(&rep, prev), Ok(None));
-    assert_eq!(
-        exiled_member(
-            &InstructionOutcome::ObjectNoLongerPresent { target: prev },
-            prev
-        ),
-        Ok(None)
-    );
-}
-
 /// CR 400.7j, 603.7c: authenticate membership by the producer's committed
-/// departure, including an empty result, without depending on trace output.
+/// departures, including an empty result, without depending on trace output.
 fn recorded_exile(
     txn: &RulesTxn,
     creator: StackId,
@@ -1274,8 +1224,8 @@ fn recorded_exile(
     block: u32,
     turn: u64,
     before_batch: u64,
-) -> Result<Option<&ExilingInstruction>, String> {
-    let mut found = None;
+) -> Result<Vec<ObjectId>, String> {
+    let mut found = Vec::new();
     for record in txn.state.rules.history.records.iter().rev() {
         if record.turn < turn {
             break;
@@ -1294,29 +1244,27 @@ fn recorded_exile(
             || receipt.source_block != block
             || record.turn != turn
             || !matches!(&record.id, HistoryId::Actual(id) if id.occurrence.batch < before_batch)
-            || found.replace(receipt).is_some()
         {
             return Err("invalid committed exile origin".into());
         }
+        found.push(receipt.successor);
     }
     Ok(found)
 }
 
+/// CR 400.7j, 603.7c: every captured member is a live exile incarnation,
+/// and the set is exactly the producer's committed exile receipts.
 fn validate_exile_capture(
     txn: &RulesTxn,
     creator: StackId,
     row: &ResolutionTrigger,
     index: u32,
     source_block: u32,
-    slot: u32,
 ) -> Result<(), String> {
     let Some(Capture::Exiled { exiled }) = &row.capture else {
         return Err("resolution trigger lacks an exile capture".into());
     };
-    if exiled.len() > 1 {
-        return Err("resolution trigger exile capture cardinality invariant".into());
-    }
-    if let Some(id) = exiled.first() {
+    for id in exiled {
         if id.incarnation == 0
             || !id.face.is_front()
             || txn
@@ -1336,22 +1284,12 @@ fn validate_exile_capture(
         {
             return Err("resolution trigger exiled incarnation invariant".into());
         }
-        if let Ok(entry) = txn.entry(creator)
-            && txn
-                .bound_object_target(entry, slot as usize)
-                .is_none_or(|target| {
-                    target.card != id.card
-                        || target.incarnation.checked_add(1) != Some(id.incarnation)
-                })
-        {
-            return Err("resolution trigger exiled target invariant".into());
-        }
     }
     // CR 603.7a-b: the next end step is in the creating turn or the next.
     // A retired watch can outlive the ledger's two-turn horizon; the
     // accepted-input replay still proves its original committed movement.
     if !row.retired || row.turn >= txn.state.rules.turn.number.saturating_sub(1) {
-        let receipt = recorded_exile(
+        let mut recorded = recorded_exile(
             txn,
             creator,
             index,
@@ -1360,7 +1298,10 @@ fn validate_exile_capture(
             row.turn,
             row.first_batch,
         )?;
-        if exiled.as_slice() != receipt.map(|receipt| receipt.successor).as_slice() {
+        let mut sorted = exiled.clone();
+        sorted.sort();
+        recorded.sort();
+        if sorted != recorded {
             return Err("resolution trigger committed exile invariant".into());
         }
     }
@@ -2103,18 +2044,10 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     .transpose()?;
                 if let Some(role) = capture_event_object {
                     validate_event_capture(txn, creator, row, *role)?;
-                } else if let Some((index, block, slot)) =
-                    capture_from
-                        .zip(producer)
-                        .and_then(|(index, (instruction, targets))| {
-                            Some((
-                                index,
-                                instruction.source_block(),
-                                instruction.battlefield_exile_target(targets)?,
-                            ))
-                        })
+                } else if let Some((index, (instruction, targets))) = capture_from.zip(producer)
+                    && instruction.battlefield_exile_set(targets)
                 {
-                    validate_exile_capture(txn, creator, row, index, block, slot)?;
+                    validate_exile_capture(txn, creator, row, index, instruction.source_block())?;
                 } else if matches!(
                     row.capture,
                     Some(

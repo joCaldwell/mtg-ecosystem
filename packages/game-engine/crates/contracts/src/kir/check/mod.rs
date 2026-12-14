@@ -4414,7 +4414,20 @@ impl<'a, 'e> Walk<'a, 'e> {
                             what: SetExpr::Captured {},
                             to: Destination::OwnerHand,
                         }) => public_successor,
-                        _ if public_successor => false,
+                        // CR 110.2a, 400.7e: the captured card enters
+                        // under the trigger's controller or its owner.
+                        Node::Do(Verb::Move {
+                            what: SetExpr::Captured {},
+                            to:
+                                Destination::Battlefield {
+                                    face_down: false,
+                                    controller,
+                                    tapped: false,
+                                    counters,
+                                    attacking: None,
+                                },
+                        }) if counters.is_empty() && controller.is_you() => public_successor,
+                        _ if public_successor => child.returns_captured_members(),
                         Node::Do(Verb::Sacrifice {
                             player: PlayerExpr::EachPlayer,
                             count: None,

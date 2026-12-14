@@ -539,7 +539,7 @@ fn validate_program(
                 };
                 instruction.source_block() == *source_block
                     && (if returns {
-                        instruction.battlefield_exile_target(&p.targets).is_some()
+                        instruction.battlefield_exile_set(&p.targets)
                     } else {
                         (instruction.is_entry_effect_move()
                             && context == Context::Activated

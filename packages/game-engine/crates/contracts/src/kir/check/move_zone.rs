@@ -478,6 +478,18 @@ impl Walk<'_, '_> {
             (SetExpr::Captured {}, Destination::Exile { .. } | Destination::OwnerHand) => {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 110.2a, 400.7e, 603.7c: the captured card a death left,
+            // onto the battlefield under the trigger's controller.
+            (
+                SetExpr::Captured {},
+                Destination::Battlefield {
+                    face_down: false,
+                    controller,
+                    tapped: false,
+                    counters,
+                    attacking: None,
+                },
+            ) if controller.is_you() && counters.is_empty() => Ok(Tiers::EXECUTES),
             // CR 400.3, 400.7: return the live battlefield object of the
             // event to its owner's hand.
             (

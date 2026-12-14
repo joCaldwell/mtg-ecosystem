@@ -1124,26 +1124,38 @@ impl Instruction {
             source_block,
         )
     }
-    /// CR 400.7j, 608.2b: the one announced battlefield object this
-    /// instruction attempts to exile. Its outcome identifies the successor.
-    pub fn battlefield_exile_target(&self, targets: &[TargetSpec]) -> Option<u32> {
-        let kir::Verb::Move {
-            what:
-                kir::SetExpr::One {
-                    object: kir::Ref::Target { slot },
-                },
+    /// CR 400.7j, 603.7c: this instruction exiles battlefield objects
+    /// whose actual successors a later delayed return reads: an announced
+    /// target (also "up to one"), several announced targets, or every
+    /// battlefield match. Its outcome identifies the successors.
+    pub fn battlefield_exile_set(&self, targets: &[TargetSpec]) -> bool {
+        let Some(kir::Verb::Move {
+            what,
             to: kir::Destination::Exile { .. },
-        } = self.verb()?
+        }) = self.verb()
         else {
-            return None;
+            return false;
         };
-        let target = targets.get(*slot as usize)?;
-        (!target.announcement.optional
-            && matches!(
-                target.domain,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ))
-        .then_some(*slot)
+        let battlefield = |slot: &u32| {
+            targets.get(*slot as usize).is_some_and(|target| {
+                matches!(
+                    target.domain,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                )
+            })
+        };
+        match what {
+            kir::SetExpr::One {
+                object: kir::Ref::Target { slot },
+            } => battlefield(slot),
+            kir::SetExpr::Targets { slots } => !slots.is_empty() && slots.iter().all(battlefield),
+            kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                ..
+            } => true,
+            _ => false,
+        }
     }
     /// CR 701.26a: tap the target of `slot`.
     pub fn tap_target(slot: u32, source_block: u32) -> Self {
