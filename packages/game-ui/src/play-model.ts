@@ -143,6 +143,9 @@ export interface PlayStackTarget {
   readonly card?: string | null;
   readonly seat?: string | null;
   readonly stack?: string | null;
+  /** The rail pile holding the card (its id), when that pile shows: the
+   * arrow ends on the pile while its viewer is closed. */
+  readonly pile?: string | null;
   /** The host's current legality check. A present target can be illegal. */
   readonly legal?: boolean;
   /** Gone from where it was chosen: struck through, its arrow dashed. */

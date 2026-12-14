@@ -98,6 +98,17 @@ const runAsync = (file, args, options = {}) => new Promise((resolveOut, reject) 
   child.on('error', reject);
   child.on('close', code => code === 0 ? resolveOut() : reject(new Error(`${file} ${args.join(' ')} failed (exit ${code})`)));
 });
+// Worktrees share one .git, so a concurrent fetch elsewhere can briefly hold
+// the origin ref locks ("cannot lock ref"); retry instead of failing the ship.
+const fetchOrigin = async repo => {
+  for (let attempt = 1; ; attempt++) {
+    try { return await runAsync('git', ['-C', repo, 'fetch', '--quiet', 'origin', 'main', 'release']); }
+    catch (error) {
+      if (attempt >= 4) throw error;
+      await new Promise(resolveWait => setTimeout(resolveWait, 2000 * attempt));
+    }
+  }
+};
 const hardlinkCopy = async (src, dst) => {
   mkdirSync(dirname(dst), { recursive: true });
   try { await runAsync('cp', ['-al', src, dst], { stdio: 'ignore' }); }
@@ -566,7 +577,7 @@ async function ship() {
 
   // Preflight and git fetch in parallel.
   await timed('preflight_and_fetch', async () => {
-    const tasks = [runAsync('git', ['-C', repo, 'fetch', '--quiet', 'origin', 'main', 'release'])];
+    const tasks = [fetchOrigin(repo)];
     if (!dryRun) {
       tasks.push(
         textAsync('gh', ['auth', 'status']),
@@ -773,7 +784,7 @@ async function ship() {
     const indexFile = join(state, 'approval.index');
     const releaseJsonText = JSON.stringify(release, null, 2) + '\n';
     for (let attempt = 0; ; attempt++) {
-      await runAsync('git', ['-C', repo, 'fetch', '--quiet', 'origin', 'main', 'release']);
+      await fetchOrigin(repo);
       const mainHead = text('git', ['-C', repo, 'rev-parse', 'origin/main']);
       const mainRelease = JSON.parse(text('git', ['-C', repo, 'show', `${mainHead}:${RELEASE_JSON}`]));
       const mainQual = text('git', ['-C', repo, 'show', `${mainHead}:${QUALIFICATION_TS}`]);
