@@ -134,17 +134,14 @@ export function PlayPanelWords({ text, names }: { text: string; names: PlayPanel
     : piece))}</>;
 }
 
-/** A card in a line: a chip with its art that fits the line's rhythm, or with
- * `bare` (the line before showed it) its name alone. */
-export function PlayPanelCard({ name, image, art, bare, ...rest }: {
+/** A card in a line: a chip with its art that fits the line's rhythm. */
+export function PlayPanelCard({ name, image, art, ...rest }: {
   name: string;
   /** The full card print. */
   image?: string | null | undefined;
   /** Art drawn some other way, in place of `image`, sized by the host. */
   art?: ReactNode;
-  bare?: boolean | undefined;
 } & Omit<HTMLAttributes<HTMLSpanElement>, 'children' | 'className'>) {
-  if (bare) return <span className={styles.name} {...rest}>{name}</span>;
   return <span className={styles.chip} {...rest}>
     {art ?? <PlayImg src={image} alt="" decoding="async" loading="lazy" />}
     <span className={styles.chipName}>{name}</span>

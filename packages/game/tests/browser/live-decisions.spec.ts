@@ -87,7 +87,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
     ...(request.cancel ? { cancel: 'Cancel cast' } : {}),
     ...(mode === 'discard' ? { empty: 'Discard none' } : mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
-    ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 attacks each combat if able' }, { name: 'Card 2' }] } : {}),
+    ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : {}),
     candidates: request.candidates.map((c, i) => ({
       text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
       verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Choose',
@@ -175,7 +175,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       if (options.unchecked) return;
       const { expected_revision: revision, token, draft } = incoming.postDataJSON();
       const admissible = mode !== 'attack' || JSON.stringify(draft.picks) !== '[[3],[]]';
-      const reason = admissible ? {} : { reason: '1 more requirement can be obeyed: Card 1 attacks each combat if able.' };
+      const reason = admissible ? {} : { reason: 'Card 1 must attack.' };
       await route.fulfill({ json: { protocol_version: 2, revision, token, admissible, gates_met: [], ...reason } }); return;
     }
     if (path.endsWith('/payment-advice') && incoming.method() === 'POST') {
@@ -534,8 +534,8 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
   // A draft core finds short stays editable: its reason is the prompt, not an
   // error, Attack waits, and both go with the next pick.
-  const reason = page.getByText('1 more requirement can be obeyed: Card 1 attacks each combat if able.', { exact: true });
-  await expect(page.getByTitle('Card 1 attacks each combat if able', { exact: true })).toBeVisible();
+  const reason = page.getByText('Card 1 must attack.', { exact: true });
+  await expect(page.getByTitle('Card 1 must attack', { exact: true })).toBeVisible();
   await expect(reason).toBeVisible();
   await expect(page.getByRole('button', { name: 'Attack', exact: true })).toBeDisabled();
   await expect(page.getByRole('alert')).toHaveCount(0);

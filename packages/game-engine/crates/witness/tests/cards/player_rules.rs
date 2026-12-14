@@ -132,7 +132,38 @@ fn player_life_win_and_loss_restrictions() {
                 ]
             );
         }
-        exec(&mut g, "play 4 t=p0 pay=0 check");
+        let lands: Vec<Vec<_>> = (1..4)
+            .map(|s| {
+                (0..4)
+                    .map(|i| g.handle_for(PlayerId(s), g.obj(i)).unwrap())
+                    .collect()
+            })
+            .collect();
+        let events = g.capture_table_events(|g| exec(g, "play 4 t=p0 pay=0 check"));
+        // CR 800.4a, 104.5: every other seat reads the life loss, then one
+        // departure naming the four lands, and no move of them.
+        for (seat, lands) in events[1..].iter().zip(&lands).filter(|_| !angel) {
+            use VisibleTableEvent::{LifeChanged, Moved, PlayerLeft};
+            let life = seat.iter().position(|e| {
+                matches!(
+                    e,
+                    LifeChanged {
+                        player: PlayerId(0),
+                        ..
+                    }
+                )
+            });
+            let left = seat.iter().position(|e| {
+                matches!(e, PlayerLeft { player: PlayerId(0), objects, permanents: 4 }
+                if lands.iter().all(|h| objects.contains(h)))
+            });
+            assert!(life.is_some() && life < left, "{seat:?}");
+            assert!(
+                !seat
+                    .iter()
+                    .any(|e| matches!(e, Moved { previous: Some(h), .. } if lands.contains(h)))
+            );
+        }
         check(
             &g,
             &format!("life 0=-1; live 0={}", if angel { "y" } else { "n" }),
