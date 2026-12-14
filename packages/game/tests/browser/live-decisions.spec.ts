@@ -184,7 +184,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   return { commands, payments, advised, release, passed, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
 }
 
-test('the opening hand after the setup row keeps its prompt clear of Mulligan, its count in the progress slot, at 1280 and 375 px', async ({ page }) => {
+test('the opening hand after the setup row keeps its prompt clear of Mulligan, its count in the progress slot', async ({ page }) => {
   // The command journal opens only when released: the setup row shows before the opening hand's draft is ready.
   await page.addInitScript(() => {
     const open = IDBFactory.prototype.open, held: (() => void)[] = [];
@@ -200,7 +200,7 @@ test('the opening hand after the setup row keeps its prompt clear of Mulligan, i
   await expect(page.getByRole('region', { name: 'Opening hands', exact: true })).toBeVisible();
   await page.evaluate(() => (window as unknown as { releaseJournal: () => void }).releaseJournal());
   const bar = page.getByRole('region', { name: 'Opening hand', exact: true });
-  for (const width of [1280, 375]) {
+  for (const width of [1024, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(bar.getByRole('img', { name: '1 mulligan' })).toBeVisible();
     await expect(bar.getByRole('button', { name: 'Choices' })).toHaveCount(0);
@@ -211,13 +211,13 @@ test('the opening hand after the setup row keeps its prompt clear of Mulligan, i
   }
 });
 
-// The bar holds still by reserving room, never by cutting text or drawing one part over another;
-// only the opening hand's bar has a phone-width layout.
+// The bar holds still by reserving room, never by cutting text or drawing one part over another,
+// down to the table's narrowest window.
 for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', 'search'] as const) {
   test(`the ${mode} bar shows every part whole and apart`, async ({ page }) => {
     await host(page, mode);
     const bar = page.locator('section:has(> [data-zone="l"])');
-    for (const width of mode === 'opening' ? [1280, 375] : [1280]) {
+    for (const width of [1024, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(() => bar.evaluate((section) => {
         const box = (e: Element) => e.getBoundingClientRect(), outer = box(section);
