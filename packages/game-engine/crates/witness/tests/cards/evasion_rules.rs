@@ -520,7 +520,7 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
         };
         let illegal = answer(illegal);
         assert!(d.shape.check(&illegal).is_err(), "{limit}");
-        let ctx = g.observe_seat(0).decision_context.unwrap();
+        let ctx = g.observe_seat(d.player.0).decision_context.unwrap();
         let reason = |a| Some(requirement_reason(&ctx, &d.shape.unmet_requirements(a)?));
         reasons.extend(reason(&illegal));
         if let Shape::Pick { rules, .. } = &d.shape {
