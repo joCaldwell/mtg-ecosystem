@@ -332,15 +332,13 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {/* Badges have one place each, clear of the name line. Bottom-right:
         power/toughness. Lower-left, in one column that starts above the
         power/toughness line: the seat this card attacks (or the player it
-        is attached to), how many cards are attached, the stack count,
-        marks, then counters (the counter pills open the counter panel). A
+        is attached to), the stack count, marks, counters (the counter
+        pills open the counter panel), then how many cards are attached,
+        which peek out above it anyway. A
         token is a small mark in the top-left corner's notch. */}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
     {(aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats ? '' : undefined} ref={badgesRef}>
       {aim}
-      {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
-        <PlayIcon name="link" />{tucked.length}
-      </span>}
       {ids.length > 1 && <span className={styles.mark} data-identity="">
         <span className={styles.count} aria-hidden="true">{spent ? `${ids.length - spent}/${ids.length}` : `×${ids.length}`}</span>
       </span>}
@@ -354,6 +352,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
           {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
         </button>
         : <span className={styles.counters}>{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
+      {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
+        <PlayIcon name="link" />{tucked.length}
+      </span>}
       {oneRow && folded > 0 && <button type="button" className={`${styles.mark} ${styles.fold}`} data-fold="" tabIndex={-1}
         aria-label={`${folded} more on ${card.face.name}`} title={`${folded} more`}
         onClick={(e) => { e.stopPropagation(); if (cardRef.current) play.inspect(card, cardRef.current); }}>+{folded}</button>}
