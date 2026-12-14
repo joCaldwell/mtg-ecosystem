@@ -128,6 +128,7 @@ fn modal_spells_triggers_activations_conditional_and_validation() {
         let t = d.triggered.remove(0);
         d.activated.push(ActivatedAbility {
             keyword: None,
+            name: None,
             functioning_zone: zone,
             x_mana: 0,
             hybrid_mana: vec![],
