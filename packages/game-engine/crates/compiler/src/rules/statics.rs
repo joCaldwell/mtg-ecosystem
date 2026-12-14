@@ -1673,25 +1673,30 @@ fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     }
 }
 
-/// CR 611.3a, 613.1: an amount the account answers with the member of
-/// the static's described set at `set`. Its mana value is the one read the
-/// checker admits (a copiable value, CR 202.3, 707.2); any other read of the
-/// member is `modifier:member-stat`.
+/// CR 611.3a: a recipient read must refer to the very set this static describes.
+fn refers_to_member(object: &ast::ObjectRef, set: &ast::ObjectRef) -> Result<bool, Failure> {
+    let Some(crate::references::Resolved {
+        entry: crate::resolution::RefEntry::Ref(entry),
+    }) = crate::references::object(object)
+    else {
+        return Ok(false);
+    };
+    let crate::resolution::ResolvedRef::BoundVar(bound) = &*entry.r#ref else {
+        return Ok(false);
+    };
+    if crate::references::path(set).as_deref() != Some(bound.id.as_str()) {
+        return Err(gap("modifier:member-scope"));
+    }
+    Ok(true)
+}
+
+/// CR 613.4b: a base P/T setter may read the recipient's mana value.
 fn member_read(n: &ast::Amount, set: &ast::ObjectRef, id: u32) -> Result<Option<Amount>, Failure> {
     let ast::Amount::Attribute(attribute) = n else {
         return Ok(None);
     };
-    let Some(crate::references::Resolved {
-        entry: crate::resolution::RefEntry::Ref(entry),
-    }) = crate::references::object(&attribute.of)
-    else {
+    if !refers_to_member(&attribute.of, set)? {
         return Ok(None);
-    };
-    let crate::resolution::ResolvedRef::BoundVar(bound) = &*entry.r#ref else {
-        return Ok(None);
-    };
-    if crate::references::path(set).as_deref() != Some(bound.id.as_str()) {
-        return Err(gap("modifier:member-scope"));
     }
     if attribute.attribute != ast::PropertyConstraintProperty::ManaValue {
         return Err(gap("modifier:member-stat"));
@@ -3690,11 +3695,33 @@ fn modify(
     for modifier in &x.modifiers {
         let change = match modifier {
             M::Pt(m) => match &m.for_each {
-                None if matches!(m.multiplier.as_deref(), Some(ast::Amount::CastCount(_)))
+                None if let Some(multiplier) = m.multiplier.as_deref()
                     && m.condition.is_none()
                     && m.condition_scope.is_none() =>
                 {
-                    let count = amount(m.multiplier.as_deref().unwrap())?;
+                    let count = match multiplier {
+                        ast::Amount::CounterCount(count)
+                            if let ast::AmountCounterCountOn::ObjectRef(on) = &*count.on
+                                && refers_to_member(on, &x.what)? =>
+                        {
+                            if m.value_scope.is_none() {
+                                return Err(gap("modifier:member-scope"));
+                            }
+                            reads_member = true;
+                            crate::operands::lower_counter_amount(count, |_| {
+                                Ok(Ref::BoundVar { id: member.id() })
+                            })
+                            .map_err(|_| gap("modifier:member-counter"))?
+                        }
+                        ast::Amount::OpponentCount(count)
+                            if matches!(*count.who, ast::PlayerRef::You(_)) =>
+                        {
+                            Amount::CountPlayers {
+                                players: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
+                            }
+                        }
+                        other => amount(other)?,
+                    };
                     Change::PowerToughness {
                         power: scaled(&m.power, count.clone())?,
                         toughness: scaled(&m.toughness, count)?,
