@@ -81,19 +81,6 @@ impl RulesTxn {
         end_durations(self)
     }
 
-    // CR 702.16e,h/616.1: the existing each-color grant is represented
-    // by one candidate for matching prepared damage. Printed named-color
-    // protection uses separate identities and consumed damage-time facts.
-    /// CR 702.16e, 616.1: a resolved grant of protection from each color
-    /// to the damaged permanent, from a colored source.
-    #[inline]
-    pub(super) fn grant_prevents_damage(
-        kind: &ResolvedEffectKind,
-        damage: &PreparedDamage,
-    ) -> bool {
-        grant_prevents_damage(kind, damage)
-    }
-
     // CR 702.16e,g and 616.1: separate printed qualities have separate
     // candidate identities even when a multicolored source matches both.
     #[inline]
@@ -359,21 +346,6 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
     Ok(true)
 }
 
-fn grant_prevents_damage(kind: &ResolvedEffectKind, damage: &PreparedDamage) -> bool {
-    let ResolvedEffectKind::Continuous {
-        targets, changes, ..
-    } = kind
-    else {
-        return false;
-    };
-    matches!(damage.recipient, DamageRecipient::Permanent { object } if targets.contains(&object))
-        && changes.iter().any(|change| {
-            matches!(change, ResolvedChange::AddKeywords { keywords }
-                    if keywords.contains(&KeywordAbility::ProtectionFromEachColor))
-        })
-        && RulesTxn::has_color(&damage.source.characteristics)
-}
-
 fn intrinsic_protection_keys(
     txn: &RulesTxn,
     recipient: &DamageRecipient,
@@ -470,9 +442,6 @@ fn damage_application(
                 .find(|e| e.id == *id)
                 .ok_or("missing resolved effect")?;
             match &effect.kind {
-                kind if RulesTxn::grant_prevents_damage(kind, d) => {
-                    (Quantity::zero(), d.amount.clone())
-                }
                 ResolvedEffectKind::PreventDamage { .. } => {
                     txn.resolved_prevention_application(tx, d, effect)?
                 }

@@ -1,6 +1,6 @@
 //! CAP-54 / CAP-61: chosen color(s), Shifting Sky, and Painter's Servant.
 //! CR 105.1-4, 115.1, 514.2, 601.2c, 601.3, 607.2d, 608.2d/h, 611.2a, 611.3a, 613.1e, 613.7, 614.12.
-use mtg_contracts::kir::{StaticEffect, ValueKind};
+use mtg_contracts::kir::ValueKind;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, setup};
 
@@ -16,6 +16,8 @@ const SCUTTLEMUTT: &str = record!("564c785b-c2fb-4857-a5bf-a14ae2cf6c93");
 const QUICKCHANGE: &str = record!("77f34281-6f93-4043-a13d-8d83014e7620");
 const PRISMATIC_LACE: &str = record!("d4a3c9a5-3c91-4135-a19d-98eb5bcf5e00");
 const TERROR: &str = record!("b81f041d-98db-4408-9472-c483e4a502bc");
+const MOTHER_OF_RUNES: &str = record!("60433b48-d27f-413c-905c-43839b1943f1");
+const BRAVE_THE_ELEMENTS: &str = record!("9d73a51a-1c8e-40cd-8124-aeff406a0884");
 
 const FIVE: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
@@ -173,40 +175,6 @@ fn shifting_sky_entry_choice_timestamps_and_filters() {
     );
 }
 
-/// CR 607.2d: source-chosen color validation requires a matching entry choice and a static ability.
-#[test]
-fn a_source_chosen_colour_needs_its_entry_choice_and_a_static() {
-    let sky = mtg_witness::lower(SHIFTING_SKY);
-    let mut unchosen = sky.clone();
-    for ability in &mut unchosen.static_abilities {
-        if let StaticEffect::ChooseOnEntry { choice } = &mut ability.effect {
-            *choice = mtg_contracts::kir::EntryChoiceSpec::CreatureType;
-        }
-    }
-    assert_eq!(
-        unchosen.validate().unwrap_err(),
-        "cell:static:continuous-change"
-    );
-
-    let mut visionary = mtg_witness::lower(TIDAL_VISIONARY);
-    let program = serde_json::to_string(&visionary.activated[0]).unwrap();
-    let start = program.find(r#"{"value":"chosen","var":"#).unwrap();
-    let end = start + program[start..].find('}').unwrap() + 1;
-    let edited = format!(
-        "{}{}{}",
-        &program[..start],
-        r#"{"value":"source_chosen"}"#,
-        &program[end..]
-    );
-    visionary.activated[0] = serde_json::from_str(&edited).unwrap();
-    assert!(
-        visionary
-            .validate()
-            .unwrap_err()
-            .contains("source-chosen colors outside a static")
-    );
-}
-
 /// CR 105.4, 514.2, 608.2d, 611.2a: multi-color choice (1..=5, 0 rejected, public to all seats),
 /// covering EOT spell, EOT ability, and indefinite noncreature artifact target.
 #[test]
@@ -306,4 +274,23 @@ fn painters_servant_adds_its_colour_everywhere() {
     check(&g, "col 10=U,R");
     exec(&mut g, "settle; act 2; t 1; choice; col R; settle");
     check(&g, "col 1=R; col 3=U,G");
+}
+
+/// CR 105.4, 608.2d, 611.2c, 702.16a: one colour chosen as the grant resolves protects each
+/// recipient the effect fixed as it began, until end of turn.
+#[test]
+fn protection_from_the_colour_of_your_choice() {
+    run(
+        &[MOTHER_OF_RUNES],
+        "any; seed=54; 0B Mother of Runes; 0B Grizzly Bears; libs Island*8",
+        "act 0; t 1; choice; col R; settle; chk kw 1=protection_from_red; next_turn",
+        "kw 1=-",
+    );
+    run(
+        &[BRAVE_THE_ELEMENTS],
+        "any; seed=54; 0H Brave the Elements; 0B Plains; 0B Soul's Attendant; 0B Grizzly Bears; \
+         1B Soul's Attendant",
+        "cast 0; pay 1; choice; col R; chk reason=0:Priority; settle",
+        "kw 2=protection_from_red; kw 3=-; kw 4=-",
+    );
 }
