@@ -57,8 +57,11 @@ export interface FitResult {
   readonly gaps: readonly (readonly number[])[];
   /** Per seat: its width, an equal share of its row. */
   readonly seatWidths: readonly number[];
-  /** A seat's floor is wider than the band: the band scrolls inside itself. */
-  readonly seatScroll: boolean;
+  /** The seats are compact cells (FIT.seatCell floors), no life steps;
+   * see seatForm. */
+  readonly seatCells: boolean;
+  /** Per seat: it opens a band row after the first, so it draws no divider. */
+  readonly seatBreaks: readonly boolean[];
   /** How many rows the battlefield shows: `rows` joined to this count with
    * `joinRows`, which `gaps` follows. */
   readonly rows: number;
@@ -87,12 +90,16 @@ export const FIT = {
   openingGap: 10,
   handCount: 40, // the hand's card count after its last card
   promptRoom: 88, // the opening choice under the hand, with its 16px gap
-  seatStrip: 60, // a seat's life ring, name and counters: every chip is this tall
+  seatStrip: 60, // a seat's life total, name and counters: every chip is this tall
   seatPill: 168, // a seat that left the game
   seatPillMin: 112, // its narrowest, its label cut short, before a live seat wraps
-  seatFloor: 208, // a live seat's narrowest: its life steps and ring, a name and its menu
+  seatFloor: 208, // a live seat's narrowest: its life steps and total, a name and its menu
   seatSteps: 320, // below this, a seat holding a choice drops its life steps for the choice and its count
-  // Life controls, ring, padding and menu take 172px before the keyword row.
+  seatSide: 190, // a compact cell this wide keeps total, name and menu side by side (a full chip's name room); narrower, they stack
+  seatCell: 70, // a compact cell's narrowest: total over name over chips
+  seatEnd: 128, // a fixed slot kept at the first row's end below seatEndUntil (a stack peek, not yet built)
+  seatEndUntil: 1280,
+  // Life controls, total, padding and menu take 172px before the keyword row.
   seatOneKeyword: 232,
   seatTwoKeywords: 280,
   seatGap: 6, // between seats, and the band's inset around them: one unit
@@ -208,41 +215,44 @@ function laneGaps(rows: FitInput['rows'], width: number, card: number): number[]
   });
 }
 
-interface SeatFrame { rows: number[][]; widths: number[]; scroll: boolean }
+interface SeatFrame { rows: number[][]; widths: number[]; cells: boolean }
 
 /** Seats fill the band in rows, as its flex wrap breaks them: the live
  * seats of a row share it equally, never below FIT.seatFloor. Defeated
  * pills narrow toward FIT.seatPillMin first, so a live seat wraps onto
- * another row only when the floors still do not fit; unwrapped (`wrap`
- * false), the row keeps its floors and scrolls. Which board the field
- * shows changes none of it, so no chip moves. */
-function seatFrame(seats: readonly FitSeat[], width: number, wrap = true): SeatFrame {
+ * another row only when the floors still do not fit. As compact `cells`,
+ * every seat's floor is FIT.seatCell and a row's seats share it equally.
+ * The first row's floors leave `end` free (FIT.seatEnd), so a slot there
+ * later reflows no row; until it exists, the row's seats share it too.
+ * Which board the field shows changes none of it, so no chip moves. */
+function seatFrame(seats: readonly FitSeat[], width: number, end: number, cells = false): SeatFrame {
+  const least = (seat: FitSeat) => cells ? FIT.seatCell : seat.out ? FIT.seatPillMin : FIT.seatFloor;
   width -= 2 * FIT.seatGap; // the band's inset
   const rows: number[][] = [];
   let used = 0;
   seats.forEach((seat, i) => {
-    const row = rows.at(-1);
-    if (row && (!wrap || used + FIT.seatGap + least(seat) <= width)) { row.push(i); used += FIT.seatGap + least(seat); }
+    const row = rows.at(-1), room = rows.length > 1 || !end ? width : width - end - FIT.seatGap;
+    if (row && used + FIT.seatGap + least(seat) <= room) { row.push(i); used += FIT.seatGap + least(seat); }
     else { rows.push([i]); used = least(seat); }
   });
   const widths = seats.map(() => 0);
   for (const row of rows) {
-    const live = row.filter((i) => !seats[i]!.out), outs = row.length - live.length;
+    const live = row.filter((i) => cells || !seats[i]!.out), outs = row.length - live.length;
     const room = width - FIT.seatGap * (row.length - 1);
     // Pills narrow only as far as the live seats' floors need, to FIT.seatPillMin.
     const pill = outs ? Math.max(FIT.seatPillMin, Math.min(FIT.seatPill, (room - live.length * FIT.seatFloor) / outs)) : 0;
     const share = live.length ? (room - outs * pill) / live.length : 0;
-    for (const i of row) widths[i] = seats[i]!.out ? pill : share;
+    for (const i of row) widths[i] = cells || !seats[i]!.out ? share : pill;
   }
-  // A row wider than the band keeps its floors and scrolls inside itself
-  // (FitResult.seatScroll); the page never does.
-  const floored = widths.map((w, i) => Math.floor(Math.max(w, least(seats[i]!))));
-  const across = (row: number[]) => row.reduce((sum, i) => sum + floored[i]!, 0) + FIT.seatGap * (row.length - 1);
-  return { rows, widths: floored, scroll: rows.some((row) => across(row) > width) };
+  // From the narrowest table (1024px) every floor fits the band.
+  return { rows, widths: widths.map((w, i) => Math.floor(Math.max(w, least(seats[i]!)))), cells };
 }
 
-function least(seat: FitSeat): number {
-  return seat.out ? FIT.seatPillMin : FIT.seatFloor;
+/** A seat's form in the band: compact cells side by side from FIT.seatSide,
+ * stacked below it; full seats (undefined) otherwise. */
+export function seatForm(cells: boolean | undefined, width: number | undefined): 'side' | 'stack' | undefined {
+  if (!cells || width === undefined) return undefined;
+  return width < FIT.seatSide ? 'stack' : 'side';
 }
 
 /** The band's height with the field's gap under it: a strip per row, the
@@ -263,19 +273,23 @@ export function fitCards(input: FitInput): FitResult {
   // The hand lies on the shelf, FIT.shelf under the felt's rim.
   const room = input.height - FIT.pad - top - FIT.inset - FIT.shelf - FIT.rowGap
     - (input.prompt ? input.prompt + FIT.rowGap : 0);
-  // Seats wrap while every wrapped row holds its floors and a board with a
-  // card in each row still fits under the wrapped band at its smallest;
-  // otherwise they keep one row that scrolls (the band's CSS stops wrapping
-  // with FitResult.seatScroll). Neither the board shown nor the hand's
-  // length decides it (the hand counts as FIT.wide cards), so showing
-  // another board or drawing never rewraps the band.
-  const wrapped = seatFrame(seats, seatRoom);
+  // Full seats while every row holds its floors, a board with a card in
+  // each row still fits under the band at its smallest, and they need no
+  // more rows than compact cells; otherwise cells, which wrap only when a
+  // row cannot hold them, so every total shows. Neither the board shown nor the
+  // hand's length decides it (the hand counts as FIT.wide cards), so
+  // showing another board or drawing never rewraps the band.
+  // Nor does a prompt that comes and goes: its row counts as free.
   const nominal = handLayout({ ...input, hand: FIT.wide, opening: false }).hand;
-  const wrap = wrapped.rows.length < 2 || (!wrapped.scroll
-    && fits(NOMINAL, width, room - nominal * RATIO - bandHeight(seats, wrapped), FIT.min));
-  const frame = wrap ? wrapped : seatFrame(seats, seatRoom, false);
+  const unprompted = room + (input.prompt ? input.prompt + FIT.rowGap : 0);
+  const holds = (frame: SeatFrame) => frame.rows.length < 2
+    || fits(NOMINAL, width, unprompted - nominal * RATIO - bandHeight(seats, frame), FIT.min);
+  const end = input.width < FIT.seatEndUntil ? FIT.seatEnd : 0;
+  const wrapped = seatFrame(seats, seatRoom, end), cells = seatFrame(seats, seatRoom, end, true);
+  const frame = holds(wrapped) && wrapped.rows.length <= cells.rows.length ? wrapped : cells;
   const band = bandHeight(seats, frame);
-  const seatResult = { seatWidths: frame.widths, seatScroll: frame.scroll };
+  const seatResult = { seatWidths: frame.widths, seatCells: frame.cells,
+    seatBreaks: seats.map((_, i) => frame.rows.some((row, r) => r > 0 && row[0] === i)) };
   // The opening hand sits under the band.
   let hand = handLayout(input, input.opening ? band : 0);
   // Auto shows two rows when three empty ones would hold cards narrower
@@ -283,7 +297,7 @@ export function fitCards(input: FitInput): FitResult {
   // in play or in hand (the hand counts as FIT.wide cards, as for the band)
   // or a prompt that comes and goes, so rows never rearrange in play.
   const setting = input.rowSetting ?? 'auto';
-  const free = room + (input.prompt ? input.prompt + FIT.rowGap : 0) - nominal * RATIO - band;
+  const free = unprompted - nominal * RATIO - band;
   const plain = Math.floor((rowShare(free, input.rows.length) - FIT.laneBlock) / RATIO);
   const rows = setting === 2 || (setting === 'auto' && plain < FIT.readable) ? joinRows(input.rows, 2) : joinRows(input.rows, input.rows.length);
   if (input.opening) return { card: base, gaps: rows.map((row) => row.map(() => FIT.slotGap)), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };

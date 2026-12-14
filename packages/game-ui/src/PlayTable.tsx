@@ -9,6 +9,7 @@ import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FaceDownMark, PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import { PlaySeatView } from './PlaySeat.tsx';
+import { PlayHorizon } from './PlayHorizon.tsx';
 import { PlayEffectTip } from './PlayEffects.tsx';
 import { PlayStack, PlayStackArrows, useStackHold, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -343,6 +344,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // it leaves, as measured, so none sits under it.
   const prompted = Boolean(prompt) && !opening;
   const promptRef = useRef<HTMLDivElement>(null);
+  const band = useRef<HTMLDivElement>(null);
   const [promptHeight, setPromptHeight] = useState(0);
   useLayoutEffect(() => {
     const element = promptRef.current;
@@ -572,12 +574,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {/* The last shown seat's colour stays while the felt fades back. */}
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
-        {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-play-seats="" data-scroll={fit?.seatScroll || undefined}>
+        {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat}
-            width={fit?.seatWidths[i]} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
+            width={fit?.seatWidths[i]} cells={fit?.seatCells} rowStart={fit?.seatBreaks[i]} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}
+        {seats.length > 0 && <PlayHorizon band={band}
+          layoutKey={seats.map(({ seat }, i) => `${seat.id}:${seat.active ? 1 : 0}:${fit?.seatWidths[i] ?? ''}`).join()} />}
         {opening ? <div className={styles.opening}>
           {hand}
           {prompt && <div className={styles.openingPrompt}><TableVoid>{prompt}</TableVoid></div>}

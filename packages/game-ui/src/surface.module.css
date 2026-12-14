@@ -73,6 +73,11 @@
   --game-seat-3: oklch(.77 .095 190);
   --game-seat-4: oklch(.86 .1 108);
   --game-seat-5: oklch(.73 .11 40);
+  /* The horizon family (the seat band's edge, the decision bar's void):
+     one amber for the turn's player and one breathing period. */
+  --game-horizon-band: #050604;
+  --game-horizon-amber: #ffcf8e;
+  --game-horizon-pulse: 3.8s;
 }
 
 .surface { font: var(--game-text-body)/1.45 var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-text); color-scheme: dark; font-synthesis: none; text-rendering: optimizeLegibility; min-width: 0; }
