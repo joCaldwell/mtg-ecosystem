@@ -43634,7 +43634,7 @@
       },
       "VisibleChoosing": {
         "additionalProperties": false,
-        "description": "CR 101.4, 101.4b, 608.2d: an open choice among public objects made in\nAPNAP order: who chooses now, the player it is made for, and the choices\nalready announced, each with the player it was made for.",
+        "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for. A decision whose existence is hidden (CR 702.94a) is absent.",
         "properties": {
           "chooser": {
             "format": "uint8",
@@ -65227,7 +65227,7 @@
       },
       "VisibleChoosing": {
         "additionalProperties": false,
-        "description": "CR 101.4, 101.4b, 608.2d: an open choice among public objects made in\nAPNAP order: who chooses now, the player it is made for, and the choices\nalready announced, each with the player it was made for.",
+        "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for. A decision whose existence is hidden (CR 702.94a) is absent.",
         "properties": {
           "chooser": {
             "format": "uint8",

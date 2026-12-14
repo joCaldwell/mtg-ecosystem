@@ -1477,16 +1477,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const held = yields.at(-1);
   const yieldPrimary = held ? { kind: 'yield', held, onCancel: () => setYields(yields.filter((other) => other !== held)) } as const : null;
   const waiting = !request || forcing || (!asked && !catching);
-  // Another seat holds priority, makes a public choice (CR 101.4, 608.2d) or
-  // declares its attackers (a turn-based action, CR 508.1, with no priority):
-  // the bar names it and takes its colour.
-  const othersDeclare = view.priority === null && view.turn.step === 'declare_attackers';
+  // Another seat holds priority or owes a public decision (CR 101.4, 608.2d),
+  // such as declaring its attackers (CR 508.1): the bar names it and takes its colour.
   const choosing = view.priority === null && view.choosing?.chooser !== view.viewer ? view.choosing ?? null : null;
+  // CR 508.1: the step opens with the declaration; any later choice in it
+  // (an attack trigger's) comes once combat lists the attackers.
+  const attacks = !!choosing && view.turn.step === 'declare_attackers' && view.combat.length === 0;
   // A finished match waits on nobody.
   const acting = !waiting || view.setup || over !== null ? null
     : view.priority !== null ? (view.priority === view.viewer ? null : view.priority)
-    : choosing ? choosing.chooser
-    : othersDeclare && view.turn_owner !== view.viewer ? view.turn_owner : null;
+    : choosing ? choosing.chooser : null;
   const seatOf = (player: number) => model.opponents?.find((seat) => seat.id === seatHandle(player));
   const forWhom = ({ chooser, member }: NonNullable<View['choosing']>) => member === chooser ? ''
     : member === view.viewer ? ' for you' : chipNames.has(seatHandle(member)) ? ` for ${chipNames.get(seatHandle(member))}` : '';
@@ -1498,8 +1498,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const primary: LivePrimary = over !== null ? { kind: 'status', text: <b>{over}</b> }
     : holding ? yieldPrimary! : waiting ? (actingSeat
       ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1,
-        title: declaring ? undefined : choosing ? `${actingSeat.name} is choosing${forWhom(choosing)}` : `${actingSeat.name} has priority`,
-        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring ? 'declaring attackers' : choosing ? `choosing${forWhom(choosing)}` : 'deciding'}</> }
+        title: declaring ? undefined : attacks ? `${actingSeat.name} is declaring attackers` : choosing ? `${actingSeat.name} is choosing${forWhom(choosing)}` : `${actingSeat.name} has priority`,
+        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring || attacks ? 'declaring attackers' : choosing ? `choosing${forWhom(choosing)}` : 'deciding'}</> }
       : { kind: 'status', busy: true, text: waitingTitle(view, chipNames) })
     : running ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }

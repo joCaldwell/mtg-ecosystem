@@ -181,19 +181,21 @@
 /* The stack peek: a FIT.seatEnd slot closing the band's first row, as
    frameless as the seats beside it. Two fixed rows (head, then the top
    object's name over up to three lines) fill FIT.seatStrip, so a spell coming
-   or going moves nothing. */
+   or going moves nothing. It reaches .25rem up into the band's padding, its
+   outer height still FIT.seatStrip, so a third line clears the band's wave. */
 .peek {
   position: relative;
   flex: none;
   inline-size: 8rem; /* FIT.seatEnd */
-  block-size: 3.75rem; /* FIT.seatStrip */
+  block-size: 4rem; /* FIT.seatStrip + the .25rem above */
+  margin-block-start: -.25rem;
   border-radius: .625rem;
 }
 .peek::before {
   content: '';
   position: absolute;
   inset-inline-start: calc(-.1875rem - .5px);
-  inset-block: 1rem;
+  inset-block: 1.25rem 1rem; /* the seats' dividers' span */
   inline-size: 1px;
   background: rgb(255 255 255 / .08);
 }

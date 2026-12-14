@@ -1344,7 +1344,8 @@ fn check_one(g: &Game, raw: &str) {
                 };
                 let (mana, terms) = rest.split_once('=').unwrap_or((rest, ""));
                 assert_eq!(label.text, text, "{raw}");
-                assert_eq!(label.mana, Some(parse_mana_cost(mana)), "{raw}");
+                let mana = (mana != "-").then(|| parse_mana_cost(mana));
+                assert_eq!(label.mana, mana, "{raw}");
                 assert_eq!(label.terms.join("|"), terms, "{raw}");
             } else {
                 let offered = g.next_test_decision().index(&candidate).is_some();
