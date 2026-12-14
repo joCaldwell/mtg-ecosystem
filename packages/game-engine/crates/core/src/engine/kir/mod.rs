@@ -822,7 +822,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         }
         // CR 608.2h: the greatest current power or toughness (CR 613.4)
         // or mana value (CR 202.3) among the matching permanents. Zero
-        // when none match, and never below zero (CR 107.1b).
+        // when none match; signed, the consumer clamps (CR 107.1b).
         greatest @ Amount::Greatest { .. }
             if let Some((
                 SetExpr::Matching {
