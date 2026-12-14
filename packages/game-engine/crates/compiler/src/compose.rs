@@ -1167,10 +1167,14 @@ fn compose_card(
     if resolution.face_count() != card.faces.len() || typed_faces.len() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
-    if typed_faces.iter().flat_map(|(typed, _)| typed).any(|ability| {
-        matches!(ability, ast::Ability::Triggered(triggered)
+    if typed_faces
+        .iter()
+        .flat_map(|(typed, _)| typed)
+        .any(|ability| {
+            matches!(ability, ast::Ability::Triggered(triggered)
             if matches!(*triggered.trigger, ast::Trigger::FinalChapterAbility(_)))
-    }) {
+        })
+    {
         return Err(unsupported(
             "compose.block",
             "trigger:final-chapter-ability",

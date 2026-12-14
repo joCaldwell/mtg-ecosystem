@@ -261,7 +261,9 @@ pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8)
     else {
         return None;
     };
-    options.get(usize::from(index)).map(|option| option.word.clone())
+    options
+        .get(usize::from(index))
+        .map(|option| option.word.clone())
 }
 
 pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {

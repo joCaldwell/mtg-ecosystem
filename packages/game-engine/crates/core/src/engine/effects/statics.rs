@@ -942,14 +942,26 @@ fn declaration_predicate(
             Atom::AnyOf { alternatives } => {
                 let mut any = false;
                 for p in alternatives {
-                    if txn.declaration_predicate(p, holder.clone(), target, characteristics, keywords)? {
+                    if txn.declaration_predicate(
+                        p,
+                        holder.clone(),
+                        target,
+                        characteristics,
+                        keywords,
+                    )? {
                         any = true;
                         break;
                     }
                 }
                 any
             }
-            other => txn.static_atom(other, holder.clone(), target, characteristics, target.controller)?,
+            other => txn.static_atom(
+                other,
+                holder.clone(),
+                target,
+                characteristics,
+                target.controller,
+            )?,
         };
         if !holds {
             return Ok(false);

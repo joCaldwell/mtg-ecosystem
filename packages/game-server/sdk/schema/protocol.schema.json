@@ -6410,6 +6410,28 @@
           }
         ]
       },
+      "AnchorOption": {
+        "additionalProperties": false,
+        "description": "CR 614.12c: one anchor word and the triggered abilities it marks.",
+        "properties": {
+          "triggered": {
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "word": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "word",
+          "triggered"
+        ],
+        "type": "object"
+      },
       "Atom": {
         "description": "One conjunct of an object predicate. Card types, supertypes and subtypes\nare the object's current ones (CR 205, 613.1d); colors are current colors\n(CR 105, 613.1e); power, toughness and keywords are fully derived\n(CR 613.4, 613.1f).",
         "oneOf": [
@@ -10905,6 +10927,27 @@
             "required": [
               "choose",
               "opponent"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12c, 607.2m: one of the printed anchor words. Each word's\nlinked triggered abilities (indices into the definition's\n`triggered`) exist only while it is the permanent's entry choice.",
+            "properties": {
+              "choose": {
+                "const": "anchor",
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "$ref": "#/definitions/AnchorOption"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "choose",
+              "options"
             ],
             "type": "object"
           }
@@ -25526,6 +25569,29 @@
           }
         ]
       },
+      "AnchorOption": {
+        "additionalProperties": false,
+        "description": "CR 614.12c: one anchor word and the triggered abilities it marks.",
+        "properties": {
+          "triggered": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "word": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "word",
+          "triggered"
+        ],
+        "type": "object"
+      },
       "Atom": {
         "description": "One conjunct of an object predicate. Card types, supertypes and subtypes\nare the object's current ones (CR 205, 613.1d); colors are current colors\n(CR 105, 613.1e); power, toughness and keywords are fully derived\n(CR 613.4, 613.1f).",
         "oneOf": [
@@ -30400,6 +30466,27 @@
               "opponent"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12c, 607.2m: one of the printed anchor words. Each word's\nlinked triggered abilities (indices into the definition's\n`triggered`) exist only while it is the permanent's entry choice.",
+            "properties": {
+              "choose": {
+                "const": "anchor",
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "$ref": "#/definitions/AnchorOption"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "choose",
+              "options"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -30491,6 +30578,24 @@
             "required": [
               "chosen",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12c: the chosen anchor word.",
+            "properties": {
+              "chosen": {
+                "const": "anchor",
+                "type": "string"
+              },
+              "word": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "chosen",
+              "word"
             ],
             "type": "object"
           }
@@ -46171,6 +46276,29 @@
           }
         ]
       },
+      "AnchorOption": {
+        "additionalProperties": false,
+        "description": "CR 614.12c: one anchor word and the triggered abilities it marks.",
+        "properties": {
+          "triggered": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "word": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "word",
+          "triggered"
+        ],
+        "type": "object"
+      },
       "Atom": {
         "description": "One conjunct of an object predicate. Card types, supertypes and subtypes\nare the object's current ones (CR 205, 613.1d); colors are current colors\n(CR 105, 613.1e); power, toughness and keywords are fully derived\n(CR 613.4, 613.1f).",
         "oneOf": [
@@ -51045,6 +51173,27 @@
               "opponent"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12c, 607.2m: one of the printed anchor words. Each word's\nlinked triggered abilities (indices into the definition's\n`triggered`) exist only while it is the permanent's entry choice.",
+            "properties": {
+              "choose": {
+                "const": "anchor",
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "$ref": "#/definitions/AnchorOption"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "choose",
+              "options"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -51136,6 +51285,24 @@
             "required": [
               "chosen",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12c: the chosen anchor word.",
+            "properties": {
+              "chosen": {
+                "const": "anchor",
+                "type": "string"
+              },
+              "word": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "chosen",
+              "word"
             ],
             "type": "object"
           }

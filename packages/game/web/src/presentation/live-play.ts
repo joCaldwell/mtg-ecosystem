@@ -460,7 +460,8 @@ function objectState(object: VisibleObject, name: (player: number) => string): s
     object.activation_ban === 'all' ? "Its activated abilities can't be activated"
       : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
     !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
-      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}` : `Chosen player: ${name(choice.player)}`,
+      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}`
+      : choice.chosen === 'anchor' ? `Chosen: ${choice.word}` : `Chosen player: ${name(choice.player)}`,
   ].filter((fact): fact is string => fact !== null);
 }
 

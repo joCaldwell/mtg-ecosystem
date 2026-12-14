@@ -45,7 +45,9 @@ pub enum EntryChoiceSpec {
     /// CR 614.12c, 607.2m: one of the printed anchor words. Each word's
     /// linked triggered abilities (indices into the definition's
     /// `triggered`) exist only while it is the permanent's entry choice.
-    Anchor { options: Vec<AnchorOption> },
+    Anchor {
+        options: Vec<AnchorOption>,
+    },
 }
 
 /// CR 614.12c: one anchor word and the triggered abilities it marks.

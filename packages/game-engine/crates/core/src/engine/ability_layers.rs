@@ -714,12 +714,13 @@ fn object_triggered_abilities(
                 } => Some(choice),
                 _ => None,
             });
-        let chosen = anchor.and_then(|_| {
-            match txn.current(object).ok()?.entry_selection.as_ref()? {
-                EntrySelection::Anchor { word } => Some(word.as_str()),
-                _ => None,
-            }
-        });
+        let chosen =
+            anchor.and_then(
+                |_| match txn.current(object).ok()?.entry_selection.as_ref()? {
+                    EntrySelection::Anchor { word } => Some(word.as_str()),
+                    _ => None,
+                },
+            );
         for (index, ability) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
             if let Some(word) = anchor.and_then(|choice| choice.linked_word(index))
