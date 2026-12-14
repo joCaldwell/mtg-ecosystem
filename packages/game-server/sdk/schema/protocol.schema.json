@@ -67359,6 +67359,51 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 120.4b, 120.8: one hit of damage actually dealt, after replacement\nand prevention, before the results it is processed into (120.4c).\n`source` is absent for a source in a hidden zone or without a handle\nfor this seat; `oracle_id` names its card only beside `source`, and\nnever a face-down one (CR 708.2).",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "combat": {
+                "type": "boolean"
+              },
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "damage_dealt",
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recipient": {
+                "$ref": "#/definitions/PlayerTargetEntity"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "controller",
+              "recipient",
+              "amount",
+              "combat"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "count": {
                 "$ref": "#/definitions/ExactQuantity"

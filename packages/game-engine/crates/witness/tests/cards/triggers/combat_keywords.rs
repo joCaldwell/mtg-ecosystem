@@ -131,41 +131,40 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
     );
     let (sp, nh, col) = (g.obj(0), g.obj(1), g.obj(2));
     g.actual_journal = Some(Box::default());
-    exec(&mut g, "atk 0->1,1->1; blk -; to EndCombat");
+    let events = g.capture_table_events(|g| exec(g, "atk 0->1,1->1; blk -; to EndCombat"));
     let j = g.actual_journal.take().unwrap();
 
-    let hits: Vec<_> = j
-        .actuals
-        .iter()
-        .filter_map(|m| match m.facet(FacetKind::Damage) {
-            Some(Facet::Damage {
-                kind,
-                hit,
-                assigned,
-                replacements,
-                ..
-            }) => {
-                assert!(
-                    *kind == DamageKind::Combat
-                        && hit.controller == PlayerId(0)
-                        && hit.recipient
-                            == DamageRecipient::Player {
-                                player: PlayerId(1)
-                            }
-                        && assigned == &hit.amount
-                        && replacements.is_empty()
-                );
-                Some((m.group.clone(), hit.source.object, hit.amount.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    let [(g0, s0, a0), (g1, s1, a1)] = hits.as_slice() else {
-        panic!()
-    };
-    assert!(
-        g0.is_some() && g0 == g1 && *s0 == sp && *a0 == 1.into() && *s1 == nh && *a1 == 2.into()
-    );
+    // CR 120.4b-c, 510.2: every seat reads both hits, then one life loss for them.
+    for seat in &events {
+        let rows: Vec<_> = seat
+            .iter()
+            .filter_map(|e| match e {
+                VisibleTableEvent::DamageDealt {
+                    source: Some(_),
+                    oracle_id: Some(_),
+                    controller: PlayerId(0),
+                    recipient:
+                        PlayerTargetEntity::Player {
+                            player: PlayerId(1),
+                        },
+                    amount,
+                    combat: true,
+                } => Some(vec![amount.clone()]),
+                VisibleTableEvent::LifeChanged {
+                    player: PlayerId(1),
+                    previous,
+                    current,
+                } => Some(vec![previous.clone(), current.clone()]),
+                _ => None,
+            })
+            .collect();
+        let q = |n: i64| Quantity::from(n);
+        assert_eq!(
+            rows,
+            [vec![q(1)], vec![q(2)], vec![q(40), q(37)]],
+            "{seat:?}"
+        );
+    }
     let dmgs: std::collections::BTreeSet<_> = turn_history(&g, 1)
         .filter_map(|f| match f {
             HistoryFact::Damaged {

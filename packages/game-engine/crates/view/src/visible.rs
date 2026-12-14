@@ -1764,6 +1764,21 @@ pub enum VisibleTableEvent {
         previous: Quantity,
         current: Quantity,
     },
+    /// CR 120.4b, 120.8: one hit of damage actually dealt, after replacement
+    /// and prevention, before the results it is processed into (120.4c).
+    /// `source` is absent for a source in a hidden zone or without a handle
+    /// for this seat; `oracle_id` names its card only beside `source`, and
+    /// never a face-down one (CR 708.2).
+    DamageDealt {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oracle_id: Option<String>,
+        controller: PlayerId,
+        recipient: PlayerTargetEntity,
+        amount: Quantity,
+        combat: bool,
+    },
     Drawn {
         player: PlayerId,
         count: Quantity,
