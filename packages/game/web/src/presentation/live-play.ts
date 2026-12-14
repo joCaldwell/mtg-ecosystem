@@ -358,7 +358,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => ({
     ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
-    targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.spell_copy),
+    targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
     source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
   });
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
@@ -708,7 +708,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const grantor = entry.permission_oracle_id ? printed.cards.get(entry.permission_oracle_id)?.faces.map((f) => f.name).join(' // ') : null;
   // Modes, X and costs, as the stack section shows them.
   const lines = [
-    entry.spell_copy ? 'Copy' : null,
+    entry.copy ? 'Copy' : null,
     entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
       : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
@@ -726,7 +726,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     announcing(entry) ?? null,
   ].filter((fact): fact is string => fact !== null);
   // Copies and triggers that read alike, with the same targets, fold into one row.
-  const run = (face: PlayFace) => entry.spell_copy || entry.triggered
+  const run = (face: PlayFace) => entry.copy || entry.triggered
     ? JSON.stringify([entry.controller, face.name, face.text ?? null, targetNames, lines]) : null;
   if (object) {
     const shown = card(object);

@@ -4682,7 +4682,7 @@ $.state.visibility[].last_view.setup.round: number
 $.state.visibility[].last_view.stack: []
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,entity_targets,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,handle,spell,targets}
-$.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,entity_targets,handle,mode_mask,spell,spell_copy,targets}
+$.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,copy,entity_targets,handle,mode_mask,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,entity_targets,handle,mode_mask,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,entity_targets,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,flashback,handle,spell,targets}
@@ -4705,6 +4705,7 @@ $.state.visibility[].last_view.stack[].cast_complete: bool
 $.state.visibility[].last_view.stack[].chosen_mode_labels[]: string
 $.state.visibility[].last_view.stack[].chosen_modes[]: number
 $.state.visibility[].last_view.stack[].controller: number
+$.state.visibility[].last_view.stack[].copy: bool
 $.state.visibility[].last_view.stack[].entity_targets[] {entity,player}
 $.state.visibility[].last_view.stack[].entity_targets[].entity: string
 $.state.visibility[].last_view.stack[].entity_targets[].player: number
@@ -4722,7 +4723,6 @@ $.state.visibility[].last_view.stack[].selected_additional_costs[].mana.generic:
 $.state.visibility[].last_view.stack[].selected_additional_costs[].text: string
 $.state.visibility[].last_view.stack[].spell: null
 $.state.visibility[].last_view.stack[].spell: string
-$.state.visibility[].last_view.stack[].spell_copy: bool
 $.state.visibility[].last_view.stack[].stack_targets[] {announced,current,legal}
 $.state.visibility[].last_view.stack[].stack_targets[].announced: string
 $.state.visibility[].last_view.stack[].stack_targets[].current: string

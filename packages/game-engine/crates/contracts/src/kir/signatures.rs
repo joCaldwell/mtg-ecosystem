@@ -1284,12 +1284,23 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
 
 /// CR 120.3, 608.2f, 608.2h: the object bodies the executor performs as
 /// one simultaneous event with one reader per member: damage the member
-/// deals, each hit's amount fixed or read from that member; or your fixed
-/// number of token copies of the member (CR 707.2). Every other object
-/// body is performed member by member.
+/// deals, each hit's amount fixed or read from that member; your fixed
+/// number of token copies of the member (CR 707.2); or the member's return
+/// to the battlefield under its owner's control (CR 110.2a). Every other
+/// object body is performed member by member.
 pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
     let member = |original: &Ref| matches!(original, Ref::BoundVar { id } if *id == var);
     match body {
+        Node::Do(Verb::Move {
+            what: SetExpr::One { object },
+            to:
+                Destination::Battlefield {
+                    face_down: false,
+                    controller: PlayerExpr::OwnerOf { object: owner },
+                    counters,
+                    ..
+                },
+        }) => member(object) && member(owner) && counters.is_empty(),
         Node::Do(Verb::Damage {
             source: Ref::BoundVar { id },
             hits,
@@ -1445,6 +1456,26 @@ pub fn battlefield_producer(verb: &Verb, earlier: &[Node]) -> bool {
         Verb::CreateTokens { controller, .. } => controller.is_you(),
         _ => false,
     }
+}
+
+/// CR 400.7, 608.2f: a mass return, one move of every matching card
+/// from a graveyard, a hand or exile onto the battlefield in one event.
+/// A continuous effect may fix its live successors (CR 611.2c); other
+/// readers keep [`battlefield_producer`].
+pub fn mass_return(verb: &Verb) -> bool {
+    matches!(
+        verb,
+        Verb::Move {
+            what: SetExpr::Matching {
+                zone: ZoneExpr::Graveyards
+                    | ZoneExpr::Graveyard { .. }
+                    | ZoneExpr::Hand { .. }
+                    | ZoneExpr::Exile,
+                ..
+            },
+            to,
+        } if move_result_zone(to) == Some(ResultZone::Battlefield)
+    )
 }
 
 /// CR 400.7j, 614.6: the public successor zone of a plain move.

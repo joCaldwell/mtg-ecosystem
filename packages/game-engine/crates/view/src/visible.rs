@@ -689,7 +689,7 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     pub controller: PlayerId,
     pub cast_complete: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub spell_copy: bool,
+    pub copy: bool,
     /// CR 702.34a: this spell was cast from its owner's graveyard for its
     /// flashback cost and is exiled as it leaves the stack.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -741,7 +741,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             player_targets: self.player_targets,
             controller: self.controller,
             cast_complete: self.cast_complete,
-            spell_copy: self.spell_copy,
+            copy: self.copy,
             flashback: self.flashback,
             permission_oracle_id: self.permission_oracle_id,
             cant_be_countered: self.cant_be_countered,
@@ -1724,16 +1724,19 @@ impl From<&EffectHandle> for EffectHandle {
     }
 }
 
-/// CR 608.2a-b, 701.6a-b. Removed includes reversals and effects that
-/// return a spell to hand without countering it.
+/// CR 608.2a–b, 701.6a–b. Removed includes spells returned without being countered.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleStackOutcome {
     Resolved,
-    Countered { by: StackHandle },
+    Countered {
+        by: StackHandle,
+    },
     Fizzled,
     Removed,
+    /// CR 603.3d, 734.1: placement failed or the announcement was reversed.
+    Withdrawn,
 }
 
 /// CR 614.1a, 616.1: the replacements that sent a move elsewhere.
@@ -1780,8 +1783,19 @@ pub struct VisibleBlock {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleTableEvent {
+    /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
+    /// Targets and costs may still be undecided.
     Pushed {
         handle: StackHandle,
+        controller: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spell: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ability: Option<Box<VisibleAbility>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        triggered: Option<Box<VisibleTriggered>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        copy: bool,
     },
     Resolving {
         handle: StackHandle,

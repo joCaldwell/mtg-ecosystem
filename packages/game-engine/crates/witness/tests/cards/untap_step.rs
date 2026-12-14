@@ -97,7 +97,12 @@ fn untap_step_statics_join_limits_and_skips() {
     assert_eq!(untap_question(&mut g), None);
     check(&g, "tap 2=n; tap 3=y; tap 4=n");
 
-    exec(&mut g, "mana 2; col U; use 5 t=0 pay=6; settle_stack");
+    for seat in g.capture_table_events(|g| exec(g, "mana 2; col U; use 5 t=0 pay=6; settle_stack"))
+    {
+        assert!(seat.iter().any(|e| matches!(e,
+            VisibleTableEvent::Pushed { controller: PlayerId(0), ability: Some(a), .. }
+                if a.oracle_id == "3608f1f7-8dc5-4dd1-ae91-c830e1de9529" && a.source.current.is_some())));
+    }
     check(&g, "tap 0=y; tap 2=y; tap 3=y; tap 5=y; tap 6=y");
     assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3])));
     exec(&mut g, "pickc 3");

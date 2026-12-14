@@ -532,13 +532,13 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   // Two choices: the first click arms the creature, a seat click pairs it.
   await attackers.first().click();
   await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
-  // A refused draft stays editable: core's reason shows only once Attack is
-  // pressed, sends nothing, and goes with the next pick.
-  const reason = page.getByRole('alert').filter({ hasText: '1 more requirement can be obeyed' });
-  await expect(page.getByTitle('Card 1 attacks each combat if able')).toBeVisible();
-  await expect(reason).toHaveCount(0);
-  await page.getByRole('button', { name: 'Attack', exact: true }).click();
+  // A draft core finds short stays editable: its reason is the prompt, not an
+  // error, Attack waits, and both go with the next pick.
+  const reason = page.getByText('1 more requirement can be obeyed: Card 1 attacks each combat if able.', { exact: true });
+  await expect(page.getByTitle('Card 1 attacks each combat if able', { exact: true })).toBeVisible();
   await expect(reason).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Attack', exact: true })).toBeDisabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
   // The second creature pairs at once even if the shared read slots are busy.
   await page.route('**/draft-check', route => route.fulfill({ status: 429 }), { times: 1 });
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
