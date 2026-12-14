@@ -67,6 +67,13 @@ impl PendingTrigger {
             binding: &self.binding,
         }
     }
+    /// CR 113.7: whether a granted trigger was granted by the object that
+    /// has it, as recorded when it triggered.
+    pub(super) fn own_grant(&self) -> bool {
+        self.grantor
+            .as_deref()
+            .is_some_and(|grantor| grantor.granted_by(self.source, &self.source_handles))
+    }
     fn source_id(&self) -> Result<ObjectId, String> {
         self.source
             .ok_or_else(|| "this trigger has no object source".into())

@@ -315,14 +315,17 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
             .last_view
             .as_ref()
             .ok_or("missing published view")?;
+        let choosing = txn.view_choosing(PlayerId(v as u8), decider);
         let view = (last.priority != priority
             || last.passed != txn.state.rules.passes
-            || last.turn != txn.state.rules.turn)
+            || last.turn != txn.state.rules.turn
+            || last.choosing != choosing)
             .then(|| {
-                last.with_priority_and_turn(
+                last.with_header(
                     priority,
                     &txn.state.rules.passes,
                     txn.state.rules.turn.clone(),
+                    choosing,
                 )
             });
         if view.is_none() && knowledge.decision_key() == key {

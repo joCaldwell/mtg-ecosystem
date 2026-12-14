@@ -776,9 +776,11 @@ impl<O> VisibleAttacker<O> {
         }
     }
 }
-/// CR 101.4, 101.4b, 608.2d: an open choice among public objects made in
-/// APNAP order: who chooses now, the player it is made for, and the choices
-/// already announced, each with the player it was made for.
+/// CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose
+/// existence is public, and the player it is made for (itself unless an
+/// APNAP choice among public objects is made for another). `picks` are the
+/// choices of that APNAP choice already announced, each with the player it
+/// was made for. A decision whose existence is hidden (CR 702.94a) is absent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleChoosing")]

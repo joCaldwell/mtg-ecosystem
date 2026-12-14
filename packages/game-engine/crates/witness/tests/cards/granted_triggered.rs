@@ -57,23 +57,35 @@ fn drive_until(
 
 #[test]
 fn granted_triggers_independence_stacking_and_kataki_upkeep() {
-    run_cases(&[
-        (
-            "cyberman patrol grants afflict 3 when blocked",
-            &[CYBERMAN_PATROL],
-            "any; 0B Cyberman Patrol; 1B Grizzly Bears; libs Forest*6",
-            "atk 0->1; blk 1->0; settle",
-            "life 1=37",
-        ),
-        (
-            // CR 613.1f: the quoted trigger fires once; type and P/T end with the setter.
-            "raging ravine's animation grants its quoted attack trigger",
-            &[RAGING_RAVINE],
-            "0B Raging Ravine; 0B Mountain*2; 0B Forest*2; libs Forest*6",
-            "act 0; pay 1..=4; settle; atk 0->1; blk -; settle; chk pt 0=4/4; next_turn",
-            "kind 0=Land; no_pt 0=y; ctr 0:+1=1",
-        ),
-    ]);
+    run_cases(&[(
+        "cyberman patrol grants afflict 3 when blocked",
+        &[CYBERMAN_PATROL],
+        "any; 0B Cyberman Patrol; 1B Grizzly Bears; libs Forest*6",
+        "atk 0->1; blk 1->0; settle",
+        "life 1=37",
+    )]);
+
+    // CR 613.1f: Raging Ravine's quoted trigger fires once; type and P/T end with the setter.
+    // CR 113.7: Ravine granted the trigger to itself, so its stacked line is its own.
+    let mut g = setup(
+        &[RAGING_RAVINE],
+        "0B Raging Ravine; 0B Mountain*2; 0B Forest*2; libs Forest*6",
+    );
+    exec(&mut g, "act 0; pay 1..=4; settle; atk 0->1");
+    drive_until(&mut g, |g, _| !g.state.rules.stack.is_empty());
+    let line = g.observe_seat(1).view.stack[0]
+        .triggered
+        .clone()
+        .unwrap()
+        .text;
+    assert_eq!(
+        line.as_deref(),
+        Some("Whenever this creature attacks, put a +1/+1 counter on it.")
+    );
+    exec(
+        &mut g,
+        "blk -; settle; chk pt 0=4/4; next_turn; chk kind 0=Land; chk no_pt 0=y; chk ctr 0:+1=1",
+    );
 
     // Infernal Scarring LTB trigger draws after Aura has left the battlefield.
     let mut g = setup(
@@ -147,8 +159,18 @@ fn granted_triggers_independence_stacking_and_kataki_upkeep() {
     );
     exec(
         &mut g,
-        "recover; to_choice; chk reason=1:OptionalEffect; chk instr 1=At the beginning of your upkeep, sacrifice this artifact unless you pay {1}.; opt n",
+        "recover; to_choice; chk reason=1:OptionalEffect; chk instr 1=At the beginning of your upkeep, sacrifice this artifact unless you pay {1}.",
     );
+    // CR 113.7: the taxed artifact, not Kataki, is the prompt's source.
+    let source = g
+        .observe_seat(1)
+        .decision_context
+        .unwrap()
+        .source
+        .unwrap()
+        .object;
+    assert_eq!(source, g.handle_for(PlayerId(1), ring).ok());
+    exec(&mut g, "opt n");
     drive_until(&mut g, |g, _| {
         g.state
             .rules
