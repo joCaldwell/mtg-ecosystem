@@ -1,9 +1,6 @@
 //! Control nodes: sequencing, guards, choices and repetition.
 use super::*;
-use crate::{
-    CardKind, ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostTerm, HybridPayment,
-    ManaCost, ObjectCost, SpellProgram,
-};
+use crate::{CardKind, ColorHybridSymbol, CostTerm, HybridPayment, ManaCost, SpellProgram};
 
 // ---------------------------------------------------------------------------
 // Control
@@ -180,18 +177,6 @@ pub type ResolutionCost = CostTerm<ManaRequirement, Amount>;
 impl ResolutionCost {
     pub fn mana(cost: impl Into<ManaRequirement>) -> Self {
         Self::Mana { cost: cost.into() }
-    }
-
-    pub fn chosen(action: ChosenCostAction, count: u32, filter: Pred) -> Self {
-        Self::Object {
-            cost: ObjectCost::Chosen(ChosenObjectCost {
-                action,
-                count,
-                filter,
-                minimum_power: None,
-                another: false,
-            }),
-        }
     }
 }
 

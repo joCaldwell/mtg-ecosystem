@@ -310,13 +310,17 @@ pub struct DraftCheckResponse {
     pub token: DecisionToken,
     pub admissible: bool,
     pub gates_met: Vec<bool>,
+    /// CR 508.1d: why an attack draft that breaks only requirements falls short.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl DraftCheckRequest {
     pub(crate) fn check(self, resume: SeatResume) -> Option<DraftCheckResponse> {
         let revision = self.expected_revision;
         let token = self.token;
-        let decision = current_observation(resume, &revision, &token)?.decision?;
+        let observation = current_observation(resume, &revision, &token)?;
+        let decision = observation.decision?;
         let answer = match self.draft {
             Draft::Pick { picks } => Answer::Pick { picks },
             Draft::Distribute { amounts } => Answer::Distribute { amounts },
@@ -327,6 +331,11 @@ impl DraftCheckRequest {
             token,
             admissible: decision.check(&answer).is_ok(),
             gates_met: decision.shape.gates_met(&answer),
+            reason: decision
+                .shape
+                .unmet_requirements(&answer)
+                .zip(observation.decision_context.as_ref())
+                .map(|(unmet, context)| mtg_core::requirement_reason(context, &unmet)),
         })
     }
 }

@@ -197,7 +197,7 @@ pub(super) fn payable_in_full(
                 cost: ObjectCost::Chosen(chosen),
             } if hand || !chosen.action.takes_hand_cards() => {
                 let eligible = txn
-                    .eligible_cost_objects(player, spell, chosen, false)?
+                    .eligible_cost_objects(player, spell, chosen, false, true)?
                     .into_iter()
                     .filter(|object| object.card != spell.card)
                     .count();
