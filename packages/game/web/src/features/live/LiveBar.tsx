@@ -239,6 +239,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   // image, never a cut word; the name stays in its title and label.
   const notesRef = useRef<HTMLSpanElement>(null);
   const [bare, setBare] = useState(false);
+  const need = useRef({ name: '', width: 0 });
   useLayoutEffect(() => {
     const notes = notesRef.current;
     if (!notes) return;
@@ -246,9 +247,13 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       const chip = notes.querySelector<HTMLElement>(`.${styles.passedChip}`), label = chip?.querySelector<HTMLElement>('[data-passed-name]');
       if (!chip || !label) return;
       const notice = notes.querySelector<HTMLElement>(`.${styles.notice}`);
-      const room = notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0);
-      // A bare name gives back the chip's 6px gap (its negative margin).
-      setBare(chip.offsetWidth - label.clientWidth + label.scrollWidth + (label.dataset.bare === undefined ? 0 : 6) > room + 0.5);
+      // The whole chip's width is measured while its name shows; a new name
+      // shows again to be measured.
+      if (label.dataset.bare === undefined) need.current = { name: label.textContent ?? '', width: chip.offsetWidth - label.clientWidth + label.scrollWidth };
+      else if (need.current.name !== label.textContent) return setBare(false);
+      const cap = parseFloat(getComputedStyle(chip).maxInlineSize);
+      const room = Math.min(notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0), Number.isNaN(cap) ? Infinity : cap);
+      setBare(need.current.width > room + 0.5);
     };
     fit();
     const watch = new ResizeObserver(fit);
