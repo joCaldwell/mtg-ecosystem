@@ -5,6 +5,8 @@ import { tableAnswer, tableProgress, type TableDraft } from './table-choice.ts';
 export interface LibraryRow {
   readonly id: string; readonly label: string; readonly short: string; readonly key: string;
   readonly ordered: boolean; readonly first?: string; readonly last?: string; readonly max?: number;
+  /** A lone card's move into this row, as a bar action: "Put on bottom". */
+  readonly put?: string;
 }
 export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;
 
@@ -21,6 +23,9 @@ export type LibraryLayout = ({
   readonly progress: (placement: LibraryPlacement) => string | null;
   /** A partition's arrangement kept for core's follow-up order decisions. */
   readonly staged: (placement: LibraryPlacement) => StagedLibrary | null;
+  /** For a decision shown on the centred stage: its title ("Scry 3") and
+   * the bar's way back to it from the table ("Return to scry"). */
+  readonly stage?: { readonly title: string; readonly back: string };
 } | {
   readonly mode: 'choose';
   readonly ids: readonly string[];
@@ -33,9 +38,9 @@ export type LibraryLayout = ({
  * the bottom group from its top down. */
 export interface StagedLibrary { readonly top: readonly string[]; readonly bottom: readonly string[] }
 
-const TOP: LibraryRow = { id: 'top', label: 'Top of library', short: 'Top', key: 't', ordered: true, first: 'Next draw' };
-const BOTTOM: LibraryRow = { id: 'bottom', label: 'Bottom of library', short: 'Bottom', key: 'b', ordered: true, last: 'Deepest' };
-const GRAVEYARD: LibraryRow = { id: 'graveyard', label: 'Graveyard', short: 'Graveyard', key: 'g', ordered: false };
+const TOP: LibraryRow = { id: 'top', label: 'Top of library', short: 'Top', key: 't', ordered: true, first: 'Next draw', put: 'Keep on top' };
+const BOTTOM: LibraryRow = { id: 'bottom', label: 'Bottom of library', short: 'Bottom', key: 'b', ordered: true, last: 'Deepest', put: 'Put on bottom' };
+const GRAVEYARD: LibraryRow = { id: 'graveyard', label: 'Graveyard', short: 'Graveyard', key: 'g', ordered: false, put: 'Put in graveyard' };
 
 /** The panel layout for a library decision, or null when the decision is
  * not one or a candidate is not a card the client can show. */
@@ -51,7 +56,9 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     const dest = request.reason.destination === 'bottom' ? BOTTOM : GRAVEYARD;
     const allowed = slot.allowed.map((i) => ids[i]!);
     const rest = ids.filter((id) => !allowed.includes(id));
-    return { mode: 'arrange', label: `Top ${ids.length} of your library`, rows: [TOP, { ...dest, max: slot.max }], start: { top: [...rest, ...allowed], [dest.id]: [] },
+    // Scry (CR 701.22) shows on the centred stage.
+    const stage = dest === BOTTOM ? { stage: { title: `Scry ${ids.length}`, back: 'Return to scry' } } : {};
+    return { mode: 'arrange', label: `Top ${ids.length} of your library`, ...stage, rows: [TOP, { ...dest, max: slot.max }], start: { top: [...rest, ...allowed], [dest.id]: [] },
       draft: (p) => [(p[dest.id] ?? []).map(index).sort((a, b) => a - b)],
       progress: (p) => `${p.top?.length ?? 0} top · ${p[dest.id]?.length ?? 0} ${dest.short.toLowerCase()}`,
       staged: (p) => ({ top: [...p.top ?? []], bottom: dest.id === 'bottom' ? [...p.bottom ?? []] : [] }) };
