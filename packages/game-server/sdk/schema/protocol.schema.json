@@ -18551,6 +18551,28 @@
               "per_player"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -41187,6 +41209,28 @@
               "per_player"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -61878,6 +61922,28 @@
             },
             "required": [
               "per_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
             ],
             "type": "object"
           }

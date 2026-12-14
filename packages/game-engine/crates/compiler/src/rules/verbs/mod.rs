@@ -1401,10 +1401,19 @@ pub(crate) fn append_spell_effects(
             }
             // A group step that reads a bound X stays on the single-target
             // path, which rejects the counted occurrence: one printed count
-            // is never re-evaluated per member (CR 608.2h).
-            if !reads(at..at + 1)
+            // is never re-evaluated per member (CR 608.2h). "Up to X target"
+            // reads it once, as its computed count (CR 601.2c).
+            let computed =
+                reads(at..at + 1) && result_x.is_none() && target_group::computed_count(s);
+            if computed {
+                cx.x = bound.clone();
+            }
+            if (!reads(at..at + 1) || computed)
                 && let Some(instructions) = target_group::lower(&mut cx, s)?
             {
+                if cx.x.is_some() && !cx.x_consumed {
+                    return Err(unsupported("bindings", "unconsumed count binding"));
+                }
                 let one = instructions.len() == 1;
                 program.instructions.extend(instructions);
                 if one {

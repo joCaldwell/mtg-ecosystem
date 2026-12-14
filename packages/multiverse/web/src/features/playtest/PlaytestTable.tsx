@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CountPrompt, effectBoard, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableKeep, TableMulligan, TableSetAside } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, effectBoard, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf } from "../../domain/table.ts";
@@ -29,6 +29,11 @@ import styles from "./PlaytestTable.module.css";
 const DRAWN_MARK_MS = 3000;
 /** How long a draw's toast offers Undo. */
 const DRAW_UNDO_MS = 3000;
+/** A scry's rows on the centred stage. */
+const SCRY_ROWS: readonly LibraryRow[] = [
+  { id: "top", label: "Top of library", short: "Top", key: "t", ordered: true, first: "Next draw" },
+  { id: "bottom", label: "Bottom of library", short: "Bottom", key: "b", ordered: true, last: "Deepest" },
+];
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click", rows: "auto", cardMarks: true, effectMarks: false };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
 type Dialogs = "library" | "roll" | "proliferate" | "hotkeys" | "effect" | null;
@@ -67,6 +72,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [effectFor, setEffectFor] = useState<{ cards: readonly string[]; seats: readonly number[] } | null>(null),
     // The cards out for a look at the top of the library, top first.
     [look, setLookState] = useState<string[] | null>(null),
+    // A scry on the centred stage: its cards top first, their draft rows, and
+    // whether the stage is set aside to view the table.
+    [scry, setScry] = useState<{ looked: string[]; placement: LibraryPlacement; hidden: boolean } | null>(null),
     // The seat whose token search is open under its token button (0 is you).
     [tokenSeat, setTokenSeat] = useState<number | null>(null),
     // A stack dropped on a seat: how many of it attack.
@@ -122,6 +130,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     setFocus(null);
     setViewer(null);
     setLookState(null);
+    setScry(null);
     setSplitting(null);
     setDeckSeat(null);
     setDialog(null);
@@ -211,7 +220,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     !!f.objects[id] && (f.objects[id]!.owner === side || f.zones.battlefield.includes(id) || f.zones.stack.includes(id)));
   const selected = useMemo(() => new Set(selectedIds), [selectedIds.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
-  const looking = look !== null;
+  const looking = look !== null || scry !== null;
   const options: ModelOptions = { drawn, looking, side };
   const targeting = targetingId && f.zones.stack.includes(targetingId) ? targetingId : null;
   // Picking ends for good once its object leaves the stack: an undo that brings it back does not resume it.
@@ -294,6 +303,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   useEffect(() => {
     if (lookStale) closeLook();
   }, [lookStale, closeLook]);
+  // So does a scry.
+  const scryStale = scry !== null && scry.looked.join(" ") !== library.slice(0, scry.looked.length).join(" ");
+  useEffect(() => { if (scryStale) setScry(null); }, [scryStale]);
 
   const setSelection = (ids: Iterable<string>) => {
     const list = [...ids];
@@ -367,7 +379,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     3: showSeat(3),
     4: showSeat(4),
     5: showSeat(5),
-  });
+    // A scry owns the keyboard (its stage's keys, Esc to view the table).
+  }, { enabled: scry === null });
 
   const current = rolls[0];
   const rollNotice = current && throwState && current.kind !== "number" ? {
@@ -405,11 +418,38 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     if (verb === "look") {
       setViewer(null);
       setLook(library.slice(0, n));
+    } else if (verb === "scry") {
+      setViewer(null);
+      const looked = library.slice(0, n);
+      setScry({ looked, placement: { top: looked, bottom: [] }, hidden: false });
     } else {
       act({ type: verb, count: n, ...mine });
       returnFocus();
     }
   }
+  // A scry places its cards as one recorded move, as a look does.
+  const scrying = scry && !scryStale ? scry : null;
+  const scryDone = (placement: LibraryPlacement) => {
+    if (!scrying || busy) return;
+    setScry(null);
+    act({ type: "arrange-top", looked: scrying.looked, top: [...placement.top ?? []], bottom: [...placement.bottom ?? []], hand: [], graveyard: [], exile: [], ...mine });
+    returnFocus();
+  };
+  const scryToggle = () => scrying && setScry({ ...scrying, hidden: !scrying.hidden });
+  const scryBar = scrying && (() => {
+    const { looked, placement, hidden } = scrying;
+    const title = `Scry ${looked.length}`, back = "Return to scry";
+    return <TableDecisionBar className={styles.stageBar} label={title} layoutKey={title} name={title} busy={busy}
+      progress={looked.length > 1 ? `${placement.top?.length ?? 0} top · ${placement.bottom?.length ?? 0} bottom` : null} prompt={null}
+      options={<TableAction tone="quiet" onClick={scryToggle}><span className={styles.labels}><span>{hidden ? back : "View table"}</span>
+        <span aria-hidden="true">{hidden ? "View table" : back}</span></span></TableAction>}
+      commits={<>
+        <TableAction tone="quiet" onClick={() => { setScry(null); returnFocus(); }}>Cancel</TableAction>
+        {looked.length === 1 ? SCRY_ROWS.slice().reverse().map((row) => <TableAction key={row.id} tone={row.id === "top" ? "go" : "quiet"} disabled={busy}
+          onClick={() => scryDone(Object.fromEntries(SCRY_ROWS.map((to) => [to.id, to === row ? looked : []])))}>{row.id === "top" ? "Keep on top" : "Put on bottom"}</TableAction>)
+          : <TableAction tone="go" disabled={busy} onClick={() => scryDone(placement)}>Confirm</TableAction>}
+      </>} />;
+  })();
   // The look's strip: cards about 200px wide on a 1080px-tall window.
   const lookHeight = Math.round(Math.min(410, Math.max(300, innerHeight * .38)));
   return (
@@ -440,6 +480,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
           prompt={prompt}
+          stage={scrying ? { open: !scrying.hidden, onToggle: scryToggle, bar: scryBar,
+            content: <CenterStage key={scrying.looked.join(" ")} title={`Scry ${scrying.looked.length}`} card={card} rows={SCRY_ROWS}
+              placement={scrying.placement} busy={busy} onChange={(placement) => setScry({ ...scrying, placement })} /> } : null}
           onTableMenu={(x, y) => gameMenuAt.current?.(x, y)}
           focus={boardShown ? focus : null}
           onFocusChange={(id) => setFocus(id === PLAYER_SEAT ? null : id)}

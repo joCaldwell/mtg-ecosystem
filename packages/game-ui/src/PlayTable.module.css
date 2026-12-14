@@ -518,6 +518,49 @@
   pointer-events: none;
 }
 .layout:has(> .scrim) > .rail { position: relative; z-index: 15; }
+/* A stage (CenterStage) centred over the board: everything but the prompt
+   row blurs and darkens under a veil and stops taking the pointer; closed,
+   the table clears again (scry-studies/scry-motion.html). The bar never
+   moves or blurs. Under reduced motion it all changes at once. Veil, stage
+   and bar sit over the roll and reveal notices (z-index 27-29). */
+.layout[data-stage] > .prompt { z-index: 32; }
+.layout[data-stage] > :not(.prompt, .stage, .veil) { transition: filter .36s; }
+.layout[data-stage="open"] > :not(.prompt, .stage, .veil) { filter: blur(2.6px) brightness(.52); pointer-events: none; }
+.veil {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  z-index: 30;
+  margin: -.75rem -.75rem -1rem;
+  background: radial-gradient(ellipse at 50% 37%, rgb(7 7 4 / .27), rgb(3 5 4 / .6));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .38s;
+}
+.layout[data-stage="open"] > .veil { opacity: 1; }
+@starting-style { .layout[data-stage="open"] > .veil { opacity: 0; } }
+.stage {
+  position: absolute;
+  z-index: 31;
+  container-type: size;
+  opacity: 0;
+  transform: translateY(18px) scale(.96);
+  pointer-events: none;
+  transition: opacity .2s, transform .28s;
+}
+.stage[data-open] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition: opacity .3s .08s, transform .4s cubic-bezier(.2, .82, .23, 1);
+}
+@starting-style { .stage[data-open] { opacity: 0; transform: translateY(18px) scale(.96); } }
+/* A host without a prompt row floats the stage's bar where the row would
+   sit, at the battlefield's foot, so the board keeps its size. The row spans
+   the field, so the bar's leaving void stays put. */
+.stageBar { grid-area: field; justify-content: flex-end; }
+@media (prefers-reduced-motion: reduce) {
+  .layout[data-stage] > *, .stage, .stage[data-open] { transition: none; transform: none; }
+}
 .overlay {
   position: absolute;
   z-index: 15;

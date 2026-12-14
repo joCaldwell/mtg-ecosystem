@@ -615,6 +615,11 @@ export async function runFastGate(
       rust: selection.rust,
       skipped: gatePhases.map(p => p.label).filter(label => !selection.run.has(label)),
     });
+    // 0. Fail in the first second, not after Cargo, when client-typecheck's installs are missing.
+    if (selection.run.has(clientTypecheck.label)) {
+      const deps = await measuredCommand("client-deps", clientTypecheck.command, [...clientTypecheck.args, "--deps-only"], { ...options, env, lockFd: undefined });
+      if (deps.code !== 0) return finish(deps.code ?? 1, "client-deps");
+    }
     // 1. Cache preflight (must run under held lock fd 3 before Cargo).
     const preflight = await measuredCommand(cachePreflight.label, cachePreflight.command, [...cachePreflight.args], {
       ...options,
