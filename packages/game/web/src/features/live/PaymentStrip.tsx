@@ -89,7 +89,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
     {proceed && <TableAction disabled={busy || proceed.disabled} onClick={proceed.onSelect}>{proceed.label}</TableAction>}
     {alert && <span role="alert">{alert}</span>}
     {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}
-    {pay && <TableAction tone="go" disabled={busy} onClick={pay} aria-label={label} title={label}
+    {pay && <TableAction tone="go" className={effects ? styles.long : undefined} disabled={busy} onClick={pay} aria-label={label} title={label}
       keys={['Space']}><span>{label}</span></TableAction>}
     {auto && <TableAction disabled={busy} onClick={auto}>Auto</TableAction>}
     {undo && <TableAction disabled={busy} onClick={undo} aria-keyshortcuts="Control+Z Meta+Z">Undo</TableAction>}
