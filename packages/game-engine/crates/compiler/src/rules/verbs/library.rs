@@ -201,9 +201,16 @@ pub(super) fn search(
         return Err(search_error("found_cards"));
     }
     let to = destination(to, &player, &owner, tapped.unwrap_or(false))?;
-    // CR 608.2f: several searchers' cards move together only onto the
-    // battlefield, each under its owner.
-    if player.is_group() && !matches!(to, kir::Destination::Battlefield { .. }) {
+    // CR 110.2a, 608.2f: several searchers' cards move together only onto
+    // the battlefield, each under its searcher's control.
+    if player.is_group()
+        && !matches!(&to, kir::Destination::Battlefield {
+            controller,
+            attacking: None,
+            face_down: false,
+            ..
+        } if *controller == player)
+    {
         return Err(search_error("destination"));
     }
     at += 1;

@@ -124,7 +124,7 @@ impl VerbDesc for Library {
 
 impl Walk<'_, '_> {
     /// A library operation acts on the controller's library, a target
-    /// player's (CR 115.1), or the last-known controller's of a target
+    /// player's (CR 115.1), each player's or each opponent's own, or the last-known controller's of a target
     /// whose controller the frame records (CR 608.2h). Returns true for
     /// a targeted player or target controller.
     pub(super) fn library_player(&self, player: &PlayerExpr) -> Result<bool, KirError> {
@@ -138,6 +138,10 @@ impl Walk<'_, '_> {
             PlayerExpr::Is {
                 who: Ref::Target { slot },
             } if self.target_player(*slot) => Ok(true),
+            // CR 101.4: each player, or each of your opponents, acts on
+            // their own library.
+            PlayerExpr::EachPlayer => Ok(false),
+            PlayerExpr::OpponentsOf { player } if player.is_you() => Ok(false),
             _ => unaudited("library player"),
         }
     }
