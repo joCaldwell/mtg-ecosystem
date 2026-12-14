@@ -62,8 +62,14 @@ impl VerbDesc for Counters {
                 amount,
             } => {
                 walk.set(on)?;
-                walk.player(players)?;
-                walk.amount(amount)
+                if players.is_none() != amount.reads_held_kind() {
+                    return kind("only per-kind doubling omits players");
+                }
+                if let Some(players) = players {
+                    walk.player(players)?;
+                    walk.amount(amount)?;
+                }
+                Ok(())
             }
             // CR 122.6, 608.2c: each clause is one part; a repeated
             // (recipients, kind) pair is one clause written twice.
@@ -186,11 +192,21 @@ impl VerbDesc for Counters {
                 }
                 Ok(tiers)
             }
-            // CR 701.34a: the chosen permanents and players (both bound by
-            // enclosing choices) get a fixed number more of each kind.
-            (_, Some((_, Evaluated::ExistingCounters { amount, .. }))) => {
-                if amount.as_fixed().is_none() {
-                    return unaudited("existing counter amount");
+            // CR 701.34a, 701.10e: proliferate adds a fixed amount to
+            // bound holders. Doubling adds each target's own balance.
+            (_, Some((_, Evaluated::ExistingCounters { on, amount, .. }))) => {
+                if amount.reads_held_kind() {
+                    walk.audit_counter_targets(on)?;
+                } else {
+                    if !matches!(
+                        on,
+                        SetExpr::Pool {
+                            pool: Ref::BoundVar { .. }
+                        }
+                    ) {
+                        return unaudited("existing counter recipients");
+                    }
+                    Walk::fixed_at_least(amount, 1, "existing counter amount")?;
                 }
                 Ok(Tiers::EXECUTES)
             }
@@ -358,7 +374,7 @@ impl Walk<'_, '_> {
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
                 | Ref::CostResult { .. } => {}
-                Ref::Target { slot } => self.audit_counter_target_domain(*slot)?,
+                Ref::Target { .. } => self.audit_counter_targets(on)?,
                 _ => return unaudited("counter recipient"),
             },
             SetExpr::Matching {
@@ -373,13 +389,7 @@ impl Walk<'_, '_> {
                 ..
             } => {}
             SetExpr::EventMembers { role } => self.event_members(*role)?,
-            // CR 608.2b, 608.2f: one placement on each legal target of the
-            // counted occurrence.
-            SetExpr::Targets { slots } => {
-                for slot in slots {
-                    self.audit_counter_target_domain(*slot)?;
-                }
-            }
+            SetExpr::Targets { .. } => self.audit_counter_targets(on)?,
             _ => return unaudited("counter recipient"),
         }
         let fixed = amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1));
@@ -396,6 +406,21 @@ impl Walk<'_, '_> {
             }
         }
         Ok(Tiers::EXECUTES)
+    }
+
+    /// CR 608.2b, 608.2f: one placement on the legal permanent targets.
+    fn audit_counter_targets(&self, on: &SetExpr) -> Result<(), KirError> {
+        let slots = match on {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => std::slice::from_ref(slot),
+            SetExpr::Targets { slots } => slots.as_slice(),
+            _ => return unaudited("counter target"),
+        };
+        for &slot in slots {
+            self.audit_counter_target_domain(slot)?;
+        }
+        Ok(())
     }
 
     /// CR 122.1, 122.1a-b, 208.3: counters can be placed on any permanent the

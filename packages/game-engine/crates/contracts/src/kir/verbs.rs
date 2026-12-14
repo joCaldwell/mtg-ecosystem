@@ -876,6 +876,11 @@ impl Verb {
                     | Destination::OwnerLibraryShuffled
                     | Destination::Battlefield { .. },
             } => whole(what),
+            Self::AddExistingCounters {
+                on,
+                players: None,
+                amount,
+            } => amount.reads_held_kind() && whole(on),
             // CR 502.3, 608.2b, 611.2c: one rule per legal member.
             Self::InstallRule {
                 rule:
@@ -1561,10 +1566,13 @@ pub enum Verb {
     },
     /// CR 701.34a: each permanent in `on` and each player `players`
     /// denotes gets `amount` more counters of each kind already there.
-    /// CR 122.1: players have counters as permanents do.
+    /// CR 701.10e: omit players only for doubling. Here alone,
+    /// CountersOn { Recipient, None } reads each kind's own balance
+    /// on the recipient. Elsewhere an unnamed kind counts all kinds.
     AddExistingCounters {
         on: SetExpr,
-        players: PlayerExpr,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        players: Option<PlayerExpr>,
         amount: Amount,
     },
     /// CR 701.15, 701.37: set an object designation.

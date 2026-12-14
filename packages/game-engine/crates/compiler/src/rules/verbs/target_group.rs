@@ -54,6 +54,13 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
             &mut phase.what
         }
         ast::Effect::PutCounters(counters) => &mut counters.on,
+        ast::Effect::DoubleCounters(d)
+            if matches!(&*d.counter, ast::EffectDoubleCountersCounter::EachKind)
+                && matches!(&*d.on, ast::ObjectRef::Target(t) if t.up_to.is_none()
+                    && matches!(&*t.count, ast::Amount::Chosen(n) if n.minimum == 0 && n.maximum.is_none())) =>
+        {
+            &mut d.on
+        }
         ast::Effect::DistributeCounters(d) if plain_distribution(d) => &mut d.among,
         ast::Effect::Exile(exile) => &mut exile.what,
         ast::Effect::ReturnToHand(movement) => &mut movement.what,
@@ -462,6 +469,7 @@ fn verb_kind(step: &ast::Effect) -> Option<bool> {
     let simultaneous = matches!(
         step,
         ast::Effect::Variant105(_)
+            | ast::Effect::DoubleCounters(_)
             | ast::Effect::Destroy(_)
             | ast::Effect::Exile(_)
             | ast::Effect::ReturnToHand(_)
@@ -831,6 +839,16 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
         Verb::Tap { .. } => Some(Verb::Tap { what: what() }),
         Verb::Untap { .. } => Some(Verb::Untap { what: what() }),
         Verb::PhaseOut { .. } => Some(Verb::PhaseOut { what: what() }),
+        // CR 701.10e, 608.2f: one placement across the legal targets.
+        Verb::AddExistingCounters {
+            players: None,
+            amount,
+            ..
+        } if amount.reads_held_kind() => Some(Verb::AddExistingCounters {
+            on: what(),
+            players: None,
+            amount: amount.clone(),
+        }),
         Verb::Destroy {
             regeneration_forbidden: false,
             ..

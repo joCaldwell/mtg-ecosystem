@@ -357,12 +357,12 @@ const COUNTER_SLOTS: &[OperandSlot] = &[
     quantity(QuantityDomain::Positive),
 ];
 
-/// CR 701.34a, 122.1: the permanents and the players that get another
+/// CR 701.34a, 701.10e, 122.1: the permanents and the players that get another
 /// counter of each kind they already have, and how many more of each.
 const EXISTING_COUNTER_SLOTS: &[OperandSlot] = &[
     OperandSlot {
         field: "on",
-        accepts: &[OperandClass::Bound],
+        accepts: &[OperandClass::Bound, OperandClass::Target],
         quantity: None,
         absent: Absent::SkipMember,
     },
@@ -723,7 +723,7 @@ pub enum Evaluated<'a> {
     },
     ExistingCounters {
         on: &'a SetExpr,
-        players: &'a PlayerExpr,
+        players: Option<&'a PlayerExpr>,
         amount: &'a Amount,
     },
     Discard {
@@ -801,6 +801,7 @@ impl<'a> Evaluated<'a> {
     /// and therefore have no single amount here.
     pub fn amount(&self) -> Option<&'a Amount> {
         match *self {
+            Self::ExistingCounters { amount, .. } if amount.reads_held_kind() => None,
             Self::PlayerAmount { amount, .. }
             | Self::ExistingCounters { amount, .. }
             | Self::CopyCard { count: amount, .. }
@@ -901,11 +902,14 @@ impl<'a> Evaluated<'a> {
                 on,
                 players,
                 amount,
-            } => vec![
-                (slot(0), OperandClass::set(on)),
-                (slot(1), OperandClass::player(players)),
-                (slot(2), OperandClass::amount(amount)),
-            ],
+            } => {
+                let mut slots = vec![(slot(0), OperandClass::set(on))];
+                if let Some(player) = players {
+                    slots.push((slot(1), OperandClass::player(player)));
+                    slots.push((slot(2), OperandClass::amount(amount)));
+                }
+                slots
+            }
             Self::Tokens {
                 controller, parts, ..
             } => std::iter::once((slot(0), OperandClass::player(controller)))
@@ -1130,7 +1134,7 @@ impl Verb {
                 &EXISTING_COUNTERS,
                 Evaluated::ExistingCounters {
                     on,
-                    players,
+                    players: players.as_ref(),
                     amount,
                 },
             )),
