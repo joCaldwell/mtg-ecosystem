@@ -4594,6 +4594,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -15487,6 +15501,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "ref": {
                 "const": "event_object",
@@ -23394,6 +23422,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
                 "type": "string"
               }
             },
@@ -37287,6 +37329,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
                 "type": "string"
               }
             },
@@ -57956,6 +58012,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
+            "properties": {
+              "ref": {
+                "const": "source_successor",
                 "type": "string"
               }
             },
