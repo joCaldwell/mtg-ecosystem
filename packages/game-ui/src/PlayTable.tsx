@@ -585,7 +585,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   }, [listed, box, fit]);
   const peek = peeking && stack ? <PlayStackPeek key="peek" zone={stack} order={stackOrder} busy={busy} open={Boolean(listed)} list={listId} button={peekButton}
     onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} /> : null;
-  // The peek closes the band's first row.
+  // The peek closes the band's first row: one keyed list with the seats, so
+  // a row that reflows moves it without remounting it.
   const firstBreak = fit?.seatBreaks.indexOf(true) ?? -1;
   // An empty stack held open can be closed for the rest of the turn; focus
   // returns to the table as the drawer goes.
@@ -635,11 +636,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
-          {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <Fragment key={seat.id}>{i === firstBreak && peek}<PlaySeatView seat={seat}
-            width={fit?.seatWidths[i]} cells={fit?.seatCells} rowStart={fit?.seatBreaks[i]} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
+          {seats.flatMap(({ seat, shown, readOnly, self, player, handle }, i) => [...i === firstBreak && peek ? [peek] : [], <PlaySeatView key={seat.id} seat={seat}
+            width={fit?.seatWidths[i]} cells={fit?.seatCells} rowStart={fit?.seatBreaks[i]} peeking={peeking} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
-            onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} /></Fragment>)}
-          {firstBreak < 0 && peek}
+            onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />]).concat(firstBreak < 0 && peek ? [peek] : [])}
         </div>}
         {seats.length > 0 && <PlayHorizon band={band}
           layoutKey={seats.map(({ seat }, i) => `${seat.id}:${seat.active ? 1 : 0}:${fit?.seatWidths[i] ?? ''}`).join()} />}
