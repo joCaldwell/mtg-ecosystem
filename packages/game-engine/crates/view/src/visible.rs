@@ -694,6 +694,9 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     /// flashback cost and is exiled as it leaves the stack.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flashback: bool,
+    /// Another card whose static permission was used for this cast (CR 601.2a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_oracle_id: Option<String>,
     /// CR 101.2: a counter effect would leave this spell on the stack.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cant_be_countered: bool,
@@ -740,6 +743,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             cast_complete: self.cast_complete,
             spell_copy: self.spell_copy,
             flashback: self.flashback,
+            permission_oracle_id: self.permission_oracle_id,
             cant_be_countered: self.cant_be_countered,
             targets: self.targets.into_iter().map(|t| t.convert()).collect(),
         }
@@ -1232,6 +1236,13 @@ pub struct ChoiceGroup {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateLabel {
+    /// Nonmana terms of the graveyard route or permission, excluding the
+    /// spell's own additional costs (CR 601.2f, 118.8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terms: Vec<String>,
+    /// Card supplying the static cast permission, including a card's own permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_oracle_id: Option<String>,
     /// The exact offered effect and damage occurrence, in the deciding seat's space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit: Option<Box<VisibleDamageEffectCandidate>>,

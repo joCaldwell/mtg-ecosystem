@@ -442,7 +442,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         if (!entry) break;
         if (entry.spell_copy) lines.add(entry.controller, ['Copied ', { object: to }]);
         else if (!entry.cast_complete) casting[to.handle] = source;
-        else cast(lines, entry.controller, to, source);
+        else cast(lines, entry, to, source);
         break;
       }
       case 'battlefield':
@@ -484,7 +484,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     if (!entry.spell || entry.spell_copy || !entry.cast_complete || !(entry.spell in casting)) continue;
     const object = now.get(entry.spell);
     lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle);
-    if (object) cast(lines, entry.controller, object, casting[entry.spell] ?? null);
+    if (object) cast(lines, entry, object, casting[entry.spell] ?? null);
     delete casting[entry.spell];
   }
   abilities(lines, before, view, was, now, events);
@@ -537,8 +537,10 @@ function departures(lines: Lines, before: View, events: readonly VisibleTableEve
   return named;
 }
 
-function cast(lines: Lines, player: number, object: VisibleObject, source: ZoneName | null): void {
-  lines.add(player, ['Cast ', { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : [])], { counts: { spells: 1 }, played: object }, lines.now);
+function cast(lines: Lines, entry: View['stack'][number], object: VisibleObject, source: ZoneName | null): void {
+  const permission = entry.permission_oracle_id;
+  const via = permission ? [' (', { oracle_id: permission }, ')'] : [];
+  lines.add(entry.controller, ['Cast ', { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via], { counts: { spells: 1 }, played: object }, lines.now);
 }
 
 /** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */
