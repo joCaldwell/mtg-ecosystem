@@ -431,8 +431,9 @@ pub(crate) fn copy_capabilities(
             Ref::Target { slot } => targets.get(*slot as usize).map(OriginalDomain::Target),
             Ref::BoundVar { id } => {
                 // Sibling scopes may reuse a binder id, so every choice or
-                // object for-each (CR 608.2f) that binds it is classified: the requirement may over-state the
-                // checker's nearest-binder reading, never under-state it.
+                // object for-each (CR 608.2f) that binds it is classified:
+                // the requirement may over-state the checker's
+                // nearest-binder reading, never under-state it.
                 let mut sets = Vec::new();
                 node.any_node(&mut |node| {
                     let from = match node {
