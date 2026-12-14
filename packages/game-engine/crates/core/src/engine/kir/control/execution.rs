@@ -681,7 +681,11 @@ fn forced_pick(txn: &RulesTxn, from: &SetExpr, objects: &[ObjectId]) -> Result<b
     if matches!(from, SetExpr::LiveResult { .. }) {
         return Ok(true);
     }
-    Ok(match txn.current(*object)?.zone {
+    // A stale candidate (its player left) has no answer to force.
+    let Ok(current) = txn.current(*object) else {
+        return Ok(false);
+    };
+    Ok(match current.zone {
         Zone::Battlefield | Zone::Stack => true,
         Zone::Hand { .. } | Zone::Library { .. } => false,
         _ => !txn.is_face_down(*object),
