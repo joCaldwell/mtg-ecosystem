@@ -5,6 +5,7 @@ import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
+import { PlayAmount } from './PlayAmount.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import styles from './PlayCard.module.css';
 
@@ -190,6 +191,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // The face spends the next copy not yet picked. Each staged pip can undo its own copy.
   const chosen = ids.reduce((last, id, i) => offers[i] && !offers[i]?.output && !offers[i]?.picked ? id : last, card.id);
   const candidate = offers[ids.indexOf(chosen)] ?? offer(chosen);
+  // A card holding an amount stands alone (candidateSplit).
+  const amount = play.adapter.amount?.(card.id) ?? null;
   // The host's suggested mana, over the whole stack.
   const staged = offers.flatMap((o, i) => o?.output ? [{ id: ids[i]!, ...o }] : []);
   const suggest = offers.flatMap((o) => o?.suggest ?? []);
@@ -380,5 +383,6 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
     </span>}
     {size !== 'hand' && size !== 'row' && overlays}
+    {amount && size !== 'tucked' && <PlayAmount id={card.id} step={amount} />}
   </div>;
 }

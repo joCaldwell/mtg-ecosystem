@@ -965,7 +965,8 @@ fn instead(replacement: &ast::EffectSelfReplacement) -> Result<Instead<'_>, Fail
         instead,
         target_policy: ast::EffectSelfReplacementTargetPolicy::RetainOriginal,
         replacement_choice,
-        ability_word: None,
+        // CR 207.2c: an ability word has no rules meaning.
+        ability_word: _,
     } = replacement
     else {
         return reject("self_replacement_shape");
