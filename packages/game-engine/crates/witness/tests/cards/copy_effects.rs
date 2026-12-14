@@ -1,12 +1,14 @@
-//! CR 514.2, 611.2c, 613.2a, 707.2–3, 707.9a: resolved copy effects, copied statics/abilities, cleanup expiry, and copy exceptions.
+//! CR 514.2, 611.2c, 613.2a, 707.2–3, 707.9a–b: resolved copy effects, copied statics/abilities, cleanup expiry, and copy exceptions.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run, setup};
 
 const MIRAGE_MIRROR: &str = record!("6a84eda1-7e72-4b5a-849f-b6e177565aeb");
 const LEVITATION: &str = record!("94b703c4-5584-4913-8365-7e9f2f535c2d");
 const PEGASUS_REFUGE: &str = record!("07462467-e4a3-409e-bcef-9cc92ca4c299");
 const THESPIANS_STAGE: &str = record!("b01e698b-608a-4fc7-8073-b01d044743ec");
 const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
+const VOLRATH: &str = record!("a70d8e3d-a62d-4c4c-890b-e502e48c4475");
+const SHORE_LEAVE_PLANET: &str = record!("b5f50ad0-a9b3-4bfc-aaf4-55199e489265");
 const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
 
 fn game() -> Game {
@@ -58,17 +60,9 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
     assert!(g.characteristics(g.obj(0)).unwrap().power.is_none());
     exec(&mut g, "to_main 0; restore");
     row(&g, mirror_id, None);
-    assert!(
-        !row(&g, BEARS, None)
-            .keywords
-            .contains(&KeywordAbility::Flying)
-    );
+    check(&g, "kw 2=-");
     exec(&mut g, "act 0; t 11; pay 3..=4; settle; restore; recover");
-    assert!(
-        row(&g, BEARS, None)
-            .keywords
-            .contains(&KeywordAbility::Flying)
-    );
+    check(&g, "kw 2=flying");
 
     // Thespian's Stage copies Mountain keeping gained ability; Mirror copies Stage then uses gained ability to copy Island; Relm's Sketching token copy keeps Mountain & taps for {R}.
     let mut g = game();
@@ -105,4 +99,25 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
     );
     exec(&mut g, "mana T0; req; recover");
     check(&g, "mana 0=R:1");
+}
+
+/// CR 707.9b: a resolved copy's exceptions are part of its copiable values, until the effect ends.
+#[test]
+fn resolved_copy_exceptions_change_the_copy() {
+    // Shore Leave Planet copies Bears as a Robot artifact until end of turn, then is a land again.
+    let mut g = run(
+        &[SHORE_LEAVE_PLANET],
+        "any; 0B Shore Leave Planet; 0B Grizzly Bears; 0B Island*5; libs Forest*6",
+        "act 0; t 1; pay 2..=6; settle; restore",
+        "pt 0=2/2; has_type 0=Artifact; has_type 0=Creature; subtypes 0=Bear,Robot",
+    );
+    exec(&mut g, "to_turn 1");
+    check(&g, "kind 0=Land; no_pt 0=y");
+    // Volrath copies Bears after its trigger gives Bears a -1/-1 counter, staying 7/5.
+    run(
+        &[VOLRATH],
+        "any; 0B Volrath, the Shapestealer; 0B Grizzly Bears; 0B Island; libs Forest*6",
+        "to_choice; t 1; settle; act 0; t 1; pay 2; settle",
+        "pt 1=1/1; pt 0=7/5; subtypes 0=Bear",
+    );
 }
