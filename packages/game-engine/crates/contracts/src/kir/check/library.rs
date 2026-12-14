@@ -124,9 +124,10 @@ impl VerbDesc for Library {
 
 impl Walk<'_, '_> {
     /// A library operation acts on the controller's library, a target
-    /// player's (CR 115.1), each player's or each opponent's own, or the last-known controller's of a target
-    /// whose controller the frame records (CR 608.2h). Returns true for
-    /// a targeted player or target controller.
+    /// player's (CR 115.1), each player's own (CR 101.4), or the
+    /// last-known controller's of a target whose controller the frame
+    /// records (CR 608.2h). Returns true for a targeted player or target
+    /// controller.
     pub(super) fn library_player(&self, player: &PlayerExpr) -> Result<bool, KirError> {
         match player {
             PlayerExpr::Is {
@@ -300,7 +301,8 @@ impl Walk<'_, '_> {
                 .is_some_and(|slot| self.target_player(slot))
                 || self.supplies_event_player(player)
         } else {
-            !self.library_player(player)?
+            // A group acts only on libraries (CR 101.4).
+            !player.is_group() && !self.library_player(player)?
         };
         if !admitted || search.reveal || search.group.is_some() {
             return unaudited("resolution card choice player");
