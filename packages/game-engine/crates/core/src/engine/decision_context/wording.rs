@@ -205,8 +205,9 @@ fn attack_requirement(
             }
             _ => continue,
         };
-        // A resolved effect names the face that created it only while its
-        // source shows that identity; it never reads the current object.
+        // A resolved effect names the face recorded when it was created,
+        // never the current object; a source with no identity shown to the
+        // viewer gives no name.
         let named = match source {
             RequirementSource::Static(id) if id != object => txn
                 .handle_for(viewer, id)
