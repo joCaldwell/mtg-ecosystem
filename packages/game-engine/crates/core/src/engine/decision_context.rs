@@ -1073,7 +1073,7 @@ fn candidate_label(
         } => match (destination, grants_play) {
             (Zone::Exile, true) => "Exile and play".into(),
             (Zone::Exile, false) => "Exile".into(),
-            (Zone::Hand { .. }, _) => "Return to hand".into(),
+            (Zone::Hand { .. }, _) => "Put into hand".into(),
             (Zone::Command { .. }, _) => "Put in the command zone".into(),
             (Zone::Library { .. }, _) => "Put in the library".into(),
             (Zone::Graveyard { .. }, _) => "Put in the graveyard".into(),
