@@ -170,23 +170,23 @@ test('a trigger the host and bots pass in one page arrives and resolves at speed
   assert.equal(decisionBudget(beats, new Set(['k9']), 'normal', false), 250);
 });
 
-test('deaths, discards, mills and tokens read by where a card came from', () => {
-  const a = view({ objects: [card('b1', 'bear', field, 1)], players: [seat(0), seat(1, { hand_count: 5, library_count: 40 })] });
+test('deaths, discards, mills and tokens read by where a card came from; one view\'s like deaths read as one', () => {
+  const a = view({ objects: [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1)], players: [seat(0), seat(1, { hand_count: 5, library_count: 40 })] });
   // Seat 2's hand shrank by one: one card was discarded; the other left the library.
-  const b = view({ objects: [card('g1', 'bear', yard(1), 1), card('g2', 'alpha', yard(1), 1), card('g3', 'bravo', yard(1), 1),
+  const b = view({ objects: [card('g1', 'bear', yard(1), 1), card('g4', 'bear', yard(1), 1), card('g2', 'alpha', yard(1), 1), card('g3', 'bravo', yard(1), 1),
     card('t1', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } }), card('t2', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } })],
   players: [seat(0), seat(1, { hand_count: 4, library_count: 39 })] });
-  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]']);
+  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] ×2 died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]']);
 });
-test('a move the host says was replaced reads where it would have gone and why', () => {
+test('a move the host names reads where it went, even a token\'s that ceased to exist; a replaced one where it would have gone and why', () => {
   const exile: Zone = { zone: 'exile' };
-  const a = view({ objects: [card('b1', 'bear', field), card('b2', 'alpha', field), card('r1', 'relic', field, 1)] });
+  const a = view({ objects: [card('b1', 'bear', field), card('b2', 'alpha', field), card('r1', 'relic', field, 1), card('t1', 'bravo', field, 0, { token: { name: 'Bravo', keywords: [] } })] });
   const b = view({ objects: [card('e1', 'bear', exile), card('e2', 'alpha', exile), card('r1', 'relic', field, 1)] });
   const moved = (previous: string, successor: string, by: { reason: 'finality' } | { reason: 'effect'; source: string }) =>
     ({ kind: 'moved' as const, from: field, to: exile, previous, successor, replaced: { proposed: yard(), by: [by] } });
   const [first, second] = steps(a, b);
-  const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b1', 'e1', { reason: 'finality' }), moved('b2', 'e2', { reason: 'effect', source: 'r1' })] }]);
-  assert.deepEqual(lines(log), ['You: [Bear] was exiled instead of going to the graveyard (finality counter)',
+  const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b1', 'e1', { reason: 'finality' }), moved('b2', 'e2', { reason: 'effect', source: 'r1' }), { kind: 'moved', from: field, to: exile, previous: 't1', successor: 't2' }] }]);
+  assert.deepEqual(lines(log), ['You: [Bravo] was exiled', 'You: [Bear] was exiled instead of going to the graveyard (finality counter)',
     'You: [Alpha] was exiled instead of going to the graveyard ([Relic])']);
 });
 test('attacks, blocks, life and dice', () => {

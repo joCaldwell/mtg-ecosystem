@@ -18,6 +18,7 @@ const cards: Record<string, TableCard> = {
   land: { oracle_id: "land", name: "Test Land", type_line: "Land", faces: [] },
   dual: { oracle_id: "dual", name: "Test Dual", type_line: "Land", oracle_text: "({T}: Add {U} or {B}.)", faces: [] },
   rock: { oracle_id: "rock", name: "Test Rock", type_line: "Artifact", oracle_text: "{T}: Add {C}{C}.", faces: [] },
+  sage: { oracle_id: "sage", name: "Test Sage", type_line: "Artifact", oracle_text: "{1}, {T}: Add two mana in any combination of colors.", faces: [] },
 };
 
 function object(id: string, oracle_id: string, extra: Partial<TableObject> = {}): TableObject {
@@ -55,6 +56,7 @@ function recorder(view: PlaytestView, shown = 0, side = 0, host: Partial<TableHo
   }, {
     openGallery: (pile) => opened.push(`${pile} gallery`),
     openLibrary: () => opened.push("library panel"),
+    pick: () => {},
     openToken: (seat) => opened.push(`token ${seat}`),
     askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
     chooseDeck: (seat) => opened.push(`deck ${seat}`),
@@ -152,9 +154,6 @@ test("a face-down permanent is a numbered 2/2 that shows its real face only to y
   const menu = play.adapter.menu({ id: "down", ids: ["down"], group: ["down"], zone: "battlefield" });
   assert.ok(menu.some((item) => item.label === "Turn face up"));
   assert.ok(!menu.some((item) => item.id === "flip"));
-  const auraMenu = play.adapter.menu({ id: "aura", ids: ["aura"], group: ["aura"], zone: "battlefield" });
-  const hosts = auraMenu.find((item) => item.id === "attach")!.items!.map((item) => item.label);
-  assert.deepEqual(hosts, ["Face-down 1", "Face-down 2", "Test Creature"]);
   play.stepCounter(["down2"], 1);
   // F keeps the menu's guard: a face-down two-faced card does not turn.
   play.flip(["down"]);
@@ -334,7 +333,7 @@ test("dragging permanents onto a seat marks them attacking it; the table judges 
   assert.deepEqual(attack?.items?.slice(0, 2).map((item) => item.label), ["Opponent 1", "Opponent 2"]);
   // An opponent's permanent can be taken back; yours can be given away.
   assert.ok(play.adapter.menu({ id: "lent", ids: ["lent"], group: ["lent"], zone: "battlefield" }).some((item) => item.id === "take-control"));
-  assert.deepEqual(menu.find((item) => item.id === "control")?.items?.map((item) => item.label), ["Opponent 1", "Opponent 2"]);
+  assert.ok(menu.some((item) => item.id === "control"));
 });
 test("seats count attackers and track manual life and commander damage edits", () => {
   const view = table([
@@ -591,7 +590,7 @@ test("a card's printed abilities go on the stack, where one shows its source and
 test("while picking targets, graveyard and face-up exiled cards are candidates and a face-down exiled card is not", () => {
   const view = table([object("S", "sorcery", { targets: [{ id: "G" }] }), object("G", "creature"), object("E", "creature"),
     object("D", "creature", { face_down: true })], { stack: ["S"], graveyard: ["G"], exile: ["E", "D"] });
-  const { play, sent } = recorder(view, 0, 0, { targeting: "S", target: () => {} });
+  const { play, sent } = recorder(view, 0, 0, { picking: { kind: "targets", id: "S" } });
   assert.deepEqual(["G", "E", "D"].map((id) => play.adapter.candidate?.(id)?.picked ?? null), [true, false, null]);
   play.adapter.choose?.("E");
   assert.deepEqual(sent, [{ type: "targets", id: "S", targets: [{ id: "G" }, { id: "E" }] }]);
@@ -605,15 +604,30 @@ test("while picking targets, graveyard and face-up exiled cards are candidates a
   assert.equal(theirs.stack?.cards[0].onStack?.targets?.[0].pile, "graveyard:opponent:2");
 });
 
-test("Add mana offers printed mana first, then every colour; a {T} cost taps in the same step", () => {
-  const view = table([object("r", "rock", { controller: 1 }), object("d", "dual")], { battlefield: ["r", "d"] }, [opponent(1)]);
+test("Attach to… picks any other permanent or a seat on the table, and one click attaches and ends the pick", () => {
+  const view = table([object("aura", "creature"), object("bear", "creature"), object("rider", "creature", { attached_to: "aura" })],
+    { battlefield: ["aura", "bear", "rider"] }, [opponent(1)]);
+  const picks: unknown[] = [];
+  const { play, sent } = recorder(view, 0, 0, { picking: { kind: "attach", id: "aura" }, pick: (next) => picks.push(next) });
+  assert.deepEqual(["bear", "opponent:1", "aura", "rider"].map((id) => play.adapter.candidate?.(id)?.label ?? null), ["Attach", "Attach", null, null]);
+  play.adapter.choose?.("opponent:1");
+  assert.deepEqual([sent, picks], [[{ type: "attach", id: "aura", host: null, player: 1 }], [null]]);
+});
+
+test("Add mana offers printed mana first, then every colour; a {T} cost taps in the same step; a combination opens its split", () => {
+  const view = table([object("r", "rock", { controller: 1 }), object("d", "dual"), object("s", "sage")], { battlefield: ["r", "d", "s"] }, [opponent(1)]);
   const { play, sent } = recorder(view);
   let closed = 0;
-  const dual = play.manaChoices("d", () => closed++), rock = play.manaChoices("r", () => closed++);
+  const split: unknown[] = [], combine = (total: number, cost: string) => split.push(total, cost);
+  const dual = play.manaChoices("d", () => closed++, combine), rock = play.manaChoices("r", () => closed++, combine);
+  const sage = play.manaChoices("s", () => closed++, combine);
   assert.deepEqual([dual, rock].map((choices) => choices.map((c) => c.mana.join("") + c.label).join(" ")), ["U B W R G C", "CC W U B R G C"]);
   rock[0]!.choose();
   dual[2]!.choose();
+  assert.equal(sage[0]!.label, "{1}, {T} · Any combination · 2");
+  sage[0]!.choose();
+  play.recordMana("s", { G: 1, U: 1 }, "{1}, {T}");
   assert.deepEqual(sent, [{ type: "batch", actions: [{ type: "mana", delta: { C: 2 }, seat: 1 }, { type: "tap", ids: ["r"], tapped: true }] },
-    { type: "mana", delta: { W: 1 } }]);
-  assert.equal(closed, 2);
+    { type: "mana", delta: { W: 1 } }, { type: "batch", actions: [{ type: "mana", delta: { G: 1, U: 1 } }, { type: "tap", ids: ["s"], tapped: true }] }]);
+  assert.deepEqual([closed, ...split], [2, 2, "{1}, {T}"]);
 });

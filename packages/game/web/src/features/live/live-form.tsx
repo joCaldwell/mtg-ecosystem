@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
-import { PlayManaSymbol, PlayManaText, TableAction, TableActionHeading, TableActionNote, TableActionStepper } from '@multiverse/game-ui';
+import { PlayManaSymbol, PlayManaText, TableAction, TableActionHeading, TableActionNote, TableActionStepper, type PlayManaColor } from '@multiverse/game-ui';
 import { completeDecision, decisionSurface, draftValue, emptyDraft, initialDraft, setDraftValue, toggleDraft, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type LocalControl, type LocalDraft, type Option, type QuantityField } from '../../decisions/controls.ts';
 import { COLOR_WORDS } from '../../presentation/live-play.ts';
 
@@ -28,11 +28,29 @@ export function liveControl(request: DecisionRequest, labels: readonly Label[], 
   return surface.status === 'supported' ? surface.control : null;
 }
 
+/** "Add N mana in any combination of colours" (CR 106.1a, 605.3b): core's
+ * split of its total among its colours, one bucket each. The source's mana
+ * chooser answers it, not the bar. */
+export function manaSplit(request: DecisionRequest | null | undefined): { source: string | null; colors: PlayManaColor[]; total: string; max: string[] } | null {
+  if (request?.reason.reason !== 'mana_color' || request.shape.shape !== 'distribute') return null;
+  const colors = request.shape.buckets.flatMap((b) => {
+    const c = request.candidates[b.candidate];
+    return c?.candidate === 'color' ? [c.color] : [];
+  });
+  return colors.length === request.shape.buckets.length
+    ? { source: request.reason.source, colors, total: request.shape.total, max: request.shape.buckets.map((b) => b.max) } : null;
+}
+
+/** A UI choice, not a rules check: a combination's split opens empty, so a
+ * careless Enter never picks its colours. Core's defaults stay its legal
+ * fill, the one bots and timeouts submit. */
+const splitStartsEmpty = (request: DecisionRequest) => manaSplit(request) !== null;
+
 /** The draft a form opens with: core's default amounts, or X at its least;
  * an amount core gives no default starts at the 0 its stepper shows. */
-export function formStart(control: LocalControl): LocalDraft {
+export function formStart(control: LocalControl, request: DecisionRequest): LocalDraft {
   if (control.kind === 'quantity' && control.shape.shape === 'number') return { ...emptyDraft, quantity: control.shape.min };
-  const start = initialDraft(control);
+  const start = splitStartsEmpty(request) ? emptyDraft : initialDraft(control);
   return control.kind === 'quantities'
     ? { ...start, values: control.fields.map((field) => [field.id, draftValue(start, field.id) || '0'] as const) }
     : start;

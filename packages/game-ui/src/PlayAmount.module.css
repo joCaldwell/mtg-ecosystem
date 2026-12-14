@@ -1,12 +1,12 @@
 /* On a card: centred in the band PlayCard.module.css keeps for it
-   (--amount-at, --amount-h), above the power/toughness corner and below the
+   (--game-amount-at, --game-amount-h), above the power/toughness corner and below the
    badge column and name line. */
 .amount {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: .0625rem;
-  block-size: var(--amount-h);
+  block-size: var(--game-amount-h);
   padding: .125rem;
   border-radius: 999px;
   background: rgb(10 10 10 / .92);
@@ -16,7 +16,7 @@
   font-variant-numeric: tabular-nums;
   position: absolute;
   z-index: 4;
-  inset-block-end: var(--amount-at);
+  inset-block-end: var(--game-amount-at);
   inset-inline: 0;
   inline-size: max-content;
   margin-inline: auto;
@@ -25,7 +25,7 @@
 .amount > button {
   display: grid;
   place-items: center;
-  inline-size: calc(var(--amount-h) - .25rem);
+  inline-size: calc(var(--game-amount-h) - .25rem);
   block-size: 100%;
   min-inline-size: 0;
   min-block-size: 0;

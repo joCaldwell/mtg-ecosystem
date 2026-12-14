@@ -1,10 +1,10 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
-import { bindingKey, completeDecision, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
+import { bindingKey, completeDecision, draftValue, setDraftValue, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
 import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
@@ -22,7 +22,7 @@ import { heldSeat, type BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
-import { formStart, liveControl, liveForm, splitAmounts } from './live-form.tsx';
+import { formStart, liveControl, liveForm, manaSplit, splitAmounts } from './live-form.tsx';
 import { LiveBar, type LiveBack, type LivePassed, type LivePrimary, type PassOffer } from './LiveBar.tsx';
 import styles from './LivePlayTable.module.css';
 
@@ -267,6 +267,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Sends an answer to the current decision; false when nothing was sent. */
   function sendIntent(intent: DecisionIntent) {
     answeredFor.current = requestKey;
+    // An answer sent while browsing makes the browse serve this decision; a pass makes it serve none.
+    const pass = sendingPass.current;
+    setBrowse((was) => was && { ...was, served: pass ? undefined : requestKey });
     onIntent(intent);
   }
   function respond(response: DecisionCompletion['response']): boolean {
@@ -294,6 +297,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const hostSent = useRef('');
   // The decision the last answer went to (a refusal shows only there).
   const answeredFor = useRef('');
+  // Set only while a pass is sent: a pass never closes a browse.
+  const sendingPass = useRef(false);
   // The request whose primary was pressed: only that press spins it.
   const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
@@ -379,8 +384,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const control = useMemo(() => asked && !pick && !pairing && !(asked.shape.shape === 'pay' && asked.shape.step.step === 'produce')
     ? liveControl(asked, labels, explanation) : null, [asked, pick, pairing, labels, explanation]);
   const [formAt, setFormAt] = useState<{ identity: string; draft: LocalDraft } | null>(null);
-  const opened = useMemo(() => control && formStart(control), [control]);
+  const opened = useMemo(() => control && asked && formStart(control, asked), [control, asked]);
   const formDraft = control ? formAt?.identity === identity ? formAt.draft : opened : null;
+  // A combination of colours split on its source, in the mana chooser's place.
+  const combo = formDraft ? manaSplit(asked) : null;
+  const splitAt = combo?.source ? combo : null;
   const damage = current && control && formDraft && asked?.reason.reason === 'combat_damage' ? completeDecision(asked, labels, formDraft, explanation) : null;
   const damageCheck = useDraftCheck(checkDraft, binding, damage?.answer === 'distribute' ? damage : null);
   // A split whose amounts each name their own card or player (combat damage,
@@ -503,12 +511,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!warn) setWarning({ key: passKey, go: () => passNow(true) });
       return;
     }
-    if (send([[passIndex]]) && asked) setMoved({ token: asked.token, to: 'pass', id: '' });
+    sendingPass.current = true;
+    const passed = send([[passIndex]]);
+    sendingPass.current = false;
+    if (passed && asked) setMoved({ token: asked.token, to: 'pass', id: '' });
   };
   useEffect(() => {
     if (step !== 'send' || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
     sent.current.add(passKey);
+    sendingPass.current = true;
     respond(tableAnswer(asked, emptyTableDraft(asked)));
+    sendingPass.current = false;
   });
   const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
     every: keep === 'every' ? putRule(rules.every, rule) : dropRule(rules.every, rule.key),
@@ -861,8 +874,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     playing && ids.length === 1 && handIds.includes(ids[0]!) && place.zone === 'battlefield' && !place.seat && !place.card && offered(ids[0]!).length > 0;
   // A whole stack dropped on a seat asks how many of it attack.
   const [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: string; identity: string } | null>(null);
-  // The pile browsed in the Gallery, and whether it shows or the table does.
-  const [browse, setBrowse] = useState<{ pile: string; open: boolean } | null>(null);
+  // The pile browsed in the Gallery, whether it shows or the table does, and
+  // the decision answered from it: once that moves on, the browse closes.
+  const [browse, setBrowse] = useState<{ pile: string; open: boolean; served?: string | undefined } | null>(null);
+  if (browse?.served && browse.served !== requestKey) setBrowse(null);
   // A browsed pile belongs to the board it was opened on.
   useEffect(() => setBrowse(null), [focus]);
   // The decision whose Gallery is set aside to show the table, and the row's find text.
@@ -1092,7 +1107,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const row: Row | null = (() => {
     // Browsing a pile: the decision's row returns as it was on Close.
-    if (browse && browsed) return { name: 'Browsing', progress: `${pileCards.get(browsed.id)?.length ?? 0} cards`, prompt: pileTitle(browsed),
+    const browsedCount = browsed ? pileCards.get(browsed.id)?.length ?? 0 : 0;
+    if (browse && browsed) return { name: 'Browsing', progress: `${browsedCount} card${browsedCount === 1 ? '' : 's'}`, prompt: pileTitle(browsed),
       options: [galleryToggle(browsed.label.toLowerCase(), browse.open, () => setBrowse({ ...browse, open: !browse.open }))],
       commits: [{ id: 'close', label: 'Close', onSelect: () => setBrowse(null) }], primary: 'close', busy: false, layout: 'browse' };
     // While catching up, a payment's row stays, busy, so its buttons hold still.
@@ -1364,6 +1380,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
    * host has checked it. */
   function formRow(): Row | null {
     if (!words || !explanation || !asked) return null;
+    if (splitAt) return { ...words, options: [], commits: [], busy: !current };
     const form = control && formDraft && asked ? liveForm({ request: asked, labels, context: explanation, control, draft: formDraft,
       onDraft: (next) => setFormAt({ identity, draft: next }), onSend: respond, media, owner: holder, disabled: !current, inPlace: splitOn?.inPlace,
       cost: asked.reason.reason === 'announce_x' && explanation?.source?.object ? cardAt(explanation.source.object)?.face.manaCost : null }) : null;
@@ -1614,7 +1631,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }, [shown, acting, beat.stack, beat.owed]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   // The panel takes most of the board's height, its cards readable.
-  const overlay = choices.length && ready ? {
+  const splitCounts = splitAt && formDraft ? splitAt.colors.map((_, i) => Number(draftValue(formDraft, String(i)) || '0')) : [];
+  const splitAnswer = splitAt && formDraft && asked ? completeDecision(asked, labels, formDraft, explanation) : null;
+  const overlay = splitAt && formDraft && current ? {
+    overlay: <PlayManaSplit title={explanation?.prompt || `Add ${splitAt.total} mana`} total={Number(splitAt.total)} colors={splitAt.colors}
+      counts={splitCounts} max={splitAt.max.map(Number)} disabled={!ready}
+      onCount={(i, n) => setFormAt({ identity, draft: setDraftValue(formDraft, String(i), String(n)) })}
+      onConfirm={() => { if (splitAnswer) respond(splitAnswer); }} />,
+    overlayPlacement: 'card' as const, overlayAnchor: splitAt.source, onOverlayDismiss: () => { if (asked?.cancel) cancel(); },
+  } : choices.length && ready ? {
     overlay: <PlayManaChooser choices={choices} amount={manaAmount} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
     onOverlayDismiss: () => { if (follow && asked?.cancel) cancel(); else if (follow || edited?.picks) stage(manual); else setEdit(null); },
   } : splitting && attacking && splitting.identity === identity ? {

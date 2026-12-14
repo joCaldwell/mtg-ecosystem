@@ -16,7 +16,7 @@ function GalleryDecision({ title, binding, request, labels, context, onComplete 
   const [draft, setDraft] = useState<LocalDraft | null>(null);
   const control = liveControl(request, labels, context);
   const complete = (response: DecisionCompletion['response']) => onComplete({ binding: { ...binding }, response });
-  const form = control && liveForm({ request, labels, context, control, draft: draft ?? formStart(control), onDraft: setDraft,
+  const form = control && liveForm({ request, labels, context, control, draft: draft ?? formStart(control, request), onDraft: setDraft,
     onSend: complete, media: () => null, disabled: false });
   return <section className={styles.panel} aria-label={title}>
     <h3>{title}</h3>
