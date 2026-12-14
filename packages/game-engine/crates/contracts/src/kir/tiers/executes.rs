@@ -1201,7 +1201,12 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 || a.restriction.is_some()
                 || a.keyword.is_some())
     {
-        return cell("cost", "activation_terms");
+        return cell(
+            "cost",
+            a.cost
+                .competing_counter_cost()
+                .unwrap_or("activation_terms"),
+        );
     }
     if a.cost.chosen_counter_removal().is_some()
         && (a.cost.has_source_object_cost(ChosenCostAction::Sacrifice)
@@ -2473,6 +2478,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         || d.escape.is_some()
         || d.graveyard_costs
             .iter()
+            .chain(d.play_permission_cost().into_iter().flat_map(|c| &c.terms))
             .any(|term| term.chosen_object().is_some());
     if chosen_graveyard_cost
         && d.spell_programs().any(|p| {

@@ -1,11 +1,11 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { groupEffects, markGroups, type PlayEffect } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
-import { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames } from './PlayPanel.tsx';
+import { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
 import styles from './PlayEffects.module.css';
 
-/** A source's full print, including its credit. Without an
- * image it is a blank tile, never stand-in art. */
+/** A source's full print, including its credit. Without an image it is
+ * empty, never stand-in art; effect chips and lines then draw no frame. */
 export function PlayEffectArt({ image, className, onError }: { image?: string | null | undefined; className?: string | undefined; onError?: (() => void) | undefined }) {
   return <span className={className ? `${styles.art} ${className}` : styles.art} aria-hidden="true">
     {image && <img src={image} alt="" loading="lazy" decoding="async" draggable={false} onError={onError} />}
@@ -18,7 +18,8 @@ export function effectSubline(effect: PlayEffect): string {
 }
 
 /** The ongoing effects on the table's side panel, grouped by when they end,
- * each group folding under its count. An effect is one line: what it does,
+ * each group folding under its count. An effect is one line: another
+ * player's in their colour first, what it does,
  * its source as a chip, then what it applies to, players in their seat's
  * colour. Pointing at or focusing a line reports it (the host lights it on
  * the table); pressing it reports it to show its board. A host that keeps
@@ -51,6 +52,7 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove,
             <button type="button" className={styles.effect} data-active={active === effect.id || undefined} data-effect-id={effect.id}
               onPointerEnter={() => onHover?.(effect)} onFocus={() => onHover?.(effect)} onBlur={() => onHover?.(null)}
               onClick={() => onShow?.(effect)}>
+              {effect.by && <><span className={styles.by} style={seatTone(names?.seats.get(effect.by) ?? 0)}>{effect.by}</span>{' '}</>}
               {effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
               <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
               {effect.affects && <> → <PlayPanelWords text={effect.affects} names={names} /></>}

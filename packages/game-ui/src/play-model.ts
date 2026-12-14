@@ -231,6 +231,8 @@ export interface PlayPlayer {
   readonly active?: boolean;
   /** The seat colour, 0–5, when the viewer plays another seat's side. */
   readonly tone?: number;
+  /** Set once the viewer has left the game: their chip becomes a pill, as `PlaySeat.out`. */
+  readonly out?: PlaySeat['out'];
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -492,6 +494,8 @@ export interface PlayEffect {
   readonly id: string;
   /** What it does, tersely: `+3/+3`, `Can't attack or block`. */
   readonly text: string;
+  /** Its controller's name when another player's: their "you" in `text`. */
+  readonly by?: string | null;
   /** Its source; `id` is the source's card on the table, when it is there. */
   readonly source: { readonly name: string; readonly image?: string | null; readonly id?: string | null };
   /** What it applies to, after the source's name: `Baneslayer Angel`, `everyone`. */
@@ -850,6 +854,7 @@ export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): Fit
     tucked: Math.max(0, ...groups.map(({ card }) => attachmentTree(card).length)),
     attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
     stacked: groups.filter(({ ids }) => ids.length > 1).length,
+    split: groups.filter((group) => tappedParts(group)).length,
   };
 }
 
@@ -862,5 +867,6 @@ function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
     keywords: player.keywords ?? [], designations: player.designations, cards, attackers: player.attackers ?? 0,
     ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
     ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}),
+    ...(player.out ? { out: player.out } : {}),
   };
 }

@@ -1203,7 +1203,7 @@ $.state.frame.mana.receipt.spent {}
 $.state.frame.mana.receipts: []
 $.state.frame.mana.resume: number
 $.state.frame.order {answers,request,resume}
-$.state.frame.order {order,selected}
+$.state.frame.order {binding,order}
 $.state.frame.order {request,resume}
 $.state.frame.order {resume}
 $.state.frame.order.answers[] {chosen,request}
@@ -1250,6 +1250,8 @@ $.state.frame.order.answers[].request.holder.object.incarnation: number
 $.state.frame.order.answers[].request.shown {card,incarnation}
 $.state.frame.order.answers[].request.shown.card: number
 $.state.frame.order.answers[].request.shown.incarnation: number
+$.state.frame.order.binding {selected}
+$.state.frame.order.binding.selected: []
 $.state.frame.order.order: null
 $.state.frame.order.request {choice,chooser,holder,shown}
 $.state.frame.order.request {choice,chooser,holder}
@@ -1313,7 +1315,6 @@ $.state.frame.order.request.shown {card,incarnation}
 $.state.frame.order.request.shown.card: number
 $.state.frame.order.request.shown.incarnation: number
 $.state.frame.order.resume: number
-$.state.frame.order.selected: []
 $.state.frame.payment {cost,declaration,hybrid,player,stage}
 $.state.frame.payment {cost,hybrid,kind,look_tops,object,player,stage}
 $.state.frame.payment {cost,kind,look_tops,object,player,stage}
@@ -1848,9 +1849,10 @@ $.state.frames[].frame.target_facts[].plus_one_counters: string
 $.state.frames[].frame.target_facts[].power: null
 $.state.frames[].frame.target_facts[].power: string
 $.state.frames[].frame.target_facts[].toughness: string
-$.state.frames[].order {order,selected}
+$.state.frames[].order {binding,order}
+$.state.frames[].order.binding {selected}
+$.state.frames[].order.binding.selected: []
 $.state.frames[].order.order[]: number
-$.state.frames[].order.selected: []
 $.state.frames[].stage: string
 $.state.frames[].task {bindings,iterations,path,resume,stage}
 $.state.frames[].task.bindings {}

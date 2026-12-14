@@ -267,12 +267,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             object.zone,
             object.completion_costs.as_deref(),
         )?;
-        if object.entry_selection.is_some_and(|selection| {
+        if object.entry_selection.as_ref().is_some_and(|selection| {
             object.zone != Zone::Battlefield
                 || match selection {
-                    EntrySelection::Color { color } => color == Color::C,
+                    EntrySelection::Color { color } => *color == Color::C,
                     EntrySelection::Player { player } => player.0 as usize >= s.rules.players.len(),
                     EntrySelection::CreatureType { .. } => false,
+                    // CR 614.12c: an anchor word is printed, never empty.
+                    EntrySelection::Anchor { word } => word.trim().is_empty(),
                 }
         }) {
             return Err("snapshot has an impossible entry choice".into());
