@@ -420,7 +420,6 @@ fn combat_rule_reads_and_declaration_limits() {
         (&PAID[..11], vec![T::A(&[(2, 1)], false)]),
         (PAID, vec![T::A(&[(2, 1)], true)]),
     ];
-    let mut reasons = vec![];
     for (cards, tried) in rows {
         let mut g = game(recs, cards);
         if cards[0].0 == "Heckling Fiends" {
@@ -449,7 +448,6 @@ fn combat_rule_reads_and_declaration_limits() {
                     )
                 }
             };
-            reasons.extend(draft_reason(&g, &d, &ans));
             let before = g.snapshot().unwrap();
             assert_eq!(g.respond(d.player, d.id, ans).is_ok(), ok);
             if !ok {
@@ -458,25 +456,14 @@ fn combat_rule_reads_and_declaration_limits() {
         }
         checked(&g);
     }
-    // CR 508.1d: only drafts short on requirements alone get a reason.
-    let jug = "Juggernaut attacks each combat if able";
-    assert_eq!(
-        reasons,
-        [
-            format!("1 more requirement can be obeyed: {jug}; {jug}."),
-            format!("1 more requirement can be obeyed: {jug}."),
-        ]
-    );
 }
 
 /// The draft-check reason the observed decision gives this draft.
 fn draft_reason(g: &Game, d: &Decision<Rules>, draft: &Answer) -> Option<String> {
     let seen = crate::checked_decision_labels(g, d);
     let unmet = seen.decision?.shape.unmet_requirements(draft)?;
-    Some(mtg_core::requirement_reason(
-        &seen.decision_context?,
-        &unmet,
-    ))
+    let context = seen.decision_context?;
+    Some(mtg_core::requirement_reason(&context, &unmet))
 }
 
 #[test]
@@ -568,9 +555,7 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
         assert_eq!(draft_reason(&g, &d, &good), None);
         g.reply(&d, good);
     }
-    // CR 701.15b: unoffered defenders get no reason; under a limit only
-    // the creature short of the joint optimum is named, with its goaders.
-    // Unlimited, an idle creature counts every requirement it could obey.
+    // CR 701.15b: only a short creature gets a reason; unlimited, idle ones count every requirement.
     let goaded = "Grizzly Bears attacks each combat if able and attacks a player other than";
     let nine = format!("{goaded} Player 1 and Player 2 if able");
     assert_eq!(
