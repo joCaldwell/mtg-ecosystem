@@ -4,7 +4,7 @@ import test from 'node:test';
 import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
-import { decisionBudget, heldSeat, owedBy, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
+import { decisionBudget, enqueue, heldSeat, owedBy, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, observeLog, voteProgress, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import type { View } from '../web/src/presentation/live-play.ts';
@@ -168,11 +168,11 @@ test('a seat chip reads its hand size and life from before each beat until that 
   const read = (landed: boolean, queue = beats) => { const seat = heldSeat(chip, owedBy(queue, landed)); return [seat.life, seat.counters[0]!.value]; };
   assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '8'], [37, '7'], [37, '7']]);
   // A draw whose hidden put-backs were not published (another seat's Brainstorm) holds nothing.
-  const hidden = stepBeats('8', { view: view({ players: sized(0) }), stack: [] }, { view: view({ players: sized(1) }), stack: [] }, [{ kind: 'drawn', player: 1, count: '3' }]);
+  const drawn = (n: number, m: number) => [{ view: view({ players: sized(n) }), stack: [] }, { view: view({ players: sized(m) }), stack: [] }] as const;
+  const hidden = enqueue([], drawn(0, 1)[0].view, drawn(0, 1)[1].view, stepBeats('8', ...drawn(0, 1), [{ kind: 'drawn', player: 1, count: '3' }]));
   assert.deepEqual(read(false, hidden), [37, '7']);
-  // A later step whose hand change its landings miss reads that size at once: the draws queued before it hold nothing.
-  const emptied = stepBeats('9', { view: view({ players: sized(7) }), stack: [] }, { view: view({ players: sized(0) }), stack: [] }, [{ kind: 'life_changed', player: 1, previous: '37', current: '37' }]);
-  assert.equal(heldSeat({ ...chip, counters: [handBadge('0')] }, owedBy([...beats, ...emptied], false)).counters[0]!.value, '0');
+  // A later step with no beat (a cast from that hand) reads its size at once: the draws queued before it hold nothing.
+  assert.equal(heldSeat({ ...chip, counters: [handBadge('0')] }, owedBy(enqueue(beats, drawn(7, 0)[0].view, drawn(7, 0)[1].view, []), false)).counters[0]!.value, '0');
 });
 test('a trigger the host and bots pass in one page arrives and resolves at speed before the viewer\'s next decision', () => {
   const trigger = { id: 'k9', seat: seatHandle(0), onStack: {} } as unknown as PlayCard;

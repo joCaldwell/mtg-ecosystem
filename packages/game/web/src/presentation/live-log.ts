@@ -148,9 +148,10 @@ function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
   const prev = entries.at(-1), was = prev && soleCard(prev), now = soleCard(entry);
   if (!prev || !was || !now || prev.player !== entry.player || prev.turn !== entry.turn
     || now.object.handle === was.object.handle || !sameCard(was.object, now.object) || shape(prev) !== shape(entry)) return [...entries, entry];
-  const n = Number(COUNT.exec(String(prev.parts[was.at + 1]))?.[1] ?? 1) + 1;
+  const count = (e: LogEntry, at: number) => Number(COUNT.exec(String(e.parts[at + 1]))?.[1] ?? 0);
+  const n = (count(prev, was.at) || 1) + (count(entry, now.at) || 1);
   const lights = [...prev.lights ?? [], ...entry.lights ?? []];
-  return [...entries.slice(0, -1), { ...prev, parts: [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + 1).map((p, i) => (i || typeof p !== 'string' ? p : p.replace(/^ was /, ' were ')))], ...(lights.length ? { lights } : {}) }];
+  return [...entries.slice(0, -1), { ...prev, parts: [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + (count(entry, now.at) ? 2 : 1)).map((p, i) => (i || typeof p !== 'string' ? p : p.replace(/^ was /, ' were ')))], ...(lights.length ? { lights } : {}) }];
 }
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights']);
@@ -596,7 +597,7 @@ function chosen(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject
     if (!choice || JSON.stringify(was.get(object.handle)?.entry_selection) === JSON.stringify(choice)) continue;
     const word = choice.chosen === 'color' ? COLOR_WORDS[choice.color] ?? choice.color : choice.chosen === 'creature_type' ? choice.kind
       : choice.chosen === 'anchor' ? choice.word : seatWords(view, choice.player);
-    lines.at = eventAt(events, (e) => (e.kind === 'moved' || e.kind === 'departed') && e.successor === object.handle);
+    lines.at = eventAt(events, (e) => ((e.kind === 'moved' || e.kind === 'departed') && e.successor === object.handle) || (e.kind === 'token_created' && e.object === object.handle));
     lines.add(object.controller, [`Chose ${word} for `, { object }]);
   }
 }

@@ -40,9 +40,6 @@ export interface StackBeat {
   readonly own: boolean;
   /** Only passes: 200ms a dot. */
   readonly passes: boolean;
-  /** Seats whose hand changed by more or less than the step's landings: from
-   * here their chip reads the published size, owing nothing queued before. */
-  readonly resized?: readonly number[];
 }
 
 const quantity = (value: string) => Number(value);
@@ -121,14 +118,6 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   }
   for (const later of deferred.splice(0)) { close(); depart(later); }
   close();
-  // A seat whose published hand changes miss some (a move into or out of a
-  // hidden hand the viewer saw neither side of) shows its new size at once.
-  const unmatched = new Set(after.view.players.filter((p) => {
-    const was = before.view.players.find((q) => q.player === p.player);
-    const sum = beats.reduce((n, b) => n + b.lands.reduce((m, l) => m + (l.kind === 'hand' && l.player === p.player ? l.delta : 0), 0), 0);
-    return !was || p.hand_count - was.hand_count !== sum;
-  }).map((p) => p.player));
-  if (unmatched.size) beats.forEach((b, i) => { beats[i] = { ...b, lands: b.lands.filter((l) => l.kind !== 'hand' || !unmatched.has(l.player)), ...(i ? {} : { resized: [...unmatched] }) }; });
   // A step that only passes: its new dots fill one by one.
   const now = after.view.passed ?? [];
   if (!events.length && now.length > passed.length && before.stack.map((c) => c.id).join() === after.stack.map((c) => c.id).join()) {
@@ -137,6 +126,20 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
       holder: before.view.priority, departing: null, lands: [], own: false, passes: true });
   }
   return beats;
+}
+
+/** The queue with a step's beats after it. A seat whose published hand
+ * changed by more or less than the step's beats land (a move into or out of
+ * a hidden hand the viewer saw neither side of) shows its new size at once:
+ * no hand landing queued before or in the step holds it. */
+export function enqueue(queue: readonly StackBeat[], before: View, after: View, beats: readonly StackBeat[]): StackBeat[] {
+  const resized = after.players.filter((p) => {
+    const was = before.players.find((q) => q.player === p.player);
+    const sum = beats.reduce((n, b) => n + b.lands.reduce((m, l) => m + (l.kind === 'hand' && l.player === p.player ? l.delta : 0), 0), 0);
+    return !was || p.hand_count - was.hand_count !== sum;
+  }).map((p) => p.player);
+  const all = [...queue, ...beats];
+  return resized.length ? all.map((b) => ({ ...b, lands: b.lands.filter((l) => l.kind !== 'hand' || !resized.includes(l.player)) })) : all;
 }
 
 /** Life and hand size a seat's queued landings have still to change. */
@@ -150,13 +153,11 @@ export function owedBy(queue: readonly StackBeat[], landed: boolean): ReadonlyMa
     const was = owed.get(seatHandle(player)) ?? { life: 0, hand: 0 };
     owed.set(seatHandle(player), { life: was.life + life, hand: was.hand + hand });
   };
-  const resized = new Map<number, number>();
-  queue.forEach((beat, i) => beat.resized?.forEach((player) => resized.set(player, i)));
   queue.forEach((beat, i) => {
     if (i === 0 && landed) return;
     for (const land of beat.lands) {
       if (land.kind === 'life') add(land.player, land.delta, 0);
-      else if (land.kind === 'hand' && i >= (resized.get(land.player) ?? 0)) add(land.player, 0, land.delta);
+      else if (land.kind === 'hand') add(land.player, 0, land.delta);
     }
   });
   return owed;
