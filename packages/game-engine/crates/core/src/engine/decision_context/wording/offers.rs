@@ -87,6 +87,22 @@ fn moves_chosen(what: &SetExpr, var: u32) -> bool {
     }
 }
 
+/// The choice's domain holds only permanents on the battlefield.
+fn from_battlefield(node: Option<&Node>) -> bool {
+    matches!(
+        node,
+        Some(Node::Choose {
+            domain: ChoiceDomain::Objects {
+                set: SetExpr::Matching {
+                    zone: mtg_contracts::kir::ZoneExpr::Battlefield,
+                    ..
+                },
+                ..
+            },
+            ..
+        })
+    )
+}
 type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
@@ -140,6 +156,17 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             },
             "Take",
             "Take none",
+        ),
+        // A permanent is returned to its owner's hand; cards from other
+        // zones are put there.
+        Some(OwnerHand) if from_battlefield(node) => (
+            if max == 1 {
+                "Return a permanent to hand"
+            } else {
+                "Return permanents to hand"
+            },
+            "Return",
+            "Return none",
         ),
         Some(OwnerHand) => (
             if max == 1 {
