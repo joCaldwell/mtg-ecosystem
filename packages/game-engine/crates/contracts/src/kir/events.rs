@@ -350,6 +350,14 @@ pub enum EventPattern {
         /// from the battlefield (CR 700.4).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         without_dying: bool,
+
+        /// CR 603.6c: "is put into [zone] from the battlefield": the zone
+        /// the permanent's card moved to; none is any zone. A face-down
+        /// exile still fires the trigger, but the exiled card is a new
+        /// hidden object, so the effect finds no successor and does
+        /// nothing (CR 400.7e, 406.3a; as for a milled face-down card).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<HistoryZone>,
     },
     /// CR 509.3a: a creature is declared as a blocker, once per declaration
     /// however many attackers it blocks; matched as it was before.
@@ -688,7 +696,7 @@ impl EventPattern {
                 Role::AbilitySource,
             )
             | (Self::Enters { object, .. }, Role::Entered)
-            | (Self::Dies { object }, Role::Died)
+            | (Self::Dies { object }, Role::Died | Role::LeftBattlefield)
             | (Self::LeavesBattlefield { object, .. }, Role::LeftBattlefield)
             | (Self::Sacrifices { object, .. }, Role::Sacrificed)
             | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
@@ -755,9 +763,16 @@ impl EventPattern {
                 by: EventGroupBy::Source,
                 pattern,
             } if role == EventObjectRole::DealtDamage => pattern.supplies_object(role),
-            _ if role == EventObjectRole::ZoneChangeSuccessor => {
-                matches!(event, Self::Enters { .. } | Self::Dies { .. })
-            }
+            // CR 400.7, 603.6c: a leave names its card's public zone.
+            _ if role == EventObjectRole::ZoneChangeSuccessor => matches!(
+                event,
+                Self::Enters { .. }
+                    | Self::Dies { .. }
+                    | Self::LeavesBattlefield {
+                        to: Some(HistoryZone::Exile),
+                        ..
+                    }
+            ),
             _ => event.object_role_predicate(role).is_some(),
         })
     }
@@ -1413,6 +1428,15 @@ fn check_event_branches(
             || to.is_some_and(|to| !to.is_graveyard()) =>
         {
             return Err(KirError::Unaudited("moves zones".into()));
+        }
+        // CR 603.6c, 700.4: a leave into exile only; a death is `Dies`, and
+        // "without dying" names no destination.
+        EventPattern::LeavesBattlefield {
+            to: Some(to),
+            without_dying,
+            ..
+        } if *to != HistoryZone::Exile || *without_dying => {
+            return Err(KirError::Unaudited("leave destination".into()));
         }
         EventPattern::DealsDamage {
             permanent_recipient: Some(_),

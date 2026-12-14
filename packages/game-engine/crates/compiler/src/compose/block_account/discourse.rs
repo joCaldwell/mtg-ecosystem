@@ -1480,6 +1480,19 @@ impl Walker<'_> {
         }
     }
 
+    /// CR 603.2: an object mentioned before `path`. A trigger alternative's
+    /// subject is context for an "other" inside that alternative and for
+    /// everything after the trigger, but not for a sibling alternative.
+    fn context_mentioned(&self, path: &str) -> bool {
+        self.mentioned
+            || self.alternative_mentions.iter().any(|at| {
+                super::alternative(path).is_none()
+                    || path
+                        .strip_prefix(at.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+    }
+
     /// CR 115.3: "another target" can exclude an earlier target occurrence.
     /// CR 201.5: in a permanent's ability "another" can exclude the source.
     pub(super) fn other(&mut self, parent: &str, path: &str) -> Proof<()> {
@@ -1497,7 +1510,7 @@ impl Walker<'_> {
                 .paths
                 .filter(parent)
                 .is_some_and(|f| f.characteristic_relations.is_some())
-                || self.mentioned
+                || self.context_mentioned(path)
             {
                 return Err(no("other:context"));
             }
@@ -1616,7 +1629,7 @@ impl Walker<'_> {
         }
         if self.kind == "spell"
             || !self.permanent
-            || self.mentioned
+            || self.context_mentioned(path)
             || self.unordered > 0
             || ((self.moved || self.left) && !path.starts_with("/trigger"))
         {

@@ -1027,8 +1027,9 @@ fn pattern_holds(
         EventPattern::LeavesBattlefield {
             object: pred,
             without_dying,
+            to,
         } => {
-            witness.leaves()
+            witness.leaves_to(*to, you)
                 && !(*without_dying && witness.dies())
                 && dying.is_some_and(|leaving| {
                     holds(
