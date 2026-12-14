@@ -397,7 +397,8 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
     <TableBarPrimary keys={['Space']} aria-keyshortcuts="Space" disabled={primary.disabled} onClick={primary.onPass} cue={cue} className={styles.go}
       tone={full ? 'warn' : undefined}>{primary.label}</TableBarPrimary>
     {/* Kept, disabled, with nothing to offer, so Pass keeps its width. */}
-    <TableBarPrimaryMore label="Pass until" aria-keyshortcuts="Y" disabled={!offered} tone={full ? 'warn' : undefined} {...offers.trigger} />
+    {offered ? <TableBarPrimaryMore label="Pass until" aria-keyshortcuts="Y" tone={full ? 'warn' : undefined} {...offers.trigger} />
+      : <TableBarPrimaryMore label="Pass until" disabled tone={full ? 'warn' : undefined} />}
     {primary.offers.length > 0 && <TableMenu label="Pass until" {...offers.menu} items={items} />}
   </>;
 }

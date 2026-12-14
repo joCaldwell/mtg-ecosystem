@@ -239,7 +239,8 @@ for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', '
 test('the attack and block bars open in one outline', async ({ page, browser }) => {
   const outline = async (on: Page, mode: 'attack' | 'block') => { await host(on, mode); const bar = on.locator('section:has(> [data-zone="l"]):not([data-probe])');
     return bar.evaluate((s) => [s, ...s.querySelectorAll(':scope > [data-zone]')].map((e) => [e.getBoundingClientRect().x, e.getBoundingClientRect().width])); };
-  expect(await outline(await browser.newPage({ viewport: { width: 1280, height: 720 } }), 'block')).toEqual(await outline(page, 'attack'));
+  const other = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  try { expect(await outline(other, 'block')).toEqual(await outline(page, 'attack')); } finally { await other.close(); }
 });
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {

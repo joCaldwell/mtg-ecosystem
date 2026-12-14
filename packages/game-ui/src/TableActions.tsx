@@ -266,7 +266,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       // blockers, open in one outline: R first, then L, then C.
       const grid = 2 * (parseFloat(getComputedStyle(element.ownerDocument.documentElement).fontSize) || 16);
       let spare = room - chrome - wl - wc - r;
-      const grow = (w: number) => { const g = Math.min(Math.ceil(w / grid - 0.01) * grid - w, Math.max(0, spare)); spare -= g; return w + g; };
+      const grow = (w: number) => { const g = Math.max(0, Math.min(Math.ceil(w / grid - 0.01) * grid - w, spare)); spare -= g; return w + g; };
       const gr = grow(r), gl = grow(wl), gc = wc && grow(wc);
       setFit({ key: layoutKey, room, width: Math.min(room, chrome + gl + gc + gr), l: gl, c: gc, r: gr, tray, stacked: null });
     }
