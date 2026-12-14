@@ -522,11 +522,18 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return handle !== picking && (zone === "battlefield" || zone === "stack" || zone === "graveyard" || (zone === "exile" && !f.objects[handle]!.face_down))
       ? { id: handle } : null;
   };
-  /** A table handle as a host or a seat for an attach or control pick. */
+  /** A table handle as a place that changes something for an attach or
+   * control pick: not where the source already is, and no host that hangs
+   * from the source (a cycle). */
   const placeOf = (handle: string): Target | null => {
+    if (!pick || pick.kind === "targets") return null;
     const seat = seatOf(handle);
-    if (seat !== null) return inGame(seat) ? { seat } : null;
-    return pick?.kind === "attach" && handle !== pick.id && zoneOf(handle) === "battlefield" && f.objects[handle]!.attached_to !== pick.id ? { id: handle } : null;
+    if (pick.kind === "control") return seat !== null && inGame(seat) && pick.ids.some((id) => onBattlefield(id) && f.objects[id].controller !== seat) ? { seat } : null;
+    const source = f.objects[pick.id]!;
+    if (seat !== null) return inGame(seat) && source.attached_player !== seat ? { seat } : null;
+    if (zoneOf(handle) !== "battlefield" || handle === source.attached_to) return null;
+    for (let at: string | null | undefined = handle; at; at = f.objects[at]?.attached_to) if (at === pick.id) return null;
+    return { id: handle };
   };
   const same = (a: Target, b: Target) => "id" in a ? "id" in b && a.id === b.id : "seat" in b && a.seat === b.seat;
 
