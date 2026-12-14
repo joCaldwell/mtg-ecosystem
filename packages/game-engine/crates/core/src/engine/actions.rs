@@ -90,16 +90,33 @@ impl StackKind {
         })
     }
 
-    /// The grantor of a granted ability (CR 113.10a): its facts and
-    /// handles as the ability was put on the stack.
+    /// The grantor of a granted ability (CR 113.10a): its facts as the
+    /// ability was put on the stack.
     pub(super) fn grantor(&self) -> Option<GrantorSeen<'_>> {
+        self.grantor_facts()?.seen()
+    }
+
+    /// What granted this granted ability, as recorded when it was put on
+    /// the stack (CR 113.7a).
+    pub(super) fn grantor_facts(&self) -> Option<&GrantorFacts> {
         match self {
-            Self::Activated { grantor, .. } => {
-                grantor.as_deref().and_then(|record| record.grantor.seen())
-            }
-            Self::Triggered { grantor, .. } => grantor.as_deref().and_then(GrantorFacts::seen),
+            Self::Activated { grantor, .. } => grantor.as_deref().map(|record| &record.grantor),
+            Self::Triggered { grantor, .. } => grantor.as_deref(),
             Self::Spell => None,
         }
+    }
+
+    /// CR 113.7: whether the object that has this granted ability
+    /// (`source`, seen as the recorded source handles) granted it itself.
+    pub(super) fn own_grant(&self, source: Option<ObjectId>) -> bool {
+        let handles = match self {
+            Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
+                source_handles
+            }
+            Self::Spell => return false,
+        };
+        self.grantor_facts()
+            .is_some_and(|grantor| grantor.granted_by(source, handles))
     }
 
     /// CR 113.7a, 712.15: the grantor values a granted ability reads. An
@@ -121,7 +138,6 @@ impl StackKind {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct GrantorSeen<'a> {
     pub facts: &'a ObjectBefore,
-    pub handles: &'a [publish::StoredObjectHandle],
 }
 
 /// CR 113.7a, 113.10a: what granted an ability, as the ability triggered or
@@ -164,8 +180,22 @@ impl GrantorFacts {
 
     pub(super) fn seen(&self) -> Option<GrantorSeen<'_>> {
         match self {
-            Self::Object { facts, handles } => Some(GrantorSeen { facts, handles }),
+            Self::Object { facts, .. } => Some(GrantorSeen { facts }),
             Self::Effect { .. } => None,
+        }
+    }
+
+    /// CR 113.7: whether the object that has the ability (`source`, seen
+    /// as `handles`) granted it itself: it is the static's grantor, or it
+    /// installed the granting effect.
+    pub(super) fn granted_by(
+        &self,
+        source: Option<ObjectId>,
+        handles: &[publish::StoredObjectHandle],
+    ) -> bool {
+        match self {
+            Self::Object { facts, .. } => source == Some(facts.object),
+            Self::Effect { installers, .. } => !installers.is_empty() && installers == handles,
         }
     }
 }
