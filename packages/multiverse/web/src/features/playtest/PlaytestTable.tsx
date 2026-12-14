@@ -412,7 +412,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} rollButton={rollButton} trayOpen={dialog === "roll"} onNewGame={newGame} gameMenuAt={gameMenuAt}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
-      <div className={styles.area}>
+      {/* Escape ends picking targets before the table's own Escape (selection, stack list). */}
+      <div className={styles.area} onKeyDownCapture={(e) => { if (targeting && e.key === "Escape") { e.preventDefault(); setTargeting(null); } }}>
         <PlayTable key={game}
           label="Playtest table"
           stackTurn={`${f.turn}:${f.active}`}
