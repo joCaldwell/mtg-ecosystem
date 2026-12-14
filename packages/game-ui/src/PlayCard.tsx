@@ -283,26 +283,31 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const attack = card.attack;
   // The player it is attached to wears the attack's place when it attacks no one.
   const enchanting = attack ? null : card.enchanting;
+  const aim = attacks && attacks.length > 1
+    ? <span className={styles.attack} data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
+      {attacks.map(({ attack: a, count }) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
+        {a.short.replace(/\s+/g, '')} ×{count}
+      </span>)}
+    </span>
+    : attack ? <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>
+      : enchanting ? <span className={styles.attack} data-attached="" title={enchanting.label}>
+        <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
+      </span> : null;
   // A hand card carries its badges inside it, so they turn and rise with
   // the card in a fanned hand.
   const overlays = <>
-    {/* Badges have one place each. Top-left: the seat this card attacks.
-        Bottom-right: power/toughness. Lower-left, in one column that starts
-        above the power/toughness line: the stack count, marks, then
-        counters (the counter pills open the counter panel). A token is a
-        small mark in the top-left corner's notch. */}
-    {attacks && attacks.length > 1
-      ? <span className={styles.attack} data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
-        {attacks.map(({ attack: a, count }) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
-          {a.short.replace(/\s+/g, '')} ×{count}
-        </span>)}
-      </span>
-      : attack ? <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>
-        : enchanting && <span className={styles.attack} data-attached="" title={enchanting.label}>
-          <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
-        </span>}
+    {/* Badges have one place each, clear of the name line. Bottom-right:
+        power/toughness. Lower-left, in one column that starts above the
+        power/toughness line: the seat this card attacks (or the player it
+        is attached to), how many cards are attached, the stack count,
+        marks, then counters (the counter pills open the counter panel). A
+        token is a small mark in the top-left corner's notch. */}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
-    {(ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats ? '' : undefined}>
+    {(aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats ? '' : undefined}>
+      {aim}
+      {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
+        <PlayIcon name="link" />{tucked.length}
+      </span>}
       {ids.length > 1 && <span className={styles.mark} data-identity="">
         <span className={styles.count} aria-hidden="true">{spent ? `${ids.length - spent}/${ids.length}` : `×${ids.length}`}</span>
       </span>}
@@ -373,10 +378,6 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       </button>)}
       {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
       {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
-    </span>}
-    {/* What is attached, counted in the host's top-right corner. */}
-    {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
-      <PlayIcon name="link" />{tucked.length}
     </span>}
     {size !== 'hand' && size !== 'row' && overlays}
   </div>;

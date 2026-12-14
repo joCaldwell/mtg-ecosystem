@@ -5725,6 +5725,13 @@
             ],
             "description": "CR 602.2b, 700.2: a modal ability chooses its modes as it is\nactivated; `program` then carries timing only."
           },
+          "name": {
+            "description": "CR 207.2c: the printed keyword or ability word (\"Cycling\", \"Channel\")\na player sees for an ability that functions from hand or graveyard;\nnone otherwise. No rules code reads `name`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "program": {
             "$ref": "#/definitions/SpellProgram"
           },
@@ -24829,6 +24836,13 @@
               }
             ],
             "description": "CR 602.2b, 700.2: a modal ability chooses its modes as it is\nactivated; `program` then carries timing only."
+          },
+          "name": {
+            "description": "CR 207.2c: the printed keyword or ability word (\"Cycling\", \"Channel\")\na player sees for an ability that functions from hand or graveyard;\nnone otherwise. No rules code reads `name`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "program": {
             "$ref": "#/definitions/SpellProgram"
@@ -45503,6 +45517,13 @@
               }
             ],
             "description": "CR 602.2b, 700.2: a modal ability chooses its modes as it is\nactivated; `program` then carries timing only."
+          },
+          "name": {
+            "description": "CR 207.2c: the printed keyword or ability word (\"Cycling\", \"Channel\")\na player sees for an ability that functions from hand or graveyard;\nnone otherwise. No rules code reads `name`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "program": {
             "$ref": "#/definitions/SpellProgram"
