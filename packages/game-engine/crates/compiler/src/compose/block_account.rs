@@ -1768,6 +1768,8 @@ struct Walker<'a> {
     subjects: Vec<(String, &'a ast::PlayerRef)>,
     /// Target slots whose description names permanents (CR 109.2).
     permanent_targets: Vec<i64>,
+    /// Pronouns whose proved antecedent is a target: (pronoun, target path).
+    target_pronouns: Vec<(String, String)>,
     /// The object of a "kicked" condition.
     kicked: Option<String>,
     /// The accounted references of quoted abilities the block grants.
@@ -2328,6 +2330,7 @@ fn refs(
         unordered: 0,
         subjects: vec![],
         permanent_targets: vec![],
+        target_pronouns: vec![],
         kicked: None,
         granted: vec![],
         slots: vec![],
@@ -2765,6 +2768,63 @@ impl<'a> Walker<'a> {
         i64::try_from(slot).map_err(|_| no("target:slot"))
     }
 
+    /// CR 603.12, 608.2c: a reflexive body's pronoun at `pronoun` names
+    /// target `slot` only when its proved antecedent is that target's
+    /// announcement in an earlier step of the body (`inner`), and a noun it
+    /// prints is one the target's own description states. Any other case
+    /// is unproved.
+    fn names_body_target(&self, pronoun: &str, slot: i64, inner: &str) -> bool {
+        let Some((_, at)) = self
+            .target_pronouns
+            .iter()
+            .rev()
+            .find(|(p, _)| p == pronoun)
+        else {
+            return false;
+        };
+        let local = |p: &str| p.strip_prefix(inner).map(|rest| format!("/effects/{rest}"));
+        let (Some(at_local), Some(pronoun_local)) = (local(at), local(pronoun)) else {
+            return false;
+        };
+        let (Some(announced), Some(read)) = (step_of(&at_local), step_of(&pronoun_local)) else {
+            return false;
+        };
+        let Some(ast::ObjectRef::Target(target)) = self.paths.object(at) else {
+            return false;
+        };
+        if announced == read
+            || !after(announced, &pronoun_local)
+            || !self.announces(at, slot, inner)
+        {
+            return false;
+        }
+        match self.paths.object(pronoun) {
+            Some(ast::ObjectRef::It(_) | ast::ObjectRef::Them(_)) => true,
+            Some(ast::ObjectRef::That(that)) => {
+                let (noun, stated) = (&*that.filter, &target.filter);
+                let stated_types = stated.types.as_deref().unwrap_or_default();
+                crate::operands::present_fields(noun)
+                    .iter()
+                    .all(|field| matches!(*field, "cls" | "types"))
+                    && noun.cls.is_none_or(|cls| stated.cls == Some(cls))
+                    && noun
+                        .types
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .all(|t| stated_types.contains(t))
+            }
+            _ => false,
+        }
+    }
+
+    /// Target `slot` is announced at `at`, a selection inside `inner`.
+    fn announces(&self, at: &str, slot: i64, inner: &str) -> bool {
+        at.starts_with(inner)
+            && self.paths.selection_id(at).is_some()
+            && self.named.contains(&(Named::Target(slot), at.to_owned()))
+    }
+
     fn walk(&mut self, index: usize, you: You) -> Proof<()> {
         let tree = self.tree;
         let object = &tree.objects[index];
@@ -2829,7 +2889,23 @@ impl<'a> Walker<'a> {
             body.object(index, you)?;
             body.resolve_players()?;
             let inner = format!("{path}/effects/");
-            for mut entry in body.out.drain(before..) {
+            let entries: Vec<RefEntry> = body.out.drain(before..).collect();
+            // CR 603.12, 608.2c: what the body itself announced or made.
+            let own = |path: &str, r: &ResolvedRef| match r {
+                ResolvedRef::Target(target) => body.names_body_target(path, target.slot, &inner),
+                ResolvedRef::StepResult(result) => result.step.starts_with(&inner),
+                ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
+                _ => false,
+            };
+            // CR 400.3, 110.2a: "its owner's hand" relates the object its
+            // own instruction announced.
+            let moved = |path: &str, r: &ResolvedRef| {
+                matches!(r, ResolvedRef::Target(target)
+                if path.rsplit_once('/').is_some_and(|(step, _)| {
+                    body.announces(&format!("{step}/what"), target.slot, &inner)
+                }))
+            };
+            for mut entry in entries {
                 if entry_path(&entry).starts_with(&inner) {
                     match &mut entry {
                         RefEntry::Ref(row) => match row.r#ref.as_ref() {
@@ -2845,12 +2921,17 @@ impl<'a> Walker<'a> {
                             | ResolvedRef::Source(_) => {}
                             ResolvedRef::Target(_)
                                 if self.paths.selection_id(&row.path).is_some() => {}
+                            r if own(&row.path, r) => {}
                             _ => return Err(no("scope:nested-ability")),
                         },
                         // CR 603.7d, 603.12: its controller is the creating
                         // ability's, so a relation of that player holds.
                         RefEntry::Derived(row)
                             if matches!(row.derived.of.as_ref(), ResolvedRef::Controller(_)) => {}
+                        // A relation of the body's own target or result.
+                        RefEntry::Derived(row)
+                            if own(&row.path, &row.derived.of)
+                                || moved(&row.path, &row.derived.of) => {}
                         // CR 608.2c: a set the body itself evaluates as it
                         // resolves.
                         RefEntry::Evaluated(_) => {}
@@ -3695,7 +3776,8 @@ impl<'a> Walker<'a> {
                         .unwrap_or_default();
                     let named = match self.cast_spell(path) {
                         Some(cast) => step_result(cast, StepResultRole::Objects),
-                        None => self.antecedent(&Anaphor {
+                        None => {
+                            let (named, at) = self.antecedent_at(&Anaphor {
                             path,
                             it,
                             one,
@@ -3713,7 +3795,12 @@ impl<'a> Walker<'a> {
                                         .as_ref()
                                         .is_some_and(|group| !group.is_empty())
                             }),
-                        })?,
+                        })?;
+                            if let (ResolvedRef::Target(_), Some(at)) = (&named, at) {
+                                self.target_pronouns.push((path.to_owned(), at));
+                            }
+                            named
+                        }
                     };
                     // CR 608.2c: "reveal a card from among them" ("put one
                     // of them") selects one of the instruction's objects,

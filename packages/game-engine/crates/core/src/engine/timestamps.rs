@@ -18,11 +18,6 @@ impl TimestampAllocator {
     }
 
     #[cfg(feature = "testkit")]
-    pub fn test_next(self) -> u64 {
-        self.next()
-    }
-
-    #[cfg(feature = "testkit")]
     pub fn test_allocate(&mut self) -> u64 {
         self.allocate().unwrap()
     }

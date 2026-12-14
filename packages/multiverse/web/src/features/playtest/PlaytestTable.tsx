@@ -75,9 +75,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [focus, setFocus] = useState<string | null>(null),
     // The seat whose deck is being chosen.
     [deckSeat, setDeckSeat] = useState<number | null>(null),
-    // The pile whose viewer is open: view state only, never saved, so it
-    // opens and closes at once and no save's echo can reopen it.
-    [viewer, setViewer] = useState<Zone | null>(null),
+    // The pile whose viewer is open (a zone, or another seat's `zone:seat`):
+    // view state only, never saved, so it opens and closes at once and no
+    // save's echo can reopen it.
+    [opened, setViewer] = useState<string | null>(null),
     // The stack object whose targets are being picked on the table.
     [targetingId, setTargeting] = useState<string | null>(null);
   // A focused seat that plays a deck shows its own side: its hand, piles and
@@ -86,6 +87,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const focusSeat = focus === null ? 0 : seatOf(focus) ?? 0;
   const side = focusSeat > 0 && playsDeck(v, focusSeat) ? focusSeat : 0;
   const mine = side ? { seat: side } : {};
+  // A pile's panel shows only while its seat's board does.
+  const cut = opened?.indexOf(":") ?? -1;
+  const viewZone = (cut < 0 ? opened : opened!.slice(0, cut)) as Zone | null;
+  const viewSeat = cut < 0 ? side : seatOf(opened!.slice(cut + 1));
+  const viewer = opened && viewSeat !== null && (cut < 0 ? focusSeat === side : focus === seatId(viewSeat)) ? opened : null;
   const opening = openingOf(v, side) ?? f.opening;
   // The look's placements so far: they outlive the strip while another panel,
   // such as a count prompt, takes its place, and go with the look.
@@ -218,9 +224,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const library = ownedIds(v, "library", side);
   // A pile's press toggles its viewer, or swaps to it from another pile's;
   // searching the library opens it.
-  const openViewer = (zone: Zone, search = false) => {
+  const openViewer = (pile: string, search = false) => {
     setLook(null);
-    setViewer((open) => (open === zone && !search ? null : zone));
+    setViewer((open) => (open === pile && !search ? null : pile));
   };
   /** Opens the library panel on a verb (Shift+D, Shift+M, S). */
   const askCount = (kind: LibraryVerb) => {
@@ -353,7 +359,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "mod+z": (e) => { e.preventDefault(); undo(); },
     "mod+shift+z": (e) => { e.preventDefault(); redo(); },
     // The panel's opener (the pile) may hold focus: Escape closes the panel first.
-    escape: () => (targeting ? setTargeting(null) : counting ? closePanel() : viewer ? setViewer(null) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
+    // An open zone panel, where targets may be picked too, closes before picking ends.
+    escape: () => (viewer ? setViewer(null) : targeting ? setTargeting(null) : counting ? closePanel() : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
     0: showSeat(0),
     1: showSeat(1),
     2: showSeat(2),
@@ -414,9 +421,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} rollButton={rollButton} trayOpen={dialog === "roll"} onNewGame={newGame} gameMenuAt={gameMenuAt}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
-      {/* Escape ends picking targets before the table's own Escape (selection, stack list). */}
+      {/* Escape ends picking targets before the table's own Escape (selection, stack list), after an open zone panel. */}
       <div className={styles.area} onKeyDownCapture={(e) => {
-        if (!targeting || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
+        if (!targeting || viewer || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
         e.preventDefault();
         setTargeting(null);
       }}>
@@ -468,7 +475,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               onStage={(places) => { staged.current = places; }}
               onDone={(action) => { closeLook(); act({ ...action, ...mine }); }} onClose={closeLook} />
           ) : viewer && (
-            <ZoneViewer key={`${side} ${viewer}`} zone={viewer} order={ownedIds(v, viewer, side)} card={card} selected={selectedIds}
+            <ZoneViewer key={`${side} ${viewer}`} zone={viewZone!} pile={viewer} order={ownedIds(v, viewZone!, viewSeat!)} card={card} selected={selectedIds}
+              {...(cut < 0 ? {} : { seat: seatName(v, viewSeat!) })}
               onSelect={setSelection} onMove={(ids, to, index) => play.moveTo(ids, to, undefined, index)}
               onClose={closeViewer} />
           )}

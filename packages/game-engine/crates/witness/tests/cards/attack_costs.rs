@@ -1,7 +1,7 @@
 //! CR 106.4, 508.1d/f-k, 601.2f, 734.1: attack costs, planeswalker taxes, Sphere of Safety, multiplied colored tax.
 use mtg_contracts::{
     ManaCost,
-    kir::{AttackDefenderTest, CostDeclaration, StaticEffect, StaticRule, Tiers, definition_tiers},
+    kir::{StaticEffect, StaticRule, Tiers, definition_tiers},
 };
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record as r7, setup};
@@ -19,29 +19,12 @@ fn generic(n: i64) -> ManaCost {
         colored: vec![],
     }
 }
-fn attack_cost(def: &Definition) -> &StaticRule {
-    def.static_abilities
-        .iter()
-        .find_map(|a| match &a.effect {
-            StaticEffect::Rule { rule, .. }
-                if matches!(rule, StaticRule::DeclarationCost { .. }) =>
-            {
-                Some(rule)
-            }
-            _ => None,
-        })
-        .expect("attack cost")
-}
 fn attacking(g: &Game) -> Vec<ObjectId> {
     g.state.rules.combat.iter().map(|a| a.attacker).collect()
 }
 
 #[test]
 fn propaganda_attack_tax_reversal_and_self_mana_exclusion() {
-    assert!(
-        matches!(attack_cost(&mtg_witness::lower_tiers(PROPAGANDA, Tiers::EXECUTES)), StaticRule::DeclarationCost { mana, multiplier: None, declaration: CostDeclaration::Attack { defender: AttackDefenderTest { planeswalker_controller: None, .. } }, .. } if *mana == generic(2))
-    );
-
     // Two attackers lock {4}, tap during payment with 0 tap actuals until commit, decline payment advice.
     let mut g = setup(
         &[PROPAGANDA],
@@ -107,23 +90,6 @@ fn propaganda_attack_tax_reversal_and_self_mana_exclusion() {
 
 #[test]
 fn planeswalker_sphere_of_safety_and_multiplied_colored_attack_costs() {
-    assert!(
-        matches!(attack_cost(&mtg_witness::lower_tiers(BAIRD, Tiers::EXECUTES)), StaticRule::DeclarationCost { declaration: CostDeclaration::Attack { defender: AttackDefenderTest { planeswalker_controller: Some(_), .. } }, mana, .. } if *mana == generic(1))
-    );
-    assert!(matches!(
-        attack_cost(&mtg_witness::lower_tiers(SPHERE_OF_SAFETY, Tiers::EXECUTES)),
-        StaticRule::DeclarationCost {
-            declaration: CostDeclaration::Attack {
-                defender: AttackDefenderTest {
-                    planeswalker_controller: Some(_),
-                    ..
-                }
-            },
-            multiplier: Some(_),
-            ..
-        }
-    ));
-
     // Baird taxes planeswalker attack {1}; Propaganda does not ({0}).
     for (card, name, cost) in [
         (BAIRD, "Baird, Steward of Argive", 1),

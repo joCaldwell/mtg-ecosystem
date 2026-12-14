@@ -121,34 +121,43 @@ fn failed_children_conflicts_limits_and_overflows_roll_back_state_and_evidence()
 }
 
 fn run_payment_inputs(mode: TraceMode, units: u64) -> Game {
-    let raw: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../tests/fixtures/payment-inputs.json"
-    ))
-    .unwrap();
-    let inputs: Vec<AcceptedInput> =
-        serde_json::from_value(raw["accepted_inputs"].clone()).unwrap();
+    let inputs = crate::support::payment_inputs();
     let mut g = Game::with_trace(
         FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
         mode,
     );
-    let mut idx = 0;
+    let (mut idx, mut susp) = (0, 0);
     loop {
+        let before = g.state_digest().unwrap();
+        let mid = g.state.rules.pending.is_some()
+            || matches!(
+                g.state.rules.frame,
+                Frame::Payment { .. } | Frame::Resolve { .. }
+            );
+        if mid {
+            let s = Advance::Suspended {
+                required_minimum: 1,
+            };
+            let zero = (g.advance(Budget::new(0)), g.state_digest().unwrap());
+            assert_eq!(zero, (s, before));
+        }
         match g.advance(Budget::new(units)) {
             Advance::AwaitingDecision(_) if idx == inputs.len() => break,
             Advance::AwaitingDecision(r) => {
                 let i = &inputs[idx];
-                assert_eq!(r.id, i.decision_id);
+                assert_eq!((r.player, r.id), (i.player, i.decision_id));
                 g.respond(i.player, i.decision_id, i.answer.clone())
                     .unwrap();
                 idx += 1;
             }
-            Advance::Suspended { .. } => {}
+            Advance::Suspended { .. } => susp += 1,
             other => panic!("unexpected outcome: {other:?}"),
         }
         let rest = restore(&g, &g.snapshot().unwrap()).unwrap();
         assert!(rest.state == g.state && rest.trace == g.trace);
         g = rest;
     }
+    assert!(units != 1 || susp >= 2);
     g
 }
 
@@ -173,7 +182,7 @@ fn every_trace_mode_and_budget_partition_preserves_semantics_queries_and_recover
     );
     assert!(is_ins);
     for mode in [TraceMode::Off, TraceMode::Compact, TraceMode::Detailed] {
-        for units in [1, 2, 3, u64::MAX] {
+        for units in [1, 2, 3, 7, u64::MAX] {
             let g = run_payment_inputs(mode, units);
             assert!(g.state == det.state && g.observe_seat(1) == view);
             assert_eq!(g.state_digest().unwrap(), det.state_digest().unwrap());

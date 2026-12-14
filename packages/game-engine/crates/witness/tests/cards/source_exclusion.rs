@@ -23,20 +23,12 @@ fn source_exclusion_in_targets_choices_sets_and_counts() {
         &[TORCH_COURIER],
         "empty; 0B Torch Courier; 0B Grizzly Bears",
     );
-    exec(&mut g, "act 0");
-    assert!(
-        g.req()
-            .index(&Candidate::Object { object: g.obj(0) })
-            .is_none()
-    );
-    exec(&mut g, "t 1; settle");
+    exec(&mut g, "act 0; chk no_offer=0; t 1; settle");
     check(&g, "zone 0=G0; has_kw 1=haste");
 
     // Manifold Key excludes noncreature self, taps Sol Ring for {1}, untaps Sol Ring.
     let mut g = setup(&[MANIFOLD_KEY], "empty; 0B Manifold Key; 0B Sol Ring");
-    exec(&mut g, "act 0");
-    assert_eq!(g.req().objects_offered(), [g.obj(1)]);
-    exec(&mut g, "t 1; pay 1");
+    exec(&mut g, "act 0; chk offer_objs=1; t 1; pay 1");
     check(&g, "tap 1=y");
     exec(&mut g, "settle");
     check(&g, "tap 0=y; tap 1=n");
@@ -47,16 +39,9 @@ fn source_exclusion_in_targets_choices_sets_and_counts() {
             &[GRAVITY_NEGATOR],
             "empty; step=BeginCombat; 0B Gravity Negator; 0B Sol Ring; 1B Grizzly Bears",
         );
-        let bears = g.obj(2);
-        exec(&mut g, "atk 0->1");
-        let d = g.req();
-        assert!(matches!(d.reason, Reason::Targets { .. }) && d.objects_offered() == [bears]);
+        exec(&mut g, "atk 0->1; chk reason=Targets; chk offer_objs=2");
         check(&g, "tap 1=n");
-        exec(&mut g, "recover; t 2; choice");
-        assert_eq!(
-            (g.req().player, g.req().reason),
-            (PlayerId(0), Reason::OptionalEffect)
-        );
+        exec(&mut g, "recover; t 2; choice; chk reason=0:OptionalEffect");
         check(&g, "no_kw 2=flying");
         exec(&mut g, &format!("recover; flag {flag}"));
         if paid {
@@ -103,11 +88,10 @@ fn source_exclusion_in_targets_choices_sets_and_counts() {
         &[WAVECRASHER],
         "empty; 0H Yarok's Wavecrasher; 0B Llanowar Elves; 0B Grizzly Bears; 1B Colossal Dreadmaw; 0B Island*4",
     );
-    exec(&mut g, "play 0 pay=4,5,6,7 prio; choice");
-    let d = g.req();
-    assert_eq!(d.reason, Reason::ResolveObjectChoice);
-    let offered = d.objects_offered();
-    assert!(offered.len() == 2 && offered.contains(&g.obj(1)) && offered.contains(&g.obj(2)));
+    exec(
+        &mut g,
+        "play 0 pay=4,5,6,7 prio; choice; chk reason=ResolveObjectChoice; chk offer_objs=1,2",
+    );
     exec(&mut g, "pickc 1; settle");
     check(&g, "zone 0=B; zone 1=H0; zone 2=B");
 

@@ -380,6 +380,15 @@ impl Walker<'_> {
 
     /// CR 608.2c: what an object anaphor names (module docs).
     pub(super) fn antecedent(&self, anaphor: &Anaphor<'_>) -> Proof<ResolvedRef> {
+        self.antecedent_at(anaphor).map(|(entry, _)| entry)
+    }
+
+    /// [`Self::antecedent`] with the path of the mention it picked, when
+    /// one named mention was picked.
+    pub(super) fn antecedent_at(
+        &self,
+        anaphor: &Anaphor<'_>,
+    ) -> Proof<(ResolvedRef, Option<String>)> {
         let path = anaphor.path;
         // CR 603.7c–e: a delayed body's event is independent of the
         // registering ability. Run the same antecedent proof with its own
@@ -440,7 +449,7 @@ impl Walker<'_> {
             && let Some(entry) = self.group_or_earlier_target(anaphor)?
         {
             self.live(path, &entry)?;
-            return Ok(entry);
+            return Ok((entry, None));
         }
         let pick = self.salient(anaphor, candidates, &agreement)?;
         let mut entry = pick.named.map_err(no)?;
@@ -459,7 +468,7 @@ impl Walker<'_> {
             entry = source();
         }
         self.live(path, &entry)?;
-        Ok(entry)
+        Ok((entry, Some(pick.at)))
     }
 
     /// Recency within a noun class: of `Acted` candidates printed in

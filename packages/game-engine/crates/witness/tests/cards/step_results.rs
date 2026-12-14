@@ -1,6 +1,5 @@
 //! Pronouns resolved to prior step results (created tokens, target groups, returned permanents).
 //! CR 111.1, 115.1d, 122.1d, 122.6, 400.7j, 608.2b-c, 608.2f, 614.1.
-use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, run_cases, setup};
 
@@ -19,15 +18,12 @@ const ENTRAPMENT_MANEUVER: &str = record!("2244bef9-1e4e-44ed-9b27-810f04f9e611"
 #[test]
 fn step_result_pronouns_name_created_targeted_and_returned_objects() {
     // Fractal Summoning X=2 + Doubling Season -> 2 Fractal Tokens, 4 +1/+1 counters each.
-    let g = run(
+    run(
         &[FRACTAL_SUMMONING, DOUBLING_SEASON],
         "any; 0H Fractal Summoning; 0B Doubling Season; 0B Forest*4; libs Island*4",
         "cast 0; x 2; hyb G,G; pay 2,3,4,5; settle",
-        "tok 0:Fractal Token=2",
+        "tok 0:Fractal Token=2; ctr T0:+1=4; ctr T1:+1=4",
     );
-    for id in g.tokens(0, Some("Fractal Token")) {
-        assert_eq!(g.counters(id, CounterKind::PlusOnePlusOne), 4.into());
-    }
 
     // Involuntary Cooldown: tapped noncreature Sol Ring + untapped Bears both get 2 stun counters;
     // Burst of Energy replaces untap by removing 1 stun counter.
@@ -36,14 +32,10 @@ fn step_result_pronouns_name_created_targeted_and_returned_objects() {
         "any; 0H Involuntary Cooldown; 0B Sol Ring; 1B Grizzly Bears; 0B Island*2; \
          0H Burst of Energy; 0B Plains; libs Island*4",
     );
-    let ring_ch = g.characteristics(g.obj(1)).unwrap();
-    assert!(ring_ch.has_type(CardKind::Artifact) && !ring_ch.has_type(CardKind::Creature));
-    exec(&mut g, "mana 1; cast 0");
-    check(&g, "tap 1=y; tap 2=n");
-    let mut offered = g.req().objects_offered();
-    offered.sort_unstable();
-    assert_eq!(offered, [g.obj(1), g.obj(2)]);
-    exec(&mut g, "t 1,2; pay 3,4; settle");
+    exec(
+        &mut g,
+        "chk kind 1=Artifact; mana 1; cast 0; chk tap 1=y; chk tap 2=n; chk offer_objs=1,2; t 1,2; pay 3,4; settle",
+    );
     g = restore_snapshot(&g, &g.snapshot().unwrap());
     check(&g, "tap 1=y; tap 2=y; ctr 1:stun=2; ctr 2:stun=2");
     exec(&mut g, "play 5 t=1 pay=6 check");

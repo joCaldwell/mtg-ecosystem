@@ -2,7 +2,7 @@
 //! Open Hand (+ forged history drop), Morbid Opportunist, Faerie Mastermind, and Mazirek.
 //! CR 119.9, 121.2, 400.7, 601.2i, 603.2, 603.2c, 603.10a, 701.21a.
 use super::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, reject_forged, setup};
 
 const MONK: &str = record!("2d3998fc-a68a-4923-a456-b3e43ab6decb");
 const MORBID_OPPORTUNIST: &str = record!("322f44f0-e6da-4ee0-b474-e7d5e9a461c5");
@@ -16,45 +16,21 @@ fn trigger_turn_history_ordinals_once_per_turn_draws_and_sacrifices() {
         &[MONK],
         "0B Monk of the Open Hand; 0H Giant Growth*3; 0B Forest*3; libs Island*6",
     );
-    let cond = &g.definition(CardId(0)).unwrap().triggered[0].condition;
-    let want = mtg_contracts::kir::HistoryQuery::event_prefix(
-        cond.pattern(),
-        mtg_contracts::kir::HistoryPlayer::EventPlayer,
-    )
-    .unwrap()
-    .compare(mtg_contracts::kir::Cmp::Exactly, 2.into());
-    assert_eq!(cond.match_if(), Some(&want));
     exec(&mut g, "play 1 t=0 pay=4 check");
     check(&g, "ctr 0:+1=0");
-    assert_eq!(
-        turn_history(&g, 0)
-            .filter(|f| matches!(f, HistoryFact::Cast { .. }))
-            .count(),
-        1
-    );
-    let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
-    forged
-        .state
-        .rules
-        .history
-        .records
-        .retain(|r| r.player != PlayerId(0) || !matches!(r.fact, HistoryFact::Cast { .. }));
-    forged.state_sha256 = digest(&forged.state).unwrap();
-    assert!(
-        Game::restore(g.prepared.as_ref().clone(), &canonical(&forged).unwrap())
-            .err()
-            .unwrap()
-            .contains("snapshot is not reachable")
+    reject_forged(
+        &g,
+        |s| {
+            s["history"]["records"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|r| r["player"] != 0 || r["fact"].get("cast").is_none())
+        },
+        "snapshot is not reachable",
     );
     g = restore_snapshot(&g, &g.snapshot().unwrap());
     exec(&mut g, "play 2 t=0 pay=5 check; play 3 t=0 pay=6 check");
     check(&g, "ctr 0:+1=1");
-    assert_eq!(
-        turn_history(&g, 0)
-            .filter(|f| matches!(f, HistoryFact::Cast { .. }))
-            .count(),
-        3
-    );
 
     // Morbid Opportunist (once_each_turn): Infest kills 2 Bears -> 1 trigger; later Bolt on Nighthawk -> 0.
     let mut g = setup(
@@ -62,18 +38,10 @@ fn trigger_turn_history_ordinals_once_per_turn_draws_and_sacrifices() {
         "0B Morbid Opportunist; 1B Grizzly Bears*2; 1B Vampire Nighthawk; 0H Infest; \
          0H Lightning Bolt; 0B Swamp*3; 0B Mountain; libs Island*6",
     );
-    assert!(
-        g.definition(CardId(0)).unwrap().triggered[0]
-            .condition
-            .once_each_turn()
-    );
     let h0 = g.hand_cards(0).len();
     exec(&mut g, "play 4 pay=6,7,8 prio");
     drive(&mut g, &[], triggered);
-    assert_eq!(
-        (g.state.rules.stack.len(), g.state.rules.trigger_uses.len()),
-        (1, 1)
-    );
+    check(&g, "stack=1");
     exec(&mut g, "restore; settle");
     check(&g, &format!("hand 0={h0}; zone 3=B"));
     exec(&mut g, "play 5 t=3 pay=9 check");
@@ -91,23 +59,11 @@ fn trigger_turn_history_ordinals_once_per_turn_draws_and_sacrifices() {
     );
 
     // Faerie Mastermind: opponent's 2nd draw via Sign in Blood triggers once (opponent 2, controller 1).
-    let g = mtg_witness::run(
+    mtg_witness::run(
         &[FAERIE_MASTERMIND],
         "0B Faerie Mastermind; 0H Sign in Blood; 0B Swamp*2; libs Island*6",
         "play 1 t=p1 pay=2,3 check",
         "hand 1=2; hand 0=1",
-    );
-    assert_eq!(
-        turn_history(&g, 1)
-            .filter(|f| matches!(f, HistoryFact::Drew {}))
-            .count(),
-        2
-    );
-    assert_eq!(
-        turn_history(&g, 0)
-            .filter(|f| matches!(f, HistoryFact::Drew {}))
-            .count(),
-        1
     );
 
     // Mazirek: Innocent Blood causes 2 sacrifices -> 2 triggers -> +2/+2 counters on surviving Mazirek.

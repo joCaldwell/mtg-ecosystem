@@ -25,19 +25,24 @@ fn search_error(detail: &str) -> Failure {
     step("search", detail)
 }
 
-/// CR 701.22a, 701.25a: "scry N" / "surveil N" by the controller.
+/// CR 701.22a, 701.25a: "scry N" / "surveil N" by the controller. A bound
+/// X ("where X is ...") is read as the step is performed (CR 608.2h); a
+/// count of 0 is no event (CR 701.22b, 701.25c).
 pub(super) fn look(
     cx: &mut StepCx<'_>,
     amount: &ast::Amount,
     surveil: bool,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let effect = if surveil { "surveil" } else { "scry" };
     let amount = match amount {
         ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => {
             Amount::fixed(n.value)
         }
         ast::Amount::Fixed(_) => return Err(step(effect, "amount")),
+        ast::Amount::X(_) => match cx.bound_x() {
+            Some(bound) => bound,
+            None => return Err(operand("amount", variant(amount))),
+        },
         other => return Err(operand("amount", variant(other))),
     };
     let player = PlayerExpr::you(cx.context);
@@ -301,7 +306,6 @@ pub(super) fn shuffle(
     library: &ast::ZoneRef,
     optional: bool,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     if !matches!(who, ast::PlayerRef::You(_)) || optional || !library_of(library, who, None) {
         return Err(step("shuffle", "library"));
     }
@@ -318,7 +322,6 @@ pub(super) fn shuffle_into(
     what: &[ast::ObjectRef],
     library: &ast::ZoneRef,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let reject = || step("shuffle-into-library", "object_or_owner");
     // CR 701.24d: keep a single optional occurrence as a set. Combining
     // separate operands canonicalizes a lone slot to an individual target.
@@ -372,7 +375,7 @@ fn shuffle_part(
         (ast::PlayerRef::You(_), ast::ObjectRef::Target(target))
             if into(Owner::Your) && target.filter.zone.is_some() =>
         {
-            let slot = bind_graveyard_target(cx.program, cx.slots, what, true)?;
+            let slot = bind_graveyard_target(cx.program, cx.slots, what, true, cx.x.is_none())?;
             if cx.program.targets[slot as usize].announcement.optional {
                 SetExpr::Targets { slots: vec![slot] }
             } else {

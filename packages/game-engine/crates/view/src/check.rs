@@ -58,42 +58,11 @@ impl Shape {
                 Ok(())
             }
             (
-                Self::Pay {
-                    cost,
-                    step:
-                        PayStep::Produce {
-                            tap_payers, tapped, ..
-                        },
-                    ..
-                },
+                _,
                 Answer::Pay {
                     pay: PayAnswer::Tap { picks },
                 },
-            ) => {
-                if (tap_payers.is_empty() && tapped.is_empty())
-                    || !distinct(picks.iter().map(|p| &p.candidate))
-                {
-                    return Err("tap payment not offered or duplicated".into());
-                }
-                let mut due = cost.clone();
-                for pick in tapped {
-                    match pick.symbol {
-                        TapSymbol::Color(c) => due.colored.push(c),
-                        TapSymbol::Generic => due.generic.add(&1.into()),
-                    }
-                }
-                for pick in picks {
-                    if !tapped.contains(pick)
-                        && !tap_payers
-                            .iter()
-                            .any(|p| p.candidate == pick.candidate && p.pays.contains(&pick.symbol))
-                    {
-                        return Err("tap payment symbol not offered".into());
-                    }
-                    pick.symbol.deduct(&mut due)?;
-                }
-                Ok(())
-            }
+            ) => self.assign_taps(picks).map(drop),
             (
                 Self::Pay {
                     step: PayStep::Produce { sources, .. },
@@ -159,6 +128,13 @@ impl Shape {
             _ => Err("answer outside decision shape".into()),
         }
     }
+}
+
+/// A draft's shortfall from the most attack requirements it could obey.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Unmet {
+    pub shortfall: u32,
+    pub slots: Vec<u32>,
 }
 
 fn check_combat_allocation(
@@ -237,6 +213,140 @@ impl Shape {
             }
             _ => vec![],
         }
+    }
+
+    /// CR 508.1d: `None` unless the draft obeys every rule but the attack
+    /// requirement parts (`Maximize`, an attack slot's `min`, a `Filled`
+    /// over attack slots) and breaks one of them. Then the shortfall from
+    /// the most requirements obeyable, and the slots that could close it.
+    pub fn unmet_requirements(&self, answer: &Answer) -> Option<Unmet> {
+        let (Self::Pick { slots, rules }, Answer::Pick { picks }) = (self, answer) else {
+            return None;
+        };
+        let attack = |i: u32| {
+            slots
+                .get(i as usize)
+                .is_some_and(|s| s.role == SlotRole::AttackWith)
+        };
+        let relaxed: Vec<Slot> = slots
+            .iter()
+            .map(|s| Slot {
+                min: if s.role == SlotRole::AttackWith {
+                    0
+                } else {
+                    s.min
+                },
+                ..s.clone()
+            })
+            .collect();
+        let others: Vec<JointRule> = rules
+            .iter()
+            .filter(|r| !matches!(r, JointRule::Maximize { .. }))
+            .map(|r| match r {
+                JointRule::Filled { slots, max, .. } if slots.iter().all(|s| attack(*s)) => {
+                    JointRule::Filled {
+                        slots: slots.clone(),
+                        min: 0,
+                        max: *max,
+                    }
+                }
+                r => r.clone(),
+            })
+            .collect();
+        if check_picks(slots, rules, picks).is_ok()
+            || check_picks(&relaxed, &others, picks).is_err()
+        {
+            return None;
+        }
+        let with = |i: u32, candidate: u32| {
+            let mut changed = picks.to_vec();
+            changed[i as usize] = vec![candidate];
+            changed
+        };
+        let fits = |p: &[Vec<u32>]| check_picks(&relaxed, &others, p).is_ok();
+        let mut unmet = Unmet::default();
+        // A `Filled` over attack slots counts their requirements (weights).
+        let weighed: BTreeSet<u32> = rules
+            .iter()
+            .flat_map(|r| match r {
+                JointRule::Filled { slots, .. } if slots.iter().all(|s| attack(*s)) => {
+                    slots.as_slice()
+                }
+                _ => &[],
+            })
+            .copied()
+            .collect();
+        for (i, (slot, picked)) in slots.iter().zip(picks).enumerate() {
+            if slot.role == SlotRole::AttackWith
+                && picked.len() < slot.min as usize
+                && !weighed.contains(&(i as u32))
+            {
+                unmet.shortfall += slot.min - picked.len() as u32;
+                unmet.slots.push(i as u32);
+            }
+        }
+        for rule in rules {
+            match rule {
+                // Weights repeat a slot (`Filled` counts each listing).
+                JointRule::Filled {
+                    slots: listed, min, ..
+                } if listed.iter().all(|s| attack(*s)) => {
+                    let filled = listed.iter().filter(|s| !picks[**s as usize].is_empty());
+                    unmet.shortfall += min.saturating_sub(filled.count() as u32);
+                    unmet.slots.extend(listed.iter().filter(|&&s| {
+                        picks[s as usize].is_empty()
+                            && slots[s as usize].allowed.iter().any(|c| fits(&with(s, *c)))
+                    }));
+                }
+                // One joint optimum under the other rules; a paid edge
+                // counts only if the draft elected it, and is never proposed.
+                JointRule::Maximize { edges, .. } => {
+                    let chosen = |e: &WeightedPick| picks[e.slot as usize].contains(&e.candidate);
+                    let weight = |p: &[Vec<u32>]| -> i64 {
+                        edges
+                            .iter()
+                            .filter(|e| p[e.slot as usize].contains(&e.candidate))
+                            .map(|e| i64::from(e.weight))
+                            .sum()
+                    };
+                    let drafted = weight(picks);
+                    let open = || edges.iter().filter(|e| e.free || chosen(e));
+                    let best = crate::maximum_weight(open(), &others, &vec![vec![]; slots.len()]);
+                    unmet.shortfall += u32::try_from(best - drafted).unwrap_or(0);
+                    let single: Vec<u32> = edges
+                        .iter()
+                        .filter(|e| e.free && !chosen(e))
+                        .filter(|e| {
+                            let p = with(e.slot, e.candidate);
+                            weight(&p) > drafted && fits(&p)
+                        })
+                        .map(|e| e.slot)
+                        .collect();
+                    if single.is_empty() {
+                        // The optimum keeping the most draft picks.
+                        let n = slots.len() as u32 + 1;
+                        let kept: Vec<WeightedPick> = open()
+                            .map(|e| WeightedPick {
+                                weight: e.weight * n + u32::from(chosen(e)),
+                                free: true,
+                                ..*e
+                            })
+                            .collect();
+                        let (_, optimum) = crate::free_assignment(&kept, &others, slots.len());
+                        unmet.slots.extend((0..slots.len()).filter_map(|i| {
+                            let gained = !optimum[i].is_empty() && optimum[i] != picks[i];
+                            gained.then_some(i as u32)
+                        }));
+                    } else {
+                        unmet.slots.extend(single);
+                    }
+                }
+                _ => {}
+            }
+        }
+        unmet.slots.sort_unstable();
+        unmet.slots.dedup();
+        (unmet.shortfall > 0).then_some(unmet)
     }
 
     /// Each bucket first takes its `min` (CR 601.2d: each divided target

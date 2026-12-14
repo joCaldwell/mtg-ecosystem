@@ -236,6 +236,13 @@ for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', '
   });
 }
 
+test('the attack and block bars open in one outline', async ({ page, browser }) => {
+  const outline = async (on: Page, mode: 'attack' | 'block') => { await host(on, mode); const bar = on.locator('section:has(> [data-zone="l"]):not([data-probe])');
+    return bar.evaluate((s) => [s, ...s.querySelectorAll(':scope > [data-zone]')].map((e) => [e.getBoundingClientRect().x, e.getBoundingClientRect().width])); };
+  const other = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  try { expect(await outline(other, 'block')).toEqual(await outline(page, 'attack')); } finally { await other.close(); }
+});
+
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
   // A 0..1 pick offers the empty answer and sends a card click without a separate confirm.
@@ -264,7 +271,7 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
   await expect(lit).toHaveCount(2);
   await expect(page.getByRole('img', { name: /^\{1\}\{G\}, covered by advice/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
@@ -295,7 +302,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   await page.keyboard.press('Escape');
   await talisman.click();
   await page.keyboard.press('b');
-  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeDisabled();
   await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click({ position: { x: 10, y: 20 } });
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeEnabled();
   await page.keyboard.press('Control+z');

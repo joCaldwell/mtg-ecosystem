@@ -9,7 +9,6 @@ pub(super) fn phase_out(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let what = if is_set(what) {
         referent::board_set(cx, what)?
     } else if crate::references::names_source(what) && cx.context != Context::Spell {

@@ -56,10 +56,10 @@ export type LateAction = (latest: PlaytestView) => PlaytestAction | null;
 /** Table panels the adapter opens in the host. */
 export interface TableHost {
   tapAttackers: boolean;
-  /** The zone whose viewer is open. */
-  viewing?: Zone | null;
-  /** Opens or closes a zone's viewer; `search` opens the library's. */
-  openViewer(zone: Zone, search?: boolean): void;
+  /** The pile whose viewer is open: a zone, or another seat's `zone:seat`. */
+  viewing?: string | null;
+  /** Opens or closes a pile's viewer; `search` opens the library's. */
+  openViewer(pile: string, search?: boolean): void;
   /** Opens or closes the library panel. */
   openLibrary(): void;
   /** Opens the token search for a seat (0 is you). */
@@ -462,8 +462,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   }
 
   /** Picking a stack object's targets happens on the table: the menu starts
-   * it, a click on a permanent, another stack object or a seat toggles one
-   * in, and the list is recorded as picked, never checked. */
+   * it, a click on a permanent, another stack object, a seat or a card in an
+   * open graveyard or exile panel toggles one in, and the list is recorded as
+   * picked, never checked. */
   const picking = host.targeting && f.zones.stack.includes(host.targeting) ? host.targeting : null;
   function targetItems(id: string): PlayMenuItem[] {
     if (!host.target) return [];
@@ -477,11 +478,15 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     ];
   }
   type Target = NonNullable<Frame["objects"][string]["targets"]>[number];
-  /** A table handle as a target: a seat in the game, or a permanent or other stack object. */
+  /** A table handle as a target: a seat in the game, a permanent, another
+   * stack object, or a card in a graveyard or face up in exile (a face-down
+   * exiled card keeps its name to itself, CR 406.3). */
   const targetOf = (handle: string): Target | null => {
     const seat = seatOf(handle);
     if (seat !== null) return inGame(seat) ? { seat } : null;
-    return handle !== picking && (onBattlefield(handle) || f.zones.stack.includes(handle)) ? { id: handle } : null;
+    const zone = zoneOf(handle);
+    return handle !== picking && (zone === "battlefield" || zone === "stack" || zone === "graveyard" || (zone === "exile" && !f.objects[handle]!.face_down))
+      ? { id: handle } : null;
   };
   const same = (a: Target, b: Target) => "id" in a ? "id" in b && a.id === b.id : "seat" in b && a.seat === b.seat;
 
@@ -637,7 +642,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       // The library opens its panel (a click or a right-click);
       // its search viewer closes like any other.
       if (id === "library" && host.viewing !== "library") host.openLibrary();
-      else host.openViewer(id as Zone);
+      else host.openViewer(id);
     },
     // The card's own counters first, then the common kinds; the rest are
     // suggested under "Other counter".

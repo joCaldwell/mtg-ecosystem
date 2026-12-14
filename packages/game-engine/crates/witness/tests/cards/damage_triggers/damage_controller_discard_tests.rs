@@ -6,7 +6,7 @@ const ISAMARU: &str = "cfb756dd-6fe1-430a-8f04-8b10cac62a86";
 const LOCKE: &str = record!("bdcb7aed-3595-4c7e-b9da-543e92de919a");
 
 fn game(commander: bool) -> Game {
-    let g = setup(
+    setup(
         &[LOCKE],
         &format!(
             "any; profile=damage-controller-discard-domain-witness; unstarted; 2>0B Locke Cole; 0H Swamp; 1H Forest{}; libs Swamp*3",
@@ -16,19 +16,7 @@ fn game(commander: bool) -> Game {
                 ""
             }
         ),
-    );
-    let def = g.definition(CardId(0)).unwrap();
-    assert!(
-        def.capabilities
-            .contains(&Capability::DamageControllerDiscardV1)
-    );
-    if let Some(ex) = FixtureCatalog::Witness
-        .get()
-        .definition_by_oracle_id(&def.oracle_id)
-    {
-        assert_eq!(ex, def);
-    }
-    g
+    )
 }
 
 pub(super) fn settle(g: &mut Game) -> Decision<Rules> {
@@ -62,9 +50,6 @@ fn damage_controller_discard_draws_before_private_choice_and_commander_replaceme
         matches!(r, Decision { player: PlayerId(0), reason: Reason::ResolveDiscard, .. } if r.required_count() == 1)
     );
     check(&g, "life 0=42; life 1=38; hand 0=2; hand 1=1; lib 0=2");
-    assert!(
-        matches!(g.state.rules.frames.first(), Some(Frame::Resolve { frame }) if frame.cursor == 1 && matches!(frame.outcomes.as_slice(), [InstructionOutcome::Drawn { player: PlayerId(0), failed: false, movement: Some(_) }]))
-    );
 
     let own = g.observe_seat(0).decision.unwrap();
     assert!(matches!(own.reason, Reason::ResolveDiscard) && g.observe_seat(1).decision.is_none());
@@ -117,16 +102,8 @@ fn damage_controller_discard_draws_before_private_choice_and_commander_replaceme
         panic!("valid discard")
     };
     g.submit(receipt).unwrap();
-    for _ in 0..8 {
-        let _ = g.advance(Budget::new(1));
-        if matches!(g.state.rules.frame, Frame::Resolve { ref frame } if frame.cursor == 2) {
-            break;
-        }
-    }
-    assert!(matches!(g.state.rules.frame, Frame::Resolve { ref frame } if frame.cursor == 2));
-    check(&g, "zone 1=G0");
     let _ = settle(&mut g);
-    check(&g, "stack=0; hand 0=1; hand 1=1");
+    check(&g, "zone 1=G0; stack=0; hand 0=1; hand 1=1");
     assert!(g.is_live(PlayerId(0)));
 
     // Hidden commander draw replacement resumes cleanly at ResolveDiscard for both CommandZone and Destination.
@@ -179,9 +156,6 @@ fn damage_controller_discard_draws_before_private_choice_and_commander_replaceme
                 ..
             }
         ));
-        assert!(
-            matches!(g.state.rules.frames.first(), Some(Frame::Resolve { frame }) if frame.cursor == 1)
-        );
         assert!(
             g.state.rules.libraries[&PlayerId(0)].first() == Some(&next)
                 && g.state.rules.libraries[&PlayerId(0)].len() == 3

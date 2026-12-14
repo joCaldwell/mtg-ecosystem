@@ -14,8 +14,12 @@ const TARGETS: { to: Destination; label: string }[] = [
 /** A zone's cards in the shared zone view, with the library's positions and
  * the selection's moves. The library opens here only to search it; looking
  * at its top cards is LibraryLook. */
-export function ZoneViewer({ zone, order, card, selected, onSelect, onMove, onClose }: {
+export function ZoneViewer({ zone, pile = zone, seat, order, card, selected, onSelect, onMove, onClose }: {
   zone: Zone;
+  /** The rail pile it opened from, when not the shown side's own `zone`. */
+  pile?: string;
+  /** The seat whose pile it is, when not the shown side's. */
+  seat?: string;
   order: readonly string[];
   card: (id: string) => PlayCard;
   selected: readonly string[];
@@ -29,7 +33,7 @@ export function ZoneViewer({ zone, order, card, selected, onSelect, onMove, onCl
   const chosen = order.filter((id) => selected.includes(id));
   const moving = !chosen.length;
   return (
-    <PlayZoneView label={ZONE_LABELS[zone]} cards={cards} zone={zone} pile={zone} search={library || undefined}
+    <PlayZoneView label={seat ? `${seat}, ${ZONE_LABELS[zone]}` : ZONE_LABELS[zone]} cards={cards} zone={zone} pile={pile} search={library || undefined}
       caption={library ? (shown) => {
         const position = order.indexOf(shown.id);
         return <span className={styles.caption}>

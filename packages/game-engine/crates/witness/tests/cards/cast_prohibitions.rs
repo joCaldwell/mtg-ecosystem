@@ -79,21 +79,13 @@ fn cast_prohibitions_turn_based_silence_and_filtered_spell_faces() {
         &mut g,
         "pass; chk reason=1:Priority; chk can_cast 3=n; chk can_cast_down 4=n",
     );
-    g.pass_until(|g, d| {
-        d.reason == Reason::Priority
-            && d.player == PlayerId(1)
-            && g.state.rules.turn_owner == PlayerId(1)
-            && g.state.rules.turn.step == TurnStep::Upkeep
-    });
+    exec(&mut g, "to_turn 1; chk step=Upkeep");
     assert_eq!(restricted(&g), [false; 4]);
     exec(&mut g, "chk can_cast 3=y; play 3; recover; chk zone 3=B");
-    g.pass_until(|g, d| {
-        d.reason == Reason::Priority
-            && d.player == PlayerId(0)
-            && g.state.rules.turn_owner == PlayerId(1)
-            && g.state.rules.turn.step == TurnStep::Upkeep
-    });
-    exec(&mut g, "chk can_cast 1=y");
+    exec(
+        &mut g,
+        "pass 3; chk reason=0:Priority; chk step=Upkeep; chk can_cast 1=y",
+    );
 
     // Silence: already-stacked Bolt resolves; all opponents forbidden rest of turn, restored next turn.
     let mut g = setup(
@@ -109,12 +101,7 @@ fn cast_prohibitions_turn_based_silence_and_filtered_spell_faces() {
         &mut g,
         "chk can_cast 2=y; pass; chk can_cast 5=n; pass; chk can_cast 8=n; pass; chk can_cast 10=n; pass; req; chk stack=0; chk life 0=37; chk zone 4=G1",
     );
-    g.pass_until(|g, d| {
-        d.reason == Reason::Priority
-            && d.player == PlayerId(1)
-            && g.state.rules.turn_owner == PlayerId(1)
-            && g.state.rules.turn.step == TurnStep::Upkeep
-    });
+    exec(&mut g, "to_turn 1; chk step=Upkeep");
     assert_eq!(restricted(&g), [false; 4]);
     exec(
         &mut g,
