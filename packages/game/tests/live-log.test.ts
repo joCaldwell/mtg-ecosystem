@@ -191,6 +191,17 @@ test('a move the host names reads where it went, even a token\'s that ceased to 
   assert.deepEqual(lines(log), ['You: [Bear] was exiled instead of going to the graveyard (finality counter)',
     'You: [Alpha] was exiled instead of going to the graveyard ([Relic])', 'You: [Bravo] was exiled']);
 });
+test('each resolution heads its own lines, one begun in an earlier view included, even of like cards paired by guess', () => {
+  const exile: Zone = { zone: 'exile' };
+  const a = view({ objects: [card('b1', 'bear', field), card('b2', 'bear', field), card('s1', 'bolt', stack), card('s2', 'bolt', stack)],
+    stack: [spell('s1', 0, { handle: 'k1' }), spell('s2', 0, { handle: 'k2' })] });
+  const b = view({ objects: [card('e1', 'bear', exile), card('e2', 'bear', exile), card('g1', 'bolt', yard()), card('g2', 'bolt', yard())] });
+  const moved = (previous: string, successor: string) => ({ kind: 'moved' as const, from: field, to: exile, previous, successor });
+  const [first, second] = steps(a, b);
+  const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b2', 'e1'), { kind: 'departed', handle: 'k2', outcome: { result: 'resolved' }, destination: yard() },
+    { kind: 'resolving', handle: 'k1', passed: [0] }, moved('b1', 'e2'), { kind: 'departed', handle: 'k1', outcome: { result: 'resolved' }, destination: yard() }] }]);
+  assert.deepEqual(lines(log), ['You: [Zap] resolved', 'You: [Bear] was exiled', 'You: [Zap] resolved', 'You: [Bear] was exiled']);
+});
 test('attacks, blocks, life and dice', () => {
   const objects = [card('x', 'alpha', field), card('y', 'bravo', field), card('z', 'bear', field, 1)];
   const a = view({ objects });
