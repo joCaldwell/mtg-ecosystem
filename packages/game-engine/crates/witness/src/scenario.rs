@@ -1045,6 +1045,7 @@ fn check_one(g: &Game, raw: &str) {
     let (key, arg) = lhs
         .split_once(' ')
         .map_or((lhs, ""), |(k, a)| (k, a.trim()));
+    let context = || g.observe_seat(parse_u8(arg)).decision_context.unwrap();
     match key {
         "life" => {
             let seat = parse_u8(arg);
@@ -1120,10 +1121,8 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(obj.phased_out.is_some(), parse_bool(rhs), "{raw}");
         }
         // `instr S=T`: seat S's pending decision shows instruction text T.
-        "instr" => {
-            let ctx = g.observe_seat(parse_u8(arg)).decision_context.unwrap();
-            assert_eq!(ctx.instruction.unwrap().text, rhs, "{raw}");
-        }
+        "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
+        "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
         // `seen V,O=N`: seat V identifies N cards in seat O's hand.
         "seen" => {
             let (viewer, owner) = arg.split_once(',').expect("seen V,O=N");
@@ -1493,12 +1492,6 @@ fn check_one(g: &Game, raw: &str) {
                 rhs.split('|').collect::<Vec<_>>(),
                 "{raw}"
             );
-        }
-        "prompt" => {
-            let mut next = g.fork();
-            next.req();
-            let ctx = next.observe_seat(parse_u8(arg)).decision_context.unwrap();
-            assert_eq!(ctx.prompt, rhs, "{raw}");
         }
         "offer_submit" => {
             let mut next = g.fork();
