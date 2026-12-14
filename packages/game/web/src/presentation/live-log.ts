@@ -230,6 +230,20 @@ const isType = (object: VisibleObject, type: string) => object.characteristics?.
 const ZONE_WORDS: Record<ZoneName, string> = {
   battlefield: 'the battlefield', graveyard: 'the graveyard', exile: 'exile', library: 'the library', hand: 'hand', command: 'the command zone', stack: 'the stack',
 };
+type Replaced = NonNullable<Extract<VisibleTableEvent, { kind: 'moved' }>['replaced']>;
+const REASON_WORDS = { finality: 'finality counter', exile_on_leave: 'exile if it would leave', commander: 'commander' } as const;
+/** CR 614.1a, 616.1: " instead of going to …" and what the host says sent
+ * the card elsewhere; an effect's source only when the host named one this
+ * viewer sees. */
+function instead(replaced: Replaced | undefined, views: readonly View[]): LogPart[] {
+  if (!replaced) return [];
+  const by = replaced.by.flatMap((r): LogPart[] => {
+    if (r.reason !== 'effect') return [REASON_WORDS[r.reason]];
+    const object = r.source ? views.flatMap((v) => v.objects).find((o) => o.handle === r.source) : undefined;
+    return object ? [{ object }] : [];
+  });
+  return [` instead of going to ${ZONE_WORDS[replaced.proposed.zone]}`, ...(by.length ? [' (', ...by.flatMap((part, i) => (i ? [', ', part] : [part])), ')'] : [])];
+}
 /** A card that left `from` and the one that arrived in its place, or either alone. */
 interface Move {
   readonly from: VisibleObject | null;
@@ -344,18 +358,21 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   }
 
   const departed = departures(lines, before, events, was, now);
+  const replaced = new Map<string, Replaced>();
+  for (const e of events) if (e.kind === 'moved' && e.replaced) for (const h of [e.previous, e.successor]) if (h) replaced.set(h, e.replaced);
   const tokens: VisibleObject[] = [];
   for (const m of moves) {
     const { from, to } = m, source = m.source;
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
+    const why = instead((to && replaced.get(to.handle)) ?? (from ? replaced.get(from.handle) : undefined), [view, before]);
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && source === 'stack' && departed.has(from.handle)) continue;
     if (!to) {
       const where = destination.get(from!);
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!)) continue;
-      if (where === 'hand') lines.add(from!.owner, [{ object: from! }, ' returned to hand']);
-      else if (where === 'library') lines.add(from!.owner, [{ object: from! }, ' was put into the library']);
-      else lines.add(source === 'battlefield' ? from!.controller : from!.owner, [{ object: from! }, ` left ${ZONE_WORDS[source!]}`]);
+      if (where === 'hand') lines.add(from!.owner, [{ object: from! }, ' returned to hand', ...why]);
+      else if (where === 'library') lines.add(from!.owner, [{ object: from! }, ' was put into the library', ...why]);
+      else lines.add(source === 'battlefield' ? from!.controller : from!.owner, [{ object: from! }, ` left ${ZONE_WORDS[source!]}`, ...why]);
       continue;
     }
     switch (to.zone.zone) {
@@ -371,27 +388,27 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         if (source === 'stack') lines.add(to.controller, ['Resolved ', { object: to }]);
         else if (to.token && !from) tokens.push(to);
         else if (source === 'hand' && landDrop(to)) lines.add(to.controller, ['Played ', { object: to }], { counts: { lands: 1 }, played: to }, lines.now);
-        else lines.add(to.controller, ['Put ', { object: to }, ` onto the battlefield${words}`]);
+        else lines.add(to.controller, ['Put ', { object: to }, ` onto the battlefield${words}`, ...why]);
         break;
       case 'graveyard':
-        if (source === 'battlefield') lines.add(from!.controller, [{ object: to }, isType(from!, 'creature') ? ' died' : ' went to the graveyard']);
+        if (source === 'battlefield') lines.add(from!.controller, [{ object: to }, isType(from!, 'creature') && !why.length ? ' died' : ' went to the graveyard', ...why]);
         // Resolved, countered or with every target gone (CR 608.2b): the
         // view does not say which, so the line names only the move.
         else if (source === 'stack') lines.add(spellEntry(before, from!.handle)?.controller ?? to.owner, [{ object: to }, ' left the stack for the graveyard']);
         else if (source === 'hand') lines.group(to.owner, 'Discarded', to);
         else if (source === 'library') lines.group(to.owner, 'Milled', to);
-        else lines.add(to.owner, [{ object: to }, ` went to the graveyard${words}`]);
+        else lines.add(to.owner, [{ object: to }, ` went to the graveyard${words}`, ...why]);
         break;
       case 'exile':
-        if (source === 'library') lines.group(to.owner, 'Exiled', to, { after: ' from the library' });
-        else lines.add(to.owner, [{ object: to }, ` was exiled${source && source !== 'battlefield' ? words : ''}`]);
+        if (source === 'library' && !why.length) lines.group(to.owner, 'Exiled', to, { after: ' from the library' });
+        else lines.add(to.owner, [{ object: to }, ` was exiled${source && source !== 'battlefield' ? words : ''}`, ...why]);
         break;
       case 'hand':
         // A card that arrives from nowhere in your hand was drawn (above).
-        if (from) lines.add(to.owner, ['Returned ', { object: to }, ` to hand${source !== 'battlefield' ? words : ''}`]);
+        if (from) lines.add(to.owner, ['Returned ', { object: to }, ` to hand${source !== 'battlefield' ? words : ''}`, ...why]);
         break;
       case 'command':
-        lines.add(to.owner, [{ object: to }, ' went to the command zone']);
+        lines.add(to.owner, [{ object: to }, ' went to the command zone', ...why]);
         break;
       case 'library': break;
     }
