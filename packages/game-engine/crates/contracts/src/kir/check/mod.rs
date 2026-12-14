@@ -2369,13 +2369,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 zone: ZoneExpr::Graveyard { of },
                 ..
             } if of.is_you() => self.audit_verb_count(set),
+            // CR 608.2b: the core resolves an announced player's or the
+            // event player's permanents before the ordinary predicate.
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.bound_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            ),
+            } => self.resolving_board_filter(filter, false, &self.bound),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
                 filter,
@@ -3321,12 +3320,27 @@ impl<'a, 'e> Walk<'a, 'e> {
                         distributable = false;
                         self.nested(body, true)
                     }
-                    // CR 120.3, 608.2h: every member deals its damage in the
-                    // one simultaneous event.
-                    (Domain::Objects { .. }, body)
+                    // CR 120.3, 608.2f, 608.2h: every member deals its damage,
+                    // or is copied, in the one simultaneous event; a copied
+                    // member is one battlefield permanent (CR 707.2).
+                    (Domain::Objects { set }, body)
                         if !in_control && signatures::distributes_object_actions(*var, body) =>
                     {
-                        self.nested(body, false)
+                        let board = matches!(
+                            set,
+                            SetExpr::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                ..
+                            }
+                        );
+                        if board {
+                            self.permanent_choices.push((*var, set.clone(), true));
+                        }
+                        let result = self.nested(body, false);
+                        if board {
+                            self.permanent_choices.pop();
+                        }
+                        result
                     }
                     (Domain::Objects { .. }, _) => self.nested(body, true),
                 };
