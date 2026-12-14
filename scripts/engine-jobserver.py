@@ -163,6 +163,9 @@ def serve(base, tokens):
     signal.signal(signal.SIGUSR1, on_wake)
 
     active = {}
+    legacy_assigned = 0
+    legacy_has_holders = False
+    legacy_idle_since = None
     free_tokens = tokens
     last_legacy_check = 0.0
     ready = False
@@ -170,7 +173,7 @@ def serve(base, tokens):
     def close_lease(name, reason):
         nonlocal free_tokens
         rec = active.pop(name)
-        leaked = rec['assigned'] - drain(rec['fd'])
+        leaked = max(0, rec['assigned'] - drain(rec['fd']))
         try:
             os.close(rec['fd'])
         except OSError:
@@ -181,8 +184,27 @@ def serve(base, tokens):
         if leaked > 0:
             log.write(f'{time.strftime("%F %T")} lease {name} reclaimed {rec["assigned"]} tokens ({leaked} leaked) on {reason}\n')
 
-    def sync_leases():
-        nonlocal free_tokens
+    def sync_pool(woken=False):
+        nonlocal free_tokens, legacy_assigned, legacy_has_holders, legacy_idle_since, last_legacy_check
+        now_t = time.monotonic()
+        check_interval = min(INTERVAL, 1.0) if (active or legacy_has_holders) else INTERVAL
+        if not ready or woken or (now_t - last_legacy_check >= check_interval):
+            last_legacy_check = now_t
+            legacy_has_holders = bool(holders(fifo, os.getpid()))
+            if not legacy_has_holders:
+                avail = drain(legacy_fd)
+                leaked = max(0, legacy_assigned - avail)
+                free_tokens += legacy_assigned
+                legacy_assigned = 0
+                legacy_idle_since = None
+                if ready and leaked > 0:
+                    log.write(f'{time.strftime("%F %T")} idle pool held {tokens - leaked} of {tokens} tokens; reset\n')
+            elif not ready:
+                # Adopting a live shared FIFO on startup: assume all tokens are owned by it
+                # until unread bytes are drained or legacy clients exit.
+                legacy_assigned = tokens
+                free_tokens = 0
+
         try:
             entries = sorted(os.scandir(leases_dir), key=lambda e: e.name)
         except OSError:
@@ -209,7 +231,7 @@ def serve(base, tokens):
                     'fifo': fifo_path,
                     'lock': lock_path,
                     'assigned': 0,
-                    'created': time.monotonic(),
+                    'created': now_t,
                     'idle_since': None,
                 }
             except OSError:
@@ -233,21 +255,64 @@ def serve(base, tokens):
                     if lock_is_free(leases_dir / entry.name):
                         (leases_dir / entry.name).unlink(missing_ok=True)
 
+        # Absorb any pre-restart returned tokens that exceed tracked assignments.
+        legacy_avail = fionread(legacy_fd)
+        if legacy_avail > legacy_assigned:
+            drain(legacy_fd, legacy_avail - legacy_assigned)
+            legacy_avail = fionread(legacy_fd)
+        for rec in active.values():
+            avail = fionread(rec['fd'])
+            if avail > rec['assigned']:
+                drain(rec['fd'], avail - rec['assigned'])
+
         if not active:
-            free_tokens = tokens
+            if free_tokens > 0:
+                give = min(tokens - legacy_assigned, free_tokens)
+                if give > 0:
+                    try:
+                        written = os.write(legacy_fd, b'+' * give)
+                    except BlockingIOError:
+                        written = 0
+                    legacy_assigned += written
+                    free_tokens -= written
             return
 
-        now_t = time.monotonic()
+        legacy_in_use = max(0, legacy_assigned - legacy_avail)
+        want_legacy = legacy_has_holders or (legacy_in_use > 0)
+        if not want_legacy and legacy_avail > 0:
+            got = drain(legacy_fd, min(legacy_avail, legacy_assigned))
+            legacy_assigned -= got
+            legacy_avail -= got
+            free_tokens += got
+            legacy_idle_since = None
+
         ordered = sorted(active.items(), key=lambda kv: (kv[1]['created'], kv[0]))
-        n = len(ordered)
-        fair_map = {name: (tokens // n + (1 if idx < tokens % n else 0)) for idx, (name, _) in enumerate(ordered)}
+        consumers = (['__legacy__'] if want_legacy else []) + [name for name, _ in ordered]
+        m = len(consumers)
+        fair_map = {key: (tokens // m + (1 if idx < tokens % m else 0)) for idx, key in enumerate(consumers)}
+        legacy_target = fair_map.get('__legacy__', 0)
+
         avail_map = {name: fionread(rec['fd']) for name, rec in ordered}
+        if want_legacy and legacy_avail > 1:
+            if legacy_idle_since is None:
+                legacy_idle_since = now_t
+        else:
+            legacy_idle_since = None
         for name, rec in ordered:
             if avail_map[name] > 1:
                 if rec['idle_since'] is None:
                     rec['idle_since'] = now_t
             else:
                 rec['idle_since'] = None
+
+        if legacy_assigned > legacy_target and legacy_avail > 0:
+            got = drain(legacy_fd, min(legacy_avail, legacy_assigned - legacy_target))
+            if got:
+                legacy_assigned -= got
+                legacy_avail -= got
+                free_tokens += got
+                if legacy_avail <= 1:
+                    legacy_idle_since = None
 
         for name, rec in ordered:
             avail = avail_map[name]
@@ -261,8 +326,16 @@ def serve(base, tokens):
                     if avail_map[name] <= 1:
                         rec['idle_since'] = None
 
-        hungry = [name for name, _ in ordered if avail_map[name] == 0]
-        if hungry and free_tokens == 0:
+        hungry_leases = [name for name, _ in ordered if avail_map[name] == 0]
+        legacy_hungry = want_legacy and legacy_avail == 0 and legacy_assigned < legacy_target
+        if (hungry_leases or legacy_hungry) and free_tokens == 0:
+            if want_legacy and legacy_avail > 1 and legacy_idle_since is not None and (now_t - legacy_idle_since) >= BORROW_GRACE:
+                got = drain(legacy_fd, min(legacy_avail - 1, legacy_assigned))
+                if got:
+                    legacy_assigned -= got
+                    legacy_avail -= got
+                    legacy_idle_since = None
+                    free_tokens += got
             for name, rec in ordered:
                 avail = avail_map[name]
                 if avail > 1 and rec['idle_since'] is not None and (now_t - rec['idle_since']) >= BORROW_GRACE:
@@ -273,8 +346,19 @@ def serve(base, tokens):
                         rec['idle_since'] = None
                         free_tokens += got
 
+        if free_tokens > 0 and legacy_hungry:
+            give = min(legacy_target - legacy_assigned, free_tokens)
+            if give > 0:
+                try:
+                    written = os.write(legacy_fd, b'+' * give)
+                except BlockingIOError:
+                    written = 0
+                legacy_assigned += written
+                legacy_avail += written
+                free_tokens -= written
+
         if free_tokens > 0:
-            for name in hungry:
+            for name in hungry_leases:
                 if free_tokens <= 0:
                     break
                 rec = active[name]
@@ -289,10 +373,10 @@ def serve(base, tokens):
                     avail_map[name] += written
                     free_tokens -= written
 
-        if free_tokens > 0 and hungry:
+        if free_tokens > 0 and hungry_leases:
             idx = 0
             while free_tokens > 0:
-                name = hungry[idx % len(hungry)]
+                name = hungry_leases[idx % len(hungry_leases)]
                 rec = active[name]
                 try:
                     written = os.write(rec['fd'], b'+')
@@ -304,11 +388,20 @@ def serve(base, tokens):
                 free_tokens -= written
                 idx += 1
 
-        if free_tokens > 0 and not hungry:
+        if free_tokens > 0 and not hungry_leases:
+            if want_legacy and legacy_assigned < legacy_target:
+                give = min(legacy_target - legacy_assigned, free_tokens)
+                if give > 0:
+                    try:
+                        written = os.write(legacy_fd, b'+' * give)
+                    except BlockingIOError:
+                        written = 0
+                    legacy_assigned += written
+                    free_tokens -= written
             for name, rec in ordered:
                 if free_tokens <= 0:
                     break
-                target = tokens if n == 1 else fair_map[name]
+                target = tokens if m == 1 else fair_map[name]
                 need = target - rec['assigned']
                 if need > 0:
                     give = min(need, free_tokens)
@@ -320,33 +413,33 @@ def serve(base, tokens):
                     free_tokens -= written
 
     try:
+        woken = False
         while True:
-            now = time.monotonic()
-            if not ready or (now - last_legacy_check >= INTERVAL):
-                last_legacy_check = now
-                if not ready or not holders(fifo, os.getpid()):
-                    available = drain(legacy_fd)
-                    os.write(legacy_fd, b'+' * tokens)
-                    if ready and available != tokens:
-                        log.write(f'{time.strftime("%F %T")} idle pool held {available} of {tokens} tokens; reset\n')
-                if not ready:
-                    (base / 'daemon.json').write_text(json.dumps({
-                        'version': VERSION,
-                        'pid': os.getpid(),
-                        'tokens': tokens,
-                        'fifo': str(fifo),
-                        'leases': str(leases_dir),
-                    }) + '\n')
-                    ready = True
-
-            sync_leases()
-            timeout = ACTIVE_TICK if active else min(INTERVAL, 1.0)
+            sync_pool(woken=woken)
+            if not ready:
+                (base / 'daemon.json').write_text(json.dumps({
+                    'version': VERSION,
+                    'pid': os.getpid(),
+                    'tokens': tokens,
+                    'fifo': str(fifo),
+                    'leases': str(leases_dir),
+                }) + '\n')
+                ready = True
+            timeout = ACTIVE_TICK if (active or legacy_has_holders) else min(INTERVAL, 1.0)
             readable, _, _ = select.select([wake_r], [], [], timeout)
+            woken = bool(readable)
             if readable:
                 drain(wake_r)
     finally:
         for name in list(active):
-            close_lease(name, 'shutdown')
+            rec = active.pop(name)
+            try:
+                os.close(rec['fd'])
+            except OSError:
+                pass
+            if lock_is_free(rec['lock']) and not holders(rec['fifo'], os.getpid()):
+                rec['fifo'].unlink(missing_ok=True)
+                rec['lock'].unlink(missing_ok=True)
         os.close(legacy_fd)
         os.close(wake_r)
         os.close(wake_w)
@@ -376,17 +469,32 @@ def launch(base, tokens):
                      start_new_session=True, close_fds=True, cwd='/', env={**os.environ, **settings})
 
 
+def has_active_clients(base, daemon_pid):
+    """Whether any lease lock or shared-FIFO client is currently active."""
+    leases_dir = base / 'leases'
+    if leases_dir.is_dir():
+        for entry in leases_dir.glob('*.lock'):
+            if not entry.name.startswith('.') and not lock_is_free(entry):
+                return True
+    fifo = base / 'fifo'
+    return fifo.exists() and bool(holders(fifo, daemon_pid))
+
+
 def ensure(base, tokens):
     if any(character.isspace() for character in str(base)):
         raise SystemExit('the jobserver directory must not contain whitespace (CARGO_MAKEFLAGS is split on it)')
     state = read_state(base)
     if state and state.get('tokens') == tokens and state.get('version') == VERSION:
+        wake_daemon(base)
         return state
     base.mkdir(parents=True, exist_ok=True)
     with open(base / 'start.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = read_state(base)
         if state and (state.get('tokens') != tokens or state.get('version') != VERSION):
+            if has_active_clients(base, state['pid']):
+                wake_daemon(base)
+                return state
             stop(base)
             state = None
         if not state:

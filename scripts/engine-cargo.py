@@ -39,24 +39,50 @@ def load_module(name, filename):
     return module
 
 
-def pid_alive(pid):
+def reap_if_unlocked(path):
+    """Unlink a dead waiter's queue ticket if its exclusive flock is free.
+
+    Returns True when the ticket was dead/gone and does not block waiters behind it."""
     try:
-        os.kill(pid, 0)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
         return True
-    except ProcessLookupError:
+    except OSError:
         return False
-    except PermissionError:
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        # Verify path still refers to the exact inode we locked before unlinking.
+        try:
+            st_fd = os.fstat(fd)
+            st_path = os.lstat(path)
+            if (st_fd.st_dev, st_fd.st_ino) == (st_path.st_dev, st_path.st_ino):
+                os.unlink(path)
+        except OSError:
+            pass
         return True
+    finally:
+        os.close(fd)
 
 
 def acquire_slot(locks_dir, slots):
     locks_dir.mkdir(parents=True, exist_ok=True)
     queue_dir = locks_dir / 'queue'
     queue_dir.mkdir(parents=True, exist_ok=True)
-    ticket = queue_dir / f'{time.time_ns():020d}-{os.getpid()}'
-    ticket.write_text(f'{os.getpid()}\n')
-    waited = False
+    name = f'{time.time_ns():020d}-{os.getpid()}'
+    tmp_ticket = queue_dir / f'.tmp-{name}'
+    ticket = queue_dir / name
+    # Acquire an exclusive flock while hidden so scanners never see an unlocked ticket.
+    ticket_fd = os.open(tmp_ticket, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    published = False
     try:
+        fcntl.flock(ticket_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.write(ticket_fd, f'{os.getpid()}\n'.encode())
+        os.replace(tmp_ticket, ticket)
+        published = True
+        waited = False
         while True:
             alive_ahead = 0
             try:
@@ -64,14 +90,11 @@ def acquire_slot(locks_dir, slots):
             except OSError:
                 entries = []
             for entry in entries:
+                if entry.name.startswith('.'):
+                    continue
                 if entry.name == ticket.name:
                     break
-                parts = entry.name.rsplit('-', 1)
-                if len(parts) == 2 and parts[1].isdigit() and not pid_alive(int(parts[1])):
-                    try:
-                        os.unlink(entry.path)
-                    except OSError:
-                        pass
+                if reap_if_unlocked(entry.path):
                     continue
                 alive_ahead += 1
 
@@ -90,7 +113,14 @@ def acquire_slot(locks_dir, slots):
                 waited = True
             time.sleep(0.1 if alive_ahead == 0 else 0.25)
     finally:
-        ticket.unlink(missing_ok=True)
+        if published:
+            ticket.unlink(missing_ok=True)
+        else:
+            tmp_ticket.unlink(missing_ok=True)
+        try:
+            os.close(ticket_fd)
+        except OSError:
+            pass
 
 
 def maybe_seed_fresh(env):
@@ -136,16 +166,19 @@ def open_jobserver_lease(env):
     leases_dir = base / 'leases'
     leases_dir.mkdir(parents=True, exist_ok=True)
     name = f'{time.time_ns():020d}-{os.getpid()}'
+    tmp_lock = leases_dir / f'.tmp-{name}.lock'
     lock_path = leases_dir / f'{name}.lock'
     fifo_path = leases_dir / f'{name}.fifo'
     tmp_fifo = leases_dir / f'.tmp-{name}.fifo'
-    lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    lock_fd = os.open(tmp_lock, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.replace(tmp_lock, lock_path)
         os.mkfifo(tmp_fifo, 0o600)
         os.replace(tmp_fifo, fifo_path)
     except BaseException:
         os.close(lock_fd)
+        tmp_lock.unlink(missing_ok=True)
         tmp_fifo.unlink(missing_ok=True)
         fifo_path.unlink(missing_ok=True)
         lock_path.unlink(missing_ok=True)

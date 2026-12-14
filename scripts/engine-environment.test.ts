@@ -117,12 +117,14 @@ test("launcher shares one jobserver pool that refills tokens leaked by killed cl
   assert.equal(leak.status, 0, leak.stderr);
   const count = "import os,sys,time; time.sleep(0.5); fd=os.open(sys.argv[1], os.O_RDWR | os.O_NONBLOCK); n=len(os.read(fd, 64)); os.write(fd, b'+' * n); print(n)";
   assert.equal(spawnSync("python3", ["-c", count, fifo], { encoding: "utf8" }).stdout.trim(), "3");
-  // Per-invocation leased FIFOs reclaim 100% of tokens from a killed build while another stays active.
+  // Per-invocation leased FIFOs share one budget with the legacy FIFO, survive daemon restart, and reclaim killed leases.
   const leaseTest = `
-import fcntl, os, subprocess, sys, time
+import fcntl, importlib.util, os, subprocess, sys, time
 from pathlib import Path
 base = Path(sys.argv[1])
-js = Path(sys.argv[2])
+js_path, cargo_path = Path(sys.argv[2]), Path(sys.argv[3])
+spec = importlib.util.spec_from_file_location("js", js_path); js = importlib.util.module_from_spec(spec); spec.loader.exec_module(js)
+spec2 = importlib.util.spec_from_file_location("ec", cargo_path); ec = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(ec)
 leases = base / "leases"
 leases.mkdir(exist_ok=True)
 def open_lease(name):
@@ -130,21 +132,51 @@ def open_lease(name):
     lfd = os.open(lp, os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(lfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     os.mkfifo(fp, 0o600)
-    return lfd, os.open(fp, os.O_RDWR | os.O_NONBLOCK)
-l1, f1 = open_lease("001-a")
-l2, f2 = open_lease("002-b")
+    js.wake_daemon(base)
+    return lfd, os.open(fp, os.O_RDWR | os.O_NONBLOCK), fp, lp
+def drain_some(fd):
+    try: return os.read(fd, 64)
+    except BlockingIOError: return b""
+# 1. Single budget: legacy client holds 2 of 3 tokens; a lease gets at most 1 (never 3).
+leg = os.open(base / "fifo", os.O_RDWR | os.O_NONBLOCK)
+held = os.read(leg, 2)
+assert len(held) == 2, len(held)
+l1, f1, fp1, lp1 = open_lease("001-a")
 time.sleep(0.5)
-# Lease 1 drains its tokens and dies (lock closed) without returning them.
-try: os.read(f1, 64)
-except BlockingIOError: pass
+got_mixed = drain_some(f1)
+assert len(got_mixed) <= 1, f"budget doubled: {len(got_mixed)}"
+if got_mixed: os.write(f1, got_mixed)
+os.write(leg, held); os.close(leg)
+js.wake_daemon(base)
+# 2. ensure() with mismatched tokens must not restart while l1 is held.
+pid_before = js.read_state(base)["pid"]
+assert js.ensure(base, 8)["pid"] == pid_before
+# 3. Explicit stop() leaves locked lease files intact; restarted daemon adopts l1 and feeds tokens.
+js.stop(base)
+assert fp1.exists() and lp1.exists()
+js.ensure(base, 3)
+time.sleep(0.5)
+got_adopted = drain_some(f1)
+assert len(got_adopted) == 3, f"expected 3 after adoption, got {len(got_adopted)}"
+# 4. Killed lease (l1 closes without returning its 3 tokens) reclaims all 3 to active lease l2.
+l2, f2, _, _ = open_lease("002-b")
 os.close(l1); os.close(f1)
+js.wake_daemon(base)
 time.sleep(0.6)
-got = os.read(f2, 64)
-os.write(f2, got)
+got_reclaimed = drain_some(f2)
+os.write(f2, got_reclaimed)
 os.close(l2); os.close(f2)
-print(len(got))
+# 5. Flocked slot queue drops unlocked stale tickets even when PID is alive (PID reuse/zombie).
+q_root = base / "slot-test"
+(q_root / "queue").mkdir(parents=True)
+stale = q_root / "queue" / f"00000000000000000001-{os.getpid()}"
+stale.write_text(f"{os.getpid()}\\n")
+slot, sfd = ec.acquire_slot(q_root, 1)
+assert slot == 0 and not stale.exists()
+os.close(sfd)
+print(len(got_reclaimed))
 `;
-  assert.equal(spawnSync("python3", ["-c", leaseTest, directory, path.join(root, "scripts/engine-jobserver.py")], { encoding: "utf8" }).stdout.trim(), "3");
+  assert.equal(spawnSync("python3", ["-B", "-c", leaseTest, directory, path.join(root, "scripts/engine-jobserver.py"), path.join(root, "scripts/engine-cargo.py")], { encoding: "utf8", env }).stdout.trim(), "3");
   assert.deepEqual(JSON.parse(tool("stop").stdout), { stopped: true });
   assert.equal(JSON.parse(tool("status").stdout).running, false);
   // CARGO_MAKEFLAGS is whitespace-split, so such a pool path falls back to per-build jobs.

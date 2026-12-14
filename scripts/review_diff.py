@@ -308,14 +308,14 @@ def worktree_tracked_export(cwd=ROOT):
         raise Failure(f'cannot read tracked schema snapshots: {error}') from None
 
 
-def sdk_changes(base, server, head_export=None):
+def sdk_changes(base, server, head_export=None, persist=True):
     """(added, removed) or a notice string when the base export is unavailable."""
     if head_export is None:
         head_export = export_schema(server)
     head = sdk_names(head_export, json.loads((ROOT / PRESENTATION).read_text()))
     head_key = sdk_key('HEAD')
     clean = not git('status', '--porcelain', '--untracked-files=all', '--', *SDK_KEY_PATHS)
-    if clean:
+    if clean and persist:
         store_export(head_key, head_export)
     base_export = cached_export(sdk_key(base), head_key if clean else None, head_export, sdk_cache())
     if base_export is None:
@@ -484,7 +484,7 @@ def main():
     fresh.add_argument('--build', action='store_true', help='run the gate\'s test build first (standalone use)')
     fresh.add_argument('--built', action='store_true', help='the gate\'s test build has just run')
     fresh.add_argument('--cached', action='store_true',
-                       help='the gate reused a verified Rust cache pass (use built mtg-server if present, else verified tracked schemas)')
+                       help='the gate reused a verified Rust cache pass (compare tracked schema snapshots without reading target/engine)')
     fresh.add_argument('--identical', action='store_true',
                        help='release build, then fail on any compiler output, pod or wire difference from base')
     args = parser.parse_args()
@@ -506,19 +506,19 @@ def main():
         added, removed = kir_variant_changes(base_counts, head_counts)
         lines += listing('KIR variants added', added) + listing('KIR variants removed', removed)
         head_export = None
+        server = None
         if args.identical:
             built = Path(tempfile.mkdtemp(prefix='review-identical-build-'))
             server = rework_baseline().build(ROOT, built, 'release', server=True)[1]
-        elif args.build:
-            build_server()
-        if not args.identical:
+        elif args.cached:
+            head_export = worktree_tracked_export()
+        else:
+            if args.build:
+                build_server()
             server = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'debug/mtg-server'
-        if not server.is_file():
-            if args.cached:
-                head_export = worktree_tracked_export()
-            else:
+            if not server.is_file():
                 raise Failure(f'{server} is missing; rerun with --build')
-        sdk = sdk_changes(base, server, head_export=head_export)
+        sdk = sdk_changes(base, server, head_export=head_export, persist=not args.cached)
         if isinstance(sdk, str):
             lines.append(f'SDK names: {sdk}')
         else:
