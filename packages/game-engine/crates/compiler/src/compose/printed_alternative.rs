@@ -156,7 +156,7 @@ fn announced(clause: &ast::Condition, path: &str) -> Result<kir::Cond, Failure> 
         resolved: None,
         event_pattern: None,
         set: &set,
-        amount: &|_| Err(refuse("amount")),
+        amount: &|_, _| Err(refuse("amount")),
         reject: &refuse,
         object: None,
         at: condition::ReadAt::SpellAnnouncement,
