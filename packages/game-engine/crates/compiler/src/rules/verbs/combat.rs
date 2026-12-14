@@ -55,9 +55,7 @@ fn restrict(
                 .expect("an attached host"),
         ),
         // CR 400.7: the one permanent a pronoun names, never a moved one.
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => {
-            named(referent::permanent(cx, what)?)
-        }
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => named(referent::permanent(cx, what)?),
         other => return Err(operand("cant_recipient", variant(other))),
     };
     // CR 611.2a: a class of creatures is restricted until cleanup only.

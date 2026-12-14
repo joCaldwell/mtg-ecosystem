@@ -1257,8 +1257,8 @@ impl Walk<'_, '_> {
                 | R::AttackEachCombat
                 | R::AttackAsThoughNoDefender,
             ) if !filter.0.is_empty()
-                    && super::super::statics::declaration_pred_valid(filter)
-                    && !names_object(filter) =>
+                && super::super::statics::declaration_pred_valid(filter)
+                && !names_object(filter) =>
             {
                 Ok(())
             }
