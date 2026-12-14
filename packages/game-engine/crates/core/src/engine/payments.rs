@@ -355,10 +355,10 @@ fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quant
         }
     }
     if stack.kind.is_spell()
-        && stack.uses_printed_graveyard_route()
+        && !txn.is_spell_copy(stack)
+        && matches!(stack.cast_from, Zone::Graveyard { .. })
         && let Some(amount) = txn
-            .stack_definition(stack)?
-            .graveyard_costs
+            .graveyard_route_terms(txn.stack_definition(stack)?, stack.play_permission)
             .iter()
             .find_map(CostTerm::life)
     {

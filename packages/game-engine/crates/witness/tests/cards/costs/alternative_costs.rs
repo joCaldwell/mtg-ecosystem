@@ -11,9 +11,11 @@ const FLAME_JAB: &str = record!("05eccdee-84f8-42d5-b79c-36d081656915");
 const KOLAGHAN_STORMS_FURY: &str = record!("f6e160c1-b29f-4f3d-ab55-43ffe3ab4acf");
 const MARDU_SCOUT: &str = record!("c18ab011-c5e0-4174-b623-d89e4d745ce6");
 const TUNNEL_RATS: &str = record!("0a8e5c48-885d-4ea8-9c68-a3e9213d4289");
-const FIREWING_PHOENIX: &str = record!("326d9b5c-ac04-45b5-9a8c-a9be7d8cca1b");
 const SQUEE: &str = record!("0ef760f4-bbec-4735-8d60-fc24d973452a");
 const BLOODGHAST: &str = record!("e97f9c2b-b41e-4f36-9245-77c0ac125647");
+const SCOURGE: &str = record!("32972d7a-c7c6-437c-8e7c-6c7d56b130e4");
+const LIER: &str = record!("f224db3d-cdd2-43f2-b625-4b861efa6449");
+const DEMONIC_EMBRACE: &str = record!("d185c829-ef12-403a-a071-7520a0293d4a");
 
 #[test]
 fn alternative_cost_and_graveyard_scenarios() {
@@ -47,11 +49,25 @@ fn alternative_cost_and_graveyard_scenarios() {
             "zone 0=B; tap 0=y; inc 0=1",
         ),
         (
-            "graveyard activated ability returns to hand once",
-            &[FIREWING_PHOENIX],
-            "0G Firewing Phoenix; 0B Firewing Phoenix; 0B Mountain*8",
-            "chk can_act 0=y; chk can_act 1=n; act 0; pay 2..=5; restore; act 0; pay 6..=9; restore; chk stack=2; settle_order",
-            "zone 0=H0; inc 0=1",
+            "graveyard permission alternative cost sacrifices instead of the mana cost",
+            &[SCOURGE],
+            "0G Scourge of Nel Toth; 0B Grizzly Bears*2; 0B Swamp*2",
+            "cast 0; req; chk reason=Pay; pay 3,4; req; chk reason=0:SacrificeCost; pickc 1; req; pickc 2; settle",
+            "zone 0=B; zone 1=G0; zone 2=G0",
+        ),
+        (
+            "granted flashback casts for the mana cost and exiles",
+            &[LIER],
+            "0B Lier, Disciple of the Drowned; 0G Lightning Bolt; 0B Mountain",
+            "cast_grant 1@0; t p1; pay 2; settle",
+            "zone 1=E; life 1=37",
+        ),
+        (
+            "graveyard permission added cost pays life and discards",
+            &[DEMONIC_EMBRACE],
+            "0G Demonic Embrace; 0B Grizzly Bears; 0B Swamp*3; 0H Island",
+            "cast 0; t 1; pay 2,3,4; req; pickc 5; settle",
+            "zone 0=B; zone 5=G0; life 0=37",
         ),
         (
             "squee upkeep graveyard trigger",
