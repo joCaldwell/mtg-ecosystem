@@ -1,5 +1,5 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
@@ -144,13 +144,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [logOpen, setLogOpen] = useState(false);
   // A log line pointed at lights its objects.
   const [logLit, setLogLit] = useState<PlayEffect | null>(null);
-  // On a narrow table the drawer lies over the board's and hand's end, so it
-  // opens only when asked; one open as the table narrows closes.
-  const [narrow, setNarrow] = useState(false);
   const [panel, setPanel] = useState(() => effectsPanel(effectsAuto, anyEffects));
-  const nextPanel = effectsPanelAfter(panel, effectsAuto && !logOpen && !narrow, anyEffects);
+  const nextPanel = effectsPanelAfter(panel, effectsAuto && !logOpen, anyEffects);
   if (nextPanel !== panel) setPanel(nextPanel);
-  const narrowed = useCallback((now: boolean) => { setNarrow(now); if (now) setPanel((was) => was.open ? { ...was, open: false } : was); }, []);
   const effectsOpen = nextPanel.open && !logOpen;
   const setEffectsOpen = (open: boolean) => { setPanel({ open, any: anyEffects }); if (open) setLogOpen(false); };
   const logId = useId();
@@ -1622,7 +1618,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [stackHeld, releaseStack] = useStackHold(view.stack.length > 0 || !!beat.stack?.length || stackOrder !== null, view.turn.number);
   // A narrow table's stack peeks from the band: Effects then opens only when asked.
   const [stackPeeks, setStackPeeks] = useState(false);
-  const effectsShown = effectsOpen || (stackHeld && !logOpen && !stackPeeks && !narrow);
+  const effectsShown = effectsOpen || (stackHeld && !logOpen && !stackPeeks);
   const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals}
       onLight={(line) => setLogLit(line?.lights ? { id: `log:${line.key}`, text: '', source: { name: '' }, ends: 'ongoing', endsLabel: '', duration: '', cards: line.lights.cards ?? [], seats: line.lights.seats ?? [] } : null)} /> }
@@ -1719,11 +1715,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       effectMarks={effectMarks} onEffectMarksChange={onEffectMarksChange} rows={rows} onRowsChange={onRowsChange}
       cardMarks={cardMarks} onCardMarksChange={onCardMarksChange} textCards={textCards} onTextCardsChange={onTextCardsChange}
       onKeys={() => setKeysOpen(true)}
-      effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && anyEffects && !narrow) setEffectsOpen(true); }}
+      effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && anyEffects) setEffectsOpen(true); }}
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack} onStackPeek={setStackPeeks} onNarrow={narrowed}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack} onStackPeek={setStackPeeks}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : logOpen ? logLit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
         stage={browse && browsed ? { open: browse.open, onToggle: () => setBrowse({ ...browse, open: !browse.open }), origin: browsed.id,
