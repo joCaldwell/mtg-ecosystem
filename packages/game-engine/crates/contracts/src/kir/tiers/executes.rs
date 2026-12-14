@@ -234,11 +234,48 @@ fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
     });
 }
 
+fn paid_gate(node: &kir::Node) -> bool {
+    let kir::Node::If { condition, .. } = node else {
+        return false;
+    };
+    let mut paid = vec![];
+    paid_cost_reads(condition, &mut paid);
+    !paid.is_empty()
+}
+
+/// `node` with every cost-gated branch emptied, at every depth (a gate
+/// inside another `If`, `ForEach`, `Choose` or trigger program included).
+fn ungated(node: &kir::Node) -> kir::Node {
+    fn strip(node: &mut kir::Node) {
+        if paid_gate(node)
+            && let kir::Node::If {
+                then, otherwise, ..
+            } = node
+        {
+            **then = kir::Node::Seq(vec![]);
+            *otherwise = None;
+        }
+        let Ok(()) = node.try_children_mut(kir::Edges::ALL, &mut |child| {
+            strip(child);
+            Ok::<(), std::convert::Infallible>(())
+        });
+    }
+    let mut node = node.clone();
+    strip(&mut node);
+    node
+}
+
 /// The optional-cost identities a node reads. The engine announces all
-/// program targets, so it cannot admit a target in a cost-gated branch
-/// (CR 601.2c, 702.33d).
+/// program targets whether or not a cost is paid, so a cost-gated branch
+/// may read only a target announced either way: one `announced` (read
+/// outside every cost-gated branch) or one both branches read. A target
+/// only the paid branch reads is refused (CR 601.2c, 702.33d).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<(), String> {
+fn cost_conditions<'a>(
+    node: &'a kir::Node,
+    announced: &BTreeSet<u32>,
+    out: &mut Vec<&'a str>,
+) -> Result<(), String> {
     node.try_walk(kir::Edges::RESOLUTION, &mut |node| match node {
         kir::Node::If {
             condition,
@@ -247,11 +284,15 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         } => {
             let before = out.len();
             paid_cost_reads(condition, out);
+            let then = kir::target_slots(then);
+            let otherwise = otherwise
+                .as_deref()
+                .map(kir::target_slots)
+                .unwrap_or_default();
             if out.len() != before
-                && (!kir::target_slots(then).is_empty()
-                    || otherwise
-                        .as_ref()
-                        .is_some_and(|node| !kir::target_slots(node).is_empty()))
+                && then
+                    .symmetric_difference(&otherwise)
+                    .any(|slot| !announced.contains(slot))
             {
                 return cell("target", "cost_conditional_announcement");
             }
@@ -377,8 +418,13 @@ fn validate_program(
     }
     // CR 702.33d: a "kicked" condition reads a cost this spell declares.
     let mut paid = vec![];
+    let announced: BTreeSet<u32> = p
+        .instructions
+        .iter()
+        .flat_map(|Instruction::Kernel { node, .. }| kir::target_slots(&ungated(node)))
+        .collect();
     for Instruction::Kernel { node, .. } in &p.instructions {
-        cost_conditions(node, &mut paid)?;
+        cost_conditions(node, &announced, &mut paid)?;
     }
     if paid.iter().any(|id| {
         !p.optional_additional_costs
