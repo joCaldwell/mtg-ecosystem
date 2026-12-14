@@ -596,6 +596,13 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const closeStack = stacked && !busy ? () => { release(); onStackClose?.(); root.current?.focus({ preventScroll: true }); } : null;
   const opened = drawer?.open ? drawer : null;
   const aside = Boolean(opened || shownStack);
+  // Below 80rem the drawer lies over the board: it starts under the seat band
+  // (as the CSS container rule applies it), so every seat stays in reach.
+  const [bandEnd, setBandEnd] = useState(0);
+  useLayoutEffect(() => {
+    const at = band.current, table = root.current;
+    if (aside && at && table) setBandEnd(Math.round(at.getBoundingClientRect().bottom - table.getBoundingClientRect().top + 6));
+  }, [aside, box, fit]);
   // A drawer or viewer opening takes over from the preview.
   const covered = Boolean(opened) || Boolean(overlay);
   useEffect(() => {
@@ -695,7 +702,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         data-bare={!opened || opened.bare || undefined} data-peek={listed && !opened || undefined}
         // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
         style={{ ...fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } : {},
-          ...listed && !opened ? { insetBlockStart: listTop } : {} } as CSSProperties}
+          ...bandEnd ? { '--game-band-end': `${bandEnd}px` } : {},
+          ...listed && !opened ? { insetBlockStart: Math.max(listTop, bandEnd) } : {} } as CSSProperties}
         onKeyDown={closeStack ? (e) => {
           // From the stack section only, and after an open overlay; a stack
           // opened from its peek closes itself instead.
