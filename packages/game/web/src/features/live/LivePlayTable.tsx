@@ -930,7 +930,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // A mana-only source stays clickable but unlit; the preview lists each action.
       const { quiet, offers } = cardOffers(asked!, here);
       const verb = verbs.length === 1 ? verbs[0]! : `${here.length} choices`;
-      return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked,
+      // A seat's chip says core's action, not the target slot's name.
+      const actions = [...new Set(here.map((option) => option.action))];
+      const action = verbs.length === 1 && actions.length === 1 ? actions[0] : undefined;
+      return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
         ...(count > 1 ? { count } : {}), ...(payment && pick.single ? { grouped: true } : {}), ...(quiet ? { quiet } : {}), ...(offers.length ? { offers: offers.map(({ label, mana }) => ({ label, quiet: mana })) } : {}) };
     },
     choose: (id) => {

@@ -10,6 +10,8 @@ export interface TableOption {
   readonly slot: number;
   /** What choosing it does, short: "Cast", "Target". */
   readonly verb: string;
+  /** Core's own action word ("Target") when `verb` names a target slot instead, for a seat's chip. */
+  readonly action?: string;
   /** The full option text, as the decision context words it. */
   readonly label: string;
   readonly handle: string | null;
@@ -94,6 +96,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     const role = slot.role.role === 'target' && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
     const verb = role ?? label?.verb;
     return { index, slot: i, verb: verb && label?.ordinal ? `${verb} · ${label.ordinal}` : verb ?? option.label, label: option.label,
+      ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
       object: option.object ?? null, oracle: option.oracle ?? null,
       ...(option.color ? { color: option.color } : {}) };

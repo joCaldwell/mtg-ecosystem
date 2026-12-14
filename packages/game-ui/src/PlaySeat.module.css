@@ -143,9 +143,8 @@ button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)
 .life[data-out] { --game-life: var(--game-disabled); }
 
 /* The name over the seat's counters. */
-/* Nothing paints outside the chip: the name keeps room, and a long
-   choice label ellipsizes rather than pushing past the edge. The clip
-   reaches back over the gap before it for the turn dot. */
+/* Nothing paints outside the chip: the name gives way to the choice's
+   verb. The clip reaches back over the gap before it for the turn dot. */
 .id { flex: 1 1 0; display: grid; align-content: center; gap: .1875rem; min-inline-size: 0; clip-path: inset(-2px -2px -2px -.75rem); }
 .top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; }
 .name {
