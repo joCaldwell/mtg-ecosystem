@@ -863,3 +863,18 @@ test("an ability goes on the stack with its source's card, and is gone once it l
   assert.deepEqual(shown(t).slice(-4).map((e) => [e.kind, e.on, e.from]),
     [["ability", true, undefined], ["ability", true, "stack"], ["resolve", undefined, undefined], ["ability", false, undefined]]);
 });
+test("a copied spell keeps its targets and is gone once it leaves the stack; mana and a tap are one step", () => {
+  const t = table(["id-squadron-hawk"]);
+  const [hawk] = field(t, "id-squadron-hawk");
+  t.act({ type: "move", ids: [hawk], zone: "stack", intent: "cast" });
+  t.act({ type: "targets", id: hawk, targets: [{ seat: 0 }] });
+  t.act({ type: "copy", id: hawk });
+  const copy = reload(t).frame.objects[ids(t).stack[1]!]!;
+  assert.deepEqual([copy.copy, copy.token, copy.targets], [true, true, [{ seat: 0 }]]);
+  t.act({ type: "move", ids: [copy.id], zone: "graveyard" });
+  t.act({ type: "move", ids: [hawk], zone: "battlefield", intent: "resolve" });
+  assert.deepEqual([ids(t).stack, ids(t).graveyard], [[], []]);
+  const steps = t.view.session.past.length;
+  t.act({ type: "batch", actions: [{ type: "mana", delta: { G: 2 } }, { type: "tap", ids: [hawk], tapped: true }] });
+  assert.deepEqual([t.view.session.frame.player.mana, t.view.session.frame.objects[hawk]!.tapped, t.view.session.past.length], [{ G: 2 }, true, steps + 1]);
+});
