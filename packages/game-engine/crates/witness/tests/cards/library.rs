@@ -265,7 +265,7 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             &[LEY_WEAVER, LORE_WEAVER],
             "profile=r4-library-witness; unstarted; empty; 0H Ley Weaver; 0B Forest*4; 1L Lore Weaver; 1L Island",
             "cast 0; pay 1..=4; to_choice; t p1; choice; chk reason=1:OptionalEffect; opt y; choice; chk reason=1:SearchLibrary; chk private 1=2; pickc 5; settle",
-            "zone 5=H1; zone 6=L1; shuffles 1=1; shuffles 0=0; known 0=1; known 2=1",
+            "zone 5=H1; zone 6=L1; shuffles 1=1; shuffles 0=0; known 0=1/; known 2=1/",
         ),
         (
             "partner with declined",
