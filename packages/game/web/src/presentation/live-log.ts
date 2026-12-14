@@ -519,10 +519,8 @@ function departures(lines: Lines, before: View, events: readonly VisibleTableEve
   };
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'departed') continue;
-    // An outcome heads what its resolution did; a counter's, its counterspell's.
-    // A resolution begun in an earlier view (a choice paused it) heads this one.
-    const cause = e.outcome.result === 'countered' ? e.outcome.by : e.handle;
-    lines.at = eventAt(events, (r) => r.kind === 'resolving' && r.handle === cause) ?? (e.outcome.result === 'removed' ? i : -1);
+    // An outcome reads where core sent it: after what its resolution did.
+    lines.at = i;
     const entry = before.stack.find((s) => s.handle === e.handle);
     // A cast or activation backed out before it finished was never logged.
     if (!entry?.cast_complete) continue;
