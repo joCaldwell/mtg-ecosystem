@@ -119,10 +119,10 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
         : <TableAction tone="go" className={effects ? styles.long : undefined} disabled={busy || !pay} onClick={pay ?? undefined} aria-label={label} title={label}
           keys={['Space']} keysIdle={!pay}><Swap shown={label} labels={alternative ? [] : ['Continue']} /></TableAction>}
       <TableAction disabled={busy || !auto} onClick={auto ?? undefined}>Auto</TableAction>
-      <TableAction className={styles.icon} disabled={busy || !undo} onClick={undo ?? undefined} aria-label="Undo" title="Undo · Esc" aria-keyshortcuts="Control+Z Meta+Z">
+      <TableAction className={styles.icon} disabled={busy || !undo} onClick={undo ?? undefined} aria-label="Undo" title="Undo · Esc" aria-keyshortcuts="Escape Control+Z Meta+Z">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
       </TableAction>
-      <TableAction disabled={busy || !cancelLabel && !plan.length} onClick={cancel} aria-keyshortcuts="Escape">{cancelLabel ?? 'Clear'}</TableAction>
+      <TableAction disabled={busy || !cancelLabel && !plan.length} onClick={cancel}>{cancelLabel ?? 'Clear'}</TableAction>
     </div>
   </TableActions>;
 }

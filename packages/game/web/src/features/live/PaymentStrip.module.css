@@ -36,7 +36,8 @@
 .swap { display: inline-grid; }
 .swap > * { grid-area: 1 / 1; text-align: center; }
 .swap > [aria-hidden] { visibility: hidden; }
-/* Continue holds Pay's slot, Space cap's room included. */
+/* Continue holds Pay's slot, Space cap and Pay's weight included. */
+.actions > button.keyless { font-weight: 600; }
 .keyless kbd { visibility: hidden; }
 .actions > .icon { inline-size: 2.5rem; padding: 0; }
 .actions > .icon svg { inline-size: 1.125rem; block-size: 1.125rem; }
