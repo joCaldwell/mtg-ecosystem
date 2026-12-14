@@ -166,5 +166,6 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
   cursor: pointer;
 }
 .splitColor:hover:not(:disabled), .splitColor:focus-visible { background: rgb(255 255 255 / .086); outline: none; }
-.splitColor:disabled { cursor: default; }
+/* At its cap the symbol keeps its own state; no host dims the row. */
+.splitColor:disabled { opacity: 1; cursor: default; }
 .splitGo { margin-block-start: .375rem; inline-size: 100%; }
