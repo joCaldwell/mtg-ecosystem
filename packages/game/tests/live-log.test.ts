@@ -139,9 +139,14 @@ test('a land played from the graveyard reads as a land play from there', () => {
   const both = read(view({ objects: [card('g2', 'land', yard()), card('h2', 'land', hand())] }), view({ lands: 1, objects: [card('b2', 'land', field), card('b3', 'land', field)] }));
   assert.deepEqual(lines(both).sort(), ['You: Played [Plain Land]', 'You: Put [Plain Land] onto the battlefield from the graveyard']);
 });
-test('a permanent phasing out reads as such', () => {
-  const log = read(view({ objects: [card('b1', 'bear', field, 1)] }), view({ objects: [card('b1', 'bear', field, 1, { phased_out: true })] }));
-  assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out']);
+test('core\'s phasing reads where it happened: out before the spell resolves, in under the new turn', () => {
+  const bear = (extra = {}) => card('b1', 'bear', field, 1, extra), zap = card('g3', 'bolt', yard());
+  const [a, b, c] = steps(view({ objects: [bear(), card('s3', 'bolt', stack)], stack: [spell('s3', 0, { handle: 'k3' })] }),
+    view({ objects: [bear({ phased_out: true }), zap] }), view({ turn: 4, step: 'upkeep', objects: [bear(), zap] }));
+  const log = observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'phased_out', objects: ['b1'] }, { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }] },
+    { ...c!, events: [{ kind: 'phased_in', objects: ['b1'] }] }]);
+  assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out', 'You: [Zap] resolved', 'Seat 2: [Bear] phased in']);
+  assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4]);
 });
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
   const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }] });

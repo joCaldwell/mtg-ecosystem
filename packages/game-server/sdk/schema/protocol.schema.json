@@ -67472,6 +67472,48 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.26b, 702.26g: permanents that phased out together in place,\nattachments included. Handles only: a face-down one stays unnamed.",
+            "properties": {
+              "kind": {
+                "const": "phased_out",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "objects"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.26c, 502.1: permanents that phased in together, in their\ncontroller's untap step.",
+            "properties": {
+              "kind": {
+                "const": "phased_in",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "objects"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "count": {
                 "$ref": "#/definitions/ExactQuantity"
