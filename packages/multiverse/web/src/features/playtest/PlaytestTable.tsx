@@ -174,7 +174,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const act = (action: PlaytestAction | Build) => {
     // The top object moved off a peeking stack lifts its name out, as live's departure beat does.
     const top = latest.current.session.frame.zones.stack.at(-1);
-    if (top && typeof action !== "function" && leavesStack(action, top)) departPeek(document, top, PEEK_DEPART_MS);
+    if (top && typeof action !== "function" && leavesStack(action, top) && !document.querySelector("[data-play-stack]")) departPeek(document, top, PEEK_DEPART_MS);
     void perform(action);
   };
   async function perform(action: PlaytestAction | Build) {
