@@ -36,7 +36,9 @@ pub(super) fn target_group(
         ),
         Ok(ResolvedRef::SpellTarget(target)) if target.plural => {
             let count = match cx.program.variable_target_count() {
-                Some(kir::VariableTargetCount::X) => Some(1),
+                Some(kir::VariableTargetCount::X | kir::VariableTargetCount::Computed { .. }) => {
+                    Some(1)
+                }
                 _ => cx.program.target_group(),
             };
             (Some(target.selection.clone()), count)

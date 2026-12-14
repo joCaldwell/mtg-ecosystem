@@ -94,3 +94,7 @@
 .labels { display: inline-grid; justify-items: center; }
 .labels > * { grid-area: 1 / 1; }
 .labels > [aria-hidden] { visibility: hidden; }
+/* The stage's bar keeps one size for every count, a lone card's two moves
+   or several cards' Confirm alike, so its rim holds still from open to exit. */
+.stageBar [data-zone="l"] { min-inline-size: 15rem; }
+.stageBar [data-zone="r"] { min-inline-size: 20rem; justify-content: flex-end; }
