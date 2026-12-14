@@ -1889,15 +1889,27 @@ fn tap_payment_holds<'a>(
 
 /// CR 601.2i, 202.3e, 708.2: use the spell's frozen appearance and the
 /// mana value of the committed cast, including announced X.
-fn cast_spell_holds(
+pub(super) fn cast_spell_holds(
     txn: &RulesTxn,
-    spell: &Pred,
+    pattern: &EventPattern,
     cast: &CastOccurrence,
     you: PlayerId,
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    cast_facts_hold(txn, spell, cast.stack_id, &cast.spell, you, live, identity)
+    let EventPattern::Cast {
+        caster,
+        spell,
+        from,
+        not_from,
+        ..
+    } = pattern
+    else {
+        return false;
+    };
+    player_in(caster, Some(cast.caster), you)
+        && cast_zone_holds(*from, *not_from, cast.cast_from, you)
+        && cast_facts_hold(txn, spell, cast.stack_id, &cast.spell, you, live, identity)
 }
 
 /// [`cast_spell_holds`] for the spell `facts` cast as `stack_id`.

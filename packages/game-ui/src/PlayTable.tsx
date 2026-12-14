@@ -492,24 +492,32 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect() ?? outer;
       const floor = promptRef.current?.getBoundingClientRect().top ?? field.bottom;
       const width = overlayRef.current!.offsetWidth, height = overlayRef.current!.offsetHeight;
-      // Place the chooser above its source on clear felt. If a row above
-      // blocks it, try sliding it along the source before using its face.
+      // Place the chooser on clear felt above its source, else below it,
+      // sliding it along the source past other cards before using its face.
       const middle = card ? card.left + card.width / 2 : field.left + field.width / 2;
-      const top = Math.min(card?.top ?? floor, floor) - gap - height;
-      const obstacles = Array.from(frame.querySelectorAll('[data-play-field] [data-play-card]'))
-        .filter(el => el !== face).map(el => el.getBoundingClientRect())
-        .filter(rect => rect.top < top + height && rect.bottom > top);
-      const left = [middle - width / 2, ...obstacles.flatMap(rect => [rect.left - width - 4, rect.right + 4])]
-        .map(x => Math.max(field.left, Math.min(x, field.right - width)))
-        .filter(x => x <= middle && x + width >= middle)
-        .sort((a, b) => Math.abs(a + width / 2 - middle) - Math.abs(b + width / 2 - middle))
-        .find(x => !obstacles.some(rect => rect.left < x + width && rect.right > x));
-      const above = left !== undefined && top >= field.top;
-      const position = card && !above ? {
+      const cards = Array.from(frame.querySelectorAll('[data-play-field] [data-play-card]'))
+        .filter(el => el !== face).map(el => el.getBoundingClientRect());
+      const clear = (top: number) => {
+        if (top < field.top || top + height > floor) return undefined;
+        const obstacles = cards.filter(rect => rect.top < top + height && rect.bottom > top);
+        return [middle - width / 2, ...obstacles.flatMap(rect => [rect.left - width - 4, rect.right + 4])]
+          .map(x => Math.max(field.left, Math.min(x, field.right - width)))
+          .filter(x => x <= middle && x + width >= middle)
+          .sort((a, b) => Math.abs(a + width / 2 - middle) - Math.abs(b + width / 2 - middle))
+          .find(x => !obstacles.some(rect => rect.left < x + width && rect.right > x));
+      };
+      // With no clear felt, covering a neighbour beats covering the source.
+      const above = Math.min(card?.top ?? floor, floor) - gap - height;
+      const sides = [above, ...(card ? [card.bottom + gap] : [])];
+      const fits = (y: number) => y >= field.top && y + height <= floor;
+      const top = sides.find(y => clear(y) !== undefined) ?? (card ? sides.find(fits) : undefined);
+      const left = top === undefined ? undefined
+        : clear(top) ?? Math.max(field.left, Math.min(middle - width / 2, field.right - width));
+      const position = card && top === undefined ? {
         left: card.left - outer.left, top: card.top - outer.top,
         width: card.width, maxHeight: card.height,
       } : {
-        left: (left ?? field.left) - outer.left, top: Math.max(field.top, top) - outer.top,
+        left: (left ?? field.left) - outer.left, top: Math.max(field.top, top ?? above) - outer.top,
         maxWidth: field.width, maxHeight: floor - field.top - gap,
       };
       setOverlayBox(prev => JSON.stringify(prev) === JSON.stringify(position) ? prev : position);

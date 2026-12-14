@@ -1,6 +1,7 @@
 //! Resolution-created abilities (CR 400.7j, 603.7, 603.12).
 //! Delayed step triggers lower a one-shot body through the shared verb lowerer,
 //! or move the objects the immediately preceding creation made (CR 603.7c).
+//! Turn watches follow a targeted permanent dying or the next matching cast.
 //! A reflexive trigger after a resolution payment is that payment's body
 //! (`control::peel`); one after an action reads that action's result.
 //! Departure-trigger returns require a captured object and are rejected until
@@ -30,12 +31,37 @@ pub(crate) fn delayed(
     let event = match effect.duration.as_deref() {
         None => delayed_step(effect, context, false)?,
         Some(ast::Duration::ThisTurn(_)) => {
-            if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
-                || effect.next_only.is_some()
-            {
-                return Err(reject("occurrence"));
+            // CR 603.7b, d–e: "next" consumes the watch once even with
+            // a duration. A repeating cast watch has no representation.
+            if let ast::Trigger::Cast(cast) = effect.trigger.as_ref() {
+                if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next
+                    || effect.next_only.is_none()
+                {
+                    return Err(reject("occurrence"));
+                }
+                if !matches!(cast.who.as_ref(), ast::PlayerRef::You(_))
+                    || effect
+                        .trigger
+                        .first_unread_field(&["who", "what", "from", "notFrom"])
+                        .is_some()
+                {
+                    return Err(reject("trigger"));
+                }
+                DelayedEvent {
+                    pattern: crate::rules::cast_trigger(cast, context)?,
+                    next_turn_only: false,
+                    this_turn: true,
+                }
+            } else {
+                if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+                    || effect.next_only.is_some()
+                {
+                    return Err(reject("occurrence"));
+                }
+                DelayedEvent::target_dies_this_turn(
+                    watched_target.ok_or_else(|| reject("duration"))?,
+                )
             }
-            DelayedEvent::target_dies_this_turn(watched_target.ok_or_else(|| reject("duration"))?)
         }
         Some(_) => return Err(reject("duration")),
     };
@@ -112,7 +138,7 @@ fn delayed_on(
                 .map_err(|_| reject("unproved_capture"))?,
         )
     } else {
-        created_result(child, enclosing, context)?
+        captured_result(child, enclosing, context, source_block)?
     };
     scope.captured_result = capture_from;
     let capture_operand = match child {
@@ -287,13 +313,13 @@ fn delayed_step(
     }
 }
 
-/// The instruction whose created objects the delayed `step` acts on: the
-/// account resolves its object to the result of the step lowered to the
-/// enclosing program's last instruction, a token creation (CR 111.1, 608.2c).
-fn created_result(
+/// CR 111.1, 400.7j, 603.7c: the account names an earlier battlefield
+/// move or the immediately preceding creation by this controller.
+fn captured_result(
     step: &ast::Effect,
     enclosing: &SpellProgram,
     context: Context,
+    source_block: u32,
 ) -> Result<Option<u32>, Failure> {
     let what = match step {
         ast::Effect::Exile(step) => &step.what,
@@ -301,9 +327,16 @@ fn created_result(
         ast::Effect::Sacrifice(step) => &step.what,
         _ => return Ok(None),
     };
-    let Some(producer) = crate::references::objects_result_instruction(what) else {
+    let Some(producer) = crate::references::capture_instruction(what) else {
         return Ok(None);
     };
+    if enclosing
+        .instructions
+        .get(producer..)
+        .is_some_and(|range| Instruction::captures_battlefield_move(range, source_block))
+    {
+        return Ok(u32::try_from(producer).ok());
+    }
     if producer.checked_add(1) != Some(enclosing.instructions.len()) {
         return Ok(None);
     }

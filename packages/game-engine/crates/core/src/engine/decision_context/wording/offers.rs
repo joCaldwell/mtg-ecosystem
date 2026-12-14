@@ -2,7 +2,7 @@
 use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
-    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, SelectionZone},
+    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, Ref, SelectionZone},
 };
 use replacement::ReplacementChoice;
 
@@ -55,11 +55,35 @@ fn first_step(mut node: &Node) -> &Node {
     node
 }
 
-fn movement(node: &Node) -> Option<&Destination> {
+/// CR 608.2c, 614.1a: where a pick is instructed to go: a search's own
+/// destination, a verb's own pick, or a choice whose first unconditional
+/// step moves exactly the chosen cards. Any other first step (a reveal, a
+/// condition, another object) gives none, so no later step is guessed.
+pub(super) fn movement(node: &Node) -> Option<&Destination> {
+    if let Node::Choose { var, body, .. } = node {
+        return match first_step(body).verb()? {
+            Verb::Move { what, to } if moves_chosen(what, *var) => Some(to),
+            _ => None,
+        };
+    }
     match first_step(node).verb()? {
         Verb::Search { search, .. } => Some(&search.to),
         Verb::Move { to, .. } => Some(to),
         _ => None,
+    }
+}
+
+fn moves_chosen(what: &SetExpr, var: u32) -> bool {
+    match what {
+        SetExpr::Revealed {
+            var: v,
+            filter,
+            except: None,
+        } => *v == var && filter.0.is_empty(),
+        SetExpr::Pool {
+            pool: Ref::BoundVar { id },
+        } => *id == var,
+        _ => false,
     }
 }
 
@@ -103,7 +127,11 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         }
         _ => node,
     };
-    match effect.and_then(movement) {
+    let to = match node {
+        Some(choice @ Node::Choose { .. }) => movement(choice),
+        _ => effect.and_then(movement),
+    };
+    match to {
         Some(OwnerHand) if inspected => (
             if max == 1 {
                 "Take a card into hand"
@@ -190,16 +218,16 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
     }
 }
 
-pub(super) fn tap_payment(txn: &RulesTxn) -> (&'static str, &'static str) {
+pub(super) fn tap_payment(txn: &RulesTxn) -> &'static str {
     if txn
         .top()
         .ok()
         .and_then(|e| txn.stack_definition(e).ok())
         .is_some_and(|d| d.convoke)
     {
-        ("Tap creatures for convoke", "Convoke")
+        "Convoke"
     } else {
-        ("Tap artifacts for improvise", "Improvise")
+        "Improvise"
     }
 }
 
@@ -210,7 +238,6 @@ pub(super) fn chosen(
     use CostChoiceAction::*;
     let spending = matches!(txn.state.rules.frame, Frame::SpendMana { .. });
     let (prompt, action) = match action {
-        Tap if spending => tap_payment(txn),
         Tap if matches!(txn.state.rules.frame, Frame::ChosenObjectCost { .. })
             && txn
                 .top()

@@ -11,8 +11,8 @@
   font: 500 clamp(12px, 1.17cqw, 16px)/1.3 var(--game-sans);
 }
 .gallery:focus { outline: none; }
-.gallery button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-.gallery button:focus-visible { outline: 2px solid #ffd883; outline-offset: 2px; }
+.gallery button:where(:not([role^='menuitem'])) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.gallery button:where(:not([role^='menuitem'])):focus-visible { outline: 2px solid #ffd883; outline-offset: 2px; }
 .gallery svg { inline-size: 16px; block-size: 16px; flex: none; }
 
 .heading { display: flex; align-items: center; gap: .85em; }
@@ -29,9 +29,7 @@
 .find:focus-within { box-shadow: 0 0 0 1px #ebbf7b; }
 .find input { inline-size: 100%; min-inline-size: 0; border: 0; background: none; color: #fff; font: inherit; outline: none; }
 .find input::placeholder { color: #adafae; }
-.tools select { padding: .5em .1em; border: 0; background: none; color: #ddd; font: inherit; outline: none; cursor: pointer; }
-.tools select option { background: #171817; }
-.tools select:focus-visible { outline: 1px solid #ffb776; }
+.gallery .pick { padding: .5em .1em; color: #ddd; }
 .size { display: flex; align-items: center; }
 .size[hidden] { display: none; }
 .size input { inline-size: clamp(60px, 8cqw, 108px); block-size: 4px; margin: 0; accent-color: #ece9df; cursor: pointer; }
@@ -87,9 +85,6 @@
 
 .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #ddd; }
 
-.labels { display: inline-grid; justify-items: center; }
-.labels > * { grid-area: 1 / 1; }
-.labels > [aria-hidden] { visibility: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   .list [data-play-card] { transition: none; }
