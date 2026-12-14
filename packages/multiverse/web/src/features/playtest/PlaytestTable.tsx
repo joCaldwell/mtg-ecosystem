@@ -443,7 +443,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const galleryOrder = viewer ? ownedIds(v, viewZone!, viewSeat!) : [];
   const galleryCards = (viewZone === "library" ? galleryOrder : [...galleryOrder].reverse()).map(card);
   const galleryTitle = viewZone ? cut < 0 ? ZONE_LABELS[viewZone] : `${seatName(v, viewSeat!)}, ${ZONE_LABELS[viewZone]}` : "";
-  const galleryBar = browse && viewer && <GalleryBar className={styles.stageBar} title={galleryTitle} noun={ZONE_LABELS[viewZone!].toLowerCase()}
+  const galleryBar = browse && viewer && <GalleryBar title={galleryTitle} noun={ZONE_LABELS[viewZone!].toLowerCase()}
     count={galleryOrder.length} selected={galleryOrder.filter((id) => selectedIds.includes(id)).length}
     open={browse.open} onToggle={galleryToggle} onClose={() => setBrowse(null)} />;
   const scryToggle = () => scrying && setScry({ ...scrying, hidden: !scrying.hidden });

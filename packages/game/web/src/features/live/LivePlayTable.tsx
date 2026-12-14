@@ -993,21 +993,22 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     }
     return [...seen];
   }, [pick, asked, passing, forcing, pairing, sources, running, aliases, reachable, explanation, cards]);
-  const galleryOn = galleryIds.length >= GALLERY_FROM;
-  const galleryOpen = galleryOn && galleryAway !== requestKey;
-  // Its cards in their pile's order when they share one, named by its zone and owner.
+  // The candidates' zone when they share one: a searched library shows every
+  // card core lets the viewer see in it, those it does not offer dimmed; a
+  // public pile in its own order. Named by the zone and its owner.
   const galleryShown = useMemo(() => {
-    if (!galleryOn) return null;
-    const homes = new Set(galleryIds.map((id) => {
-      const object = view.objects.find((o) => o.handle === id);
-      return object ? object.owner === view.viewer ? object.zone.zone : `${seatHandle(object.owner)}:${object.zone.zone}` : '';
-    }));
+    if (!galleryIds.length) return null;
+    const homeOf = (o: View['objects'][number]) => o.owner === view.viewer ? o.zone.zone : `${seatHandle(o.owner)}:${o.zone.zone}`;
+    const homes = new Set(galleryIds.map((id) => { const o = view.objects.find((x) => x.handle === id); return o ? homeOf(o) : ''; }));
     const home = homes.size === 1 ? [...homes][0]! : '';
     const pile = home ? allPiles.find((p) => p.id === home) : undefined;
-    const inPile = pileCards.get(home)?.filter((card) => galleryIds.includes(card.id));
-    const shown = inPile?.length === galleryIds.length ? inPile : galleryIds.map((id) => cardAt(id)!);
+    const shown = !pile ? galleryIds.map((id) => cardAt(id)!)
+      : pileCards.get(home) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
+    if (shown.length < GALLERY_FROM) return null;
     return { title: pile ? pileTitle(pile) : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null, cards: shown };
-  }, [galleryOn, galleryIds, pileCards, view, chipNames, cards]);
+  }, [galleryIds, pileCards, view, chipNames, cards]);
+  const galleryOn = !!galleryShown;
+  const galleryOpen = galleryOn && galleryAway !== requestKey;
   const eligible = useMemo(() => new Set(pick?.options.flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : []) ?? []), [pick, aliases]);
   const toggleGallery = () => setGalleryAway(galleryOpen ? requestKey : null);
   // Whether core admits declaring nothing, read while the draft was empty:
@@ -1649,7 +1650,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
             card={(id) => cardAt(id)!} rows={onStage.rows} placement={shelved.placement} busy={!current || !!carried}
             onChange={(placement) => setShelf({ ...shelved, placement })} /> }
           : galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin,
-          content: <Gallery key={requestKey} title={galleryShown.title} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
+          content: <Gallery key={requestKey} title={galleryShown.title} detail={explanation?.detail} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
             eligible={eligible} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /> } : null}
         {...overlay} />
     </div>

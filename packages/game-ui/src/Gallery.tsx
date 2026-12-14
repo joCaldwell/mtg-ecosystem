@@ -25,8 +25,10 @@ type Sort = 'order' | 'name' | 'type';
  * `ordered`, a drag reorders the zone. It holds no rules: what is legal,
  * how many and where come from the host. Hidden, it keeps its search,
  * filters and scroll. */
-export function Gallery({ title, cards, zone, eligible, ordered = false, display, onDisplay, onView }: {
+export function Gallery({ title, detail, cards, zone, eligible, ordered = false, display, onDisplay, onView }: {
   readonly title: string;
+  /** The host's line under the title, verbatim, such as where found cards go; nothing when absent. */
+  readonly detail?: string | null | undefined;
   /** In zone order: a pile's top first. */
   readonly cards: readonly PlayCard[];
   /** The zone the cards' gestures name, as PlayCardView's. */
@@ -128,6 +130,7 @@ export function Gallery({ title, cards, zone, eligible, ordered = false, display
     <header className={styles.heading}>
       <h2>{title}</h2>
       <small>{shown.length === cards.length ? '' : `${shown.length} of `}{cards.length} {cards.length === 1 ? 'card' : 'cards'}</small>
+      {detail && <p className={styles.detail}>{detail}</p>}
       {some && <button type="button" className={styles.only} aria-pressed={only} onClick={() => setOnly(!only)}>Eligible only</button>}
       <button type="button" className={styles.peek} onClick={onView}><PlayIcon name="eye" />View table</button>
     </header>
