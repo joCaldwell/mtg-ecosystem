@@ -96,7 +96,7 @@ export function preloadFaces(card: PlayCard) {
 
 function DefaultText({ face }: { face: PlayFace }) {
   return <>
-    <span className={styles.textName}>{face.name}{face.manaCost && <span className={styles.textCost}><PlayManaText text={face.manaCost} /></span>}</span>
+    <span className={styles.textName}><span data-face-name="">{face.name}</span>{face.manaCost && <span className={styles.textCost}><PlayManaText text={face.manaCost} /></span>}</span>
     {face.typeLine && <span className={styles.textType}>{face.typeLine}</span>}
     {face.text && <span className={styles.textRules} data-play-rules=""><PlayManaText text={face.text} /></span>}
     {face.stats && <span className={styles.textStats} data-printed-stats="">{face.stats}</span>}
