@@ -3,8 +3,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Cond, CondSite, HistoryQuery, check_cond, check_trigger_gate};
-#[cfg(feature = "testkit")]
-pub const SEEDS: &str = "dd3d4d96-1e88-49e1-8276-7f62c22ad91a";
 
 /// CR 603.4: the audited intervening clause of a triggered ability, as the
 /// condition it reads.

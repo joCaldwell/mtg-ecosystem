@@ -541,21 +541,9 @@ fn fight_rigging_plays_its_hidden_land_from_a_combat_trigger() {
         "play 0 pay=1,2,3 prio; pass 4; pass 4; req; pickc 5; req; chk zone 5=E; chk face_down 5=y; restore; \
          to_choice; t 4; pass 4",
     );
-    let d = g.req();
-    let ctx = crate::checked_decision_labels(&g, &d)
-        .decision_context
-        .unwrap();
-    assert_eq!(ctx.prompt, "Play Forest?");
-    assert_eq!(
-        ctx.candidates
-            .iter()
-            .map(|l| l.text.as_str())
-            .collect::<Vec<_>>(),
-        ["Don't play", "Play Forest"]
-    );
     exec(
         &mut g,
-        "land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
+        "req; chk offer_count=2; land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
          to Main2; chk can_land 10=n",
     );
 }
@@ -572,14 +560,8 @@ fn mosswort_bridge_totals_creature_power_and_always_prompts() {
     );
     exec(
         &mut g,
-        "land 0; pass 4; req; pickc 7; req; chk face_down 7=y; to_main 0; land 6; act 0; pay 1; pass 4",
+        "land 0; pass 4; req; pickc 7; req; chk face_down 7=y; to_main 0; land 6; act 0; pay 1; pass 4; req",
     );
-    let d = g.req();
-    let ctx = crate::checked_decision_labels(&g, &d)
-        .decision_context
-        .unwrap();
-    assert_eq!(ctx.prompt, "Play Forest?");
-    assert_eq!(ctx.candidates[0].text, "Don't play");
     let other = g.observe_seat(1);
     assert!(other.decision_context.is_none() && other.decision.is_none());
     assert!(

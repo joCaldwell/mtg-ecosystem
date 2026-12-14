@@ -591,4 +591,10 @@ test("while picking targets, graveyard and face-up exiled cards are candidates a
   assert.deepEqual(sent, [{ type: "targets", id: "S", targets: [{ id: "G" }, { id: "E" }] }]);
   // The arrow to a card in the shown side's pile ends on that pile.
   assert.equal(buildModel(view, options).stack?.cards[0].onStack?.targets?.[0].pile, "graveyard");
+  // Another seat's piles ride its seat, its ids carrying the seat, and an arrow ends there too.
+  const theirs = buildModel(table([object("S", "sorcery", { targets: [{ id: "O" }] }), object("O", "creature", { owner: 2, controller: 2 })],
+    { stack: ["S"], graveyard: ["O"] }, [opponent(1), opponent(2)]), options);
+  assert.deepEqual(theirs.opponents![1]!.piles!.map((p) => [p.id, p.ids ?? null, p.top?.id ?? null, p.seat]),
+    [["graveyard:opponent:2", ["O"], "O", "opponent:2"], ["exile:opponent:2", [], null, "opponent:2"], ["library:opponent:2", null, null, "opponent:2"]]);
+  assert.equal(theirs.stack?.cards[0].onStack?.targets?.[0].pile, "graveyard:opponent:2");
 });

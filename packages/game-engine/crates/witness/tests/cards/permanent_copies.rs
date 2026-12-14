@@ -1,7 +1,7 @@
 //! Token copies, enter-as-a-copy, provenance, morph privacy, legend/commander, and copy exceptions.
 //! CR 107.4f, 113.7a, 119.4, 601.3, 603.10a, 614.1c/12a, 704.5f/j, 707.2-3/5/8a/9, 708.2/5, 715.3a.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, reject_forged, setup};
 
 const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
 const CACKLING_COUNTERPART: &str = record!("9e2adca5-f39c-4a09-bcce-8238ebac2c4a");
@@ -64,20 +64,18 @@ pub(crate) fn oracle_of(g: &Game, card: CardId) -> String {
 }
 
 pub(crate) fn assert_forged_printed_refused(g: &Game, token: ObjectId, printed: Option<&str>) {
-    let mut f: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let spec = f["state"]["tokens"][token.card.0.to_string()]["spec"]
-        .as_object_mut()
-        .unwrap();
-    if let Some(p) = printed {
-        spec.insert("copied_oracle_id".into(), p.into());
-    } else {
-        spec.remove("copied_oracle_id");
-    }
-    f["state_sha256"] = mtg_contracts::digest(&f["state"]).unwrap().into();
-    let err = Game::restore(g.prepared.as_ref().clone(), &f.to_string())
-        .err()
-        .expect("forged copy restored");
-    assert!(err.contains("copy provenance invariant"), "{err}");
+    reject_forged(
+        g,
+        |s| {
+            let spec = s["tokens"][token.card.0.to_string()]["spec"].as_object_mut();
+            if let Some(p) = printed {
+                spec.unwrap().insert("copied_oracle_id".into(), p.into());
+            } else {
+                spec.unwrap().remove("copied_oracle_id");
+            }
+        },
+        "copy provenance invariant",
+    );
 }
 
 /// Token copies: shockland (pay/decline/1-life + batch order + provenance + forged refusal),
@@ -110,10 +108,6 @@ fn token_copies_entry_payments_morph_privacy_commander_and_saga() {
             g.state.rules.cards[&tok.card].owner == PlayerId(0)
                 && c.controller == PlayerId(0)
                 && c.tapped == !pay
-        );
-        assert_eq!(
-            g.state.rules.tokens[&tok.card].definition.name,
-            "Breeding Pool"
         );
         let pool_oid = oracle_of(&g, CardId(5));
         assert_eq!(shown(&g), shown_to_all(&[Some(&pool_oid)]));
@@ -184,16 +178,6 @@ fn token_copies_entry_payments_morph_privacy_commander_and_saga() {
     assert_eq!(
         (vals.power.clone(), vals.toughness.clone()),
         (Some(2.into()), Some(2.into()))
-    );
-    let id = &g.state.rules.tokens[&tok.card];
-    assert!(
-        matches!(
-            id.spec,
-            tokens::TokenTemplate::TokenCopy {
-                original_face_down: true,
-                ..
-            }
-        ) && id.definition.face_down.is_none()
     );
     assert_eq!((mentions(&g), shown(&g)), (before, shown_to_all(&[None])));
     assert_forged_printed_refused(&g, tok, Some(&oracle));

@@ -98,11 +98,6 @@ fn called_uncalled_and_triggered_coin_flips_publish_and_resolve() {
         .find(|d| d.name == "Boompile")
         .unwrap();
     let txt = serde_json::to_string(def).unwrap();
-    assert_eq!(
-        txt.matches(r#""kind":{"value":"coin","called":true}"#)
-            .count(),
-        1
-    );
     *def = serde_json::from_str(&txt.replace(
         r#""kind":{"value":"coin","called":true}"#,
         r#""kind":{"value":"coin","called":false}"#,

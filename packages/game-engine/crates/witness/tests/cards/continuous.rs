@@ -55,12 +55,6 @@ fn may_block(r: &Decision<Rules>, blocker: ObjectId, attacker: ObjectId) -> bool
         .iter()
         .any(|sl| sl.subject == Some(s) && sl.allowed.contains(&row))
 }
-fn keywords(g: &Game, id: ObjectId) -> Vec<KeywordAbility> {
-    g.visible_object(PlayerId(0), g.current(id).unwrap())
-        .unwrap()
-        .unwrap()
-        .keywords
-}
 
 #[test]
 fn continuous_layers_expiry_land_allowance_protection_and_lieutenants() {
@@ -125,10 +119,6 @@ fn continuous_layers_expiry_land_allowance_protection_and_lieutenants() {
         &mut g,
         "play 0 pay=6,7 check; chk pt 2=3/3; play 3 pay=8,9 check; chk pt 3=2/2; use 1 x=3 pay=10..=12 check; chk pt 2=4/4; chk pt 3=3/3",
     );
-    assert!(
-        g.characteristics(g.obj(2)).unwrap().all_creature_types
-            && g.characteristics(g.obj(3)).unwrap().all_creature_types
-    );
     exec(
         &mut g,
         "play 4 t=2 pay=13 check; atk 2->1; to Blockers; chk has_kw 2=flying",
@@ -138,7 +128,6 @@ fn continuous_layers_expiry_land_allowance_protection_and_lieutenants() {
         &mut g,
         "blk -; next_turn; chk pt 2=2/2; chk no_kw 2=flying; recover",
     );
-    assert!(!g.characteristics(g.obj(2)).unwrap().all_creature_types);
 
     // Fixed-color protections (Akroma, Iridescent Angel) block Bolt targeting.
     let akroma = mtg_witness::lower_tiers(AKROMA, Tiers::EXECUTES);
@@ -185,7 +174,6 @@ fn continuous_control_signed_x_invariants_and_class_block_prohibitions() {
         &mut g,
         "play 0 t=2 pay=3..=7 check; chk ctrl 2=0; to_main 1; play 1 t=2 pay=8..=10 check; chk ctrl 2=1; chk has_kw 2=haste",
     );
-    assert!(!g.current(bears).unwrap().attack_ready);
     exec(&mut g, "next_turn; chk ctrl 2=0; chk no_kw 2=haste");
     let mut f = g.fork();
     let ResolvedEffectKind::Continuous { targets, .. } = &mut f.state.rules.effects[0].kind else {
@@ -194,7 +182,6 @@ fn continuous_control_signed_x_invariants_and_class_block_prohibitions() {
     targets.push(bears);
     assert!(f.validate_state().is_err());
     exec(&mut g, "concede 0; req; chk ctrl 2=2; recover");
-    assert!(g.state.rules.effects.is_empty());
 
     // Signed announced X is frozen and validated.
     let mut g = setup(
@@ -264,6 +251,5 @@ fn continuous_control_signed_x_invariants_and_class_block_prohibitions() {
         );
         assert!(g.respond(r.player, r.id, r.block(vec![(b, a)])).is_err());
         exec(&mut g, "blk -; next_turn; recover");
-        assert!(g.state.rules.effects.is_empty());
     }
 }

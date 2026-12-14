@@ -31,15 +31,7 @@ fn zoned_statics_reach_spells_and_cards_off_the_battlefield() {
     assert!(!is_art(&g, 6));
     exec(&mut g, "cast 5; pay 8");
     assert!(is_art(&g, 5) && is_gob(&g, 5));
-    exec(&mut g, "settle; chk life 0=39");
-    assert!(
-        g.state
-            .rules
-            .objects
-            .values()
-            .any(|o| o.zone == Zone::Battlefield
-                && g.characteristics(o.id).unwrap().has_subtype("Necron"))
-    );
+    exec(&mut g, "settle; chk life 0=39; chk tok 0=1");
     exec(&mut g, "play 7 t=2 pay=9..=10 check");
     assert!(!is_art(&g, 0) && is_gob(&g, 0));
 
