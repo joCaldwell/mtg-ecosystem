@@ -376,7 +376,7 @@ pub(super) fn milled(
         return Ok(None);
     }
     let ast::EffectMoveZone {
-        // CR 608.2d: compose `optional` folds a printed "may".
+        // CR 608.2d: move_zone or the peeled sentence folds a printed "may".
         optional: _,
         decided_by: None,
         starting_with: None,

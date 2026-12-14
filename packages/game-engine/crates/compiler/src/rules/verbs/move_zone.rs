@@ -8,8 +8,18 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
 ) -> Result<Instruction, Failure> {
-    if let Some(instruction) = super::selection::milled(cx, movement)? {
-        return Ok(instruction);
+    if let Some(Instruction::Kernel { node, source_block }) =
+        super::selection::milled(cx, movement)?
+    {
+        // CR 608.2d: a "may" the sentence control doesn't peel (a mode, a
+        // for-each body) takes the same one fold a peeled one does.
+        let node = match movement.optional {
+            Some(_) => {
+                crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
+            }
+            None => node,
+        };
+        return Ok(Instruction::Kernel { node, source_block });
     }
     // CR 608.2d, 402.3: a printed "may" the sentence control doesn't peel
     // (a mode, a for-each body) applies the shared rule to the move lowered
