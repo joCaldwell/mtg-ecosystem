@@ -66,6 +66,18 @@ fn actor(who: &ast::PlayerRef) -> Option<HistoryPlayer> {
     }
 }
 
+// CR 119.3, 120.4: a single player's total can be tested by the
+// maximum only for a positive lower bound. Every retained row is positive.
+fn per_player_amount(cmp: Cmp, value: i64) -> Option<HistoryAggregate> {
+    match (cmp, value) {
+        (Cmp::AtLeast, 1) => Some(HistoryAggregate::Exists {}),
+        (Cmp::AtLeast, 2..) => Some(HistoryAggregate::MaxPerPlayer {
+            field: Some(HistoryField::Amount {}),
+        }),
+        _ => None,
+    }
+}
+
 // CR 119.2–4, 120.3: life history measures settled changes, in points.
 // For an existential positive test a single retained positive row suffices.
 fn life(
@@ -86,15 +98,11 @@ fn life(
         player,
         *change == ast::PlayerFilterLifeChangeChange::Gained,
     );
-    // CR 119.3: "a player" or "an opponent" names one player's total, never
-    // a sum across players. The maximum answers only a positive lower bound.
     let aggregate = match player {
         HistoryPlayer::Controller => query.aggregate,
-        _ if (cmp, value) == (Cmp::AtLeast, 1) => HistoryAggregate::Exists {},
-        _ if cmp == Cmp::AtLeast && value > 1 => HistoryAggregate::MaxPerPlayer {
-            field: Some(HistoryField::Amount {}),
-        },
-        _ => return Err(reject("life_change:per_player_amount")),
+        _ => {
+            per_player_amount(cmp, value).ok_or_else(|| reject("life_change:per_player_amount"))?
+        }
     };
     Ok(Check {
         query: HistoryQuery { aggregate, ..query },
@@ -505,35 +513,49 @@ pub(super) fn lower(
 fn other(condition: &ast::Condition) -> Option<Check> {
     use ast::Condition::*;
     match condition {
-        ast::Condition::Attacked(clause) => {
+        Attacked(clause) => {
             let ast::ConditionAttacked {
                 who,
-                during,
-                with: None,
-                count: None,
+                during: ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisTurn,
+                with,
+                count,
                 group_constraints: None,
             } = clause.as_ref()
             else {
                 return None;
             };
-            (matches!(who.as_ref(), ast::PlayerRef::You(_))
-                && *during == ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisTurn)
-                .then(|| {
-                    Check::occurred(HistoryQuery {
-                        aggregate: HistoryAggregate::Exists {},
-                        ..HistoryQuery::count(
-                            HistoryWindow::Turn,
-                            HistoryEvent::CombatDeclaration {
-                                role: HistoryCombatRole::Attacker,
-                                participant: Pred::default(),
-                                defender: None,
-                                counterpart: None,
-                                candidate: false,
-                            },
-                            HistoryPlayer::Controller,
-                        )
-                    })
+            // CR 508.1a, 508.4: only creatures declared as attackers attacked.
+            if !matches!(who.as_ref(), ast::PlayerRef::You(_))
+                || with.as_deref().is_some_and(|f| {
+                    present_fields(f) != ["types"]
+                        || !matches!(f.types.as_deref(), Some([kind]) if kind == "creature")
                 })
+            {
+                return None;
+            }
+            let query = HistoryQuery {
+                window: HistoryWindow::Turn,
+                player: HistoryPlayer::Controller,
+                event: HistoryEvent::CombatDeclaration {
+                    role: HistoryCombatRole::Attacker,
+                    participant: Pred::default(),
+                    defender: None,
+                    counterpart: None,
+                    candidate: false,
+                },
+                aggregate: HistoryAggregate::Exists {},
+            };
+            match count.as_deref() {
+                None => Some(Check::occurred(query)),
+                Some(comparison) if with.is_some() => Check::compared(
+                    HistoryQuery {
+                        aggregate: HistoryAggregate::DistinctParticipants {},
+                        ..query
+                    },
+                    comparison,
+                ),
+                Some(_) => None,
+            }
         }
         CastCount(clause) => cast(clause),
         CombatActionHistory(clause) => Some(Check::occurred(combat_declaration(clause)?)),
@@ -585,8 +607,8 @@ fn other(condition: &ast::Condition) -> Option<Check> {
     }
 }
 
-/// CR 601.2i, 602.2b, 608.2c: the resolving condition reads committed
-/// life gains and casts or activations from a graveyard this turn.
+/// CR 601.2i, 602.2b, 608.2c, 608.2i: a resolving condition reads
+/// committed occurrences this turn.
 /// The block account proves whose life or actions the printed player names.
 pub(super) fn resolving(
     condition: &ast::Condition,
@@ -655,6 +677,8 @@ pub(super) fn resolving(
                 &clause.comparison,
             )
         }
+        C::Attacked(_) if controller()? => return Ok(other(condition)),
+        C::DamageHistory(_) => return Ok(other(condition)),
         _ => return Ok(None),
     };
     let (cmp, value) = super::control::compare_fixed(comparison)?;
@@ -1000,13 +1024,13 @@ fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
         During::LastTurn => HistoryWindow::PreviousTurn,
         During::ObjectLifetime => return None,
     };
+    let (cmp, value) = fixed_comparison(comparison)?;
     let aggregate = match quantity {
+        Field::Total if player != HistoryPlayer::Controller => per_player_amount(cmp, value)?,
         Field::Total => HistoryAggregate::Sum {
             field: HistoryField::Amount {},
         },
-        Field::PositiveEvent if fixed_comparison(comparison)? == (Cmp::AtLeast, 1) => {
-            HistoryAggregate::Exists {}
-        }
+        Field::PositiveEvent if (cmp, value) == (Cmp::AtLeast, 1) => HistoryAggregate::Exists {},
         Field::PositiveEvent => return None,
     };
     let query = HistoryQuery {
@@ -1016,7 +1040,11 @@ fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
         aggregate,
     };
     query.check().ok()?;
-    Check::compared(query, comparison)
+    Some(Check {
+        query,
+        cmp,
+        value: value.into(),
+    })
 }
 
 pub(super) fn spell_cast(clause: &ast::Condition, window: HistoryWindow) -> Option<Check> {
