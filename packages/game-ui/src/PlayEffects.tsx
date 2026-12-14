@@ -1,11 +1,11 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { groupEffects, markGroups, type PlayEffect } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
-import { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames } from './PlayPanel.tsx';
+import { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
 import styles from './PlayEffects.module.css';
 
-/** A source's full print, including its credit. Without an
- * image it is a blank tile, never stand-in art. */
+/** A source's full print, including its credit. Without an image it is
+ * empty, never stand-in art; effect chips and lines then draw no frame. */
 export function PlayEffectArt({ image, className, onError }: { image?: string | null | undefined; className?: string | undefined; onError?: (() => void) | undefined }) {
   return <span className={className ? `${styles.art} ${className}` : styles.art} aria-hidden="true">
     {image && <img src={image} alt="" loading="lazy" decoding="async" draggable={false} onError={onError} />}
@@ -18,15 +18,14 @@ export function effectSubline(effect: PlayEffect): string {
 }
 
 /** The ongoing effects on the table's side panel, grouped by when they end,
- * each group folding under its count. An effect is one line: what it does,
+ * each group folding under its count. An effect is one line: another
+ * player's in their colour first, what it does,
  * its source as a chip, then what it applies to, players in their seat's
  * colour. Pointing at or focusing a line reports it (the host lights it on
  * the table); pressing it reports it to show its board. A host that keeps
  * effects by hand passes `onRemove`, and each line gets its own end control. */
-export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove, empty }: {
+export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove }: {
   effects: readonly PlayEffect[];
-  /** Shown with no effects, such as while the stack holds the panel open. */
-  empty?: ReactNode;
   /** The line the table lights. */
   active?: string | null | undefined;
   /** Other players, for their names' colours. */
@@ -38,8 +37,8 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove,
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const tones = (seats ?? []).map((seat) => `${seat.name}\u0000${seat.tone ?? 1}`).join('\n');
   const names = useMemo(() => panelNames((seats ?? []).map((seat) => [seat.name, seat.tone ?? 1] as const)), [tones]);
-  // With none the panel stays bare: the count beside its control says so.
-  if (effects.length === 0) return empty ? <p className={styles.empty}>{empty}</p> : null;
+  // With none the open panel says so; a bare box reads as broken.
+  if (effects.length === 0) return <p className={styles.empty}>No ongoing effects</p>;
   return <PlayPanel fit>
     <PlayPanelFeed label="Effects" onPointerLeave={() => onHover?.(null)}>
       {groupEffects(effects).map((group) => {
@@ -51,6 +50,7 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove,
             <button type="button" className={styles.effect} data-active={active === effect.id || undefined} data-effect-id={effect.id}
               onPointerEnter={() => onHover?.(effect)} onFocus={() => onHover?.(effect)} onBlur={() => onHover?.(null)}
               onClick={() => onShow?.(effect)}>
+              {effect.by && <><span className={styles.by} style={seatTone(names?.seats.get(effect.by) ?? 0)}>{effect.by}</span>{' '}</>}
               {effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
               <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
               {effect.affects && <> → <PlayPanelWords text={effect.affects} names={names} /></>}

@@ -989,9 +989,9 @@ fn validate_activated_entry(
         {
             activated.functioning_zone == FunctioningZone::Hand
         } else {
-            // CR 113.6m, 702.84a: a graveyard move of its own card pays mana;
-            // the card stays until resolution.
-            activated.moves_own_graveyard_card()
+            // CR 113.6m, 702.84a: a graveyard or hand move of its own card
+            // pays mana; the card stays until resolution.
+            activated.moves_own_zone_card()
         };
         if !shape
             || fact.object != entry.source_id()?
@@ -1004,7 +1004,7 @@ fn validate_activated_entry(
                     entry.source_id()?,
                 ))
             || (entry.paid.is_some()
-                && !activated.moves_own_graveyard_card()
+                && !activated.moves_own_zone_card()
                 && !reveals
                 && txn.current(entry.source_id()?).is_ok())
         {

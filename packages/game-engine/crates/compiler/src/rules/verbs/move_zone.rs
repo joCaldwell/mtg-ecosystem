@@ -74,21 +74,13 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         if decided_by.is_some()
             || order.is_some()
             || who.is_some()
-            || entry.is_some()
             || *tapped == Some(false)
             || *controller == Some(ast::EffectMoveZoneController::Owner)
-            || !library::zone_is(to, ast::Zone::Battlefield, None, None)
         {
             return Err(step("move-zone", "from"));
         }
-        let to = Destination::Battlefield {
-            face_down: false,
-            controller: PlayerExpr::you(cx.context),
-            tapped: *tapped == Some(true),
-            counters: vec![],
-            attacking: None,
-        };
-        return own_graveyard_card(cx, what, from, optional.is_some(), to, "move-zone");
+        let to = own_card_destination(cx, to, *tapped == Some(true), entry.as_deref())?;
+        return own_zone_card(cx, what, from, optional.is_some(), to, "move-zone");
     }
     if decided_by.is_some() {
         return Err(step("move-zone", "optional"));
@@ -419,10 +411,46 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     Ok(cx.act(Verb::Move { what, to }))
 }
 
+/// CR 113.6m, 400.3: where an ability moves its own card: onto the
+/// battlefield (tapped, with entry counters or attacking, CR 508.4), to the
+/// top or bottom of its owner's library, or to its owner's hand.
+fn own_card_destination(
+    cx: &StepCx<'_>,
+    to: &ast::ZoneRef,
+    tapped: bool,
+    entry: Option<&ast::BattlefieldEntryModifiers>,
+) -> Result<Destination, Failure> {
+    if library::zone_is(to, ast::Zone::Battlefield, None, None) {
+        let (counters, attacking) = entry_modifiers(entry)?;
+        return Ok(Destination::Battlefield {
+            face_down: false,
+            controller: PlayerExpr::you(cx.context),
+            tapped,
+            counters,
+            attacking,
+        });
+    }
+    if tapped || entry.is_some() {
+        return Err(step("move-zone", "entry_modifier"));
+    }
+    for (position, destination) in [
+        (Position::Top, Destination::OwnerLibraryTop),
+        (Position::Bottom, Destination::OwnerLibraryBottom),
+    ] {
+        if library::zone_is(to, ast::Zone::Library, Some(&Owner::Your), Some(position)) {
+            return Ok(destination);
+        }
+    }
+    if library::zone_is(to, ast::Zone::Hand, Some(&Owner::Your), None) {
+        return Ok(Destination::OwnerHand);
+    }
+    lower_zone_destination(to)
+}
+
 /// CR 113.6m, 400.7, 603.5: an ability functioning from its card's
-/// graveyard moves that card from there, offered at resolution when the
-/// move is optional ("you may").
-pub(super) fn own_graveyard_card(
+/// graveyard or hand moves that card from there, offered at resolution
+/// when the move is optional ("you may").
+pub(super) fn own_zone_card(
     cx: &StepCx<'_>,
     what: &ast::ObjectRef,
     from: &ast::ZoneRef,
@@ -430,14 +458,15 @@ pub(super) fn own_graveyard_card(
     to: Destination,
     verb: &'static str,
 ) -> Result<Instruction, Failure> {
-    if !crate::compose::costs::your_graveyard(from) {
+    let graveyard = crate::compose::costs::your_graveyard(from);
+    if !graveyard && !crate::compose::costs::your_hand(from) {
         return Err(step(verb, "from"));
     }
     // CR 400.7f, 603.6e: an Aura's host-departure trigger moves the card
     // the Aura became in its owner's graveyard.
     let what = match referent::successor(cx, what, &to)? {
-        Some(object @ Ref::SourceSuccessor) => SetExpr::One { object },
-        _ if cx.graveyard_source && crate::references::names_source(what) => SetExpr::source(),
+        Some(object @ Ref::SourceSuccessor) if graveyard => SetExpr::One { object },
+        _ if cx.own_zone_source && crate::references::names_source(what) => SetExpr::source(),
         _ => return Err(step(verb, "from")),
     };
     let node = kir::Node::Do(Verb::Move { what, to });

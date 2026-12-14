@@ -344,6 +344,8 @@ export function effectsOf(view: PlaytestView): PlayEffect[] {
     const affects = [...cards.map(shown), ...e.seats.map((seat) => seatName(view, seat))];
     return {
       id: e.id, text: e.text, source, affects: affects.join(", ") || null,
+      // Another seat's effect names it, unless its source chip already does.
+      by: printed && e.controller !== 0 ? seatName(view, e.controller) : null,
       ends: e.ends, endsLabel: e.ends === "turn" ? "This turn" : "Ongoing", duration: e.ends === "turn" ? "this turn" : "ongoing",
       cards, seats: e.seats.map(seatId), ...(!e.cards.length && !e.seats.length ? { table: true } : {}), mark: EFFECT_MARKS[e.tone],
     };
@@ -460,7 +462,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       hint: String(seat),
       attackers: attackersOn(seat),
       out: p.defeated_turn === null ? null
-        : { label: `${p.name}, out on turn ${p.defeated_turn}`, short: `${pillName(p.name)}, out T${p.defeated_turn}` },
+        : { label: `${p.name}, out on turn ${p.defeated_turn}`, short: `${pillName(p.name)}, out` },
       ...(f.active === seat ? { active: true } : {}),
     };
   });

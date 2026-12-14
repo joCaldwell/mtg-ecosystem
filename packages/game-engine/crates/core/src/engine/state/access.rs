@@ -100,6 +100,14 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(crate) fn program_face(
+        &self,
+        stack: &StackInstance,
+    ) -> Option<copiable_identity::ValuesKey> {
+        program_face(self, stack)
+    }
+
+    #[inline]
     pub(crate) fn program_labels<'a>(
         &'a self,
         stack: &'a StackInstance,
@@ -253,33 +261,37 @@ fn program_for<'a>(
     }
     ability_program(txn, &stack.kind, stack.program_key()?, stack.mode_mask)
 }
+/// CR 113.7a: the face whose program `program_for` reads for an ability;
+/// none for a spell (`stack_definition`), a rule or an emblem ability.
+fn program_face(txn: &RulesTxn, stack: &StackInstance) -> Option<copiable_identity::ValuesKey> {
+    match stack.kind {
+        StackKind::Spell => None,
+        StackKind::Triggered { ability, .. } if ability.emblem_origin(txn).is_some() => None,
+        StackKind::Triggered { ability, .. } => match ability {
+            EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => None,
+            EffectiveTriggerAbility::Granted { key, .. } => Some(key),
+            EffectiveTriggerAbility::Followup { creator, cursor } => txn
+                .resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
+                .ok(),
+            EffectiveTriggerAbility::Intrinsic { .. } => stack.program_key().ok(),
+        },
+        StackKind::Activated { .. } => match stack.kind.grantor_key() {
+            Some(grantor) => Some(grantor),
+            None => stack.program_key().ok(),
+        },
+    }
+}
 /// CR 113.7a: the labels of the face `program_for` reads, which an
 /// instruction's `source_block` indexes; none for a rule or emblem ability.
 fn program_labels<'a>(
     txn: &'a RulesTxn,
     stack: &'a StackInstance,
 ) -> Option<&'a mtg_contracts::SourceLabels> {
-    let key = match stack.kind {
-        StackKind::Spell => return txn.stack_definition(stack).ok()?.source_labels.as_ref(),
-        StackKind::Triggered { ability, .. } if ability.emblem_origin(txn).is_some() => {
-            return None;
-        }
-        StackKind::Triggered { ability, .. } => match ability {
-            EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => {
-                return None;
-            }
-            EffectiveTriggerAbility::Granted { key, .. } => key,
-            EffectiveTriggerAbility::Followup { creator, cursor } => txn
-                .resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
-                .ok()?,
-            EffectiveTriggerAbility::Intrinsic { .. } => stack.program_key().ok()?,
-        },
-        StackKind::Activated { .. } => match stack.kind.grantor_key() {
-            Some(grantor) => grantor,
-            None => stack.program_key().ok()?,
-        },
+    let definition = match stack.kind {
+        StackKind::Spell => txn.stack_definition(stack).ok()?,
+        _ => txn.face_definition(program_face(txn, stack)?).ok()?,
     };
-    txn.face_definition(key).ok()?.source_labels.as_ref()
+    definition.source_labels.as_ref()
 }
 
 /// CR 113.7a: an ability on the stack is read from the face it was

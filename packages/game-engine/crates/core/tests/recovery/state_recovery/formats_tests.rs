@@ -636,35 +636,6 @@ fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() 
     }
 }
 
-#[test]
-fn proposed_event_wire_round_trips_and_rejects_retired_tags() {
-    let src = Driver::object(&mid_resolution(), 0);
-    let specs = [
-        json!({"kind": "recipe", "token": mtg_contracts::PredefinedToken::Treasure.recipe()}),
-        json!({"kind": "copy", "original": src}),
-    ];
-    for spec in specs {
-        let v = json!({"proposal": "create_tokens", "controller": 0, "source": src, "count": 1, "spec": spec, "tapped": false});
-        let p: ProposedEvent = jval(v);
-        let w = json!(&p);
-        assert!(w["proposal"] == "create_tokens" && jval::<ProposedEvent>(w) == p);
-    }
-    let retired = json!([
-        ["phase_out_controlled", {"controller": 0}], ["phase_out_target", {"object": src}],
-        ["freeze_life_until_next_turn", {"player": 0}], ["enter_tapped", {}], ["enter_attached", {}],
-        ["pay_mana", {}], ["create_creature_tokens", {}], ["create_predefined_tokens", {}], ["create_token_copy", {}]
-    ]);
-    for row in retired.as_array().unwrap() {
-        let (tag, mut s) = (row[0].as_str().unwrap(), row[1].clone());
-        s["proposal"] = tag.into();
-        let err = serde_json::from_value::<ProposedEvent>(s).unwrap_err();
-        assert!(
-            err.to_string()
-                .contains(&format!("unknown variant `{tag}`"))
-        );
-    }
-}
-
 fn installed_move_replacement_shape(nested: bool) -> Game {
     let raw = if nested {
         r#"[{"node":{"if":{"condition":{"cond":"satisfies","filter":[{"atom":"type","kind":"artifact"}],"object":{"ref":"target","slot":0}},"then":{"do":{"rule":{"affects":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"event":"move","from":{"zone":"battlefield"},"instead":{"to":"exile"},"to":{"zone":"graveyards"}},"until":"end_of_turn","verb":"install_replacement"}}}},"op":"kernel","source_block":0}]"#

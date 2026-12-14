@@ -60,11 +60,14 @@ export function overlayDismisses(event: DismissEvent, panel: unknown, keep: (nod
   return !path.includes(panel) && !path.some(keep);
 }
 
+const NONE: readonly RefObject<HTMLElement | null>[] = [];
+
 /** Calls `onDismiss` while `open` on what `overlayDismisses` accepts. Escape
- * is left to a modal dialog or an open popover (a card menu) first; with
- * `escOnly`, an outside press leaves the panel open. */
+ * is left to a modal dialog or an open popover (a card menu) first; a press
+ * on a `kept` element (its toggle, or what its closing would move) leaves it open, and with
+ * `escOnly` so does every outside press. */
 export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: boolean, onDismiss: (() => void) | undefined,
-  toggle?: RefObject<HTMLElement | null>, escOnly = false) {
+  kept: readonly RefObject<HTMLElement | null>[] = NONE, escOnly = false) {
   const latest = useRef(onDismiss);
   latest.current = onDismiss;
   const enabled = open && !!onDismiss;
@@ -72,8 +75,7 @@ export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: bo
     const element = panel.current;
     if (!enabled || !element) return;
     const doc = element.ownerDocument;
-    // A `toggle` that opens and closes the panel itself keeps it too.
-    const keep = (node: unknown) => (toggle && node === toggle.current) || ((node as Element | null)?.matches?.(OVERLAY_KEEP) ?? false);
+    const keep = (node: unknown) => kept.some((ref) => node === ref.current) || ((node as Element | null)?.matches?.(OVERLAY_KEEP) ?? false);
     const listen = (event: Event) => {
       if (!overlayDismisses(event, element, keep)) return;
       if (event.type === 'keydown' && doc.querySelector('dialog:modal, [aria-modal="true"], [popover]:popover-open')) return;
@@ -87,7 +89,7 @@ export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: bo
       doc.removeEventListener('pointerdown', listen, true);
       doc.removeEventListener('keydown', listen);
     };
-  }, [panel, enabled, toggle, escOnly]);
+  }, [panel, enabled, kept, escOnly]);
 }
 
 // The table's one open menu: opening another closes it.

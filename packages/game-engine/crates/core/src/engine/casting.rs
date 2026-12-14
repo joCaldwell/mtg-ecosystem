@@ -1,5 +1,8 @@
 use super::*;
-use mtg_contracts::kir::{PlayAction, PlayZone, Pred, Scope, SetExpr, StaticRule, TurnUseLimit};
+use mtg_contracts::kir::{
+    PermissionCost, PermissionMana, PlayAction, PlayZone, Pred, Scope, SetExpr, StaticRule,
+    TurnUseLimit,
+};
 
 /// CR 716.3d, 702.143a: a rule's permission to play an exiled card, stored
 /// on that exact exile object, so leaving exile ends it (CR 400.7). What it
@@ -17,7 +20,7 @@ pub struct ExilePermission {
 }
 
 /// Identity of the permission used for a cast (CR 601.2a).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PlayPermissionId {
     Resolved(EffectId),
@@ -38,7 +41,7 @@ pub(crate) enum PlayPermissionId {
     Resolution(StackId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayPermissionUse {
     pub(super) permission: PlayPermissionId,
@@ -92,12 +95,6 @@ pub(super) struct SpellAnnouncement {
     /// CR 702.37c: cast face down using its morph ability.
     face_down: bool,
     play_permission: Option<PlayPermissionId>,
-}
-
-impl SpellAnnouncement {
-    fn ordinary_graveyard(&self) -> bool {
-        matches!(self.cast_from, Zone::Graveyard { .. }) && self.play_permission.is_some()
-    }
 }
 
 /// CR 608.2g: a spell an effect casts while `owner` resolves. It returns to
@@ -429,6 +426,20 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn permission_cost(&self, permission: &PlayPermissionId) -> Option<&PermissionCost> {
+        permission_cost(self, permission)
+    }
+
+    #[inline]
+    pub(super) fn graveyard_route_terms<'d>(
+        &'d self,
+        definition: &'d Definition,
+        permission: Option<&PlayPermissionId>,
+    ) -> &'d [CostTerm] {
+        graveyard_route_terms(self, definition, permission)
+    }
+
+    #[inline]
     pub(super) fn may_play_land_with_permission(
         &self,
         player: PlayerId,
@@ -439,14 +450,14 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn permission_uses(&self, player: PlayerId, permission: PlayPermissionId) -> u32 {
+    fn permission_uses(&self, player: PlayerId, permission: &PlayPermissionId) -> u32 {
         permission_uses(self, player, permission)
     }
 
     #[inline]
     pub(super) fn play_permission_limit(
         &self,
-        permission: PlayPermissionId,
+        permission: &PlayPermissionId,
     ) -> Option<TurnUseLimit> {
         play_permission_limit(self, permission)
     }
@@ -662,17 +673,30 @@ fn priority_spell_with_grant(
             .find(|(_, limit)| limit.is_none())
             .map(|(id, _)| id),
         GrantChoice::Printed => None,
-        choice => Some(
+        GrantChoice::Unlimited => {
+            let mut unlimited = txn
+                .play_permissions(player, object, face, false)?
+                .into_iter()
+                .filter_map(|(id, limit)| limit.is_none().then_some(id));
+            let first = unlimited
+                .next()
+                .ok_or_else(|| RuleError::illegal("missing or used play permission"))?;
+            // CR 601.2b: the caster names the permission; an unnamed cast
+            // takes one only when every candidate costs the same.
+            let cost = txn.permission_cost(&first);
+            if unlimited.any(|id| txn.permission_cost(&id) != cost) {
+                return Err(RuleError::illegal(
+                    "graveyard permissions with different costs: name one",
+                ));
+            }
+            Some(first)
+        }
+        GrantChoice::Limited(wanted) => Some(
             txn.play_permissions(player, object, face, false)?
                 .into_iter()
-                .find_map(|(id, limit)| match (choice, id, limit) {
-                    (GrantChoice::Unlimited, _, None) => Some(id),
-                    (
-                        GrantChoice::Limited(wanted),
-                        PlayPermissionId::Static { source, .. },
-                        Some(_),
-                    ) if source == wanted => Some(id),
-                    _ => None,
+                .find_map(|(id, _)| {
+                    matches!(id, PlayPermissionId::Static { source, .. } if source == wanted)
+                        .then_some(id)
                 })
                 .ok_or_else(|| RuleError::illegal("missing or used play permission"))?,
         ),
@@ -700,6 +724,7 @@ fn priority_spell_with_grant(
                 && play_permission.is_some()))
         || txn.state.rules.cards[&card].owner != player
         || definition.spell.is_none()
+        || !permission_mana_payable(txn, play_permission.as_ref(), definition)
     {
         return Err(RuleError::illegal("invalid or unsupported cast"));
     }
@@ -709,7 +734,12 @@ fn priority_spell_with_grant(
         match &definition.alternative_spell {
             Some(alternate)
                 if txn
-                    .alternative_cost_offer(definition, object.zone, player, ordinary_graveyard)?
+                    .alternative_cost_offer(
+                        definition,
+                        object.zone,
+                        player,
+                        play_permission.as_ref(),
+                    )?
                     .is_some()
                     && txn
                         .spell_proposal_obstacle(alternate, player, &values)?
@@ -732,9 +762,9 @@ fn priority_spell_with_grant(
             "retrace requires a land card to discard",
         ));
     }
-    if printed_graveyard_route {
-        for cost in definition
-            .graveyard_costs
+    if object.zone == (Zone::Graveyard { owner: player }) {
+        for cost in txn
+            .graveyard_route_terms(definition, play_permission.as_ref())
             .iter()
             .filter_map(CostTerm::chosen_object)
         {
@@ -957,7 +987,7 @@ fn cast_route_quote(
         definition,
         &costs::SpellCostChoices {
             cost: PlayCost::Printed,
-            permission: proposal.play_permission,
+            permission: proposal.play_permission.clone(),
             ..Default::default()
         },
         x,
@@ -965,20 +995,14 @@ fn cast_route_quote(
     )?;
     let price = || -> Result<ManaCost, String> {
         txn.validate_ordinary_cast_quote(definition, viewer)?;
-        if !proposal.ordinary_graveyard()
-            && matches!(proposal.cast_from, Zone::Graveyard { .. })
-            && let Some(amount) = definition.graveyard_costs.iter().find_map(CostTerm::life)
-            && !txn.can_pay_life(viewer, amount)?
-        {
-            return Err("insufficient life for graveyard cast".into());
-        }
+        graveyard_life_payable(txn, viewer, &proposal, definition)?;
         txn.casting_cost(
             source,
             viewer,
             proposal.cast_from,
             x,
             &PlayCost::Printed,
-            proposal.play_permission,
+            proposal.play_permission.clone(),
         )
     };
     Ok((route, price()))
@@ -1107,7 +1131,7 @@ fn quote_face_alternative_cast_cost(
         definition,
         proposal.cast_from,
         viewer,
-        proposal.ordinary_graveyard(),
+        proposal.play_permission.as_ref(),
     )?
     else {
         return Ok(None);
@@ -1312,7 +1336,7 @@ fn begin_spell_announcement(
             cast_from,
             None,
             &play_cost,
-            play_permission,
+            play_permission.clone(),
         )?)
     };
     let id = StackId(txn.state.rules.next_stack_id);
@@ -1349,7 +1373,14 @@ fn begin_spell_announcement(
         .successor;
     let total_cost = match printed_cost {
         Some(cost) => cost,
-        None => txn.casting_cost(source, player, cast_from, None, &play_cost, play_permission)?,
+        None => txn.casting_cost(
+            source,
+            player,
+            cast_from,
+            None,
+            &play_cost,
+            play_permission.clone(),
+        )?,
     };
     // CR 400.2, 708.4: a face-down departure could have been any hand
     // card, so it consumed one copy of every known identity; a reversal
@@ -1592,7 +1623,7 @@ fn play_permission_matches(
     let rule_admits = |filter: &Pred| {
         let PlayPermissionId::Static {
             source, selection, ..
-        } = permission.id
+        } = &permission.id
         else {
             return Ok(false);
         };
@@ -1607,7 +1638,7 @@ fn play_permission_matches(
             txn.spell_values(&object, player, definition, base.into_owned())?;
         txn.declaration_predicate(
             filter,
-            effects::Holder::permission(player, source, selection),
+            effects::Holder::permission(player, *source, selection.clone()),
             &spell,
             &characteristics,
             &[],
@@ -1654,6 +1685,7 @@ fn static_play_permission<'a>(
         affects,
         action,
         use_limit,
+        ..
     } = rule
     else {
         return None;
@@ -1664,7 +1696,7 @@ fn static_play_permission<'a>(
         Scope::Matching { filter, .. } => PlayScope::Rule(filter),
     };
     Some(PlayPermission {
-        id: *id,
+        id: id.clone(),
         origin: PlayOrigin::Zone(*zone),
         action: *action,
         scope,
@@ -1708,7 +1740,7 @@ fn play_permissions(
         if txn.play_permission_matches(&permission, player, object, face, land)?
             && permission
                 .use_limit
-                .is_none_or(|limit| txn.permission_uses(player, permission.id) < limit.maximum)
+                .is_none_or(|limit| txn.permission_uses(player, &permission.id) < limit.maximum)
         {
             let choice = (permission.id, permission.use_limit);
             if !matches.contains(&choice) {
@@ -1746,7 +1778,7 @@ fn play_permissions(
                     &PlayPermissionId::Static {
                         source: source.id,
                         key: txn.values_key(source.id)?,
-                        selection: source.entry_selection,
+                        selection: source.entry_selection.clone(),
                     },
                     rule,
                 )
@@ -1766,10 +1798,10 @@ fn may_play_land_with_permission(
 ) -> Result<bool, String> {
     Ok(!txn.play_permissions(player, object, face, true)?.is_empty())
 }
-fn permission_uses(txn: &RulesTxn, player: PlayerId, permission: PlayPermissionId) -> u32 {
+fn permission_uses(txn: &RulesTxn, player: PlayerId, permission: &PlayPermissionId) -> u32 {
     txn.state.rules.play_permission_uses[player.0 as usize]
         .iter()
-        .find(|used| used.permission == permission)
+        .find(|used| used.permission == *permission)
         .map_or(0, |used| used.count)
 }
 // CR 611.3a: the key identifies a source, which may grant several
@@ -1790,22 +1822,78 @@ fn static_permissions<'a>(
             _ => None,
         })
 }
-fn play_permission_limit(txn: &RulesTxn, permission: PlayPermissionId) -> Option<TurnUseLimit> {
-    static_permissions(txn, &permission).find_map(|grant| grant.use_limit)
+/// CR 118.9, 601.2f-h, 702.34a: the cost of the static graveyard permission
+/// a spell is cast under. A face has at most one graveyard permission
+/// (Executes), so the recorded source key names the rule that admitted it.
+fn permission_cost<'a>(
+    txn: &'a RulesTxn,
+    permission: &PlayPermissionId,
+) -> Option<&'a PermissionCost> {
+    let PlayPermissionId::Static { key, .. } = permission else {
+        return None;
+    };
+    txn.face_definition(*key).ok()?.play_permission_cost()
+}
+/// CR 601.2f-h: the nonmana terms of a graveyard cast: the printed route's,
+/// or those of the permission it is cast under.
+fn graveyard_route_terms<'d>(
+    txn: &'d RulesTxn,
+    definition: &'d Definition,
+    permission: Option<&PlayPermissionId>,
+) -> &'d [CostTerm] {
+    match permission {
+        None => &definition.graveyard_costs,
+        Some(id) => txn.permission_cost(id).map_or(&[], |cost| &cost.terms),
+    }
+}
+/// CR 118.6, 202.1b, 712.6d: "equal to that card's mana cost" pays nothing
+/// payable for a face without a mana cost of its own.
+fn permission_mana_payable(
+    txn: &RulesTxn,
+    permission: Option<&PlayPermissionId>,
+    definition: &Definition,
+) -> bool {
+    !permission
+        .and_then(|id| txn.permission_cost(id))
+        .is_some_and(|cost| {
+            cost.alternative == Some(PermissionMana::OwnManaCost)
+                && definition.characteristics.front_face_mana_value.is_some()
+        })
+}
+/// CR 119.4, 601.2f-h: a graveyard cast's life payment needs that much life.
+fn graveyard_life_payable(
+    txn: &RulesTxn,
+    player: PlayerId,
+    proposal: &SpellAnnouncement,
+    definition: &Definition,
+) -> Result<(), String> {
+    if matches!(proposal.cast_from, Zone::Graveyard { .. })
+        && let Some(amount) = txn
+            .graveyard_route_terms(definition, proposal.play_permission.as_ref())
+            .iter()
+            .find_map(CostTerm::life)
+        && !txn.can_pay_life(player, amount)?
+    {
+        return Err("insufficient life for graveyard cast".into());
+    }
+    Ok(())
+}
+fn play_permission_limit(txn: &RulesTxn, permission: &PlayPermissionId) -> Option<TurnUseLimit> {
+    static_permissions(txn, permission).find_map(|grant| grant.use_limit)
 }
 fn consume_play_permission(txn: &mut RulesTxn, entry: &StackInstance) -> Result<(), String> {
-    let Some(permission) = entry.play_permission else {
+    let Some(permission) = entry.play_permission.clone() else {
         return Ok(());
     };
-    let Some(limit) = txn.play_permission_limit(permission) else {
+    let Some(limit) = txn.play_permission_limit(&permission) else {
         return Ok(());
     };
-    let used = txn.permission_uses(entry.controller, permission);
+    let used = txn.permission_uses(entry.controller, &permission);
     if used >= limit.maximum {
         return Err("cast permission use limit reached".into());
     }
     let uses = &mut txn.rules_mut().play_permission_uses[entry.controller.0 as usize];
-    match uses.binary_search_by_key(&permission, |used| used.permission) {
+    match uses.binary_search_by(|used| used.permission.cmp(&permission)) {
         Ok(index) => uses[index].count = used + 1,
         Err(index) => uses.insert(
             index,
@@ -1854,7 +1942,7 @@ fn valid_play_scope(
         })
 }
 fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
-    let (Some(source), Some(id)) = (entry.source, entry.play_permission) else {
+    let (Some(source), Some(id)) = (entry.source, entry.play_permission.clone()) else {
         return Ok(false);
     };
     let (Ok(current), Some(incarnation)) = (txn.current(source), source.incarnation.checked_sub(1))
@@ -1886,7 +1974,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
             source.face,
             false,
         )? && permission.use_limit.is_none_or(|limit| {
-            let uses = txn.permission_uses(entry.controller, id);
+            let uses = txn.permission_uses(entry.controller, &id);
             if txn.stack_entry_complete(entry) {
                 uses > 0 && uses <= limit.maximum
             } else {
@@ -1894,8 +1982,8 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
             }
         }))
     };
-    let permission = match id {
-        PlayPermissionId::Resolved(id) => txn
+    let permission = match &id {
+        &PlayPermissionId::Resolved(id) => txn
             .state
             .rules
             .effects
@@ -1907,8 +1995,8 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
         } => {
             // CR 601.2e-g: check the choice against the same incarnation
             // while it remains. A top-card grant survives its source leaving.
-            let grantor = txn.current(source).ok();
-            if grantor.is_some_and(|object| object.entry_selection != selection) {
+            let grantor = txn.current(*source).ok();
+            if grantor.is_some_and(|object| object.entry_selection != *selection) {
                 return Ok(false);
             }
             for permission in static_permissions(txn, &id) {
@@ -1927,7 +2015,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
         }
         // The cast itself ended the exile object's grant; the rule that
         // made it is the card's.
-        PlayPermissionId::Exile(designation) => txn
+        &PlayPermissionId::Exile(designation) => txn
             .physical_definition(source.card)
             .ok()
             .filter(|def| match designation {
@@ -1951,7 +2039,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
         // CR 608.2g: an earlier stack entry cast this while resolving.
         // While that entry remains it records the cast its offer named
         // exactly; once it has resolved, only the finished cast remains.
-        PlayPermissionId::Resolution(owner) => {
+        &PlayPermissionId::Resolution(owner) => {
             let rules = &txn.state.rules;
             let recorded = match rules
                 .stack
@@ -1963,7 +2051,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
                 None => owner.0 < entry.id.0 && txn.stack_entry_complete(entry),
             };
             recorded.then(|| PlayPermission {
-                id,
+                id: id.clone(),
                 origin: PlayOrigin::Instruction,
                 action: PlayAction::Cast,
                 scope: PlayScope::Exact(std::slice::from_ref(&prior.id)),
@@ -1981,28 +2069,33 @@ fn graveyard_cast_choices(
     face: CardFace,
 ) -> Result<Vec<Option<ObjectId>>, String> {
     let mut choices = Vec::new();
-    if txn
-        .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Printed)
-        .is_ok()
+    let unlimited = txn
+        .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Unlimited)
+        .is_ok();
+    if unlimited
         && txn
-            .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Unlimited)
+            .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Printed)
             .is_ok()
     {
         choices.push(None);
     }
+    // CR 601.2b: a limited permission is named by its source, and so is
+    // every permission when unnamed ones differ in cost.
     for (id, limit) in txn.play_permissions(player, object, face, false)? {
-        let (PlayPermissionId::Static { source, .. }, Some(_)) = (id, limit) else {
+        let PlayPermissionId::Static { source, .. } = id else {
             continue;
         };
-        if txn
-            .priority_spell_with_grant(
-                player,
-                object.id.card,
-                face,
-                false,
-                GrantChoice::Limited(source),
-            )
-            .is_ok()
+        if (limit.is_some() || !unlimited)
+            && !choices.contains(&Some(source))
+            && txn
+                .priority_spell_with_grant(
+                    player,
+                    object.id.card,
+                    face,
+                    false,
+                    GrantChoice::Limited(source),
+                )
+                .is_ok()
         {
             choices.push(Some(source));
         }
@@ -2037,7 +2130,9 @@ fn quote_granted_cast_cost(
         face,
         ..proposal.original_object
     };
-    txn.validate_ordinary_cast_quote(txn.proposal_definition(spell, proposal.face_down)?, player)?;
+    let definition = txn.proposal_definition(spell, proposal.face_down)?;
+    txn.validate_ordinary_cast_quote(definition, player)?;
+    graveyard_life_payable(txn, player, &proposal, definition)?;
     txn.casting_cost(
         spell,
         player,
@@ -2057,11 +2152,15 @@ fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {
     if entry.kind.is_spell()
         && !txn.is_spell_copy(entry)
         && matches!(entry.cast_from, Zone::Graveyard { .. })
-        && txn.stack_definition(entry).is_ok_and(|d| {
+        && (txn.stack_definition(entry).is_ok_and(|d| {
             d.aftermath
                 || (entry.uses_printed_graveyard_route()
                     && (d.flashback.is_some() || d.has_graveyard_discard()))
-        })
+        }) || entry
+            .play_permission
+            .as_ref()
+            .and_then(|id| txn.permission_cost(id))
+            .is_some_and(|cost| cost.exile_on_leave))
     {
         StackDeparture::ExileOnLeaveStack
     } else {

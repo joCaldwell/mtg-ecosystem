@@ -260,6 +260,14 @@ test('face-down cards pair by a shared identity, or as a face-down spell resolvi
   const c = view({ objects: [card('e1', 'bolt', exile, 0, down)] });
   const d = view({ objects: [card('s2', 'bolt', stack)], stack: [spell('s2')] });
   assert.deepEqual(lines(read(c, d)), ['You: Cast [Zap] from exile']);
+  // Another player's foretold card and a flashback: core's move to the stack names each source, one line a cast.
+  const g = view({ active: 1, objects: [card('e2', '', exile, 1, down), card('g2', 'bolt', yard(1), 1)] });
+  const h = view({ active: 1, objects: [card('s3', 'bolt', stack, 1), card('g2', 'bolt', yard(1), 1)], stack: [spell('s3', 1)] });
+  const i = view({ active: 1, objects: [card('s3', 'bolt', stack, 1), card('s4', 'bolt', stack, 1)], stack: [spell('s3', 1), spell('s4', 1)] });
+  const cast = (from: Zone, previous: string, successor: string) => [{ kind: 'moved' as const, from, to: stack, previous, successor }, { kind: 'pushed' as const, handle: successor }];
+  const [sg, sh, si] = steps(g, h, i);
+  assert.deepEqual(lines(observeLog(null, 'match', [sg!, { ...sh!, events: cast(exile, 'e2', 's3') }, { ...si!, events: cast(yard(1), 'g2', 's4') }])),
+    ['Seat 2: Cast [Zap] from exile', 'Seat 2: Cast [Zap] from the graveyard']);
   // A card guessed to leave the library never cancels a draw the counts show.
   const e = view({ turn: 4, active: 1, step: 'upkeep', players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] });
   const f = view({ turn: 4, active: 1, objects: [card('x1', '', field, 1, down)], players: [seat(0), seat(1, { hand_count: 4, library_count: 49 })] });

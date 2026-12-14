@@ -229,7 +229,7 @@ fn collect_pass(
         // CR 607.2d: the observer's linked chosen type. With none, the
         // unsubstituted term reads Unknown and matches nothing.
         let chosen = object
-            .and_then(|object| object.entry_selection)
+            .and_then(|object| object.entry_selection.as_ref())
             .and_then(|selection| selection.chosen_type());
         for (ability, definition) in abilities {
             for pattern in definition.condition.pattern().alternatives() {

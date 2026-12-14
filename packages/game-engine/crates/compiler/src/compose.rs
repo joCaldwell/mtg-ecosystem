@@ -18,10 +18,12 @@ use vars::VarIds;
 
 mod activation_restrictions;
 mod alternate_spell;
+mod anchor_words;
 #[cfg(test)]
 mod antecedent_tests;
 pub(crate) mod attached_player;
 mod block_account;
+mod clauses;
 pub(crate) mod condition;
 mod conditional_mana;
 pub(crate) mod control;
@@ -748,15 +750,15 @@ fn activation(
     vars: &VarIds,
 ) -> Result<ActivatedAbility, Failure> {
     let mut ability = activation_header(costs, timing, printed)?;
-    let graveyard_source = moves_own_card_from_graveyard(effects);
-    if graveyard_source {
+    let own_zone = own_card_zone(effects);
+    if let Some(zone) = own_zone {
         if ability.functioning_zone != FunctioningZone::Battlefield {
             return Err(unsupported(
                 "compose.cost",
-                "graveyard move with a zone cost",
+                "own-card move with a zone cost",
             ));
         }
-        ability.functioning_zone = FunctioningZone::Graveyard;
+        ability.functioning_zone = zone;
     }
     append_effects(
         &mut ability.program,
@@ -765,13 +767,13 @@ fn activation(
         &mut BTreeMap::new(),
         Context::Activated,
         Scope {
-            graveyard_source,
+            own_zone_source: own_zone.is_some(),
             counter_x: costs.iter().any(crate::rules::removes_x_counters),
             ..Scope::default()
         },
         vars,
     )?;
-    if graveyard_source && !ability.moves_own_graveyard_card() {
+    if own_zone.is_some() && !ability.moves_own_zone_card() {
         return Err(unsupported("compose.effects", "graveyard ability shape"));
     }
     Ok(ability)
@@ -782,24 +784,35 @@ fn activation(
 /// which functions on the battlefield and finds the card the Aura became
 /// (CR 400.7f, 603.6e).
 pub(crate) fn graveyard_source(pattern: &kir::EventPattern, effects: &[ast::Sentence]) -> bool {
-    moves_own_card_from_graveyard(effects) && !pattern.host_departs()
+    own_card_zone(effects) == Some(FunctioningZone::Graveyard) && !pattern.host_departs()
 }
 
 /// CR 113.6m: an ability whose effect moves its own card "from your
-/// graveyard" functions from that graveyard.
-pub(crate) fn moves_own_card_from_graveyard(effects: &[ast::Sentence]) -> bool {
-    effects
+/// graveyard" or "from your hand" functions from that zone; `None` when no
+/// step names one, or steps name both.
+pub(crate) fn own_card_zone(effects: &[ast::Sentence]) -> Option<FunctioningZone> {
+    let mut zones = effects
         .iter()
         .flat_map(|sentence| &sentence.steps)
-        .any(|step| {
+        .filter_map(|step| {
             let (what, from) = match step {
                 ast::Effect::MoveZone(movement) => (&movement.what, &movement.from),
                 ast::Effect::ReturnToHand(movement) => (&movement.what, &movement.from),
-                _ => return false,
+                _ => return None,
             };
-            from.as_deref().is_some_and(costs::your_graveyard)
-                && crate::references::names_source(what)
-        })
+            let from = from.as_deref()?;
+            if !crate::references::names_source(what) {
+                None
+            } else if costs::your_graveyard(from) {
+                Some(FunctioningZone::Graveyard)
+            } else if costs::your_hand(from) {
+                Some(FunctioningZone::Hand)
+            } else {
+                None
+            }
+        });
+    let first = zones.next()?;
+    zones.all(|zone| zone == first).then_some(first)
 }
 
 fn activation_header(
@@ -1169,14 +1182,18 @@ fn compose_card(
     }
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.
-    let (mut resolution, typed_faces) = block_account::account(&card)?;
+    let (mut resolution, typed_faces) = block_account::account(&mut card)?;
     if resolution.face_count() != card.faces.len() || typed_faces.len() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
-    if typed_faces.iter().flatten().any(|ability| {
-        matches!(ability, ast::Ability::Triggered(triggered)
+    if typed_faces
+        .iter()
+        .flat_map(|(typed, _)| typed)
+        .any(|ability| {
+            matches!(ability, ast::Ability::Triggered(triggered)
             if matches!(*triggered.trigger, ast::Trigger::FinalChapterAbility(_)))
-    }) {
+        })
+    {
         return Err(unsupported(
             "compose.block",
             "trigger:final-chapter-ability",
@@ -1323,8 +1340,9 @@ fn compose_face(
     card_source: &CardSource,
     part: usize,
     (source, result): (SourceFace, ParseResult),
-    // The face's complete typed AST, decoded once by the block account.
-    typed_blocks: Vec<ast::Ability>,
+    // The face's complete typed AST, decoded and split once by the block
+    // account, and what an anchor-word split made of each block.
+    (typed_blocks, anchors): block_account::SplitBlocks,
     resolution: &resolution::Resolution,
     mut deferred: Option<&mut Blockers>,
 ) -> Result<Definition, Failure> {
@@ -1386,10 +1404,15 @@ fn compose_face(
     // CR 115.3: each printed block announces its own target occurrences.
     let mut slots = BTreeMap::new();
     let mut has_mode_cost = false;
+    // CR 614.12c: each anchor-word choice block's static ability index.
+    let mut anchor_choices = BTreeMap::new();
     for (block, ability) in canonical.into_iter().enumerate() {
         let refs = resolution.block_refs(block)?;
         // The block is one ability: one id space for its bound variables.
         let vars = VarIds::default();
+        // CR 614.12c: an anchor option may only add its triggered abilities.
+        let before = matches!(anchors[block], Some(anchor_words::Anchor::Option { .. }))
+            .then(|| definition.clone());
         // `lower` stops at the first failing block; `blockers` records the
         // first failure of each block and goes on to the next.
         let lowered = (|| -> Result<(), Failure> {
@@ -2656,6 +2679,28 @@ fn compose_face(
                     labels.triggered.push(label);
                     definition.triggered.push(ability);
                 }
+                // CR 614.12c: the choice block of an anchor-word split.
+                ast::Ability::AnchorWords(_) => {
+                    let Some(anchor_words::Anchor::Choice(words)) = &anchors[block] else {
+                        return Err(unsupported("compose.kind", "anchor-words"));
+                    };
+                    anchor_choices.insert(block, definition.static_abilities.len());
+                    definition.static_abilities.push(StaticAbility {
+                        functioning_zone: FunctioningZone::Battlefield,
+                        effect: StaticEffect::ChooseOnEntry {
+                            choice: kir::EntryChoiceSpec::Anchor {
+                                options: words
+                                    .iter()
+                                    .map(|word| kir::AnchorOption {
+                                        word: word.clone(),
+                                        triggered: vec![],
+                                    })
+                                    .collect(),
+                            },
+                        },
+                    });
+                    labels.statics.push(label);
+                }
                 _ => {
                     return Err(unsupported(
                         "compose.kind",
@@ -2718,6 +2763,16 @@ fn compose_face(
             }
             Ok(())
         })();
+        let lowered = lowered.and_then(|()| match (&anchors[block], before) {
+            (Some(anchor_words::Anchor::Option { choice, word }), Some(before)) => {
+                let choice = anchor_choices
+                    .get(choice)
+                    .copied()
+                    .ok_or_else(|| unsupported("compose.kind", "anchor-words:unlinked"))?;
+                anchor_words::link_option(&mut definition, &before, choice, *word)
+            }
+            _ => Ok(()),
+        });
         if let Err(failure) = lowered {
             match deferred.as_deref_mut() {
                 Some(found) => found.blocks.push((block_offset + block, failure)),
@@ -2753,6 +2808,7 @@ fn compose_face(
     keywords::triggered_instances_printed(&lines, &typed_blocks)?;
     assemble::stars_defined(&definition.static_abilities, &stars)?;
     opening_hand::entry_admitted(&definition)?;
+    labels.clauses = clauses::clauses(&definition, &labels, &result.lines, &typed_blocks);
     Ok(assemble::finish(definition, labels))
 }
 

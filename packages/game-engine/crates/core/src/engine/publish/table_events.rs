@@ -95,21 +95,6 @@ impl TableEvents {
                 return;
             }
         }
-        if !matches!(
-            cause,
-            BatchCause::Instruction { .. }
-                | BatchCause::InstructionDraw { .. }
-                // CR 504.1: the draw step's turn-based draw.
-                | BatchCause::DrawStep { .. }
-                | BatchCause::SpellCompletion { .. }
-                | BatchCause::CommanderReturn
-                | BatchCause::StateBased
-                | BatchCause::DeathtouchCheck
-                | BatchCause::LinkedReturn
-                | BatchCause::Departure { .. }
-        ) {
-            return;
-        }
         let spell = |object| {
             before
                 .state
@@ -156,13 +141,21 @@ impl TableEvents {
                         };
                         Beat::Depart(entry.id, outcome, Some(m.destination), Some(m.successor))
                     }
-                    Facet::Moved { change: m, .. } if m.destination != Zone::Stack => Beat::Move(
-                        m.from,
-                        m.destination,
-                        m.previous,
-                        m.successor,
-                        m.redirect.clone(),
-                    ),
+                    // A cast from a hand or library links through its Pushed alone. One
+                    // from a public zone (CR 400.2), face-down exile included, also
+                    // publishes its move so every seat links the exiled card to the spell.
+                    Facet::Moved { change: m, .. }
+                        if m.destination != Zone::Stack
+                            || !matches!(m.from, Zone::Hand { .. } | Zone::Library { .. }) =>
+                    {
+                        Beat::Move(
+                            m.from,
+                            m.destination,
+                            m.previous,
+                            m.successor,
+                            m.redirect.clone(),
+                        )
+                    }
                     Facet::Created { creator, .. } => {
                         let Some(id) = actual.entrant() else { continue };
                         Beat::Token(*creator, id)

@@ -1,0 +1,278 @@
+//! CR 603.7, 603.12, 113.10: the printed clause of a block's one follow-up
+//! trigger or one quoted grant, which a label shows instead of the whole
+//! line. Any other count keeps the line; a clause is never required.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+use mtg_contracts::kir::{Change, StaticEffect, StaticRule};
+use mtg_contracts::{ClauseAt, SourceClause};
+
+/// The face's clauses, sorted by key.
+pub(super) fn clauses(
+    definition: &Definition,
+    labels: &SourceLabels,
+    lines: &[SourceLine],
+    typed_blocks: &[ast::Ability],
+) -> Vec<SourceClause> {
+    let mut out: Vec<SourceClause> = followups(definition, lines, typed_blocks)
+        .chain(grants(definition, labels, lines, typed_blocks))
+        .collect();
+    out.sort_by_key(|clause| clause.at);
+    out
+}
+
+/// The paths of a block's printed delayed and reflexive steps, nested
+/// included.
+fn printed_followups(tree: &ast::Ability) -> Vec<String> {
+    let mut found = BTreeSet::new();
+    tree.visit_nodes(|path, node| {
+        if let ast::AbilityNode::Step(e) | ast::AbilityNode::Effect(e) = node
+            && matches!(
+                e,
+                ast::Effect::CreateDelayedTrigger(_) | ast::Effect::CreateReflexiveTrigger(_)
+            )
+        {
+            found.insert(path.to_owned());
+        }
+    });
+    found.into_iter().collect()
+}
+
+/// CR 603.7, 603.12: a block whose programs create exactly one delayed or
+/// reflexive trigger, nested included, labels it with that step's printed
+/// sentence, or with the one sentence of its sole reminder that names the
+/// trigger's step (a keyword's follow-up, CR 207.2).
+fn followups<'a>(
+    definition: &'a Definition,
+    lines: &'a [SourceLine],
+    typed_blocks: &'a [ast::Ability],
+) -> impl Iterator<Item = SourceClause> + 'a {
+    let mut found: BTreeMap<u32, Vec<&kir::Node>> = BTreeMap::new();
+    for program in definition.face_programs() {
+        for Instruction::Kernel { node, .. } in &program.instructions {
+            node.each_node(&mut |node| {
+                if let kir::Node::Delayed { program, .. } | kir::Node::Reflexive { program, .. } =
+                    node
+                    && let Some(first) = program.instructions.first()
+                {
+                    found.entry(first.source_block()).or_default().push(node);
+                }
+            });
+        }
+    }
+    found.into_iter().filter_map(|(block, nodes)| {
+        let [node] = nodes[..] else { return None };
+        let line = lines.get(block as usize)?;
+        let text = match &printed_followups(typed_blocks.get(block as usize)?)[..] {
+            [] => keyword_followup(node, &line.reminders)?,
+            [path] => {
+                let start = (*line.node_starts.get(path)?)?;
+                sentence(&line.text, start, *line.node_ends.get(path)?)?
+            }
+            _ => return None,
+        };
+        Some(SourceClause {
+            at: ClauseAt::Followup { block },
+            text: text.to_owned(),
+        })
+    })
+}
+
+/// CR 207.2, 603.7: the one sentence of a block's sole reminder naming the
+/// step a keyword's delayed trigger waits for.
+fn keyword_followup<'a>(node: &kir::Node, reminders: &'a [String]) -> Option<&'a str> {
+    let kir::Node::Delayed { event, .. } = node else {
+        return None;
+    };
+    let kir::EventPattern::StepBegins { step, .. } = &event.pattern else {
+        return None;
+    };
+    let name = match *step {
+        BeginningStep::Upkeep => "upkeep",
+        BeginningStep::Draw => "draw step",
+        BeginningStep::BeginningOfCombat => "beginning of combat",
+        BeginningStep::EndOfCombat => "end of combat",
+        BeginningStep::End => "end step",
+        BeginningStep::PrecombatMain
+        | BeginningStep::PostcombatMain
+        | BeginningStep::SecondMain => "main phase",
+    };
+    let [reminder] = reminders else { return None };
+    let reminder = reminder.strip_prefix('(')?.strip_suffix(')')?;
+    let mut named = sentences(reminder).filter(|s| s.contains(name));
+    let (Some(one), None) = (named.next(), named.next()) else {
+        return None;
+    };
+    Some(one)
+}
+
+/// CR 113.10: a block with exactly one grant site, a quoted grant, and one
+/// quoted ability labels that grant with the text between its quote marks.
+/// Keyword, spell-rule and emblem grants are sites with no clause.
+fn grants<'a>(
+    definition: &'a Definition,
+    labels: &'a SourceLabels,
+    lines: &'a [SourceLine],
+    typed_blocks: &'a [ast::Ability],
+) -> impl Iterator<Item = SourceClause> + 'a {
+    let mut sites: BTreeMap<u32, Vec<Option<ClauseAt>>> = BTreeMap::new();
+    for (s, ability) in definition.static_abilities.iter().enumerate() {
+        let Some(&block) = labels.statics.get(s) else {
+            continue;
+        };
+        let static_ability = s as u32;
+        let found = sites.entry(block).or_default();
+        match &ability.effect {
+            StaticEffect::Continuous { changes, .. } => {
+                found.extend(change_sites(changes, |change| ClauseAt::Static {
+                    static_ability,
+                    change,
+                }))
+            }
+            StaticEffect::Rule {
+                rule: StaticRule::SpellAbility(_),
+                ..
+            } => found.push(None),
+            _ => {}
+        }
+    }
+    for (step, (block, verb)) in definition.grant_steps().into_iter().enumerate() {
+        let step = step as u32;
+        let found = sites.entry(block).or_default();
+        if let kir::Verb::Continuous { changes, .. } = verb {
+            found.extend(change_sites(changes, |change| ClauseAt::Step {
+                step,
+                change,
+            }));
+        }
+        let others = mtg_contracts::grant_step_abilities(verb).count()
+            - mtg_contracts::step_grants(verb).count();
+        found.extend(std::iter::repeat_n(None, others));
+    }
+    sites.into_iter().filter_map(|(block, sites)| {
+        let [Some(at)] = sites[..] else { return None };
+        let line = lines.get(block as usize)?;
+        let [quote] = &quoted_abilities(typed_blocks.get(block as usize)?)[..] else {
+            return None;
+        };
+        let start = (*line.node_starts.get(quote)?)?;
+        let text = quote_text(&line.text, start, *line.node_ends.get(quote)?)?;
+        Some(SourceClause {
+            at,
+            text: text.to_owned(),
+        })
+    })
+}
+
+/// The ability-adding changes of `changes`: a quoted grant's key, or none
+/// for a keyword grant.
+fn change_sites(
+    changes: &[Change],
+    at: impl Fn(u32) -> ClauseAt,
+) -> impl Iterator<Item = Option<ClauseAt>> {
+    changes
+        .iter()
+        .enumerate()
+        .filter_map(move |(c, change)| match change {
+            Change::GrantAbility { .. } => Some(Some(at(c as u32))),
+            Change::AddKeywords { .. } => Some(None),
+            _ => None,
+        })
+}
+
+/// The paths of a block's outermost quoted abilities that a grant gives:
+/// not a token's or an emblem's (CR 111.4, 114.4).
+fn quoted_abilities(tree: &ast::Ability) -> Vec<String> {
+    let mut effects: Vec<(String, bool)> = vec![];
+    let mut quotes: Vec<String> = vec![];
+    tree.visit_nodes(|path, node| match node {
+        ast::AbilityNode::Step(e) | ast::AbilityNode::Effect(e) => effects.push((
+            path.to_owned(),
+            matches!(e, ast::Effect::CreateToken(_) | ast::Effect::GetEmblem(_)),
+        )),
+        ast::AbilityNode::Ability(_) if !path.is_empty() => {
+            let owner = effects
+                .iter()
+                .filter(|(p, _)| within(path, p))
+                .max_by_key(|(p, _)| p.len());
+            if !owner.is_some_and(|(_, made)| *made) {
+                quotes.push(path.to_owned());
+            }
+        }
+        _ => {}
+    });
+    let outer = |q: &String| !quotes.iter().any(|o| within(q, o));
+    quotes.iter().filter(|q| outer(q)).cloned().collect()
+}
+
+/// Whether `path` lies strictly beneath `ancestor`.
+fn within(path: &str, ancestor: &str) -> bool {
+    path.strip_prefix(ancestor)
+        .is_some_and(|tail| tail.starts_with('/'))
+}
+
+/// The contents of each pair of double quotes in `text`.
+fn quotes(text: &str) -> Vec<std::ops::Range<usize>> {
+    let marks: Vec<usize> = text.match_indices('"').map(|(i, _)| i).collect();
+    marks
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[open, close]| open + 1..*close)
+        .collect()
+}
+
+/// CR 113.10: the text between the quote marks around `start..end`, when
+/// the node spans all of it (up to its closing period).
+fn quote_text(text: &str, start: usize, end: usize) -> Option<&str> {
+    let quote = quotes(text)
+        .into_iter()
+        .find(|q| q.start == start && end <= q.end)?;
+    matches!(&text[end..quote.end], "" | ".").then(|| &text[quote])
+}
+
+/// The sentences of `text` outside its quotes, trimmed.
+fn sentences(text: &str) -> impl Iterator<Item = &str> {
+    let mut from = 0;
+    sentence_ends(text, 0..text.len())
+        .into_iter()
+        .map(|i| i + 1)
+        .chain([text.len()])
+        .map(move |to| {
+            let sentence = text[from..to].trim();
+            from = to;
+            sentence
+        })
+        .filter(|s| !s.is_empty())
+}
+
+/// The periods in `region` of `text` that end a sentence: followed by a
+/// space or the region's end, and in no quote other than `region` itself.
+fn sentence_ends(text: &str, region: std::ops::Range<usize>) -> Vec<usize> {
+    let quotes = quotes(text);
+    text[region.clone()]
+        .match_indices('.')
+        .map(|(i, _)| region.start + i)
+        .filter(|&i| i + 1 == region.end || text[i + 1..].starts_with(' '))
+        .filter(|&i| !quotes.iter().any(|q| q != &region && q.contains(&i)))
+        .collect()
+}
+
+/// CR 603.7: the whole sentences holding `start..end`; widening stops at
+/// an enclosing quote.
+fn sentence(text: &str, start: usize, end: usize) -> Option<&str> {
+    let region = quotes(text)
+        .into_iter()
+        .find(|q| q.start <= start && end <= q.end)
+        .unwrap_or(0..text.len());
+    let ends = sentence_ends(text, region.clone());
+    let from = ends
+        .iter()
+        .rev()
+        .find(|&&i| i < start)
+        .map_or(region.start, |i| i + 1);
+    let to = ends
+        .iter()
+        .find(|&&i| i + 1 >= end)
+        .map_or(region.end, |i| i + 1);
+    text.get(from..to).map(str::trim)
+}

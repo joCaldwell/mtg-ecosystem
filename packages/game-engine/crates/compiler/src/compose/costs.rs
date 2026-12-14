@@ -79,7 +79,7 @@ pub(crate) fn your_graveyard(zone: &ast::ZoneRef) -> bool {
     your_zone(zone, ast::Zone::Graveyard)
 }
 
-pub(super) fn your_hand(zone: &ast::ZoneRef) -> bool {
+pub(crate) fn your_hand(zone: &ast::ZoneRef) -> bool {
     your_zone(zone, ast::Zone::Hand)
 }
 

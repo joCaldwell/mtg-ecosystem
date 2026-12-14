@@ -147,7 +147,7 @@ fn granted_triggers_independence_stacking_and_kataki_upkeep() {
     );
     exec(
         &mut g,
-        "recover; to_choice; chk reason=1:OptionalEffect; opt n",
+        "recover; to_choice; chk reason=1:OptionalEffect; chk instr 1=At the beginning of your upkeep, sacrifice this artifact unless you pay {1}.; opt n",
     );
     drive_until(&mut g, |g, _| {
         g.state
