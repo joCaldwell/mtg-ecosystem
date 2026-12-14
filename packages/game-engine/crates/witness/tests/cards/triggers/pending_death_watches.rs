@@ -41,12 +41,12 @@ fn death_firing(g: &Game, source: u32, subject: ObjectId) {
 
 fn assert_forged_watch_rejected(g: &Game, edit: impl FnOnce(&mut serde_json::Value)) {
     let mut f: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let row = f["state"]["resolution_triggers"]
+    let row = &mut f["state"]["resolution_triggers"]
         .as_object_mut()
         .unwrap()
         .values_mut()
         .next()
-        .unwrap();
+        .unwrap()[0];
     edit(row);
     f["state_sha256"] = digest(&f["state"]).unwrap().into();
     assert!(Game::restore(g.prepared.as_ref().clone(), &f.to_string()).is_err());

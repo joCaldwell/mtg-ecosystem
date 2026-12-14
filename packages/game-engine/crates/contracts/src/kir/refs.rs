@@ -165,6 +165,10 @@ pub enum Ref {
     /// CR 301.5, 303.4: the permanent the source is attached to.
     #[serde(deserialize_with = "no_operands")]
     AttachedTo,
+    /// CR 603.7c, 608.2h: the creator's target a delayed ability captured
+    /// (`Node::Delayed::capture_target`), read only as its controller.
+    #[serde(deserialize_with = "no_operands")]
+    Captured,
     /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
     /// owner's graveyard when its host left, read by the Aura's
     /// host-departure trigger.

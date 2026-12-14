@@ -581,3 +581,14 @@ test("a card's printed abilities go on the stack, where one shows its source and
   const { name, typeLine, text } = cardMaker(view, options)("a").face;
   assert.deepEqual([name, typeLine, text], ["Test Elf: ability", "Activated ability", "{T}: Add {G}."]);
 });
+
+test("while picking targets, graveyard and face-up exiled cards are candidates and a face-down exiled card is not", () => {
+  const view = table([object("S", "sorcery", { targets: [{ id: "G" }] }), object("G", "creature"), object("E", "creature"),
+    object("D", "creature", { face_down: true })], { stack: ["S"], graveyard: ["G"], exile: ["E", "D"] });
+  const { play, sent } = recorder(view, 0, 0, { targeting: "S", target: () => {} });
+  assert.deepEqual(["G", "E", "D"].map((id) => play.adapter.candidate?.(id)?.picked ?? null), [true, false, null]);
+  play.adapter.choose?.("E");
+  assert.deepEqual(sent, [{ type: "targets", id: "S", targets: [{ id: "G" }, { id: "E" }] }]);
+  // The arrow to a card in the shown side's pile ends on that pile.
+  assert.equal(buildModel(view, options).stack?.cards[0].onStack?.targets?.[0].pile, "graveyard");
+});

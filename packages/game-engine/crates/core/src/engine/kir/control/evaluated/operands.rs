@@ -734,6 +734,10 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
         } => {
             vec![txn.event_stack_controller(frame.stack_id)?]
         }
+        // CR 603.7c, 608.2h: the departed target's captured controller.
+        PlayerExpr::ControllerOf {
+            object: Ref::Captured,
+        } => vec![txn.captured_controller(frame)?],
         PlayerExpr::OwnerOf {
             object: Ref::BoundVar { id },
         } => {

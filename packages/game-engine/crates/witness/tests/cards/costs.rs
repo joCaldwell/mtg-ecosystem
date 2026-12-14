@@ -180,53 +180,30 @@ fn core_cost_mechanics_table() {
     check(&g, "life 0=0");
 
     // Tolarian Geyser: kicker adds {W} to locked colored cost and gains 3 life iff kicked.
-    for kicked in [false, true] {
+    for (choice, expected, payment, life) in [
+        ("-", &[Color::U][..], "1,2,3", 40),
+        ("0", &[Color::U, Color::W][..], "1,2,3,4", 43),
+    ] {
         let mut g = setup(
             &[TOLARIAN_GEYSER],
             "0H Tolarian Geyser; 0B Island*3; 0B Plains; 1B Grizzly Bears; libs Island*2",
         );
         exec(
             &mut g,
-            if kicked {
-                "cast 0; add_cost 0; t 5; req; restore"
-            } else {
-                "cast 0; add_cost -; t 5; req; restore"
-            },
+            &format!("cast 0; add_cost {choice}; t 5; req; restore"),
         );
         let colored = &g.state.rules.stack.last().unwrap().total_cost.colored;
-        assert_eq!(
-            colored.as_slice(),
-            if kicked {
-                &[Color::U, Color::W][..]
-            } else {
-                &[Color::U][..]
-            }
-        );
-        exec(
-            &mut g,
-            if kicked {
-                "pay 1,2,3,4; settle"
-            } else {
-                "pay 1,2,3; settle"
-            },
-        );
-        check(
-            &g,
-            if kicked {
-                "zone 5=H1; hand 0=1; life 0=43"
-            } else {
-                "zone 5=H1; hand 0=1; life 0=40"
-            },
-        );
+        assert_eq!(colored.as_slice(), expected);
+        exec(&mut g, &format!("pay {payment}; settle"));
+        check(&g, &format!("zone 5=H1; hand 0=1; life 0={life}"));
     }
 
     // Whispers of the Muse: exact BUYBACK_COST candidate identity, paid/unpaid/reversed departure.
-    for (buyback, can_pay, expected) in [
-        (false, true, "hand 0=1; zone 0=G0"),
-        (true, true, "hand 0=2; zone 0=H0"),
-        (true, false, "hand 0=1; zone 0=H0"),
+    for (choice, lands, pay, expected) in [
+        ("-", 1, "1", "hand 0=1; zone 0=G0"),
+        ("0", 6, "1,2,3,4,5,6", "hand 0=2; zone 0=H0"),
+        ("0", 1, "1", "hand 0=1; zone 0=H0"),
     ] {
-        let lands = if buyback && can_pay { 6 } else { 1 };
         let mut g = setup(
             &[WHISPERS],
             &format!("0H Whispers of the Muse; 0B Island*{lands}; libs Island*2"),
@@ -237,14 +214,7 @@ fn core_cost_mechanics_table() {
             d.candidates.as_slice(),
             [Candidate::AdditionalCost { id, .. }] if id == mtg_contracts::BUYBACK_COST
         ));
-        let pay = if lands == 6 { "1,2,3,4,5,6" } else { "1" };
-        exec(
-            &mut g,
-            &format!(
-                "add_cost {}; pay {pay}; settle",
-                if buyback { "0" } else { "-" }
-            ),
-        );
+        exec(&mut g, &format!("add_cost {choice}; pay {pay}; settle"));
         check(&g, expected);
     }
 }
@@ -350,7 +320,10 @@ fn cycling_flashback_and_concession_during_announcement() {
         (ASH_BARRENS, "Ash Barrens", "1", &[3u32, 5][..]),
         (SHORELINE_RANGER, "Shoreline Ranger", "1,2", &[3][..]),
     ] {
-        for find in [true, false] {
+        for (pick, expected) in [
+            ("pickc 3", "zone 3=H0; hand 0=1"),
+            ("pick -", "zone 3=L0; hand 0=0"),
+        ] {
             let mut g = setup(
                 &[raw],
                 &format!(
@@ -362,26 +335,12 @@ fn cycling_flashback_and_concession_during_announcement() {
             let d = g.expect_decision(0, Reason::SearchLibrary);
             let want: Vec<_> = offered.iter().map(|&id| g.obj(id)).collect();
             assert_eq!(d.objects_offered(), want, "{name}");
-            exec(
-                &mut g,
-                if find {
-                    "pickc 3; settle"
-                } else {
-                    "pick -; settle"
-                },
-            );
+            exec(&mut g, &format!("{pick}; settle"));
             assert_eq!(
                 g.state.rules.match_state.as_ref().unwrap().library_shuffles[0],
                 1
             );
-            check(
-                &g,
-                if find {
-                    "zone 3=H0; hand 0=1"
-                } else {
-                    "zone 3=L0; hand 0=0"
-                },
-            );
+            check(&g, expected);
         }
     }
 
@@ -545,7 +504,7 @@ fn delve_convoke_and_improvise_payments() {
         .iter()
         .map(|p| TapPick {
             candidate: p.candidate,
-            symbol: TapSymbol::Generic,
+            symbol: Some(TapSymbol::Generic),
         })
         .collect();
     g.reply(
@@ -557,7 +516,8 @@ fn delve_convoke_and_improvise_payments() {
     let d = g.req();
     assert!(
         matches!(d.shape, Shape::Pay { cost, step: PayStep::Produce { tap_payers, tapped, equivalent: false, .. }, .. }
-        if cost.generic == 0.into() && cost.colored == [Color::W] && tap_payers.is_empty() && tapped.len() == 3)
+        if cost.generic == 0.into() && cost.colored == [Color::W] && tapped.len() == 3
+        && tap_payers.iter().all(|p| tapped.iter().any(|t| t.candidate == p.candidate)))
     );
     check(&g, "tap 1=n; tap 2=n; tap T0=n; can_mana 4=n; stack=1");
     assert!(g.observe_seat(1).decision.is_none());
@@ -566,6 +526,44 @@ fn delve_convoke_and_improvise_payments() {
         &g,
         "reason=Priority; tap 1=y; tap 2=y; tap T0=y; tap 3=y; stack=2",
     );
+
+    // Emmara can pay either colour. Leave white for the Snarecaster.
+    let mut g = setup(
+        &[
+            record!("54b3ccdc-e5b0-44d9-bc81-a296fc5dc005"),
+            record!("c65ba242-3369-48a9-864f-1b1f85238f67"),
+        ],
+        "0H Rosemane Centaur; 0B Emmara, Soul of the Accord; 0B Leonin Snarecaster; 0B Island*3; libs Island*2",
+    );
+    exec(&mut g, "cast 0; mana 3; mana 4; mana 5; req");
+    let reserve = |g: &mut Game, cards: &[u32]| {
+        let d = g.req();
+        let picks = cards
+            .iter()
+            .map(|&card| TapPick {
+                candidate: d
+                    .index(&Candidate::Object {
+                        object: g.obj(card),
+                    })
+                    .unwrap(),
+                symbol: None,
+            })
+            .collect();
+        g.reply(
+            &d,
+            Answer::Pay {
+                pay: PayAnswer::Tap { picks },
+            },
+        );
+    };
+    reserve(&mut g, &[1]);
+    assert!(
+        matches!(g.req().shape, Shape::Pay {cost, step: PayStep::Produce { tapped, .. }, ..}
+        if cost.colored == [Color::W] && tapped[0].symbol == Some(TapSymbol::Color(Color::G)))
+    );
+    reserve(&mut g, &[1, 2]);
+    exec(&mut g, "finish; settle");
+    check(&g, "zone 0=B; tap 1=y; tap 2=y");
 
     // Convoke: Hour of Reckoning white+generic slots; Elf tapped for Springleaf Drum excluded.
     let mut g = setup(

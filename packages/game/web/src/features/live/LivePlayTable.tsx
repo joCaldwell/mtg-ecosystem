@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -18,7 +18,7 @@ import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } f
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import { voteProgress, type LiveLogPanel } from '../../presentation/live-log.ts';
 import { artOf, decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
-import type { BeatSpeed } from '../../presentation/live-beats.ts';
+import { heldSeat, type BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
@@ -610,28 +610,25 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // While core's own fill auto-pays, its projection is what's committed.
   const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
   const hint = asked?.mana_hint?.kind;
-  // CR 702.51a, 702.126a: what core offers to tap for this cost and what is
-  // reserved so far, by handle. Core lists each payer's symbols colours
-  // first and keeps the remaining cost on the decision.
+  // CR 702.51a, 702.126a: the offered payers include the reserved ones.
+  // Resend only indices so core can reassign every symbol, even after reload.
   const objectAt = (candidate: number) => { const c = asked?.candidates[candidate]; return c?.candidate === 'object' ? c.object : null; };
   const tapPayers = new Map(produce?.tap_payers.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   const tapReserved = new Map(produce?.tapped.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   const reserveTaps = (picks: NonNullable<typeof produce>['tapped']) => {
     if (manual.length && carryKey) setEdit({ key: carryKey, picks: manual, chooser: null, from: identity });
-    respond({ answer: 'pay', pay: { step: 'tap', picks: [...picks] } });
+    respond({ answer: 'pay', pay: { step: 'tap', picks: picks.map(({ candidate }) => ({ candidate })) } });
   };
-  /** A click on a payer reserves it for the first symbol core lists (a
-   * colour still due before generic); on a reserved one, takes it back. */
   const tapFor = (id: string) => {
     if (!ready || !produce) return;
     const held = tapReserved.get(id), payer = tapPayers.get(id);
     if (held) reserveTaps(produce.tapped.filter(p => p !== held));
-    else if (payer?.pays[0]) reserveTaps([...produce.tapped, { candidate: payer.candidate, symbol: payer.pays[0] }]);
+    else if (payer) reserveTaps([...produce.tapped, { candidate: payer.candidate }]);
   };
   // A source with mana abilities keeps its click for mana; tapping it for
   // the cost is in its menu.
-  const tapsOnClick = (id: string) => (tapPayers.has(id) || tapReserved.has(id)) && !available.has(id);
-  const payer = produce?.tap_payers[0] ?? produce?.tapped[0];
+  const tapsOnClick = (id: string) => tapPayers.has(id) && !available.has(id);
+  const payer = produce?.tap_payers[0];
   const alternative = payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
   // With nothing staged, Undo takes back the last tap reserved, then the
@@ -818,7 +815,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         if (running) return [];
         if (sources) return current && !insufficient ? [
           ...available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [],
-          ...tapPayers.has(id) || tapReserved.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${alternative ?? 'tap'}` : alternative ?? 'Tap', onSelect: () => tapFor(id) }] : [],
+          ...tapPayers.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${alternative ?? 'tap'}` : alternative ?? 'Tap', onSelect: () => tapFor(id) }] : [],
           // A stack's face is a free copy; a reserved copy under it is taken back here.
           ...((held) => held && !tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${alternative ?? 'tap'}`, onSelect: () => tapFor(held) }] : [])(group.find((g) => tapReserved.has(g))),
         ] : [];
@@ -1478,12 +1475,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const base = focus && model.seatPiles.has(focus) ? { ...shown, piles: model.seatPiles.get(focus)! } : shown;
     const waits = acting === null || !base.opponents ? base
       : { ...base, opponents: base.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
-    // Life a beat has still to land reads as it was until then.
-    const before = <T extends { readonly id?: string | undefined; readonly life: PlayAmount }>(seat: T): T => {
-      const owed = beat.owed.get(seat.id ?? '');
-      return owed ? { ...seat, life: typeof seat.life === 'number' ? seat.life - owed : String(BigInt(seat.life) - BigInt(owed)) } : seat;
-    };
-    const held = beat.owed.size ? { ...waits, player: before(waits.player), ...(waits.opponents ? { opponents: waits.opponents.map(before) } : {}) } : waits;
+    // Life and hand size a beat has still to land read as they were until then.
+    const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
+      ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
     return beat.stack && held.stack ? { ...held, stack: { ...held.stack, cards: beat.stack } } : held;
   }, [shown, acting, focus, model.seatPiles, beat.stack, beat.owed]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
