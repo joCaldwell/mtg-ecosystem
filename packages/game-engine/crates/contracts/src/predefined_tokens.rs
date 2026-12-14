@@ -269,7 +269,6 @@ impl TokenRecipe {
                 && self.subtypes.iter().any(|s| {
                     unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
                 }))
-            || keywords.contains(&KeywordAbility::ProtectionFromEachColor)
             || keywords.contains(&KeywordAbility::ProtectionFromEverything)
             || keywords.contains(&KeywordAbility::Flash)
             // CR 702.25a: a token recipe carries no flanking trigger.
