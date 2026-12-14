@@ -334,7 +334,10 @@ fn grouped_primitive(
             };
             move_witness(txn, pattern, &witness, controller, identity)
         }
-        EventPattern::Enters { object: pred } => {
+        EventPattern::Enters {
+            object: pred,
+            from: None,
+        } => {
             let Some(subject) = member.entrant() else {
                 return Ok(None);
             };

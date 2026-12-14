@@ -362,7 +362,7 @@ fn attack_declaration(attack: &ast::TriggerPlayerAttacks) -> Result<EventPattern
 /// The kind of an object event an alternative names (CR 603.2).
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
-    Enters,
+    Enters(Option<kir::HistoryZone>),
     Dies,
     Attacks,
     Leaves,
@@ -373,7 +373,7 @@ enum Kind {
 impl Kind {
     fn event(self, object: Pred) -> EventPattern {
         match self {
-            Self::Enters => EventPattern::Enters { object },
+            Self::Enters(from) => EventPattern::Enters { object, from },
             Self::Dies => EventPattern::Dies { object },
             Self::Attacks => EventPattern::Attacks {
                 attacker: object,
@@ -562,7 +562,19 @@ pub(super) fn pattern(
     // as the object event the alternatives share.
     let alternative = |event: &ast::Trigger| -> Result<Option<(Kind, Pred)>, Failure> {
         let (kind, what) = match event {
-            T::Enters(enters) if only(event, &["what"]) => (Kind::Enters, &enters.what),
+            T::Enters(enters) if only(event, &["what", "from"]) => {
+                let from = match enters.from.as_deref() {
+                    None => None,
+                    Some(zone) => {
+                        let Some(origin) = rules::cast_origin(zone).filter(|z| z.is_entry_origin())
+                        else {
+                            return Ok(None);
+                        };
+                        Some(origin)
+                    }
+                };
+                (Kind::Enters(from), &enters.what)
+            }
             T::Dies(died) if only(event, &["what"]) => (Kind::Dies, &died.what),
             T::Attacks(attack) if only(event, &["what"]) => (Kind::Attacks, &attack.what),
             // CR 702.134c observes a mentor ability resolving.
@@ -966,6 +978,7 @@ pub(super) fn pattern(
         }),
         T::Enters(enters) if enters.grouping.is_some() && only(trigger, &["what", "grouping"]) => {
             Ok(group_if_needed(EventPattern::Enters {
+                from: None,
                 object: subject(card, &enters.what)?,
             }, true))
         }

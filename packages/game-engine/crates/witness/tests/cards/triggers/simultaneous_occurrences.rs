@@ -191,6 +191,7 @@ fn simultaneous_occurrences_lifelink_damage_groups_and_entry_placement() {
         object: Pred(vec![Atom::Type {
             kind: CardKind::Creature,
         }]),
+        from: None,
     };
     let ctr = EventPattern::CountersPlaced {
         object: Pred::default(),
