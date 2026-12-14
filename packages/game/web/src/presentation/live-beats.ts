@@ -40,6 +40,9 @@ export interface StackBeat {
   readonly own: boolean;
   /** Only passes: 200ms a dot. */
   readonly passes: boolean;
+  /** Seats whose hand changed by more or less than the step's landings: from
+   * here their chip reads the published size, owing nothing queued before. */
+  readonly resized?: readonly number[];
 }
 
 const quantity = (value: string) => Number(value);
@@ -125,7 +128,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
     const sum = beats.reduce((n, b) => n + b.lands.reduce((m, l) => m + (l.kind === 'hand' && l.player === p.player ? l.delta : 0), 0), 0);
     return !was || p.hand_count - was.hand_count !== sum;
   }).map((p) => p.player));
-  if (unmatched.size) beats.forEach((b, i) => { beats[i] = { ...b, lands: b.lands.filter((l) => l.kind !== 'hand' || !unmatched.has(l.player)) }; });
+  if (unmatched.size) beats.forEach((b, i) => { beats[i] = { ...b, lands: b.lands.filter((l) => l.kind !== 'hand' || !unmatched.has(l.player)), ...(i ? {} : { resized: [...unmatched] }) }; });
   // A step that only passes: its new dots fill one by one.
   const now = after.view.passed ?? [];
   if (!events.length && now.length > passed.length && before.stack.map((c) => c.id).join() === after.stack.map((c) => c.id).join()) {
@@ -147,11 +150,13 @@ export function owedBy(queue: readonly StackBeat[], landed: boolean): ReadonlyMa
     const was = owed.get(seatHandle(player)) ?? { life: 0, hand: 0 };
     owed.set(seatHandle(player), { life: was.life + life, hand: was.hand + hand });
   };
+  const resized = new Map<number, number>();
+  queue.forEach((beat, i) => beat.resized?.forEach((player) => resized.set(player, i)));
   queue.forEach((beat, i) => {
     if (i === 0 && landed) return;
     for (const land of beat.lands) {
       if (land.kind === 'life') add(land.player, land.delta, 0);
-      else if (land.kind === 'hand') add(land.player, 0, land.delta);
+      else if (land.kind === 'hand' && i >= (resized.get(land.player) ?? 0)) add(land.player, 0, land.delta);
     }
   });
   return owed;

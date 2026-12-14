@@ -1,21 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { decodeHandles, departPeek, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
-import type { DecisionRequest } from '../../decisions/controls.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { beatLength, beatPhases, decisionBudget, owedBy, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
-import { seatHandle, type View } from '../../presentation/live-play.ts';
+import { counterName, seatHandle, type View } from '../../presentation/live-play.ts';
 import styles from './StackBeats.module.css';
 
-type Counter = Extract<DecisionRequest['reason'], { reason: 'counter_removal_cost' }>['counter'];
-function counterName(counter: Counter): string {
-  switch (counter.counter) {
-    case 'plus_one_plus_one': return '+1/+1';
-    case 'minus_one_minus_one': return '-1/-1';
-    case 'keyword': return counter.keyword.replaceAll('_', ' ');
-    case 'named': return counter.name;
-    default: return counter.counter;
-  }
-}
 
 /** What the stack section shows while beats play: a stack and dots behind
  * the latest view, which everything else on the table already shows. */

@@ -170,6 +170,9 @@ test('a seat chip reads its hand size and life from before each beat until that 
   // A draw whose hidden put-backs were not published (another seat's Brainstorm) holds nothing.
   const hidden = stepBeats('8', { view: view({ players: sized(0) }), stack: [] }, { view: view({ players: sized(1) }), stack: [] }, [{ kind: 'drawn', player: 1, count: '3' }]);
   assert.deepEqual(read(false, hidden), [37, '7']);
+  // A later step whose hand change its landings miss reads that size at once: the draws queued before it hold nothing.
+  const emptied = stepBeats('9', { view: view({ players: sized(7) }), stack: [] }, { view: view({ players: sized(0) }), stack: [] }, [{ kind: 'life_changed', player: 1, previous: '37', current: '37' }]);
+  assert.equal(heldSeat({ ...chip, counters: [handBadge('0')] }, owedBy([...beats, ...emptied], false)).counters[0]!.value, '0');
 });
 test('a trigger the host and bots pass in one page arrives and resolves at speed before the viewer\'s next decision', () => {
   const trigger = { id: 'k9', seat: seatHandle(0), onStack: {} } as unknown as PlayCard;
@@ -217,6 +220,20 @@ test('each resolution reads after its own lines, as core sends them, paused or n
   const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b2', 'e1'), { kind: 'departed', handle: 'k2', outcome: { result: 'resolved' }, destination: yard() },
     { kind: 'resolving', handle: 'k1', passed: [0] }, moved('b1', 'e2'), { kind: 'departed', handle: 'k1', outcome: { result: 'resolved' }, destination: yard() }] }]);
   assert.deepEqual(lines(log), ['You: [Bear] was exiled', 'You: [Zap] resolved', 'You: [Bear] was exiled', 'You: [Zap] resolved']);
+});
+test('one resolution reads its replaced exiles as one line, its counters and the entry choice of a permanent', () => {
+  const exile: Zone = { zone: 'exile' };
+  const a = view({ objects: [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field, 1), card('x', 'bravo', field), card('r', 'relic', field), card('s', 'bolt', stack)],
+    stack: [spell('s', 0, { handle: 'k' })] });
+  const b = view({ objects: [card('e1', 'bear', exile, 1), card('e2', 'bear', exile, 1), card('e3', 'alpha', exile, 1), card('x', 'bravo', field), card('r', 'relic', field),
+    card('g', 'bolt', yard()), card('n', 'relic', field, 0, { entry_selection: { chosen: 'anchor', word: 'Khans' } })] });
+  const moved = (previous: string, successor: string) => ({ kind: 'moved' as const, from: field, to: exile, previous, successor, replaced: { proposed: yard(1), by: [{ reason: 'effect' as const, source: 'r' }] } });
+  const [first, second] = steps(a, b);
+  const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b1', 'e1'), moved('b2', 'e2'), moved('a1', 'e3'),
+    { kind: 'counters_changed', counter: { counter: 'plus_one_plus_one' }, holder: { entity: 'object', object: 'x' }, previous: '0', current: '2' },
+    { kind: 'departed', handle: 'k', outcome: { result: 'resolved' }, destination: yard() }] }]);
+  assert.deepEqual(lines(log), ['Seat 2: [Bear] ×2, [Alpha] were exiled instead of going to the graveyard ([Relic])', 'You: Put [Relic] onto the battlefield',
+    'You: [Bravo] got 2 +1/+1 counters', 'You: Chose Khans for [Relic]', 'You: [Zap] resolved']);
 });
 test('attacks, blocks, life and dice', () => {
   const objects = [card('x', 'alpha', field), card('y', 'bravo', field), card('z', 'bear', field, 1)];
