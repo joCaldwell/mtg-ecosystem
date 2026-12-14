@@ -56,10 +56,10 @@ export type LateAction = (latest: PlaytestView) => PlaytestAction | null;
 /** Table panels the adapter opens in the host. */
 export interface TableHost {
   tapAttackers: boolean;
-  /** The zone whose viewer is open. */
-  viewing?: Zone | null;
-  /** Opens or closes a zone's viewer; `search` opens the library's. */
-  openViewer(zone: Zone, search?: boolean): void;
+  /** The pile whose viewer is open: a zone, or another seat's `zone:seat`. */
+  viewing?: string | null;
+  /** Opens or closes a pile's viewer; `search` opens the library's. */
+  openViewer(pile: string, search?: boolean): void;
   /** Opens or closes the library panel. */
   openLibrary(): void;
   /** Opens the token search for a seat (0 is you). */
@@ -642,7 +642,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       // The library opens its panel (a click or a right-click);
       // its search viewer closes like any other.
       if (id === "library" && host.viewing !== "library") host.openLibrary();
-      else host.openViewer(id as Zone);
+      else host.openViewer(id);
     },
     // The card's own counters first, then the common kinds; the rest are
     // suggested under "Other counter".
