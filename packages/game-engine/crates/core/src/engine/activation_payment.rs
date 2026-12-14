@@ -220,12 +220,12 @@ fn check_cost_term(
                 ChosenCostAction::EXILE_FROM_GRAVEYARD => {
                     txn.graveyard_activation_source_payable(player, source)
                 }
-                ChosenCostAction::EXILE_FROM_BATTLEFIELD | ChosenCostAction::Sacrifice => txn
+                ChosenCostAction::EXILE_FROM_BATTLEFIELD
+                | ChosenCostAction::Sacrifice
+                | ChosenCostAction::ReturnToHand => txn
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
-                ChosenCostAction::Exile { .. }
-                | ChosenCostAction::ReturnToHand
-                | ChosenCostAction::Tap => false,
+                ChosenCostAction::Exile { .. } | ChosenCostAction::Tap => false,
             };
             if !allowed {
                 return Err(ILLEGAL_ORDER.into());
