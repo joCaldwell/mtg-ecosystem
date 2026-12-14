@@ -368,6 +368,15 @@ pub enum Reason<S: Space> {
     ForcedSacrifice {
         previous: Vec<(PlayerId, S::Object)>,
     },
+    /// CR 101.4, 101.4b: choose for `member`, one of the players a choice is
+    /// made for in APNAP order: the permanent of type `slot`, or the objects
+    /// a counted choice takes. `previous` are the choices already made, each
+    /// with the player it was made for.
+    ChooseForEach {
+        member: PlayerId,
+        slot: Option<mtg_contracts::kir::CardTypeName>,
+        previous: Vec<(PlayerId, S::Object)>,
+    },
     AnnounceX,
     /// CR 601.2d, 603.3d: divide an amount among the announced targets,
     /// at least one to each.
@@ -393,6 +402,10 @@ pub enum Reason<S: Space> {
     },
     ManaColor {
         source: Option<S::Object>,
+        /// Mana added by this choice, omitted when totals differ or a
+        /// replacement changes the amount. Excludes separate triggers.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        amount: Option<Quantity>,
     },
     SpendMana {
         source: Option<S::Object>,
@@ -492,6 +505,7 @@ impl<S: Space> Reason<S> {
             Self::OpeningHandAction => 47,
             Self::UntapStep { .. } => 48,
             Self::Divide => 49,
+            Self::ChooseForEach { .. } => 50,
         }
     }
 }

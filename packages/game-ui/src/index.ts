@@ -13,7 +13,7 @@ export type { PlayStage, PlayTableProps } from './PlayTable.tsx';
 export { PlayBadgeView, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 export type { PlayCardSize } from './PlayCard.tsx';
 export { PlayIcon } from './PlayIcon.tsx';
-export { PlayManaChooser, type PlayManaChoice } from './PlayManaChooser.tsx';
+export { PlayManaChooser, PlayManaSplit, type PlayManaChoice } from './PlayManaChooser.tsx';
 export { manaSymbolCode, PlayCostPip, PlayManaChips, PlayManaPoolView, PlayManaSymbol, PlayManaText, poolHeld } from './PlayMana.tsx';
 export { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelRow, PlayPanelRun, PlayPanelSeat, PlayPanelSummary, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
 export type { PlayPanelNames } from './PlayPanel.tsx';

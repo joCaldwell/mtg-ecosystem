@@ -186,12 +186,15 @@ function drawBody(ctx: Pen, body: Body, pose: Pose, gap: number) {
   ctx.restore();
 }
 
-export function drawThrow(ctx: Pen, scene: ThrowScene, frame: number, exit: number) {
+/** `view` places the scene's centre at a canvas point, `unit` pixels to a
+ * scene unit; by default the scene fills the canvas. */
+export function drawThrow(ctx: Pen, scene: ThrowScene, frame: number, exit: number, view?: { x: number; y: number; unit: number }) {
   const { width, height } = ctx.canvas;
-  const scale = Math.min(width / (scene.width + 1), height / (scene.height + 1.5));
+  const scale = view?.unit ?? Math.min(width / (scene.width + 1), height / (scene.height + 1.5));
+  const top = view ? view.y / scale : height / (2 * scale);
   ctx.resetTransform();
   ctx.clearRect(0, 0, width, height);
-  ctx.setTransform(scale, 0, 0, scale, width / 2, height / 2 + 0.4 * scale);
+  ctx.setTransform(scale, 0, 0, scale, view?.x ?? width / 2, view?.y ?? height / 2 + 0.4 * scale);
   const bodies = scene.bodies.map((body, i) => {
     let pose = body.frames[frame] ?? body.frames.at(-1)!;
     if (exit > 0) {
@@ -200,7 +203,7 @@ export function drawThrow(ctx: Pen, scene: ThrowScene, frame: number, exit: numb
       const t = Math.max(0, Math.min(1, (exit - 0.14 * (i % 5) / 4) / 0.86));
       const sweep = t * t;
       pose = {
-        position: [x + (scene.width * 0.3 - x) * sweep, y - (y + height / (2 * scale) + 3) * sweep, z + 3 * t],
+        position: [x + (scene.width * 0.3 - x) * sweep, y - (y + top + 3) * sweep, z + 3 * t],
         rotation: spin(pose.rotation, [0.4, 1, i % 2 ? 0.6 : -0.6], t * 2.4),
       };
     }

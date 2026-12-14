@@ -1514,9 +1514,12 @@ impl Strategy<'_> {
     ) -> Option<Quantity> {
         let mana_upper = self.mana_upper(v);
         // CR 107.3a, 119.4, 704.5a: an X paid in life is bounded by life,
-        // and never spends all of it.
+        // and never spends all of it. An X of sacrifices is bounded by the
+        // permanents (CR 601.2b).
         let upper = if d.announces_x() || !d.cost_announces_x() {
             mana_upper
+        } else if let Some(cost) = p.printed_sacrifice().filter(|cost| cost.announces_x()) {
+            self.sacrifice_objects(v, &cost.filter).len()
         } else {
             v.players
                 .iter()
@@ -1645,7 +1648,9 @@ impl Strategy<'_> {
         {
             return false;
         }
+        // CR 107.3a: an X of sacrifices may be 0.
         if let Some(cost) = p.printed_sacrifice()
+            && !cost.announces_x()
             && !self
                 .sacrifice_objects(v, &cost.filter)
                 .iter()
@@ -2331,7 +2336,7 @@ impl Strategy<'_> {
         }
         if let Some(cost) = terms.chosen()
             && (cost.action != Sacrifice
-                || cost.count != 1
+                || cost.fixed_count() != Some(1)
                 || !self
                     .sacrifice_objects(v, &cost.filter)
                     .iter()

@@ -60,6 +60,7 @@ fn token_copy_exceptions_and_referenced_originals() {
 const CALLER: &str = record!("3b6cbd2a-02ba-4afb-a081-0f25d830a8ee");
 const HERALD: &str = record!("4371d5bc-1760-477b-822e-6d4999fb0a6b");
 const ANGEL: &str = record!("4f57a320-b6b5-49de-af0a-f2e2649758a7");
+const LEGION_LOYALTY: &str = record!("24e39d26-6a2b-461e-b194-bda575bcf898");
 const TYRANT: &str = record!("9b984236-39cf-4552-827b-e81c26cfb388");
 
 /// CR 508.1d, 508.4, 603.7c, 702.116a, 702.141a: only the actual copies
@@ -101,6 +102,20 @@ fn copies_for_each_opponent() {
         "0B Herald of the Host",
         "atk 0->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; to PostcombatMain",
         "life 2=36; life 3=36; tok 0=0",
+    );
+    // CR 603.7e: granted myriad's delayed trigger exiles the copies.
+    run(
+        &[LEGION_LOYALTY, GRAVECRAWLER],
+        "0B Legion Loyalty; 0B Gravecrawler",
+        "atk 1->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; to PostcombatMain",
+        "life 2=38; life 3=38; tok 0=0",
+    );
+    // CR 113.7: the granted trigger's choice reads its granting line.
+    run(
+        &[LEGION_LOYALTY, GRAVECRAWLER],
+        "0B Legion Loyalty; 0B Gravecrawler",
+        "atk 1->1; pass; concede 1; to_choice",
+        "instr 0=Creatures you control have myriad.",
     );
     run(
         &[ANGEL, record!("01546b7d-a233-4176-8843-d732074dc5b6")],

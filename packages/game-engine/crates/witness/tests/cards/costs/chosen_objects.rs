@@ -151,3 +151,32 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     reject_forged(&g, unexile, "chosen-object cost outcome");
     exec(&mut g, "settle; recover; chk tok 0=2");
 }
+
+#[test]
+fn announced_x_counts_chosen_object_costs() {
+    // CR 107.3a, 601.2b, 602.2b: X counts the sacrificed objects, capped at the eligible ones.
+    // Grim Hireling: no {X} mana; two Treasures from Rapacious Dragon pay X=2.
+    let mut g = setup(
+        &[
+            record!("89738595-dafb-400a-bfba-91a53a37e717"),
+            record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe"),
+        ],
+        "0B Grim Hireling; 0H Rapacious Dragon; 0B Mountain*5; 0B Swamp; 1B Grizzly Bears; libs Island*6",
+    );
+    exec(&mut g, "play 1 pay=2,3,4,5,6 check; act 0");
+    let d = g.expect_decision(0, Reason::AnnounceX);
+    assert!(matches!(&d.shape, Shape::Number { max: Some(max), .. } if *max == 2.into()));
+    exec(
+        &mut g,
+        "x 2; t 8; pay 7; req; chk reason=0:SacrificeCost; pickc T0; req; pickc T1; req; chk reason=0:Priority; chk tok 0:Treasure Token=0; settle; chk zone 8=G1",
+    );
+    // Eliminate the Competition: an additional cost; X=2 sacrifices both own Bears, destroys two.
+    let mut g = setup(
+        &[record!("26e549c0-a08b-475b-9138-6dde175cdf55")],
+        "0H Eliminate the Competition; 0B Swamp*5; 0B Grizzly Bears*2; 1B Grizzly Bears*2; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "cast 0; x 2; t 8,9; pay 1..=5; req; chk reason=0:SacrificeCost; pickc 6; req; pickc 7; req; chk reason=0:Priority; chk zone 6=G0; chk zone 7=G0; settle; chk zone 8=G1; chk zone 9=G1",
+    );
+}

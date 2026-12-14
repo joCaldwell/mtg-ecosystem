@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { amountIsZero, PLAY_MANA, type PlayAmount, type PlayManaColor, type PlayManaPool } from './play-model.ts';
 import styles from './PlayMana.module.css';
 
-const NAMES: Record<PlayManaColor, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
+/** Each mana symbol's colour name. */
+export const MANA_NAMES: Record<PlayManaColor, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
 
 interface Slot {
   readonly color: PlayManaColor;
@@ -26,7 +27,7 @@ function slots(pool: PlayManaPool): Slot[] {
 
 /** "2 Red mana", then each restricted part on its own line with its use. */
 function slotTitle(slot: Slot): string {
-  return [`${slot.total} ${NAMES[slot.color]} mana`, ...slot.restricted.map((unit) => `${unit.amount} restricted: ${unit.label}`)].join('\n');
+  return [`${slot.total} ${MANA_NAMES[slot.color]} mana`, ...slot.restricted.map((unit) => `${unit.amount} restricted: ${unit.label}`)].join('\n');
 }
 
 /** A mana symbol's file name: a cost token without braces or slashes,

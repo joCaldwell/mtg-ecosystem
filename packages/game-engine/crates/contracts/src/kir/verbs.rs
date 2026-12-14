@@ -1497,10 +1497,14 @@ pub enum Verb {
         amount: Quantity,
     },
     /// CR 122.1, 609.3: remove up to the specified count from a legal target.
+    /// `counter: None` is every kind; `amount: None` is all of them. Over
+    /// several objects it is one simultaneous event (CR 608.2f).
     RemoveCounters {
-        from: Ref,
-        counter: CounterKind,
-        amount: Quantity,
+        from: SetExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counter: Option<CounterKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        amount: Option<Quantity>,
     },
     /// CR 111.1, 701.7a: one simultaneous creation, in printed order.
     CreateTokens {

@@ -201,8 +201,13 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const linked = exiles.get(object.handle);
     const goaders = object.designations?.goaders.map(name) ?? [];
-    const now = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
-      ? `Now: ${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
+    const shown = facesOf(object, printed, images);
+    // The current types, only where they differ from the face's type line
+    // (less its supertypes, which core does not restate here).
+    const types = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
+      ? `${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
+    const now = types && types.toLowerCase() !== shown.face.typeLine?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase()
+      ? `Now: ${types}` : null;
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
@@ -243,7 +248,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     return {
       id: object.handle,
       ...(stackKey ? { stackKey } : {}),
-      ...facesOf(object, printed, images),
+      ...shown,
       ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
       ...(object.token ? { token: true } : {}),
       ...(object.face_down ? { faceDown: true } : {}),
@@ -352,23 +357,35 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
   // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
   const pileCards = new Map<string, readonly PlayCard[]>();
-  // A library's top card is shown only where core says this viewer knows it
-  // (a public tuck or reveal, or this seat's look: position 1); nothing else is inferred.
-  const knownTop = (owner: number): PlayCard | null => {
-    const row = view.known_library_positions?.find((known) => known.library_owner === owner && known.position === 1);
+  // A library card is shown only where core says this viewer knows it (a
+  // public tuck or reveal, or this seat's look); nothing else is inferred.
+  const knownAt = (owner: number, position: number): PlayCard | null => {
+    const row = view.known_library_positions?.find((known) => known.library_owner === owner && known.position === position);
+    // The top core sends as an object (one this seat may cast, as with
+    // Mystic Forge) is that object, so it acts like any card; never a guess
+    // among copies.
+    const tops = row && position === 1 ? inZone('library', owner).filter((o) => o.oracle_id === row.oracle_id) : [];
+    if (tops.length === 1) return card(tops[0]!);
     const face = row ? printed.cards.get(row.oracle_id)?.faces[0] : undefined;
-    return face ? { id: `known:${owner}:top`, face: { name: face.name, image: face.image_url ? images(face.image_url, 'library') : null,
+    return face ? { id: `known:${owner}:${position}`, face: { name: face.name, image: face.image_url ? images(face.image_url, 'library') : null,
       manaCost: face.mana_cost ?? null, typeLine: face.type_line ?? null, text: face.oracle_text ?? null, stats: null } } : null;
   };
   const pilesOf = (player: View['players'][number], prefix: string, seat?: string): PlayPile[] => {
     const yard = graveyards.get(player.player) ?? [];
     const exiled = inZone('exile', player.player);
-    const top = yard.at(-1), known = knownTop(player.player);
+    const top = yard.at(-1), known = knownAt(player.player, 1);
+    // A library with any known card opens in library order, top first: the
+    // known cards face up where they lie, the rest backs.
+    if (view.known_library_positions?.some((row) => row.library_owner === player.player)) {
+      pileCards.set(`${prefix}library`, Array.from({ length: player.library_count }, (_, i) =>
+        knownAt(player.player, i + 1) ?? { id: `library:${player.player}:${i + 1}`, face: { name: '' }, faceDown: true }));
+    }
     pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
     return [
-      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}), ...own },
+      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
+        ...(known && byHandle.has(known.id) ? { ids: [known.id] } : {}), ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ids: yard.map((o) => o.handle), ...own },
       { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ids: exiled.map((o) => o.handle), ...own },
     ];
@@ -380,7 +397,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {
       const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;
-      const print = printed.cards.get(origin.oracle_id);
+      const print = origin.oracle_id ? printed.cards.get(origin.oracle_id) : undefined;
       const single = print?.faces.length === 1 ? print.faces[0] : undefined;
       const face = object ? faceOf(object, printed, images) : null;
       const shown = object && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack');
@@ -714,7 +731,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
  * spell is being cast (CR 601.2), an activated ability activated (CR 602.2),
  * a trigger put on the stack (CR 603.3). A copy is never cast (CR 707.10). */
 function announcing(entry: View['stack'][number]): string | undefined {
-  return entry.cast_complete || entry.spell_copy ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
+  return entry.cast_complete ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
 }
 
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {

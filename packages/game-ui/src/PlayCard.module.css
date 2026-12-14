@@ -15,8 +15,9 @@
   transition: inline-size var(--game-fast) ease-out;
 }
 .slot[data-size='mini'] { --game-w: var(--game-mini-w, 4.25rem); flex: none; inline-size: var(--game-w); }
-/* A percentage width cannot size text, so grid text reads as a 9rem card. */
-.slot[data-size='grid'] { --game-w: 100%; --game-text-w: 9rem; flex: none; inline-size: 100%; block-size: auto; aspect-ratio: 5 / 7; }
+/* A grid tile's face scales with the tile as one unit (its own width as a
+   container), as a table card's does with its width. */
+.slot[data-size='grid'] { container-type: inline-size; --game-w: 100%; --game-text-w: 100cqi; flex: none; inline-size: 100%; block-size: auto; aspect-ratio: 5 / 7; }
 .slot[data-size='tucked'] {
   position: absolute;
   inset-block-start: calc(var(--game-tuck, 1) * var(--game-peek, 1.5rem) * -1);
@@ -229,9 +230,46 @@
    clear of the type line and text box; a text-only face keeps it low. */
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges,
 .card:not([data-text]) > .badges { inset-block-end: calc(var(--game-h) * .45); }
+/* A text-only face has no art to hold them: its words end clear of a foot
+   that holds the current power/toughness and the badges, laid in one row
+   there. Tapped, that foot is the rotated face's right edge. */
+.slot:not([data-size='mini']):has(> .card[data-text]) {
+  --game-badge-row: calc(clamp(.625rem, var(--game-w) * .085, .75rem) * 1.8 + .1875rem);
+  --game-stats-top: calc(var(--game-h) * .039 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
+}
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges { flex-flow: row nowrap; align-items: flex-end; }
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges > * { flex-shrink: 0; }
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges > .counters { flex-direction: row; }
+/* What does not fit folds into the "⋯N" chip (PlayCardView), whose width the fit assumes. */
+.slot:has(> .card[data-text]) > .badges > [data-over] { display: none; }
+.badges .fold.mark {
+  box-sizing: border-box;
+  inline-size: 2.6em;
+  justify-content: center;
+  gap: .1em;
+  padding-inline: 0;
+  font: inherit;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.badges .fold.mark > svg { inline-size: 1.1em; block-size: 1.1em; flex: none; }
+.badges .fold.mark:hover { border-color: rgb(255 255 255 / .6); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .stats) .text { padding-block-end: var(--game-stats-top); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .badges) .text { padding-block-end: calc(var(--game-h) * .03 + var(--game-badge-row)); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .badges[data-above]) .text { padding-block-end: calc(var(--game-stats-top) + var(--game-badge-row)); }
+.slot[data-tapped]:not([data-size='mini']):has(> .card[data-text]):has(> :is(.badges, .stats)) .text {
+  padding-inline-end: max(var(--game-badge-row) + .25rem, var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
+}
+/* The current power/toughness stands in for the printed one, as it covers
+   the printed box on a card's art. */
+.slot:has(> .stats) .textStats { display: none; }
 /* The untapped part of a partly tapped stack shows only its top under the
    tapped part (PlayTable.module.css .split): its column sits under the title. */
 [data-play-slot]:not([data-play-ids]) > .slot:not([data-tapped]) > .badges { inset-block-end: auto; inset-block-start: calc(var(--game-h) * .12); }
+/* That strip is the name and type rows; a text face gives the type row to the badges. */
+[data-play-slot]:not([data-play-ids]) > .slot:not([data-tapped]):has(> .badges) .textType { visibility: hidden; }
 /* Badges scale with the card: every length in the column is in em. */
 .badges { font-size: clamp(.625rem, calc(var(--game-w) * .085), .75rem); }
 .badges .mark, .badges .badge, .badges .count, .badges > [data-effect-mark], .badges .attack, .badges .chain { font-size: 1em; }
@@ -480,3 +518,23 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot[data-size='row'] > .card { border-radius: .375rem; background: transparent; box-shadow: none; outline-offset: -2px; }
 .slot[data-size='row'] > .card:hover { background: rgb(255 255 255 / .1); box-shadow: none; }
 .slot[data-size='row'] > .corner { inset-block-start: 50%; translate: 0 -50%; inline-size: 1.5rem; block-size: 1.5rem; }
+
+/* A split's amount (PlayAmount) holds a fixed band low on the card: the badge
+   column starts above it, or keeps its own place on art when that is higher.
+   PlayAmount reads the same two lengths. */
+.slot:has(> [data-play-amount]) { --game-amount-h: 1.625rem; --game-amount-at: calc(var(--game-h) * .2); }
+.slot[data-tapped]:has(> [data-play-amount]) { --game-amount-at: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .3); }
+.slot:not([data-size='mini']):has(> [data-play-amount]) > .badges { inset-block-end: calc(var(--game-amount-at) + var(--game-amount-h) + .1875rem); }
+.slot:not([data-tapped], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
+  inset-block-end: max(var(--game-h) * .45, var(--game-amount-at) + var(--game-amount-h) + .1875rem);
+}
+/* On a text face the amount takes the badge row while it is chosen, the
+   badges folding into it, so the words keep the reserve they had. */
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]) {
+  --game-amount-h: var(--game-badge-row);
+  --game-amount-at: calc(var(--game-h) * .03);
+}
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]):has(> .stats) { --game-amount-at: var(--game-stats-top); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]) > .badges { display: none; }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]) .text { padding-block-end: calc(var(--game-h) * .03 + var(--game-badge-row)); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]):has(> .stats) .text { padding-block-end: calc(var(--game-stats-top) + var(--game-badge-row)); }

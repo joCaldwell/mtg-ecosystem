@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** The bottom bar's one motion (play-table.md, decision bar): short, eased, no bounce. */
 export const FLOW_MS = 200;
-const EASE = 'cubic-bezier(.2, 0, 0, 1)';
+export const FLOW_EASE = 'cubic-bezier(.2, 0, 0, 1)';
 /** How far a control that comes or goes slides while it fades. */
 const SLIDE = 6;
 /** The controls that move on their own: the frame's children, or a zone's. */
@@ -45,7 +45,10 @@ export function useBarFlow(box: RefObject<HTMLElement | null>) {
     arrived.current = left.get(place) ?? arrived.current;
     left.delete(place);
     return () => {
-      const rect = element.getBoundingClientRect();
+      // A joined end (`data-flow-tail`, such as Pass's ▾) leaves with it, so the next box grows from both.
+      const tail = element.nextElementSibling?.hasAttribute('data-flow-tail') ? element.nextElementSibling.getBoundingClientRect() : null;
+      const own = element.getBoundingClientRect();
+      const rect = tail?.width ? new DOMRect(own.left, own.top, Math.max(own.right, tail.right) - own.left, own.height) : own;
       // A measuring pass is not a size anyone saw; the first bar to leave a place in a commit
       // is the one replaced, not a status row beside it.
       if (element.isConnected && rect.width && !element.hasAttribute('data-probe') && !left.has(place)) left.set(place, rect);
@@ -101,7 +104,7 @@ function release(box: HTMLElement, frame: HTMLElement) {
 
 function flow(box: HTMLElement, frame: HTMLElement, was: Before) {
   const now = box.getBoundingClientRect();
-  const options = { duration: FLOW_MS, easing: EASE, id: 'flow' };
+  const options = { duration: FLOW_MS, easing: FLOW_EASE, id: 'flow' };
   if (Math.abs(now.width - was.box.width) > .5 || Math.abs(now.height - was.box.height) > .5) {
     const css = getComputedStyle(box), px = (v: string) => parseFloat(v) || 0;
     const content = css.boxSizing !== 'border-box';

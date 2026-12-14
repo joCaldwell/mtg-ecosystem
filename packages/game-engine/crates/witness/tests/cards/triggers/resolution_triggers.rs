@@ -8,6 +8,7 @@ use super::*;
 use mtg_witness::{check, exec, record, setup};
 
 const LIBERATE: &str = record!("f17e6c85-4813-4b0f-a0e9-d295822e9bb5");
+const GALVANIC: &str = record!("c51ed6e3-813b-49c4-b1de-7f92a77f8f6e");
 const CASEY_JONES: &str = record!("bc163b5a-0b1a-4257-8c07-5c7d5284015f");
 const SPARKTONGUE_DRAGON: &str = record!("1817acd5-5ed0-47b8-8e56-4715a488867e");
 const RUTHLESS_LAWBRINGER: &str = record!("82b6a283-9897-4ce1-8de3-e7579cc9b75b");
@@ -51,10 +52,37 @@ fn delayed_and_reflexive_resolution_triggers() {
     assert_eq!(g.req().objects_offered(), [g.obj(1)]);
     exec(&mut g, "t 1; pay 4,5; settle");
     check(&g, "zone 1=E");
+    // CR 603.7d: the waiting return is one Effects row; Liberate has moved.
+    assert!(matches!(
+        &g.visible_effects(PlayerId(1)).unwrap()[..],
+        [VisibleEffect::DelayedTrigger {
+            controller: PlayerId(0),
+            source: None,
+            text: Some(_),
+            ..
+        }]
+    ));
     drive(&mut g, &[], triggered);
     check(&g, "step=End");
     exec(&mut g, "settle");
     check(&g, "zone 1=B; ctrl 1=1");
+    // CR 707.2, 707.10a: a copied Liberate's return names Liberate after the copy ceased.
+    let mut g = setup(
+        &[LIBERATE, GALVANIC],
+        "0H Galvanic Iteration; 0H Liberate; 0B Grizzly Bears*2; 0B Island; 0B Mountain; 0B Plains*2; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "cast 0; pay 4,5; settle; cast 1; t 2; pay 6,7; choice; pickc 3; settle",
+    );
+    check(&g, "zone 2=E; zone 3=E");
+    let rows = g.visible_effects(PlayerId(0)).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| matches!(row, VisibleEffect::DelayedTrigger {
+        oracle_id, source: None, .. } if oracle_id.as_deref() == Some("f17e6c85-4813-4b0f-a0e9-d295822e9bb5")))
+    );
 
     // Casey Jones ("your next upkeep") skips turn 2 opponent upkeep and fires at turn 5 own upkeep.
     let mut g = setup(

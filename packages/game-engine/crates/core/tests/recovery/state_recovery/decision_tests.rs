@@ -113,7 +113,7 @@ fn a_decision_recovers_and_a_tampered_record_is_rejected() {
 #[test]
 fn another_players_decision_and_their_departure_records_cannot() {
     let opt = r#"{"optional":{"chooser":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"node":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"amount":{"amount":"fixed","value":"1"}}}}}"#;
-    let sac = r#"{"if_pays":{"payer":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"payment":{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":1,"another":false}},"required":true,"node":{"seq":[]}}}"#;
+    let sac = r#"{"if_pays":{"payer":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"payment":{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":{"fixed":"1"},"another":false}},"required":true,"node":{"seq":[]}}}"#;
     let cond_s = r#"{"event":{"pattern":{"event":"step_begins","step":"beginning_of_combat","active":{"player":"opponents_of","of":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}}}}"#;
     let isa: &[&str] = &["Isamaru, Hound of Konda"];
     let cases: [(&str, &[&str], bool, SD); 6] = [

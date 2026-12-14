@@ -271,7 +271,7 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         if let Some((cost, eligible)) = txn.mode_payment_objects(entry)? {
             budget.needs_untapped = cost.action == ChosenCostAction::Tap;
             budget.eligible = eligible;
-            budget.required = cost.count as usize;
+            budget.required = cost.least_count();
         } else if budget.staged.is_empty() {
             return Ok(None);
         }
@@ -472,7 +472,7 @@ fn can_finish_mana_cohort(
             }
         }
     }
-    let needed = (cost.count as usize).saturating_sub(prefix.len());
+    let needed = cost.least_count().saturating_sub(prefix.len());
     suffix >= needed && spent + needed.saturating_sub(free) <= remaining_budget
 }
 
@@ -802,6 +802,7 @@ fn permanent_mana_request(
                 a.player,
                 Reason::ManaColor {
                     source: Some(a.source),
+                    amount: resolve::activated_amount(txn, a, total.clone())?,
                 },
                 colors
                     .into_iter()
@@ -812,10 +813,17 @@ fn permanent_mana_request(
         }
         ManaStage::Color => {
             let candidates = mana_color_choices(txn, a)?;
+            let amount = match resolve::common_amount(&candidates, |choice| {
+                resolve::activation_units(txn, a, Some(choice))
+            })? {
+                Some(n) => resolve::activated_amount(txn, a, n)?,
+                None => None,
+            };
             Ok(txn.pick(
                 a.player,
                 Reason::ManaColor {
                     source: Some(a.source),
+                    amount,
                 },
                 candidates,
                 1,
@@ -961,7 +969,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             }
         }
         Answer::Pick { .. } if a.stage == ManaStage::Color => {
-            produce_mana_choice(txn, a, input.one()?)?
+            txn.resolve_mana_ability(a, Some(input.one()?))?
         }
         Answer::Distribute { .. } if a.stage == ManaStage::Color => {
             let units = input
@@ -1364,7 +1372,7 @@ fn settle_mana_ability(
                 _ => None,
             };
             if let Some(choice) = chosen.cloned() {
-                return produce_mana_choice(rules_txn, a, &choice);
+                return rules_txn.resolve_mana_ability(a, Some(&choice));
             }
             a.stage = ManaStage::Color;
             rules_txn.rules_mut().frame = Frame::ManaAbility {
@@ -1394,25 +1402,4 @@ fn mana_color_choices(txn: &RulesTxn, a: &ManaActivation) -> Result<Vec<Candidat
                 .collect(),
         },
     )
-}
-
-fn produce_mana_choice(
-    txn: &mut RulesTxn,
-    a: ManaActivation,
-    choice: &Candidate<Rules>,
-) -> Result<(), String> {
-    match choice {
-        Candidate::Color { color } => txn.resolve_mana_ability(a, Some(*color)),
-        Candidate::ManaBundle { symbols } => {
-            let production = ManaProduction::Fixed {
-                symbols: symbols.clone(),
-            };
-            let units =
-                txn.mana_production_units(a.player, Some(a.source), &production, None, |_| {
-                    Err("mana bundle cannot read a count".into())
-                })?;
-            txn.produce_mana_units(a, units)
-        }
-        _ => Err("invalid mana production choice".into()),
-    }
 }

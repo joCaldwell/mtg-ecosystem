@@ -8,7 +8,8 @@ export interface Route { readonly path: string; readonly head: string }
 
 /** Arrowhead length; its base is 0.6 of that each side of the line. */
 export const HEAD = 7;
-/** The gap route runs this far below the chip band's lowest chip. */
+/** The gap route runs this far below the chip band's lowest chip, over the
+ * pile rail's top padding (PlayTable.module.css .rail), and this far left of the rail. */
 export const LANE = 14;
 /** A target's ring stands this far out from its box. */
 export const RING = 3;
@@ -22,32 +23,48 @@ function head(tip: Point, dir: Point): { base: Point; head: string } {
   return { base, head: `M${tip.x},${tip.y} L${base.x - dir.y * w},${base.y + dir.x * w} L${base.x + dir.y * w},${base.y - dir.x * w}Z` };
 }
 
-/** A card on the shown board: a curve that
- * leaves the stack heading left and arrives square to the facing edge. */
-export function toBox(start: Point, box: Box): Route {
+/** A card on the shown board: a curve that leaves the stack heading left and
+ * arrives square to the facing edge. `past` first runs it along the lane
+ * under the chip band to `past.x`, clear of the pile rail between, and the
+ * curve starts there; the bend onto the lane stays right of `floor` (the
+ * rail's right edge). `beside`, for a rail pile, keeps it between the stack
+ * and the pile's facing side, off the rail's other piles and labels. */
+export function toBox(start: Point, box: Box, { past, floor, beside }: { past?: Point | undefined; floor?: number | undefined; beside?: boolean } = {}): Route {
+  const from = past ?? start;
   const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-  const dx = (start.x - cx) / Math.max(1, box.width / 2), dy = (start.y - cy) / Math.max(1, box.height / 2);
-  const side = Math.abs(dx) >= Math.abs(dy);
+  const dx = (from.x - cx) / Math.max(1, box.width / 2), dy = (from.y - cy) / Math.max(1, box.height / 2);
+  const side = beside || Math.abs(dx) >= Math.abs(dy);
   const tip = side ? { x: dx > 0 ? box.x + box.width + 1 : box.x - 1, y: cy } : { x: cx, y: dy > 0 ? box.y + box.height + 1 : box.y - 1 };
   const dir = side ? { x: dx > 0 ? -1 : 1, y: 0 } : { x: 0, y: dy > 0 ? -1 : 1 };
   const { base, head: mark } = head(tip, dir);
-  const k = clamp(Math.hypot(base.x - start.x, base.y - start.y) * .4, 24, 160);
-  return { head: mark, path: `M${start.x},${start.y} C${start.x - k},${start.y} ${base.x - dir.x * k},${base.y - dir.y * k} ${base.x},${base.y}` };
+  // Off the lane onto a card's top edge: straight down, never back up past the lane.
+  const drop = !!past && !side;
+  const k = drop ? Math.max(0, (base.y - from.y) / 2)
+    : Math.min(clamp(Math.hypot(base.x - from.x, base.y - from.y) * .4, 24, 160), beside ? Math.max(0, from.x - base.x) : Infinity);
+  const lead = past ? along(start, past.y, past.x, floor) : `M${start.x},${start.y}`;
+  const out = drop ? { x: from.x, y: from.y + k } : { x: from.x - k, y: from.y };
+  return { head: mark, path: `${lead} C${out.x},${out.y} ${base.x - dir.x * k},${base.y - dir.y * k} ${base.x},${base.y}` };
+}
+
+/** From `start` onto the lane at `lane` by a short bend, kept right of
+ * `floor`, then along it to `x`. */
+function along(start: Point, lane: number, x: number, floor = -Infinity): string {
+  const rise = Math.abs(start.y - lane), run = clamp(rise * 1.5, 20, Math.min(60, start.x - x, start.x - floor));
+  const bend = rise < 2 ? '' : `C${start.x - run / 2},${start.y} ${start.x - run / 2},${lane} ${start.x - run},${lane} `;
+  return `M${start.x},${start.y} ${bend}H${x}`;
 }
 
 /** A seat chip above the stack, by the gap under the whole chip band
- * (`lane`): along it, then up at `x` into the bottom edge of the chip's ring.
+ * (`lane`): along it, then up at `x` to a ring's width under the chip.
  * Null when
  * the chip lies below the start or not left of it. */
-export function toSeat(start: Point, chip: Box, lane: number, x: number): Route | null {
+export function toSeat(start: Point, chip: Box, lane: number, x: number, floor?: number | undefined): Route | null {
   const bottom = chip.y + chip.height + RING + 1;
   if (start.y < chip.y || x > start.x - 28) return null;
   const dir = { x: 0, y: -1 };
   const { base, head: mark } = head({ x, y: bottom }, dir);
   const r = clamp(Math.abs(lane - base.y), 0, 6);
-  const rise = Math.abs(start.y - lane), run = clamp(rise * 1.5, 20, Math.min(60, start.x - x - r));
-  const bend = rise < 2 ? '' : `C${start.x - run / 2},${start.y} ${start.x - run / 2},${lane} ${start.x - run},${lane} `;
-  return { head: mark, path: `M${start.x},${start.y} ${bend}H${x + r} Q${x},${lane} ${x},${lane + dir.y * r} V${base.y}` };
+  return { head: mark, path: `${along(start, lane, x + r, floor)} Q${x},${lane} ${x},${lane + dir.y * r} V${base.y}` };
 }
 
 /** Where a route rises into `chip`: the middle of its bottom edge or, when

@@ -11,6 +11,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 mod attach;
+mod each;
 mod execution;
 mod inspect;
 mod queries;
@@ -273,6 +274,17 @@ enum AskKind {
     },
     ObjectPayment {
         payer: PlayerId,
+    },
+    /// CR 101.4, 101.4c: the members still to choose, in APNAP order, the
+    /// current member's slot, and every pick so far (public, CR 101.4b).
+    /// A `decider` answers for every member.
+    #[serde(rename = "choose_for_each")]
+    Each {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decider: Option<PlayerId>,
+        remaining: Vec<PlayerId>,
+        slot: usize,
+        picks: Vec<(PlayerId, ObjectId)>,
     },
     #[serde(rename = "scalar_payment")]
     ScalarPayment {
@@ -565,6 +577,21 @@ impl Task {
             }) if selected.is_empty()
                 && (node.fixed_battlefield_choice().is_some()
                     || (*minimum == 1 && *maximum == 1)
+                    // CR 608.2d, 701.17c: up to N of the cards a mill
+                    // moved, in one answer.
+                    || matches!(
+                        node,
+                        Node::Choose {
+                            domain: ChoiceDomain::Objects {
+                                set: SetExpr::LiveResult {
+                                    zone: mtg_contracts::kir::ResultZone::MillDestination,
+                                    ..
+                                },
+                                ..
+                            },
+                            ..
+                        }
+                    )
                     || (*minimum == 0
                         && *maximum == remaining.len()
                         && matches!(
@@ -691,7 +718,10 @@ impl Task {
         ) = (&self.stage, node)
         {
             let recipient = |option: &Node| match option.verb()? {
-                Verb::RemoveCounters { from, .. } => Some(*from),
+                Verb::RemoveCounters {
+                    from: SetExpr::One { object },
+                    ..
+                } => Some(*object),
                 verb => match verb.sole_counter_part()?.on {
                     SetExpr::One { object } => Some(object),
                     _ => None,
@@ -744,6 +774,11 @@ impl Task {
             | Stage::Ask(AskKind::PickPlayers { chooser, .. }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. })
             | Stage::Ask(AskKind::Vote { ref remaining, .. }) => remaining.first().copied(),
+            Stage::Ask(AskKind::Each {
+                decider,
+                ref remaining,
+                ..
+            }) => decider.or(remaining.first().copied()),
             Stage::Ask(AskKind::ScalarPayment { payer, .. })
             | Stage::Ask(AskKind::ObjectPayment { payer }) => Some(payer),
         }

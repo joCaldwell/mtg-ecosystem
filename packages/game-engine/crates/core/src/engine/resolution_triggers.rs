@@ -268,6 +268,12 @@ impl CreatorProgram {
                 grant: emblem,
                 index,
             }),
+            // CR 603.7e: a granted trigger's delayed trigger is the granted
+            // ability's, read from its grant as an activated one is.
+            StackKind::Triggered {
+                ability: EffectiveTriggerAbility::Granted { grant, key },
+                ..
+            } => Ok(Self::Granted { grant, key }),
             StackKind::Triggered { .. } => Err("a resolution trigger cannot create another".into()),
         }
     }
@@ -294,8 +300,11 @@ impl CreatorProgram {
                 definition.activated.get(index as usize).map(|a| &a.program)
             }
             Self::Granted { grant, .. } => ability_layers::granted_activated(definition, grant)
-                .ok()
-                .map(|a| &a.program),
+                .map(|a| &a.program)
+                .or_else(|_| {
+                    ability_layers::granted_triggered(definition, grant).map(|a| &a.program)
+                })
+                .ok(),
             Self::Triggered { index } => {
                 definition.triggered.get(index as usize).map(|a| &a.program)
             }
@@ -449,6 +458,24 @@ impl ResolutionTrigger {
 }
 
 impl RulesTxn {
+    /// CR 603.7: the delayed triggers resolutions created that still wait,
+    /// in row order: not retired or firing, a live controller, and not past
+    /// a "this turn" watch. Reflexive rows never wait.
+    #[inline]
+    pub(crate) fn pending_delayed_triggers(&self) -> Vec<ResolutionTriggerKey> {
+        pending_delayed_triggers(self)
+    }
+
+    /// CR 603.7d-e: a waiting delayed trigger's controller, its card source
+    /// (none for an emblem's), its event and the turn that created it.
+    #[inline]
+    pub(crate) fn delayed_trigger_row(
+        &self,
+        key: ResolutionTriggerKey,
+    ) -> Result<(PlayerId, Option<ObjectId>, &DelayedEvent, u64), String> {
+        delayed_trigger_row(self, key)
+    }
+
     #[inline]
     fn resolution_trigger_root<'a>(
         &'a self,
@@ -670,6 +697,30 @@ impl RulesTxn {
     ) -> Result<Vec<ObjectId>, String> {
         resolution_capture_members(self, frame)
     }
+}
+
+fn pending_delayed_triggers(txn: &RulesTxn) -> Vec<ResolutionTriggerKey> {
+    let turn = txn.state.rules.turn.number;
+    keyed_rows(&txn.state.rules.resolution_triggers)
+        .filter(|(_, row)| {
+            !row.retired
+                && row.firing.is_none()
+                && txn.is_live(row.controller)
+                && !row.watch_expired(txn, turn)
+                && matches!(txn.resolution_trigger_node(row), Ok(Node::Delayed { .. }))
+        })
+        .map(|(key, _)| key)
+        .collect()
+}
+fn delayed_trigger_row(
+    txn: &RulesTxn,
+    key: ResolutionTriggerKey,
+) -> Result<(PlayerId, Option<ObjectId>, &DelayedEvent, u64), String> {
+    let row = row_of(&txn.state.rules.resolution_triggers, key).ok_or("missing delayed trigger")?;
+    let Node::Delayed { event, .. } = txn.resolution_trigger_node(row)? else {
+        return Err("expected a delayed trigger".into());
+    };
+    Ok((row.controller, row.source(), event, row.turn))
 }
 
 #[inline]
@@ -2007,7 +2058,8 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
             && (entry.source != row.source()
                 || entry.controller != row.controller
                 || CreatorProgram::of(txn, entry)? != row.creator_program
-                || entry.paid.is_none()
+                // CR 707.10: a copy was never cast or activated, so paid nothing.
+                || (entry.paid.is_none() && !txn.is_spell_copy(entry) && entry.copy_of.is_none())
                 || !rules.frame.holds(&rules.frames, creator))
         {
             return Err("resolution trigger creator invocation invariant".into());
@@ -2083,7 +2135,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                 txn,
                                 &TokenOrigin {
                                     stack_id: creator,
-                                    key: row.creator_key(),
+                                    // CR 603.7e: tokens carry the key of
+                                    // their creator's source.
+                                    key: row.source_key,
                                     instruction,
                                     path: path.to_vec(),
                                 },
@@ -2252,7 +2306,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 };
                 let expected = RulesTxn::result_zone(
                     kir::move_result_zone(to).ok_or("reflexive movement without a result zone")?,
-                );
+                )?;
                 let matching_subject = match object {
                     Ref::Source => movement.previous == row.card_source()?,
                     Ref::EventObject {
@@ -2274,7 +2328,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                         == Some(movement.previous.incarnation)
                                     && matches!(movement.from, Zone::Graveyard { .. })
                             }
-                            EventPattern::Enters { object }
+                            EventPattern::Enters { object, .. }
                                 if object.0.contains(&Atom::Is {
                                     object: Ref::Source,
                                 }) =>

@@ -3384,6 +3384,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -3398,7 +3412,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -4882,6 +4896,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -8433,6 +8452,40 @@
               "starting"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 101.4, 101.4b: one choice from `domain` for each live player of\n`players`, made in APNAP order (the active player first, then turn\norder). While a member's choice is made, `BoundVar { id: member }` is\nthat player; it is decided by `decider`, or else by that player, who sees\nevery earlier member's choice. The choices are bound together as\n`var` (CR 101.4: the actions after them happen simultaneously). With\none `decider` for every member the order is still APNAP: each member's\nchoice is independent and known to the one chooser, so no order a\nchooser could take (CR 101.4c) reaches another outcome.",
+            "properties": {
+              "by": {
+                "const": "each",
+                "type": "string"
+              },
+              "decider": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "member": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "by",
+              "member",
+              "players"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -8527,6 +8580,31 @@
             "required": [
               "domain",
               "options"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One member of `set` with each of `types`, picked in that order\n(CR 101.4c); a type no member has is skipped, and a member already\npicked may be picked again for a later type (Tragic Arrogance and\nCataclysmic Gearhulk rulings). The picked members are bound as one\nset.",
+            "properties": {
+              "domain": {
+                "const": "per_type",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "types": {
+                "items": {
+                  "$ref": "#/definitions/CardTypeName"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "domain",
+              "set",
+              "types"
             ],
             "type": "object"
           },
@@ -11170,6 +11248,16 @@
                 "const": "enters",
                 "type": "string"
               },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "object": {
                 "$ref": "#/definitions/Pred"
               }
@@ -12427,6 +12515,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -12441,7 +12543,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -13268,6 +13370,14 @@
         "enum": [
           "bottom",
           "graveyard"
+        ],
+        "type": "string"
+      },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
         ],
         "type": "string"
       },
@@ -14566,9 +14676,12 @@
                 "type": "boolean"
               },
               "count": {
-                "format": "uint32",
-                "minimum": 1,
-                "type": "integer"
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/CostQuantity"
+                  }
+                ],
+                "description": "CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with\nthe cost."
               },
               "filter": {
                 "$ref": "#/definitions/Pred"
@@ -16021,6 +16134,11 @@
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
             "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
+            "type": "string"
           }
         ]
       },
@@ -17281,8 +17399,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -17293,7 +17414,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -19162,16 +19284,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -19180,9 +19316,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -19416,10 +19550,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "greatest_power": {
-                "description": "CR 608.2h: only the highest-power members of each chooser's\ncontrolled set are eligible, including every tied member.",
-                "type": "boolean"
               },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
@@ -22083,6 +22213,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -22097,7 +22241,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -23851,6 +23995,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -27674,6 +27823,41 @@
               "starting"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 101.4, 101.4b: one choice from `domain` for each live player of\n`players`, made in APNAP order (the active player first, then turn\norder). While a member's choice is made, `BoundVar { id: member }` is\nthat player; it is decided by `decider`, or else by that player, who sees\nevery earlier member's choice. The choices are bound together as\n`var` (CR 101.4: the actions after them happen simultaneously). With\none `decider` for every member the order is still APNAP: each member's\nchoice is independent and known to the one chooser, so no order a\nchooser could take (CR 101.4c) reaches another outcome.",
+            "properties": {
+              "by": {
+                "const": "each",
+                "type": "string"
+              },
+              "decider": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "member": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "by",
+              "member",
+              "players"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -27768,6 +27952,31 @@
             "required": [
               "domain",
               "options"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One member of `set` with each of `types`, picked in that order\n(CR 101.4c); a type no member has is skipped, and a member already\npicked may be picked again for a later type (Tragic Arrogance and\nCataclysmic Gearhulk rulings). The picked members are bound as one\nset.",
+            "properties": {
+              "domain": {
+                "const": "per_type",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "types": {
+                "items": {
+                  "$ref": "#/definitions/CardTypeName"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "domain",
+              "set",
+              "types"
             ],
             "type": "object"
           },
@@ -30769,6 +30978,16 @@
                 "const": "enters",
                 "type": "string"
               },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "object": {
                 "$ref": "#/definitions/Pred"
               }
@@ -32210,6 +32429,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -32224,7 +32457,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -33269,6 +33502,14 @@
         "enum": [
           "bottom",
           "graveyard"
+        ],
+        "type": "string"
+      },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
         ],
         "type": "string"
       },
@@ -35003,10 +35244,12 @@
                 "type": "boolean"
               },
               "count": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/CostQuantity"
+                  }
+                ],
+                "description": "CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with\nthe cost."
               },
               "filter": {
                 "$ref": "#/definitions/Pred"
@@ -37082,6 +37325,58 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. `previous` are the choices already made, each\nwith the player it was made for.",
+            "properties": {
+              "member": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "previous": {
+                "items": {
+                  "items": [
+                    {
+                      "format": "uint8",
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "reason": {
+                "const": "choose_for_each",
+                "type": "string"
+              },
+              "slot": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CardTypeName"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "reason",
+              "member",
+              "slot",
+              "previous"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "reason": {
                 "const": "announce_x",
@@ -37229,6 +37524,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "amount": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Mana added by this choice, omitted when totals differ or a\nreplacement changes the amount. Excludes separate triggers."
+              },
               "reason": {
                 "const": "mana_color",
                 "type": "string"
@@ -38086,6 +38392,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -39718,8 +40029,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -39730,7 +40044,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -41885,16 +42200,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -41903,9 +42232,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -42139,10 +42466,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "greatest_power": {
-                "description": "CR 608.2h: only the highest-power members of each chooser's\ncontrolled set are eligible, including every tied member.",
-                "type": "boolean"
               },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
@@ -43627,6 +43950,60 @@
               "targets",
               "action",
               "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "effect": {
+                "const": "delayed_trigger",
+                "type": "string"
+              },
+              "event": {
+                "$ref": "#/definitions/DelayedEvent"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn": {
+                "format": "uint64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "controller",
+              "source",
+              "event",
+              "turn"
             ],
             "type": "object"
           }
@@ -48355,6 +48732,41 @@
               "starting"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 101.4, 101.4b: one choice from `domain` for each live player of\n`players`, made in APNAP order (the active player first, then turn\norder). While a member's choice is made, `BoundVar { id: member }` is\nthat player; it is decided by `decider`, or else by that player, who sees\nevery earlier member's choice. The choices are bound together as\n`var` (CR 101.4: the actions after them happen simultaneously). With\none `decider` for every member the order is still APNAP: each member's\nchoice is independent and known to the one chooser, so no order a\nchooser could take (CR 101.4c) reaches another outcome.",
+            "properties": {
+              "by": {
+                "const": "each",
+                "type": "string"
+              },
+              "decider": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "member": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "by",
+              "member",
+              "players"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -48449,6 +48861,31 @@
             "required": [
               "domain",
               "options"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One member of `set` with each of `types`, picked in that order\n(CR 101.4c); a type no member has is skipped, and a member already\npicked may be picked again for a later type (Tragic Arrogance and\nCataclysmic Gearhulk rulings). The picked members are bound as one\nset.",
+            "properties": {
+              "domain": {
+                "const": "per_type",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "types": {
+                "items": {
+                  "$ref": "#/definitions/CardTypeName"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "domain",
+              "set",
+              "types"
             ],
             "type": "object"
           },
@@ -51450,6 +51887,16 @@
                 "const": "enters",
                 "type": "string"
               },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "object": {
                 "$ref": "#/definitions/Pred"
               }
@@ -52891,6 +53338,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one\nplayer, counting a participant only once across repeated combats.",
+            "properties": {
+              "aggregate": {
+                "const": "distinct_participants",
+                "type": "string"
+              }
+            },
+            "required": [
+              "aggregate"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 105.1, 105.2c, 601.2h, 702.44a: \"the number of colors of mana\nspent\": the colours among the mana paid on the matched casts.\nColorless is not a colour.",
             "properties": {
               "aggregate": {
@@ -52905,7 +53366,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 119.3, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
+            "description": "CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences\nare keyed to, departed players included. With no field each matched\noccurrence weighs one; with a field it weighs that recorded value.",
             "properties": {
               "aggregate": {
                 "const": "max_per_player",
@@ -53950,6 +54411,14 @@
         "enum": [
           "bottom",
           "graveyard"
+        ],
+        "type": "string"
+      },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
         ],
         "type": "string"
       },
@@ -55684,10 +56153,12 @@
                 "type": "boolean"
               },
               "count": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/CostQuantity"
+                  }
+                ],
+                "description": "CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with\nthe cost."
               },
               "filter": {
                 "$ref": "#/definitions/Pred"
@@ -57063,8 +57534,15 @@
           },
           {
             "additionalProperties": false,
-            "description": "The seat's full view: its first, the first of each turn, or a gap's.",
+            "description": "The seat's full view: its first, the first of each turn, a change no\nsmaller than it, or a resume read. Live, it carries the advance's\nevents like `ViewChanged`; a resume read carries none.",
             "properties": {
+              "events": {
+                "description": "Best-effort animation facts. Never part of the view or its digest.",
+                "items": {
+                  "$ref": "#/definitions/VisibleTableEvent"
+                },
+                "type": "array"
+              },
               "kind": {
                 "const": "view_replaced",
                 "type": "string"
@@ -57851,6 +58329,58 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. `previous` are the choices already made, each\nwith the player it was made for.",
+            "properties": {
+              "member": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "previous": {
+                "items": {
+                  "items": [
+                    {
+                      "format": "uint8",
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "reason": {
+                "const": "choose_for_each",
+                "type": "string"
+              },
+              "slot": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CardTypeName"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "reason",
+              "member",
+              "slot",
+              "previous"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "reason": {
                 "const": "announce_x",
@@ -57998,6 +58528,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "amount": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Mana added by this choice, omitted when totals differ or a\nreplacement changes the amount. Excludes separate triggers."
+              },
               "reason": {
                 "const": "mana_color",
                 "type": "string"
@@ -58855,6 +59396,11 @@
           {
             "const": "stack",
             "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          },
+          {
+            "const": "mill_destination",
+            "description": "CR 701.17c, 400.7j: each card a mill moved, in the public zone its\nown move reached (its owner's graveyard, or exile when a replacement\nsent it there, CR 614.1a), while it is still that object there.",
             "type": "string"
           }
         ]
@@ -60453,8 +60999,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -60465,7 +61014,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -62636,16 +63186,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -62654,9 +63218,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -62890,10 +63452,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "greatest_power": {
-                "description": "CR 608.2h: only the highest-power members of each chooser's\ncontrolled set are eligible, including every tied member.",
-                "type": "boolean"
               },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
@@ -64651,6 +65209,60 @@
               "duration"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "effect": {
+                "const": "delayed_trigger",
+                "type": "string"
+              },
+              "event": {
+                "$ref": "#/definitions/DelayedEvent"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn": {
+                "format": "uint64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "controller",
+              "source",
+              "event",
+              "turn"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -65955,7 +66567,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone. A player's own private looks emit\nnothing. Like every event, it is dropped when the advance publishes a\nfull view (turn start, reconnect), so no reveal is guaranteed here.",
+            "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone (`looked`, 701.20e). A player's own\nprivate looks emit nothing. Like every event it is absent from resume\nreads, from seats whose view did not change, from replayed rows and\nfrom a view too large to carry it, so no reveal is guaranteed here.",
             "properties": {
               "cards": {
                 "items": {
@@ -65969,6 +66581,9 @@
               "kind": {
                 "const": "revealed",
                 "type": "string"
+              },
+              "looked": {
+                "type": "boolean"
               },
               "player": {
                 "format": "uint8",
@@ -65987,7 +66602,8 @@
               "kind",
               "player",
               "from",
-              "cards"
+              "cards",
+              "looked"
             ],
             "type": "object"
           }

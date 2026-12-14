@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { FloatSelect } from './FloatSelect.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -6,7 +6,7 @@ import { PlayContext, usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
 import type { PlayCard } from './play-model.ts';
 import { TableAction, TableDecisionBar } from './TableActions.tsx';
-import type { GalleryDisplay } from './gallery-display.ts';
+import { fitGallerySize, galleryCols, GALLERY_SIZES, type GalleryDisplay } from './gallery-display.ts';
 import styles from './Gallery.module.css';
 
 // Printed card types, in the type sort's order (CR 300.1).
@@ -51,6 +51,7 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
   const [only, setOnly] = useState(false);
   const [current, setCurrent] = useState<string | null>(null);
   const [end, setEnd] = useState(true);
+  const [fit, setFit] = useState(7);
   const root = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement | null>(null);
@@ -94,7 +95,29 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
     const watch = new ResizeObserver(fade);
     watch.observe(el);
     return () => watch.disconnect();
-  }, [shown.length, display.view]);
+  }, [shown.length, display.view, display.cardSize, fit]);
+
+  // Without a chosen size, the cards shrink until two whole rows fit; the
+  // zone's count, not the filtered one, so typing never resizes them.
+  const auto = display.view === 'grid' && display.cardSize === null;
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!auto || !el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const tile = el.querySelector('[data-play-slot]')?.getBoundingClientRect();
+      if (!tile?.width) return;
+      const css = getComputedStyle(el);
+      const px = (value: string) => parseFloat(value) || 0;
+      // Above the list's bottom fade, its last 5%.
+      setFit(fitGallerySize(el.clientWidth - px(css.paddingLeft) - px(css.paddingRight),
+        el.clientHeight * .95 - px(css.paddingTop), px(css.rowGap), tile.height / tile.width, cards.length));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [auto, shown.length > 0, cards.length]);
+  const size = display.cardSize ?? fit;
 
   // A card the decision may not take inspects instead of acting.
   const byId = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
@@ -128,7 +151,7 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
     : <div className={styles.empty}>{cards.length ? <>No matching cards<TableAction tone="plain" onClick={clear}>Clear filters</TableAction></> : 'Empty'}</div>;
 
   return <div ref={root} tabIndex={-1} className={styles.gallery} data-view={display.view} aria-label={title}
-    style={{ '--game-gallery-cols': 11 - display.size } as CSSProperties}>
+    style={{ '--game-gallery-cols': galleryCols(size) } as CSSProperties}>
     <header className={styles.heading}>
       <h2>{title}</h2>
       <small>{shown.length === cards.length ? '' : `${shown.length} of `}{cards.length} {cards.length === 1 ? 'card' : 'cards'}</small>
@@ -151,8 +174,8 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
         options={[{ value: '', label: 'All types' }, ...types.map((t) => ({ value: t, label: t }))]} />
       <FloatSelect<Sort> label="Sort cards" className={styles.pick} value={sort} onChange={setSort} options={SORTS} />
       <label className={styles.size} title="Card size" hidden={list_}>
-        <input aria-label="Card size" type="range" min={3} max={8} step={1} value={display.size}
-          onChange={(e) => onDisplay({ ...display, size: Number(e.target.value) })} />
+        <input aria-label="Card size" type="range" min={GALLERY_SIZES.min} max={GALLERY_SIZES.max} step={1} value={size}
+          onChange={(e) => onDisplay({ ...display, cardSize: Number(e.target.value) })} />
       </label>
       <div className={styles.display} role="group" aria-label="Layout">
         <button type="button" aria-label="Grid" title="Grid" aria-pressed={!list_} onClick={() => onDisplay({ ...display, view: 'grid' })}>

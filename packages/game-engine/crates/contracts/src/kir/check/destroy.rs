@@ -209,6 +209,18 @@ impl Walk<'_, '_> {
                 measured = true;
                 continue;
             }
+            // CR 608.2c: "the rest" excludes an enclosing kept set (core
+            // `pool_exclusions`).
+            if let Atom::IsNot {
+                object: Ref::BoundVar { id },
+            } = atom
+                && self
+                    .bound
+                    .iter()
+                    .any(|(var, kind)| var == id && *kind == RefKind::Pool)
+            {
+                continue;
+            }
             // Top-level source exclusion is evaluated by exact object ID.
             battlefield_target_atom(atom, true, None)?;
         }

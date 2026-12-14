@@ -80,7 +80,8 @@ format-1 sessions migrate or restart explicitly, never misread).
    Side effects are labelled before commitment. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
    priority after payment. Confirm losing floating mana by default. Scry, surveil,
-   library orders, Brainstorm's put-back and inspected sets under 5 cards, in
+   library orders, Brainstorm's put-back, inspected sets and picks among cards in
+   a library, graveyard or exile under 5 cards, in
    both clients (playtester Look, Scry, Surveil), open `CenterStage` over the
    blurred table: View table or Esc hides the stage with its draft kept, one
    card submits from the bar, more than 3 rows pick from a menu. Core's
@@ -91,7 +92,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    scroll. A face-down exiled card shows its face,
    corner-marked, only to a viewer core lets look. Top bar: Back; steps (clickable stop dots, Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
-   Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
+   Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
    steps hold the bar's midline and never move: the turn grows leftward, the
    primary and notes rightward, and combat opens as a tray over the track. Browser
    owns stops (Standard; held Ctrl = full control) and trigger rules; host sees

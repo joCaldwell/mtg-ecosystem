@@ -2,7 +2,7 @@
 use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
-    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, SelectionZone},
+    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, Ref, SelectionZone},
 };
 use replacement::ReplacementChoice;
 
@@ -55,11 +55,35 @@ fn first_step(mut node: &Node) -> &Node {
     node
 }
 
-fn movement(node: &Node) -> Option<&Destination> {
+/// CR 608.2c, 614.1a: where a pick is instructed to go: a search's own
+/// destination, a verb's own pick, or a choice whose first unconditional
+/// step moves exactly the chosen cards. Any other first step (a reveal, a
+/// condition, another object) gives none, so no later step is guessed.
+pub(super) fn movement(node: &Node) -> Option<&Destination> {
+    if let Node::Choose { var, body, .. } = node {
+        return match first_step(body).verb()? {
+            Verb::Move { what, to } if moves_chosen(what, *var) => Some(to),
+            _ => None,
+        };
+    }
     match first_step(node).verb()? {
         Verb::Search { search, .. } => Some(&search.to),
         Verb::Move { to, .. } => Some(to),
         _ => None,
+    }
+}
+
+fn moves_chosen(what: &SetExpr, var: u32) -> bool {
+    match what {
+        SetExpr::Revealed {
+            var: v,
+            filter,
+            except: None,
+        } => *v == var && filter.0.is_empty(),
+        SetExpr::Pool {
+            pool: Ref::BoundVar { id },
+        } => *id == var,
+        _ => false,
     }
 }
 
@@ -103,7 +127,11 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         }
         _ => node,
     };
-    match effect.and_then(movement) {
+    let to = match node {
+        Some(choice @ Node::Choose { .. }) => movement(choice),
+        _ => effect.and_then(movement),
+    };
+    match to {
         Some(OwnerHand) if inspected => (
             if max == 1 {
                 "Take a card into hand"
@@ -113,7 +141,15 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             "Take",
             "Take none",
         ),
-        Some(OwnerHand) => ("Return cards to hand", "Return", "Return none"),
+        Some(OwnerHand) => (
+            if max == 1 {
+                "Put a card into hand"
+            } else {
+                "Put cards into hand"
+            },
+            "Put",
+            "Put none",
+        ),
         Some(Battlefield { .. } | BattlefieldWithEffects { .. }) => {
             let land = max == 1
                 && matches!(effect.and_then(Node::verb),Some(Verb::Search {search,..}) if search.filter.0.contains(&Atom::Type{kind:CardKind::Land}));
@@ -272,6 +308,23 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
     }
 }
 
+/// The printed keyword for the route chosen by the spell cost reader.
+pub(in crate::engine::decision_context) fn cast_route(
+    route: costs::CastRoute,
+) -> Option<&'static str> {
+    use costs::CastRoute::*;
+    Some(match route {
+        Resolution | FaceDown | Permission | Ordinary => return None,
+        Aftermath => "Aftermath",
+        Retrace => "Retrace",
+        JumpStart => "Jump-start",
+        Escape => "Escape",
+        Disturb => "Disturb",
+        Flashback => "Flashback",
+        Foretell => "Foretell",
+    })
+}
+
 pub(in crate::engine::decision_context) fn cost_name(
     cost: &OptionalCostDeclaration,
 ) -> Option<String> {
@@ -341,10 +394,18 @@ fn object_cost_name(cost: &ChosenObjectCost) -> String {
         _ => None,
     });
     let noun = color.map_or_else(|| item.to_owned(), |color| format!("{color} {item}"));
-    if cost.count == 1 {
+    if cost.fixed_count() == Some(1) {
         format!("{verb} {} {noun}", article(&noun))
     } else {
-        counted(verb, cost.count, &noun)
+        object_count(verb, cost, &noun)
+    }
+}
+
+/// CR 107.3a: an X count reads "X" until it is announced.
+fn object_count(verb: &str, cost: &ChosenObjectCost, noun: &str) -> String {
+    match cost.fixed_count() {
+        Some(n) => counted(verb, n, noun),
+        None => format!("{verb} X {noun}s"),
     }
 }
 
@@ -372,7 +433,7 @@ pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) 
             [CostTerm::Mana { cost }] => row.mana = Some(cost.clone()),
             [term] if let Some(cost) = term.chosen_object() => {
                 let (verb, _, item) = object_terms(cost);
-                row.text = format!("Entwine — {}", counted(verb, cost.count, item));
+                row.text = format!("Entwine — {}", object_count(verb, cost, item));
             }
             _ => {}
         }
@@ -406,7 +467,7 @@ pub(super) fn escalate(txn: &RulesTxn) -> Option<String> {
         [term] => {
             let cost = term.chosen_object()?;
             let (verb, _, item) = object_terms(cost);
-            counted(verb, cost.count, item)
+            object_count(verb, cost, item)
         }
         _ => return None,
     };

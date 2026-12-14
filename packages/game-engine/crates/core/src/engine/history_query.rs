@@ -231,7 +231,7 @@ impl CompletedSpell {
             costs: CompletionCosts {
                 oracle_id: definition.oracle_id.clone(),
                 face,
-                selected: entry.selected_additional_costs.clone().unwrap_or_default(),
+                selected: paid_identities(txn, entry),
             },
         })
     }
@@ -542,7 +542,7 @@ impl HistoryContext<'_> {
         match selection {
             HistoryPlayer::Any => true,
             HistoryPlayer::Controller => player == self.controller,
-            // CR 800.4a: a departed seat's recorded action still happened.
+            // CR 800.4i: keep the departed seat's recorded history.
             HistoryPlayer::Opponents => player != self.controller,
             HistoryPlayer::EventPlayer => Some(player) == self.event_player,
             HistoryPlayer::CandidateController => Some(player) == self.candidate_controller,
@@ -812,13 +812,20 @@ fn validate_selections(txn: &RulesTxn, costs: &CompletionCosts) -> Result<(), St
             .ok_or_else(invalid)?
     };
     let face = root.face(costs.face).ok_or_else(invalid)?;
-    let program = state::spell_program(face, None, Some(&costs.selected)).map_err(|_| invalid())?;
+    // CR 702.138b: the escape route is no declared optional cost.
+    let declared: Vec<String> = costs
+        .selected
+        .iter()
+        .filter(|c| !(c.as_str() == mtg_contracts::ESCAPE_COST && face.escape.is_some()))
+        .cloned()
+        .collect();
+    let program = state::spell_program(face, None, Some(&declared)).map_err(|_| invalid())?;
     optional_costs::validate_cost_selections(
         program
             .optional_additional_costs
             .iter()
             .chain(&face.alternative_cost),
-        &costs.selected,
+        &declared,
     )
     .map_err(|_| invalid())?;
     Ok(())
@@ -1317,11 +1324,7 @@ fn validate_stack_cast_history(txn: &RulesTxn, entry: &StackInstance) -> Result<
                 && entry.source == cast.spell.object
                 && entry.controller == cast.spell.controller
                 && entry.cast_from == cast.from
-                && entry
-                    .selected_additional_costs
-                    .as_deref()
-                    .unwrap_or_default()
-                    == cast.paid_costs
+                && paid_identities(txn, entry) == cast.paid_costs
                 && txn
                     .stack_mana_value(entry)
                     .is_ok_and(|amount| amount == cast.mana_value)
@@ -1389,6 +1392,20 @@ fn record_cast_history(
     txn.rules_mut().history.push(record);
     Ok(())
 }
+/// CR 702.138b: the selected cost identities plus the escape route a cast took.
+pub(super) fn paid_identities(txn: &RulesTxn, entry: &StackInstance) -> Vec<String> {
+    let mut paid = entry.selected_additional_costs.clone().unwrap_or_default();
+    if entry.kind.is_spell()
+        && !txn.is_spell_copy(entry)
+        && entry.uses_printed_graveyard_route()
+        && txn
+            .stack_definition(entry)
+            .is_ok_and(|d| d.escape.is_some())
+    {
+        paid.push(mtg_contracts::ESCAPE_COST.into());
+    }
+    paid
+}
 fn history_cast_facts(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -1409,7 +1426,7 @@ fn history_cast_facts(
         },
         spent,
         paid_costs: if completed {
-            entry.selected_additional_costs.clone().unwrap_or_default()
+            paid_identities(txn, entry)
         } else {
             vec![]
         },
@@ -1531,6 +1548,7 @@ fn read_history(
     let mut total = Quantity::zero();
     let mut by_player: [Quantity; 4] = Default::default();
     let mut defenders = BTreeSet::new();
+    let mut participants = BTreeSet::new();
     let mut colors = BTreeSet::new();
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
@@ -1549,8 +1567,8 @@ fn read_history(
             HistoryAggregate::Exists {} => return Ok(1.into()),
             HistoryAggregate::Count {} => total.add(&1.into()),
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
-            // CR 119.3, 800.4i: keyed to the player the occurrence belongs
-            // to, live or departed. A life row's player lost or gained it.
+            // CR 119.3, 120.4, 800.4i: life and damage rows are keyed
+            // by the affected player, including one who has left.
             HistoryAggregate::MaxPerPlayer { field } => {
                 let weight = match field {
                     Some(field) => record.field(*field)?,
@@ -1571,6 +1589,20 @@ fn read_history(
                     defenders.insert(player);
                 }
             }
+            // CR 400.7, 608.2i, 701.27: use the declared incarnation
+            // even if it changed faces or left the battlefield.
+            HistoryAggregate::DistinctParticipants {} => {
+                let HistoryFact::Declared { participant, .. } = &record.fact else {
+                    return Err("distinct participants read a non-declaration".into());
+                };
+                let object = participant.object.ok_or_else(|| {
+                    format!(
+                        "history declaration {:?} lacks a participant identity",
+                        record.id
+                    )
+                })?;
+                participants.insert((object.card, object.incarnation));
+            }
             // CR 105.1, 105.2c: the five colours, not colorless.
             HistoryAggregate::Colors {} => {
                 let HistoryFact::Cast { cast } = &record.fact else {
@@ -1587,6 +1619,7 @@ fn read_history(
     }
     Ok(match query.aggregate {
         HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
+        HistoryAggregate::DistinctParticipants {} => Quantity::from_u64(participants.len() as u64),
         HistoryAggregate::Colors {} => Quantity::from_u64(colors.len() as u64),
         HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,

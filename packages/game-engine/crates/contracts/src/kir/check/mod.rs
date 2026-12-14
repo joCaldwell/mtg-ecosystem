@@ -391,7 +391,7 @@ fn battlefield_target_atom(
                 },
         } if top && event.is_some_and(|event| event_supplies(event, *role)) => Ok(()),
         Atom::Counters { counter, value, .. }
-            if !value.is_negative() && counter.as_ref().is_none_or(CounterKind::admitted) =>
+            if counter_test_valid(counter.as_ref(), value) =>
         {
             Ok(())
         }
@@ -820,6 +820,9 @@ struct StepProducer {
     /// Numeric control results have no verb or object projection.
     signature: Option<&'static VerbSignature>,
     result_zone: Option<ResultZone>,
+    /// CR 701.17c: the player a mill step's cards belong to, the only one
+    /// who may pick among them.
+    miller: Option<PlayerExpr>,
     singleton_move: bool,
     /// A later read of the step finds at most one object, in a public zone
     /// (CR 400.7j, [`signatures::object_result`]).
@@ -839,6 +842,7 @@ impl StepProducer {
                 battlefield_producer: false,
                 signature: None,
                 result_zone: None,
+                miller: None,
                 singleton_move: false,
                 single_object: false,
                 settled_group_movement: false,
@@ -855,6 +859,10 @@ impl StepProducer {
             battlefield_producer: battlefield_producer(verb, earlier),
             signature: Some(signature),
             result_zone,
+            miller: match verb {
+                Verb::Mill { player, .. } => Some(player.clone()),
+                _ => None,
+            },
             singleton_move,
             single_object: signatures::object_result(verb) == Some(signatures::ObjectResult::One),
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
@@ -2684,7 +2692,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 scope("history prefix requires a cast event")
             }
-            HistoryWindow::CommittedCast if self.env.context != Context::Spell => {
+            HistoryWindow::CommittedCast
+                if self.env.context != Context::Spell
+                    && !(query.paid_identity().is_some()
+                        && self.env.event.is_some_and(|event| {
+                            *event.pattern() == EventPattern::self_enters()
+                        })) =>
+            {
                 scope("committed cast history requires a spell invocation")
             }
             HistoryWindow::CastInProgress => scope("history window outside resolution"),
@@ -3688,6 +3702,93 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bound.pop();
                 result
             }
+            // CR 101.4, 101.4b: one public choice of battlefield objects
+            // for each player, in APNAP order, bound together for a body
+            // performed once. A member's choice reads that member as
+            // `member`; the body never does.
+            Node::Choose {
+                var,
+                chooser:
+                    ChoiceBy::Each {
+                        member,
+                        players,
+                        decider,
+                    },
+                domain,
+                body,
+            } => {
+                self.control_player(players, false)?;
+                if let Some(decider) = decider {
+                    self.control_player(decider, true)?;
+                }
+                if !self.scan && decider.as_ref().is_some_and(|decider| !decider.is_you()) {
+                    return unaudited("one chooser for each player needs its controller");
+                }
+                self.bind(*member, RefKind::Player)?;
+                let set = match domain {
+                    ChoiceDomain::Objects {
+                        set,
+                        minimum,
+                        maximum,
+                    } => {
+                        let result = self
+                            .nonnegative_control_amount(minimum)
+                            .and_then(|()| self.nonnegative_control_amount(maximum));
+                        if let Err(error) = result {
+                            self.bound.pop();
+                            return Err(error);
+                        }
+                        set
+                    }
+                    // CR 110.4: each listed type once, each a permanent type.
+                    ChoiceDomain::PerType { set, types } => {
+                        if types.is_empty()
+                            || types.iter().collect::<BTreeSet<_>>().len() != types.len()
+                            || types.iter().any(|t| !CardTypeName::PERMANENT.contains(t))
+                        {
+                            self.bound.pop();
+                            return kind("a per-type choice needs distinct permanent types");
+                        }
+                        set
+                    }
+                    _ => {
+                        self.bound.pop();
+                        return unaudited("choice for each player domain");
+                    }
+                };
+                let result = match set {
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    } if filter.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if id == member)) => {
+                        // CR 608.2d: each member's choice is among the
+                        // permanents that member controls, read as it is made.
+                        self.set(set).and_then(|()| {
+                            if self.scan {
+                                Ok(())
+                            } else {
+                                self.resolving_board_filter(filter, false, &self.bound)
+                            }
+                        })
+                    }
+                    _ => Err(KirError::Unaudited("a choice for each player is among that player's permanents".into())),
+                };
+                self.bound.pop();
+                result?;
+                if !self.scan {
+                    self.out
+                        .capabilities
+                        .insert(Capability::ResolutionObjectChoiceV1);
+                }
+                self.bind(*var, RefKind::Pool)?;
+                let result = self.nested(body, true);
+                self.bound.pop();
+                result
+            }
+            Node::Choose {
+                domain: ChoiceDomain::PerType { .. },
+                ..
+            } => kind("a per-type choice is made for each player"),
             Node::Choose {
                 chooser: ChoiceBy::Vote { .. },
                 ..
@@ -3780,7 +3881,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // chosen, so each option is a verb whose possibility the
                 // resolving evaluator reads (`optional_feasible`).
                 if !options.iter().all(|option| {
-                    matches!(option, Node::Do(verb) if verb.is_evaluated() || matches!(verb, Verb::RemoveCounters { .. }))
+                    matches!(option, Node::Do(verb) if verb.is_evaluated()
+                        || matches!(verb, Verb::RemoveCounters { from: SetExpr::One { .. }, counter: Some(_), amount: Some(_) }))
                         && super::optional_feasible(option)
                 }) {
                     return unaudited("instruction choice option without evaluated feasibility");
@@ -3806,10 +3908,23 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 // CR 608.2c: an earlier step's live result is read as the
                 // choice is offered (core `live_result`); a spell's own
-                // steps have no source permanent to act for.
-                if let SetExpr::LiveResult { zone, .. } = from {
+                // steps have no source permanent to act for. CR 701.17c: a
+                // mill's public cards need none, in a spell too.
+                if let SetExpr::LiveResult { step, zone, .. } = from {
                     self.set(from)?;
+                    // CR 701.17c: only the milling player picks among the
+                    // cards their mill moved.
                     if !self.scan
+                        && *zone == ResultZone::MillDestination
+                        && self.steps[*step as usize]
+                            .as_ref()
+                            .and_then(|producer| producer.miller.as_ref())
+                            != Some(chooser)
+                    {
+                        return unaudited("mill result chooser");
+                    }
+                    if !self.scan
+                        && *zone != ResultZone::MillDestination
                         && (*zone != ResultZone::Battlefield || self.env.context == Context::Spell)
                     {
                         return unaudited("live result choice");
@@ -3944,9 +4059,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                         return unaudited("player choice needs its controller");
                     }
                     // CR 800.4a: a player who leaves is no longer offered,
-                    // so only "any number" stays satisfiable.
-                    if minimum.as_fixed() != Some(&Quantity::zero())
-                        || !matches!(maximum, Amount::CountPlayers { players: counted } if counted == players)
+                    // so only "any number" stays satisfiable, or exactly one
+                    // opponent, since one remains while the game continues (CR 104.2a).
+                    let one_opponent = players.is_opponents_of_you()
+                        && minimum.as_fixed() == Some(&Quantity::from(1))
+                        && maximum.as_fixed() == Some(&Quantity::from(1));
+                    if !one_opponent
+                        && (minimum.as_fixed() != Some(&Quantity::zero())
+                            || !matches!(maximum, Amount::CountPlayers { players: counted } if counted == players))
                     {
                         return unaudited("player choice needs any number");
                     }
@@ -4103,14 +4223,16 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     ResolutionCost::Object {
                         cost:
-                            ObjectCost::Chosen(ChosenObjectCost {
-                                action,
-                                filter,
-                                count: 1,
-                                minimum_power: None,
-                                another,
-                            }),
-                    } => {
+                            ObjectCost::Chosen(
+                                cost @ ChosenObjectCost {
+                                    action,
+                                    filter,
+                                    minimum_power: None,
+                                    another,
+                                    ..
+                                },
+                            ),
+                    } if cost.fixed_count() == Some(1) => {
                         // CR 118.12a: the payer pays with one object the
                         // activation cost names. "Another" excludes the
                         // source of a permanent action only.
@@ -4562,6 +4684,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     zone: ZoneExpr::Battlefield,
                     ..
                 }
+                | SetExpr::LiveResult {
+                    zone: ResultZone::MillDestination,
+                    ..
+                }
         ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
             && (*min == Quantity::zero() || minimum == maximum)
         {
@@ -4949,6 +5075,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotToken
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. } => {}
+                // CR 101.4: the player a choice for each player binds.
+                Atom::ControlledBy {
+                    player: PlayerExpr::Is { who: Ref::BoundVar { id } },
+                } if bound_player(bound, *id) => {}
                 Atom::ControlledBy { player } => {
                     if !player.is_you() && !player.is_opponents_of_you() {
                         return unaudited("set controller");
@@ -5233,6 +5363,9 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { set, .. })
                     if !matches!(set, SetExpr::Revealed { .. }) =>
                 {
+                    out.insert(Capability::ResolutionObjectChoiceV1);
+                }
+                (ChoiceBy::Each { .. }, _) => {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }
                 (

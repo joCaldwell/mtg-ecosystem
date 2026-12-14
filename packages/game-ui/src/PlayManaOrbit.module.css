@@ -10,6 +10,16 @@
   padding: .25rem .25rem calc(var(--game-orbit-drop) + 1.75rem);
   font: .8125rem/1 var(--game-sans, system-ui, sans-serif);
 }
+.amount { flex-basis: 100%; display: flex; justify-content: center; }
+.amount strong {
+  padding: .1875rem .625rem;
+  border-radius: 1rem;
+  background: rgb(6 7 6 / .93);
+  color: var(--game-text, #f5f5f5);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .orbit > button {
   position: relative;
   inline-size: var(--game-orbit-size);
@@ -33,7 +43,7 @@
   translate: -50% 0;
   padding: 1px .3125rem;
   border-radius: .25rem;
-  background: rgb(10 11 9 / .66);
+  background: rgb(6 7 6 / .93);
   color: var(--game-muted, #b0b0b0);
   font: 600 .6875rem/1.25 var(--game-sans, system-ui, sans-serif);
 }

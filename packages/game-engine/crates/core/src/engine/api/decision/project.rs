@@ -123,6 +123,19 @@ fn viewer_reason(
                 .map(|(p, o)| Ok((p, object(o)?)))
                 .collect::<Result<_, String>>()?,
         },
+        Reason::ChooseForEach {
+            member,
+            slot,
+            previous,
+        } => Reason::ChooseForEach {
+            member,
+            slot,
+            previous: previous
+                .into_iter()
+                .filter(|(_, o)| txn.current(*o).is_ok())
+                .map(|(p, o)| Ok((p, object(o)?)))
+                .collect::<Result<_, String>>()?,
+        },
         Reason::AnnounceX => Reason::AnnounceX,
         Reason::CounterRemovalCost { source, counter } => Reason::CounterRemovalCost {
             source: object(source)?,
@@ -140,8 +153,9 @@ fn viewer_reason(
         Reason::ManaAbility { source } => Reason::ManaAbility {
             source: object(source)?,
         },
-        Reason::ManaColor { source } => Reason::ManaColor {
+        Reason::ManaColor { source, amount } => Reason::ManaColor {
             source: current(source)?,
+            amount,
         },
         Reason::SpendMana { source } => Reason::SpendMana {
             source: current(source)?,

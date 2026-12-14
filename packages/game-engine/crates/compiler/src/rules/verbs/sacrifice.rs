@@ -33,6 +33,11 @@ pub(super) fn lower(
     }
     check_optional_chooser("sacrifice", optional.is_some(), who, decided_by.as_deref())?;
     let player = pilot_player(cx, who)?;
+    if let ast::ObjectRef::Rest(rest) = what.as_ref()
+        && let Some(instruction) = kept_rest(cx, who, &player, rest, what, optional.is_some())?
+    {
+        return Ok(instruction);
+    }
     if let ast::ObjectRef::All(set) = what.as_ref() {
         if optional.is_some()
             || set.filter.zone.is_some()
@@ -146,6 +151,67 @@ fn all(
         },
         false,
     ))
+}
+
+/// CR 101.4, 701.21a: "sacrifices the rest" ("all other [pool] they
+/// control") after a kept set: each instructed player sacrifices, in one
+/// event, every permanent of the pool they control that no choice kept.
+/// A bare "the rest" is the choice's own pool. `None` when no choice is in
+/// scope.
+fn kept_rest(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    player: &PlayerExpr,
+    rest: &ast::ObjectRefRest,
+    what: &ast::ObjectRef,
+    optional: bool,
+) -> Result<Option<Instruction>, Failure> {
+    let set = match rest {
+        ast::ObjectRefRest {
+            of: None,
+            exclude: None,
+        } => crate::operands::picked_rest(what),
+        ast::ObjectRefRest {
+            of: Some(of),
+            exclude: Some(_),
+        } => {
+            let ast::ObjectRef::Each(each) = of.as_ref() else {
+                return Err(step("sacrifice", "rest"));
+            };
+            let mut filter = (*each.filter).clone();
+            if filter.zone.is_some()
+                || filter.control.is_some()
+                || !matches!(
+                    filter.controlled_by.as_deref(),
+                    Some(ast::PlayerRef::They(_))
+                )
+                || !matches!(
+                    who,
+                    ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
+                )
+            {
+                return Err(step("sacrifice", "all_controller"));
+            }
+            filter.controlled_by = None;
+            crate::operands::kept_rest(lower_sacrifice_filter(&filter, cx.context)?)
+        }
+        _ => return Ok(None),
+    };
+    let Some(what) = set else {
+        return Ok(None);
+    };
+    if optional {
+        return Err(step("sacrifice", "rest"));
+    }
+    Ok(Some(wrap(
+        cx,
+        Verb::Sacrifice {
+            player: player.clone(),
+            count: None,
+            what,
+        },
+        false,
+    )))
 }
 
 fn wrap(cx: &StepCx<'_>, verb: Verb, optional: bool) -> Instruction {

@@ -99,6 +99,8 @@ impl TableEvents {
             cause,
             BatchCause::Instruction { .. }
                 | BatchCause::InstructionDraw { .. }
+                // CR 504.1: the draw step's turn-based draw.
+                | BatchCause::DrawStep { .. }
                 | BatchCause::SpellCompletion { .. }
                 | BatchCause::CommanderReturn
                 | BatchCause::StateBased
@@ -340,6 +342,7 @@ impl Beat {
                     from: r.from,
                     cards: r.cards.clone(),
                     source,
+                    looked: matches!(r.audience, kir::Shown::Only(_)),
                 }
             }
         })

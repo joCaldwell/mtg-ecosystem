@@ -41,6 +41,8 @@
   pointer-events: none;
   z-index: 27;
 }
+/* Dice find their own free lane, so they take the whole battlefield. */
+.throw[data-toss="dice"] { inline-size: 100%; }
 @media (prefers-reduced-motion: no-preference) {
   .throw, .panel { transition: opacity 180ms ease-out; }
 }
@@ -54,6 +56,7 @@
   display: flex;
   align-items: center;
   gap: .375rem;
+  white-space: nowrap;
   padding: .45rem .75rem;
   background: var(--game-surface);
   color: var(--game-soft);
