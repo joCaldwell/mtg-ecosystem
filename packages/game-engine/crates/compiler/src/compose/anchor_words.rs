@@ -88,7 +88,12 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
                 let rest = key.strip_prefix(prefix.as_str())?;
                 (rest.is_empty() || rest.starts_with('/')).then(|| rest.to_owned())
             });
-            for at in part.node_starts.values_mut().flatten() {
+            for at in part
+                .node_starts
+                .values_mut()
+                .flatten()
+                .chain(part.node_ends.values_mut())
+            {
                 *at = at
                     .checked_sub(shift)
                     .ok_or_else(|| invalid("lines", "anchor-words:node-start"))?;
@@ -106,8 +111,8 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
     })
 }
 
-/// One printed part of a split block: its text and the node starts `rooted`
-/// keeps, re-rooted at the part. The printed-line check has already run and
+/// One printed part of a split block: its text and the node spans `rooted`
+/// keeps, re-rooted at the part, and the block's reminders. The printed-line check has already run and
 /// the returned typed abilities carry the AST from here, so the part keeps no
 /// raw ability.
 fn part_line(line: &SourceLine, text: &str, rooted: impl Fn(&str) -> Option<String>) -> SourceLine {
@@ -118,6 +123,12 @@ fn part_line(line: &SourceLine, text: &str, rooted: impl Fn(&str) -> Option<Stri
             .iter()
             .filter_map(|(key, at)| Some((rooted(key)?, *at)))
             .collect(),
+        node_ends: line
+            .node_ends
+            .iter()
+            .filter_map(|(key, at)| Some((rooted(key)?, *at)))
+            .collect(),
+        reminders: line.reminders.clone(),
         text: text.to_owned(),
         ok: line.ok,
         ability: Default::default(),

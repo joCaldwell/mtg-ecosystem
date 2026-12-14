@@ -794,6 +794,7 @@ impl GameTestkit for Game {
                 activated_ability: None,
                 granted: None,
                 source_key,
+                face: None,
                 stack_id: StackId(0),
                 source: object,
                 controller: player,

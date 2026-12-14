@@ -981,14 +981,21 @@ fn resolved_effect(
         EffectObjects::One(target) => txn.capture_trigger_source_handles(target)?,
         EffectObjects::None => vec![],
     };
+    let entry = txn.entry(frame.stack_id)?;
+    let granted = entry.kind.granted_origin();
+    let source_key = entry.program_key()?;
+    let fallback = granted.map_or(source_key, |granted| granted.key);
+    let face = txn.program_face(entry).filter(|face| *face != fallback);
+    let activated_ability = entry.kind.activated();
     let effect = ResolvedEffect {
         target_handles,
         id: EffectId(txn.state.rules.next_effect_id),
         timestamp: txn.state.rules.timestamps.next(),
         origin: EffectOrigin {
-            activated_ability: txn.entry(frame.stack_id)?.kind.activated(),
-            granted: txn.entry(frame.stack_id)?.kind.granted_origin(),
-            source_key: txn.entry(frame.stack_id)?.program_key()?,
+            activated_ability,
+            granted,
+            source_key,
+            face,
             stack_id: frame.stack_id,
             source: txn.entry(frame.stack_id)?.source_id()?,
             controller: txn.entry(frame.stack_id)?.controller,

@@ -279,7 +279,7 @@ fn departed_targets_and_chosen_counts() {
     assert_eq!(
         order(&[BURGEONING, ARCANE_DENIAL], DENIAL_BOARD, &denial),
         [
-            "Counter target spell. Its controller may draw up to two cards at the beginning of the next turn's upkeep.",
+            "Its controller may draw up to two cards at the beginning of the next turn's upkeep.",
             "You draw a card at the beginning of the next turn's upkeep.",
         ]
     );
