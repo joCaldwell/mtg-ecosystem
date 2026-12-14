@@ -94,8 +94,8 @@ list the deck builder shows no marks.
 Every release ships with the site deploy that approves it, so the site's table
 client and the offered server speak one protocol (`PROTOCOL_SCHEMA_SHA256`, the
 hash of the tracked schema snapshot). Pushing to main releases nothing. To
-release, move `ship` fast-forward (`git push origin origin/main:ship` or
-`<main sha>:ship`); at 21:00 `ship-advance.timer` fast-forwards it to main
+release, move `ship` fast-forward (`git push origin origin/main:refs/heads/ship`
+or `<main sha>:refs/heads/ship`; the first push creates it); at 21:00 `ship-advance.timer` fast-forwards it to main
 when main changed outside the approval files. Every 2 minutes
 `ship-watch.timer` runs `scripts/ship-watch.sh` in the detached worktree
 `agent-state/coordinator/ship-runner`: when `ship` differs from release's
