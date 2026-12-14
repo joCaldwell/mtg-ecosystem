@@ -61,9 +61,10 @@ export function overlayDismisses(event: DismissEvent, panel: unknown, keep: (nod
 }
 
 /** Calls `onDismiss` while `open` on what `overlayDismisses` accepts. Escape
- * is left to a modal dialog or an open popover (a card menu) first. */
+ * is left to a modal dialog or an open popover (a card menu) first; with
+ * `escOnly`, an outside press leaves the panel open. */
 export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: boolean, onDismiss: (() => void) | undefined,
-  toggle?: RefObject<HTMLElement | null>) {
+  toggle?: RefObject<HTMLElement | null>, escOnly = false) {
   const latest = useRef(onDismiss);
   latest.current = onDismiss;
   const enabled = open && !!onDismiss;
@@ -80,13 +81,13 @@ export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: bo
       latest.current?.();
     };
     // Capture, so a target that stops its own presses still closes the overlay.
-    doc.addEventListener('pointerdown', listen, true);
+    if (!escOnly) doc.addEventListener('pointerdown', listen, true);
     doc.addEventListener('keydown', listen);
     return () => {
       doc.removeEventListener('pointerdown', listen, true);
       doc.removeEventListener('keydown', listen);
     };
-  }, [panel, enabled, toggle]);
+  }, [panel, enabled, toggle, escOnly]);
 }
 
 // The table's one open menu: opening another closes it.
