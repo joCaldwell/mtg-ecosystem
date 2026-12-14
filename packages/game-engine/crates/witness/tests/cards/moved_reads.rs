@@ -5,6 +5,7 @@ const FLING: &str = record!("24227761-b50e-4b9e-93a2-e82d053b3e3d");
 const AETHER_MUTATION: &str = record!("6697fe5b-90ac-4321-aa2f-cdc6ec283cb4");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 const SISTER_HOSPITALLER: &str = record!("06c39c1c-0e34-4ef0-bd06-23245cb9cc59");
+const AKOUM_HELLKITE: &str = record!("05b6f9e3-9acd-43a6-acff-caa811aaf0a1");
 
 /// CR 601.2h, 608.2h, 707.10: Fling reads sacrificed creature's last-known power (under Anthem),
 /// Twincast's copy reads the original's sacrificed LKI (CR 707.10), and Aether Mutation reads a bounced
@@ -32,6 +33,13 @@ fn moved_object_lki_reads_and_copied_sacrifice_fact() {
             "any; seed=11; empty; 0H Fling; 1H Twincast; 0B Grizzly Bears; 0B Glorious Anthem; 0B Mountain*2; 1B Island*2",
             "cast 0; t p1; pay 4,5; pickc 2; req; recover; pass; cast 1; t s0; pay 6,7; choice; pickp 0; req; recover; settle",
             "life 0=37; life 1=37",
+        ),
+        (
+            "Akoum Hellkite reads the entered Mountain as it is now (CR 608.2h)",
+            &[AKOUM_HELLKITE],
+            "any; seed=11; 0B Akoum Hellkite; 0H Mountain; 1B Grizzly Bears; libs Island*10",
+            "land 1; to_choice; t 2; settle",
+            "zone 2=G1",
         ),
         (
             "Sister Hospitaller gains the returned Dreadmaw's mana value",

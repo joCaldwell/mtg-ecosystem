@@ -5351,10 +5351,21 @@ impl ResolutionScope for Walk<'_, '_> {
                 Ok(())
             }
             // CR 603.12, 608.2h: condition_operands has proved the event
-            // binds the sacrificed permanent. Its last facts are public.
-            Ref::EventObject {
-                role: EventObjectRole::Sacrificed,
-            } if super::condition::object_facts_pred(filter) => Ok(()),
+            // binds this object, read as it is now or as it last existed;
+            // the core gives no answer for face-down or hidden facts
+            // (CR 406.3a, 708.2a).
+            Ref::EventObject { role }
+                if public_event_object(*role) && super::condition::object_facts_pred(filter) =>
+            {
+                Ok(())
+            }
+            // CR 301.5, 303.4, 608.2h: the source permanent's host as it is now.
+            Ref::AttachedTo
+                if self.env.source_zone == FunctioningZone::Battlefield
+                    && super::condition::object_facts_pred(filter) =>
+            {
+                Ok(())
+            }
             Ref::Target { slot }
                 if matches!(
                     self.domain(*slot)?,

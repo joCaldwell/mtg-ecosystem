@@ -870,24 +870,49 @@ impl Walk<'_, '_, '_> {
                 query::matches_pred(&txn.object_facts(txn.current(*source)?), *player, filter)
                     == Tri::Yes,
             ),
-            // CR 603.12, 608.2h: use the same last battlefield appearance
-            // as the resolving ability's characteristic amounts.
+            // CR 603.12, 608.2h: the event's object as the resolving
+            // ability's characteristic amounts read it. Face-down or hidden
+            // facts give no answer (CR 406.3a, 708.2a).
             (
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {
-                    object:
-                        Ref::EventObject {
-                            role: role @ mtg_contracts::kir::EventObjectRole::Sacrificed,
-                        },
+                    object: Ref::EventObject { role },
                     filter,
                 },
             ) => {
                 let entry = txn.entry(txn.kernel_root()?.stack_id)?;
                 let facts = entry.kind.event_binding()?.measured_object(txn, *role);
-                facts.map(|facts| {
-                    query::matches_pred(&txn.frozen_event_fact(&facts), entry.controller, filter)
-                        == Tri::Yes
-                })
+                facts
+                    .filter(|facts| {
+                        facts.face_down.is_none()
+                            && facts.exiled_face_down.is_none()
+                            && !matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. })
+                    })
+                    .map(|facts| {
+                        query::matches_pred(
+                            &txn.frozen_event_fact(&facts),
+                            entry.controller,
+                            filter,
+                        ) == Tri::Yes
+                    })
+            }
+            // CR 301.5, 303.4, 608.2h: the source's host as it is now; no
+            // host is unsatisfied.
+            (
+                CondCtx::Resolution { .. },
+                Cond::Satisfies {
+                    object: Ref::AttachedTo,
+                    filter,
+                },
+            ) => {
+                let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+                let you = self.ctx.you(txn)?;
+                Some(txn.source_host(entry)?.is_some_and(|host| {
+                    txn.current(host).is_ok_and(|o| {
+                        o.present_on_battlefield()
+                            && query::matches_pred(&txn.object_facts(o), you, filter) == Tri::Yes
+                    })
+                }))
             }
             // CR 608.2h: the bound target incarnation (never its successor,
             // CR 400.7), read as it is now while it exists, otherwise from
