@@ -36,7 +36,9 @@ pub(super) fn target_group(
         ),
         Ok(ResolvedRef::SpellTarget(target)) if target.plural => {
             let count = match cx.program.variable_target_count() {
-                Some(kir::VariableTargetCount::X) => Some(1),
+                Some(kir::VariableTargetCount::X | kir::VariableTargetCount::Computed { .. }) => {
+                    Some(1)
+                }
                 _ => cx.program.target_group(),
             };
             (Some(target.selection.clone()), count)
@@ -320,7 +322,7 @@ pub(super) fn pronoun(
         }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
             if cx.captured_result.is_some_and(|producer| {
-                references::objects_result_instruction(object) == Some(producer as usize)
+                references::capture_instruction(object) == Some(producer as usize)
             }) =>
         {
             Ok(Some(SetExpr::Captured {}))

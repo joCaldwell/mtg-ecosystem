@@ -9,7 +9,7 @@ export { cardName, inspectableCards } from './table-model.ts';
 export type { CardView, SeatView, TableView } from './table-model.ts';
 export { PlayTable } from './PlayTable.tsx';
 export { PlayStack, departPeek, useStackHold, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
-export type { PlayTableProps } from './PlayTable.tsx';
+export type { PlayStage, PlayTableProps } from './PlayTable.tsx';
 export { PlayBadgeView, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 export type { PlayCardSize } from './PlayCard.tsx';
 export { PlayIcon } from './PlayIcon.tsx';
@@ -22,8 +22,9 @@ export type { PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, 
 export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEffects, effectSubline } from './PlayEffects.tsx';
 export { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 export type * from './play-model.ts';
-export { PlayZoneView } from './PlayZoneView.tsx';
-export { LibraryView, type LibraryPlacement, type LibraryRow } from './LibraryView.tsx';
+export { Gallery, GalleryBar } from './Gallery.tsx';
+export { GALLERY_DISPLAY, galleryDisplay, type GalleryDisplay } from './gallery-display.ts';
+export { CenterStage, type LibraryPlacement, type LibraryRow } from './CenterStage.tsx';
 export { PLAY_MANA, boardSeats, decodeHandles, effectBoard, groupEffects, markGroups, guardAdapter, PLAY_EFFECT_ENDS, readOnlyAdapter, viewerModel } from './play-model.ts';
 export { DieShape, type PlayDieSides } from './PlayDie.tsx';
 export { coinSummary, type CoinFace, type CoinResult } from './coin-result.ts';
@@ -35,6 +36,7 @@ export { TableAction, TableActionFind, TableActionGroup, TableActionHeading, Tab
 export { CountPrompt } from './CountPrompt.tsx';
 export { HotkeySheet } from './HotkeySheet.tsx';
 export { TableKeep, TableMulligan, TableSetAside, TableSetAsideMark } from './TableOpening.tsx';
+export { FloatPanel, placeFloat, float, type FloatSource, type FloatSide } from './FloatPanel.tsx';
 export { TableMenu, useTableMenu } from './TableMenu.tsx';
 export type { TableMenuItem } from './TableMenu.tsx';
 export { useDismiss } from './play-dismiss.ts';

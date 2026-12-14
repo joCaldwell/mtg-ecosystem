@@ -122,8 +122,9 @@ export interface PlayStackInfo {
   readonly targets?: readonly PlayStackTarget[];
   /** Modes, X and costs: beside the top object and in a row's sub-line. */
   readonly lines?: readonly string[];
-  /** Still being cast (CR 601.2, not yet complete): a dashed ghost. */
-  readonly casting?: boolean;
+  /** Not yet fully announced, in the host's words for its kind, such as
+   * "Being cast" (CR 601.2): a dashed ghost with the words beside it. */
+  readonly casting?: string | undefined;
   /** Its source on a board, where a new trigger slides in from. */
   readonly source?: string | null;
   /** Neighbouring rows with equal keys fold into one at 12+ objects, such
@@ -318,6 +319,8 @@ export interface PlayPlace {
   readonly seat?: string;
   /** The battlefield card the drop landed on (PlayAdapter.cardDrops). */
   readonly card?: string;
+  /** The drop lands in the zone's own order (the Gallery): its cards reorder. */
+  readonly ordered?: boolean;
 }
 
 export interface PlayMenuItem {
@@ -358,6 +361,8 @@ export type PlayGesture = 'click' | 'double';
 export interface PlayCandidate {
   /** What choosing it does, such as "Cast" or "Target"; shown on hover and spoken. */
   readonly label: string;
+  /** The word on a seat's chip, such as "Attack"; `label` stays its title. */
+  readonly short?: string;
   /** Already chosen in the answer being built. */
   readonly picked?: boolean;
   /** How many of the host's choices this handle holds, such as two triggers
@@ -798,22 +803,22 @@ export function bandSeats(model: PlayTableModel, shown: string | undefined, open
 }
 
 /** How many choices the host offers among these cards, attachments
- * included (a card holding several counts each), quiet ones aside: a chip
- * whose board is not shown counts its own. */
+ * included (a card holding several counts each), quiet and chosen ones
+ * aside: a chip whose board is not shown counts its own. */
 export function candidateCount(cards: readonly PlayCard[], adapter: Pick<PlayAdapter, 'candidate'>): number {
   const offer = adapter.candidate?.bind(adapter);
   if (!offer) return 0;
   return cards.reduce((sum, card) => sum + [card, ...attachmentTree(card)].reduce((n, { id }) => {
     const candidate = offer(id);
-    return n + (candidate && !candidate.quiet ? Math.max(1, candidate.count ?? 1) : 0);
+    return n + (candidate && !candidate.quiet && !candidate.picked ? Math.max(1, candidate.count ?? 1) : 0);
   }, 0), 0);
 }
 
-/** How many choices the host offers among these piles' cards, quiet ones aside. */
+/** How many choices the host still offers among these piles' cards, quiet and chosen ones aside. */
 export function pileCandidates(piles: readonly PlayPile[] | undefined, adapter: Pick<PlayAdapter, 'candidate'>): number {
   const offer = adapter.candidate?.bind(adapter);
   if (!offer || !piles) return 0;
-  return piles.reduce((sum, pile) => sum + (pile.ids ?? []).filter((id) => { const c = offer(id); return c && !c.quiet; }).length, 0);
+  return piles.reduce((sum, pile) => sum + (pile.ids ?? []).filter((id) => { const c = offer(id); return c && !c.quiet && !c.picked; }).length, 0);
 }
 
 /** A lane's cards as the fit counts them. */

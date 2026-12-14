@@ -813,7 +813,7 @@ pub(super) fn describe(
             } = &d.shape
                 && !tap_payers.is_empty()
             {
-                verb = Some(offers::tap_payment(txn).1);
+                verb = Some(offers::tap_payment(txn));
                 if txn.quote_finish_spell_mana(viewer).unwrap_or(false) {
                     commit = verb;
                 }
@@ -920,8 +920,8 @@ pub(super) fn describe(
             }
         }
     }
-    // One target per player and coloured convoke costs are pairings even
-    // when only one subject remains. A choice about a card is still direct.
+    // One target per player is a pairing even with one subject left.
+    // A choice about a card is still direct.
     let pairing = one.is_some_and(|s| s.subject.is_some())
         && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
     if needs_commit(&d.shape, pairing) {

@@ -886,15 +886,7 @@ fn validate_resolving_children(
         program.instructions.iter().zip(&frame.outcomes).enumerate()
     {
         txn.validate_counter_outcome(frame, cursor as u32, instruction, outcome)?;
-        if matches!(
-            instruction.verb(),
-            Some(mtg_contracts::kir::Verb::Move {
-                what: mtg_contracts::kir::SetExpr::One {
-                    object: mtg_contracts::kir::Ref::Source
-                },
-                to: mtg_contracts::kir::Destination::BattlefieldWithEffects { .. },
-            })
-        ) {
+        if instruction.is_entry_effect_move() {
             RulesTxn::entry_move_outcome(entry, outcome)?;
         }
     }

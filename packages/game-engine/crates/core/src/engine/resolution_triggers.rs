@@ -1,7 +1,7 @@
 //! Triggered abilities owned by a resolving invocation.
 //!
 //! Step watchers consume committed step-beginning occurrences.
-//! Turn watches observe the death of a captured announced permanent.
+//! Turn watches observe a captured permanent dying or the next matching cast.
 //! Reflexive watchers fire on the invocation's actual payment or move. A permanent
 //! spell's paid alternative cost can register a step watcher against the
 //! battlefield incarnation produced by resolution. An opening-hand reveal
@@ -326,10 +326,9 @@ impl ResolutionTrigger {
         }
     }
 
-    /// CR 603.7c: a "this turn" watch ends with its registering turn.
+    /// CR 603.7b–c: a "this turn" watch ends with its registering turn.
     fn watch_expired(&self, txn: &RulesTxn, turn: u64) -> bool {
         self.turn < turn
-            && matches!(self.capture, Some(Capture::Watched { .. }))
             && matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { event, .. }) if event.this_turn)
     }
 
@@ -632,7 +631,7 @@ impl RulesTxn {
     pub(super) fn collect_delayed_triggers(
         &mut self,
         before: &RulesTxn,
-        event: &OccurrenceId,
+        event: &TriggerOccurrenceId,
         witness: &TriggerEventWitness,
     ) -> Result<(), String> {
         collect_delayed_triggers(self, before, event, witness)
@@ -883,6 +882,16 @@ fn reveal_opening_hand_card(
     {
         return Err("invalid opening-hand reveal".into());
     }
+    // CR 103.6b: the revealed card is the source and still in hand, so no source handle.
+    let hand = Zone::Hand { owner: player };
+    publish::table_events::push_reveal(
+        txn,
+        crate::engine::kir::Shown::All,
+        player,
+        hand,
+        &[object],
+        None,
+    )?;
     txn.remember_revealed_hand_cards(player, &[object])?;
     let creator = StackId(txn.state.rules.next_stack_id);
     txn.rules_mut().next_stack_id = creator.0.checked_add(1).ok_or("stack ID resource limit")?;
@@ -953,6 +962,12 @@ fn move_graveyard_source_to_battlefield(
     };
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
 }
+fn front_successor(movement: &MoveOutcome) -> bool {
+    movement.successor.card == movement.previous.card
+        && movement.successor.face.is_front()
+        && movement.previous.incarnation.checked_add(1) == Some(movement.successor.incarnation)
+}
+
 fn entry_move_outcome<'a>(
     entry: &StackInstance,
     outcome: &'a InstructionOutcome,
@@ -972,15 +987,40 @@ fn entry_move_outcome<'a>(
                 })
             && movement.destination == Zone::Battlefield
             && movement.redirect.is_none()
-            && movement.successor.card == movement.previous.card
-            && movement.successor.face.is_front()
-            && movement.previous.incarnation.checked_add(1)
-                == Some(movement.successor.incarnation) =>
+            && front_successor(movement) =>
         {
             Ok(Some(movement))
         }
         _ => Err("invalid battlefield-entry movement outcome".into()),
     }
+}
+
+/// CR 400.7j, 603.7c: only the initial move can provide the object.
+/// No object entered if that move was skipped or replaced.
+fn captured_entry(outcome: &InstructionOutcome) -> Result<Option<&MoveOutcome>, String> {
+    let outcome = match outcome {
+        InstructionOutcome::Kernel { outcomes } => {
+            let Some(first) = outcomes.first() else {
+                return Ok(None);
+            };
+            first
+        }
+        _ => outcome,
+    };
+    let mut moves = outcome.moves();
+    let Some(movement) = moves.next() else {
+        return Ok(None);
+    };
+    if moves.next().is_some() {
+        return Err("multiple moves for a single battlefield entry".into());
+    }
+    if movement.destination != Zone::Battlefield || movement.redirect.is_some() {
+        return Ok(None);
+    }
+    if !front_successor(movement) {
+        return Err("invalid battlefield-entry movement outcome".into());
+    }
+    Ok(Some(movement))
 }
 fn execute_delayed_trigger(
     txn: &mut RulesTxn,
@@ -1082,7 +1122,12 @@ fn execute_delayed_trigger(
                 exiled: exiled.into_iter().collect(),
             })
         } else {
-            RulesTxn::entry_move_outcome(entry, outcome)?.map(|actual| Capture::Moved {
+            let landed = if instruction.is_entry_effect_move() {
+                RulesTxn::entry_move_outcome(entry, outcome)?
+            } else {
+                captured_entry(outcome)?
+            };
+            landed.map(|actual| Capture::Moved {
                 target: actual.previous,
                 actual: actual.clone(),
             })
@@ -1322,12 +1367,37 @@ fn collect_reflexive_performed(
 fn collect_delayed_triggers(
     txn: &mut RulesTxn,
     before: &RulesTxn,
-    event: &OccurrenceId,
+    event: &TriggerOccurrenceId,
     witness: &TriggerEventWitness,
 ) -> Result<(), String> {
-    if !matches!(witness, TriggerEventWitness::StepBegan { .. }) && !witness.dies() {
+    if !matches!(
+        witness,
+        TriggerEventWitness::StepBegan { .. } | TriggerEventWitness::SpellCast { .. }
+    ) && !witness.dies()
+    {
         return Ok(());
     }
+    let observes = |row: &ResolutionTrigger, watch: &DelayedEvent| match (event, witness) {
+        (TriggerOccurrenceId::Batch(id), _) => {
+            row.observes_step(watch, id, witness)
+                || row.observes_death(watch, id, witness, txn.state.rules.turn.number)
+        }
+        // CR 603.7a–b: cast collection runs synchronously at payment.
+        // A response cast before the creator resolves sees no such watch.
+        (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
+            id.cast == cast.stack_id
+                && row.turn == txn.state.rules.turn.number
+                && triggers::cast_spell_holds(
+                    txn,
+                    &watch.pattern,
+                    cast,
+                    row.controller,
+                    true,
+                    &|_| None,
+                )
+        }
+        _ => false,
+    };
     let mut ready = Vec::new();
     let unreserved = txn.remaining_stack_slots();
     let mut overflow = false;
@@ -1336,8 +1406,7 @@ fn collect_delayed_triggers(
             continue;
         }
         if let Node::Delayed { event: pattern, .. } = txn.resolution_trigger_node(row)?
-            && (row.observes_step(pattern, event, witness)
-                || row.observes_death(pattern, event, witness, txn.state.rules.turn.number))
+            && observes(row, pattern)
         {
             if ready.len() == unreserved {
                 overflow = true;
@@ -1353,14 +1422,23 @@ fn collect_delayed_triggers(
         return Ok(());
     }
     txn.preflight_trigger_emission(ready.len())?;
+    let frozen;
+    let witness = if let TriggerEventWitness::SpellCast { cast } = witness {
+        // CR 707.10: the spell may leave the stack before the copy resolves.
+        let entry = txn.top()?;
+        if entry.id != cast.stack_id {
+            return Err("delayed cast announcement stack identity invariant".into());
+        }
+        let mut cast = cast.clone();
+        cast.announcement = Some(txn.freeze_spell_announcement(entry)?);
+        frozen = TriggerEventWitness::SpellCast { cast };
+        &frozen
+    } else {
+        witness
+    };
     let binding = triggers::EventBinding::from_witness(witness, None, before, txn, &[])?;
     for key in ready {
-        txn.fire_resolution_trigger(
-            key,
-            TriggerOccurrenceId::Batch(event.clone()),
-            witness.clone(),
-            binding.clone(),
-        )?;
+        txn.fire_resolution_trigger(key, event.clone(), witness.clone(), binding.clone())?;
     }
     Ok(())
 }
@@ -1689,6 +1767,63 @@ fn validate_target_capture(
     Ok(())
 }
 
+/// CR 603.7a–b, 707.10: replay proves the first matching cast after
+/// registration. Its announcement receipt lasts only while in flight.
+fn validate_cast_watch(
+    txn: &RulesTxn,
+    row: &ResolutionTrigger,
+    event: &DelayedEvent,
+) -> Result<(), String> {
+    if row.capture.is_some() {
+        return Err("delayed cast cannot capture an object".into());
+    }
+    let Some(firing) = &row.firing else {
+        return Ok(());
+    };
+    let (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) =
+        (&firing.occurrence, &firing.witness)
+    else {
+        return Err("invalid delayed cast occurrence".into());
+    };
+    let rules = &txn.state.rules;
+    if id.cast != cast.stack_id
+        || id.cast.0 >= rules.next_stack_id
+        || cast.caster != row.controller
+        || cast.spell.controller != row.controller
+        || cast.spell.zone != Zone::Stack
+        || !valid_capture_incarnation(txn, cast.spell.object)
+        || !cast.comparison_types.is_empty()
+        || !cast.target_facts.is_empty()
+        || cast.announcement.is_none()
+    {
+        return Err("delayed cast witness invariant".into());
+    }
+    // The ledger keeps the current and preceding turns. Retired rows
+    // outlive both the announcement digest and eventually the ledger.
+    if row.turn >= rules.turn.number.saturating_sub(1)
+        && !rules.history.records.iter().any(|r| {
+            r.id == HistoryId::Cast(id.cast) && r.turn == row.turn && r.player == row.controller
+        })
+    {
+        return Err("delayed cast turn invariant".into());
+    }
+    if !row.retired
+        && (!txn.valid_cast_facts(cast)?
+            || !txn.validate_frozen_announcement(cast, true)?
+            || !triggers::cast_spell_holds(
+                txn,
+                &event.pattern,
+                cast,
+                row.controller,
+                true,
+                &|_| None,
+            ))
+    {
+        return Err("delayed cast evidence invariant".into());
+    }
+    Ok(())
+}
+
 fn validate_death_watch(
     txn: &RulesTxn,
     creator: StackId,
@@ -1883,6 +2018,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
             return Err("duplicate or invalid resolution trigger firing".into());
         }
         match txn.resolution_trigger_node(row)? {
+            Node::Delayed { event, .. } if matches!(event.pattern, EventPattern::Cast { .. }) => {
+                validate_cast_watch(txn, row, event)?;
+            }
             Node::Delayed {
                 event,
                 capture_from: None,
@@ -1972,24 +2110,29 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     let bound = if from_completion {
                         movement.from == Zone::Stack && capture_target == row.card_source()?
                     } else {
-                        capture_from.is_some()
-                            && movement.from
-                                == (Zone::Graveyard {
-                                    owner: row.controller,
-                                })
-                            && capture_target == row.card_source()?
-                            && row
-                                .facts()
-                                .is_some_and(|facts| facts.owner == row.controller)
-                            && producer.is_some_and(|(i, _)| i.controller_creation().is_none())
+                        movement.redirect.is_none()
+                            && match producer {
+                                Some((i, _)) if i.is_entry_effect_move() => {
+                                    capture_target == row.card_source()?
+                                        && movement.from
+                                            == (Zone::Graveyard {
+                                                owner: row.controller,
+                                            })
+                                        && row
+                                            .facts()
+                                            .is_some_and(|facts| facts.owner == row.controller)
+                                }
+                                Some((i, _)) => Instruction::captures_battlefield_move(
+                                    std::slice::from_ref(i),
+                                    i.source_block(),
+                                ),
+                                None => false,
+                            }
                     };
                     if !bound
                         || movement.previous != capture_target
                         || movement.destination != landed
-                        || movement.successor.card != capture_target.card
-                        || !movement.successor.face.is_front()
-                        || capture_target.incarnation.checked_add(1)
-                            != Some(movement.successor.incarnation)
+                        || !front_successor(movement)
                         || txn
                             .physical_definition(capture_target.card)
                             .ok()

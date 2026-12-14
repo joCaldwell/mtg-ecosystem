@@ -239,8 +239,8 @@ impl TokenRecipe {
     /// - A noncreature type's rules subtypes the engine runs (no Aura or
     ///   Equipment); distinct, alphabetic subtypes, at least one unless named.
     /// - Distinct real colors (CR 105.1); distinct keywords, none whose rules
-    ///   a token recipe does not carry (flash, flanking, landwalk, the
-    ///   unreviewed protections); statics only crew contributions.
+    ///   a token recipe does not carry (flash, flanking, the unreviewed
+    ///   protections); statics only crew contributions.
     pub fn validate(&self) -> Result<(), String> {
         let creature = self.is_creature();
         let types_ok = match self.kind {
@@ -271,7 +271,6 @@ impl TokenRecipe {
                 }))
             || keywords.contains(&KeywordAbility::ProtectionFromEachColor)
             || keywords.contains(&KeywordAbility::ProtectionFromEverything)
-            || keywords.iter().any(|k| k.basic_landwalk_type().is_some())
             || keywords.contains(&KeywordAbility::Flash)
             // CR 702.25a: a token recipe carries no flanking trigger.
             || keywords.contains(&KeywordAbility::Flanking)
