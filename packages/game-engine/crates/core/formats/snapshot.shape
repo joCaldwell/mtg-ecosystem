@@ -2499,9 +2499,8 @@ $.state.journal[].answer.pay {source,step}
 $.state.journal[].answer.pay {step,undo_on_failure}
 $.state.journal[].answer.pay {step,unrestricted}
 $.state.journal[].answer.pay.picks: []
-$.state.journal[].answer.pay.picks[] {candidate,symbol}
+$.state.journal[].answer.pay.picks[] {candidate}
 $.state.journal[].answer.pay.picks[].candidate: number
-$.state.journal[].answer.pay.picks[].symbol: string
 $.state.journal[].answer.pay.source: number
 $.state.journal[].answer.pay.step: string
 $.state.journal[].answer.pay.undo_on_failure: bool
@@ -2724,7 +2723,6 @@ $.state.pending.decision.shape.step {equivalent,sources,step,tap_payers,tapped}
 $.state.pending.decision.shape.step.equivalent: bool
 $.state.pending.decision.shape.step.sources: []
 $.state.pending.decision.shape.step.step: string
-$.state.pending.decision.shape.step.tap_payers: []
 $.state.pending.decision.shape.step.tap_payers[] {candidate,pays}
 $.state.pending.decision.shape.step.tap_payers[].candidate: number
 $.state.pending.decision.shape.step.tap_payers[].pays[]: string
@@ -2739,9 +2737,8 @@ $.state.pending.input.answer {answer,picks}
 $.state.pending.input.answer.answer: string
 $.state.pending.input.answer.pay {picks,step}
 $.state.pending.input.answer.pay.picks: []
-$.state.pending.input.answer.pay.picks[] {candidate,symbol}
+$.state.pending.input.answer.pay.picks[] {candidate}
 $.state.pending.input.answer.pay.picks[].candidate: number
-$.state.pending.input.answer.pay.picks[].symbol: string
 $.state.pending.input.answer.pay.step: string
 $.state.pending.input.answer.picks[]: []
 $.state.pending.input.answer.picks[][]: number

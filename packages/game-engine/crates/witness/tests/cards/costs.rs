@@ -540,7 +540,7 @@ fn delve_convoke_and_improvise_payments() {
         .iter()
         .map(|p| TapPick {
             candidate: p.candidate,
-            symbol: TapSymbol::Generic,
+            symbol: Some(TapSymbol::Generic),
         })
         .collect();
     g.reply(
@@ -552,7 +552,8 @@ fn delve_convoke_and_improvise_payments() {
     let d = g.req();
     assert!(
         matches!(d.shape, Shape::Pay { cost, step: PayStep::Produce { tap_payers, tapped, equivalent: false, .. }, .. }
-        if cost.generic == 0.into() && cost.colored == [Color::W] && tap_payers.is_empty() && tapped.len() == 3)
+        if cost.generic == 0.into() && cost.colored == [Color::W] && tapped.len() == 3
+        && tap_payers.iter().all(|p| tapped.iter().any(|t| t.candidate == p.candidate)))
     );
     check(&g, "tap 1=n; tap 2=n; tap T0=n; can_mana 4=n; stack=1");
     assert!(g.observe_seat(1).decision.is_none());
@@ -561,6 +562,44 @@ fn delve_convoke_and_improvise_payments() {
         &g,
         "reason=Priority; tap 1=y; tap 2=y; tap T0=y; tap 3=y; stack=2",
     );
+
+    // Emmara can pay either colour. Leave white for the Snarecaster.
+    let mut g = setup(
+        &[
+            record!("54b3ccdc-e5b0-44d9-bc81-a296fc5dc005"),
+            record!("c65ba242-3369-48a9-864f-1b1f85238f67"),
+        ],
+        "0H Rosemane Centaur; 0B Emmara, Soul of the Accord; 0B Leonin Snarecaster; 0B Island*3; libs Island*2",
+    );
+    exec(&mut g, "cast 0; mana 3; mana 4; mana 5; req");
+    let reserve = |g: &mut Game, cards: &[u32]| {
+        let d = g.req();
+        let picks = cards
+            .iter()
+            .map(|&card| TapPick {
+                candidate: d
+                    .index(&Candidate::Object {
+                        object: g.obj(card),
+                    })
+                    .unwrap(),
+                symbol: None,
+            })
+            .collect();
+        g.reply(
+            &d,
+            Answer::Pay {
+                pay: PayAnswer::Tap { picks },
+            },
+        );
+    };
+    reserve(&mut g, &[1]);
+    assert!(
+        matches!(g.req().shape, Shape::Pay {cost, step: PayStep::Produce { tapped, .. }, ..}
+        if cost.colored == [Color::W] && tapped[0].symbol == Some(TapSymbol::Color(Color::G)))
+    );
+    reserve(&mut g, &[1, 2]);
+    exec(&mut g, "finish; settle");
+    check(&g, "zone 0=B; tap 1=y; tap 2=y");
 
     // Convoke: Hour of Reckoning white+generic slots; Elf tapped for Springleaf Drum excluded.
     let mut g = setup(
