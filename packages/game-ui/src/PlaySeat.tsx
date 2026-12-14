@@ -25,7 +25,7 @@ export const SEAT_LIFE = { low: 10 } as const;
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
@@ -43,6 +43,8 @@ export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self =
   cells?: boolean | undefined;
   /** It opens a band row after the first (FitResult.seatBreaks). */
   rowStart?: boolean | undefined;
+  /** The band hosts the stack peek: below FIT.seatNamed the seat gives its life steps to its name. */
+  peeking?: boolean;
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
 }) {
@@ -82,10 +84,10 @@ export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self =
   const candidate = host.candidate?.(seat.id) ?? null;
   // Candidates on a board the field does not show: the chip shows it.
   const choices = onShow && !showing ? candidateCount(seat.cards, host) : 0;
-  // A narrow seat gives its life steps' room to its name, choices and
-  // keywords. The total still edits on click.
+  // A narrow seat gives its life steps' room to its name (beside the peek),
+  // choices and keywords. The total still edits on click.
   const keywordRoom = keywords.length > 1 ? FIT.seatTwoKeywords : FIT.seatOneKeyword;
-  const tight = width !== undefined && (width < FIT.seatNamed || (width < FIT.seatSteps && (candidate !== null || choices > 0))
+  const tight = width !== undefined && ((peeking && width < FIT.seatNamed) || (width < FIT.seatSteps && (candidate !== null || choices > 0))
     || (keywords.length > 0 && width < keywordRoom));
   const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
