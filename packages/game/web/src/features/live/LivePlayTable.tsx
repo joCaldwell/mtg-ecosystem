@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -227,10 +227,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     setLocal({ ...state, ...last, past: state.past.slice(0, -1) });
     return true;
   };
-  // The library panel's arrangement, and whether it is set aside to show the table.
-  const [shelf, setShelf] = useState<{ identity: string; placement: LibraryPlacement; hidden: boolean } | null>(null);
-  const shelved = library ? shelf?.identity === identity ? shelf : { identity, placement: library.start, hidden: false } : null;
-  const shelfDraft = library && shelved ? library.draft(shelved.placement) : null;
+  // The library panel's arrangement or chosen cards, and whether it is
+  // set aside to show the table.
+  const [shelf, setShelf] = useState<{ identity: string; placement: LibraryPlacement; chosen: readonly string[]; hidden: boolean } | null>(null);
+  const shelved = library ? shelf?.identity === identity ? shelf
+    : { identity, placement: library.mode === 'arrange' ? library.start : {}, chosen: [], hidden: false } : null;
+  const shelfDraft = library && shelved ? library.mode === 'arrange' ? library.draft(shelved.placement) : library.draft(shelved.chosen) : null;
   // A partition's arrangement answers core's follow-up orders of its top
   // and bottom groups when their cards are exactly those groups: each group
   // once, and a refused attempt (`tried`) leaves that order to the player.
@@ -973,15 +975,20 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   });
   /** Sends the panel's answer, or a stage's lone card's placement. */
   function libraryDone(placement?: LibraryPlacement) {
-    if (!library || !shelved) return;
-    const arranged = placement ?? shelved.placement;
-    const staged = library.staged(arranged);
+    if (!library || !shelved || !shelfDraft) return;
+    const arranged = placement ?? (library.mode === 'arrange' ? shelved.placement : null);
+    const staged = library.mode === 'arrange' && arranged ? library.staged(arranged) : null;
     kept.current = staged && { staged, tried: '' };
-    if (!send(library.draft(arranged))) kept.current = null;
+    if (!send(library.mode === 'arrange' && arranged ? library.draft(arranged) : shelfDraft)) kept.current = null;
   }
-  // A scry shows on the centred stage; the table, set aside, keeps the draft.
-  const onStage = library?.stage && shelved ? { ...library, stage: library.stage } : null;
-  const lone = onStage ? onStage.rows.flatMap((row) => shelved!.placement[row.id] ?? []) : [];
+  // Scry, surveil, orders and a few looked-at cards show on the centred
+  // stage, titled by count or by core's prompt; the table, set aside, keeps the draft.
+  const stageAs = library?.stage && shelved ? library.stage : null;
+  const onStage = stageAs && library;
+  const stageTitle = stageAs ? stageAs.title ?? explanation?.prompt ?? '' : '';
+  // A lone card whose every row has a move takes it straight from the bar.
+  const lone = onStage?.mode === 'arrange' && onStage.rows.length > 1 && onStage.rows.every((row) => row.put)
+    ? onStage.rows.flatMap((row) => shelved!.placement[row.id] ?? []) : [];
   const toggleStage = () => { if (shelved) setShelf({ ...shelved, hidden: !shelved.hidden }); };
   const stageSource = onStage ? explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null : null;
   const allPiles = useMemo(() => [...model.piles, ...(model.opponents ?? []).flatMap((seat) => seat.piles ?? [])], [model]);
@@ -1039,22 +1046,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (produce && !production) return null;
     if (follow) return { ...words, name: nameOf(follow), options: [], commits: [], busy: !current };
     if (pairing) return pairRow();
-    if (onStage && shelved && shelfDraft) {
-      const view = { id: 'view', label: shelved.hidden ? onStage.stage.back : 'View table', room: shelved.hidden ? 'View table' : onStage.stage.back, onSelect: toggleStage };
+    if (onStage && stageAs && shelved && shelfDraft) {
+      const view = { id: 'view', label: shelved.hidden ? 'Show cards' : 'View table', onSelect: toggleStage };
       // One card: a move per row, each sent at once, the first row primary.
-      const moves = lone.length === 1 ? onStage.rows.map((row) => ({ id: `put:${row.id}`, label: row.put ?? row.short, disabled: !current || !!carried,
-        onSelect: () => libraryDone(Object.fromEntries(onStage.rows.map((to) => [to.id, to === row ? lone : []]))) })) : null;
-      return { ...words, name: onStage.stage.title, prompt: stageSource, progress: moves ? null : onStage.progress(shelved.placement), busy: !current || !!carried, bar: styles.stageBar,
+      const rows = onStage.mode === 'arrange' ? onStage.rows : [];
+      const moves = lone.length === 1 ? rows.map((row) => ({ id: `put:${row.id}`, label: row.put ?? row.short, disabled: !current || !!carried,
+        onSelect: () => libraryDone(Object.fromEntries(rows.map((to) => [to.id, to === row ? lone : []]))) })) : null;
+      // A counted stage ("Scry 3") names its source; core's prompt, on the
+      // stage, leaves the bar the card's name and core's own submit word.
+      const counted = stageAs.title !== null;
+      return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
+        progress: moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [view],
-        commits: moves ?? [{ id: 'done', label: 'Confirm', disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
-    }
-    if (library && shelved && shelfDraft) {
-      const done = tableDraftComplete(asked, shelfDraft);
-      return { ...words, progress: library.progress(shelved.placement),
-        busy: !current || !!carried, primary: 'done',
-        // Always present, so the bar keeps its measured zones; live only while the panel is set aside.
-        options: [{ id: 'show', label: 'Show cards', disabled: !current || !shelved.hidden, onSelect: () => setShelf({ ...shelved, hidden: false }) }],
-        commits: [{ id: 'done', ...libraryLabel(explanation, shelfDraft.every((slot) => !slot.length)), disabled: !current || !done || !!carried, onSelect: () => libraryDone() }] };
+        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel({ submit: explanation.submit ?? 'Confirm', empty: explanation.empty ?? null }, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
@@ -1423,7 +1427,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       label: finishing || !continuing ? alternative ?? 'Continue' : 'Continue', disabled: !finishing && !continuing,
       onSelect: plan.length && !finishing ? pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <>
-    <TableDecisionBar className={row.bar} label={row.name} busy={row.busy} hold={!!browsed}
+    <TableDecisionBar label={row.name} busy={row.busy} hold={!!browsed}
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
       layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
@@ -1568,7 +1572,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }, [shown, acting, beat.stack, beat.owed]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   // The panel takes most of the board's height, its cards readable.
-  const libraryHeight = Math.round(Math.min(520, Math.max(320, (typeof innerHeight === 'number' ? innerHeight : 800) * .5)));
   const overlay = choices.length && ready ? {
     overlay: <PlayManaChooser choices={choices} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
     onOverlayDismiss: () => { if (follow && asked?.cancel) cancel(); else if (follow || edited?.picks) stage(manual); else setEdit(null); },
@@ -1576,12 +1579,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'}`} verb="Attack" max={splitting.ids.length}
       onSubmit={(n) => { setPairs(dropPairs(splitting.ids.slice(-n), splitting.seat)); setSplitting(null); }} onClose={() => setSplitting(null)} />,
     overlayAnchor: splitting.seat, overlayPlacement: 'popover' as const, onOverlayDismiss: () => setSplitting(null),
-  } : onStage && !shelved!.hidden ? {
-  } : library && shelved && !shelved.hidden ? {
-    overlay: <LibraryView key={identity} label={library.label} card={(id) => cardAt(id)!} height={libraryHeight} busy={!current || !!carried}
-      onHide={() => setShelf({ ...shelved, hidden: true })} onEscape={() => { if (asked?.cancel) cancel(); }}
-      rows={library.rows} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />,
-    overlayAnchor: null, overlayPlacement: 'dock' as const, dockHeight: libraryHeight,
   } : {};
   // The viewer's move: any decision of theirs the client does not answer.
   const yourMove = !!request && request.player === view.viewer && !passing && !forcing && askState !== 'sent';
@@ -1657,9 +1654,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
           content: <><Gallery key={`browse ${browsed.id}`} title={pileTitle(browsed)} cards={pileCards.get(browsed.id) ?? NO_CARDS} zone={browsed.id.split(':').at(-1)!}
             display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setBrowse({ ...browse, open: false })} />{decisionGallery}</> }
           : onStage && shelved ? { open: !shelved.hidden, onToggle: toggleStage,
-          content: <CenterStage key={identity} title={onStage.stage.title} source={stageSource}
-            card={(id) => cardAt(id)!} rows={onStage.rows} placement={shelved.placement} busy={!current || !!carried}
-            onChange={(placement) => setShelf({ ...shelved, placement })} /> }
+          content: onStage.mode === 'arrange'
+            ? <CenterStage key={identity} title={stageTitle} source={stageSource} card={(id) => cardAt(id)!} busy={!current || !!carried}
+              rows={onStage.rows} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
+            : <CenterStage key={identity} title={stageTitle} source={stageSource} card={(id) => cardAt(id)!} busy={!current || !!carried}
+              choose={{ ids: onStage.ids, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
           : galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null}
         {...overlay} />
     </div>
@@ -1776,7 +1775,6 @@ interface Row {
   /** Changes when options arrive mid-decision, so the bar measures again. */
   readonly layout?: string;
   /** The bar's own class, such as the stage's fixed zones. */
-  readonly bar?: string | undefined;
 }
 
 const PAIR_WORDS = {
