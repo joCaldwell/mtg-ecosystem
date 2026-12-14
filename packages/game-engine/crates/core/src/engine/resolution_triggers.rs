@@ -883,7 +883,7 @@ fn reveal_opening_hand_card(
     {
         return Err("invalid opening-hand reveal".into());
     }
-    // CR 103.6b: the card revealed is its own source, still in hand.
+    // CR 103.6b: the revealed card is the source and still in hand, so no source handle.
     let hand = Zone::Hand { owner: player };
     publish::table_events::push_reveal(
         txn,
