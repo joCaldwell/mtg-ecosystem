@@ -69,7 +69,6 @@ pub(super) fn lower(
                 player,
                 count,
                 what: subjects,
-                greatest_power: false,
             },
             optional.is_some(),
         ));
@@ -80,10 +79,23 @@ pub(super) fn lower(
     {
         return Err(step("sacrifice", "choice"));
     }
+    if let Some(property) = greatest_property(&selection.filter) {
+        // CR 101.4, 608.2h: each member of the group sacrifices among the
+        // creatures it controls with the greatest power, measured once as
+        // the sacrifice is performed; the choices come in APNAP order and
+        // the permanents leave together.
+        if !player.is_group() {
+            return Err(operand("sacrifice_filter", "greatest_power:player"));
+        }
+        let path = crate::references::player_path(who)
+            .ok_or_else(|| operand("sacrifice_filter", "chooser"))?;
+        return super::for_each::member_loop(cx, &path, player, |cx, var| {
+            member_sacrifice(cx, sacrifice, selection, property, var)
+        });
+    }
     let count = pilot_amount(cx, &selection.count)?;
     let mut source_filter = (*selection.filter).clone();
     let other = source_filter.other.take();
-    let greatest_power = greatest_power_filter(&mut source_filter, &selection.filter, who)?;
     let mut filter = lower_sacrifice_filter(&source_filter, cx.context)?;
     match other {
         Some(true) => filter.0.push(Atom::IsNot {
@@ -98,7 +110,6 @@ pub(super) fn lower(
             player,
             count: Some(count),
             what: SetExpr::battlefield(filter),
-            greatest_power,
         },
         optional.is_some(),
     ))
@@ -118,9 +129,6 @@ fn all(
     let mut filter = printed.clone();
     filter.controlled_by = None;
     filter.control = None;
-    if greatest_power_filter(&mut filter, printed, who)? {
-        return Err(step("sacrifice", "all_greatest_power"));
-    }
     let other = filter.other.take();
     let mut pred = lower_sacrifice_filter(&filter, cx.context)?;
     match other {
@@ -136,7 +144,6 @@ fn all(
             player,
             count: None,
             what: SetExpr::battlefield(pred),
-            greatest_power: false,
         },
         false,
     ))
@@ -192,13 +199,11 @@ fn lower_sacrifice_filter(filter: &ast::ObjectFilter, context: Context) -> Resul
 fn greatest_power_filter(
     filter: &mut ast::ObjectFilter,
     printed: &ast::ObjectFilter,
+    property: &ast::PropertyConstraint,
     who: &ast::PlayerRef,
-) -> Result<bool, Failure> {
-    let Some([property]) = printed.properties.as_deref() else {
-        return Ok(false);
-    };
+) -> Result<(), Failure> {
     let ast::Amount::AttributeExtremum(extremum) = property.comparison.value.as_ref() else {
-        return Ok(false);
+        return Err(operand("sacrifice_filter", "greatest_power_population"));
     };
     if property.property != ast::PropertyConstraintProperty::Power
         || property.comparison.op != ast::ComparisonOp::Eq
@@ -234,5 +239,80 @@ fn greatest_power_filter(
     if !chooser || population != *filter {
         return Err(operand("sacrifice_filter", "greatest_power_population"));
     }
-    Ok(true)
+    Ok(())
+}
+
+/// The one property of a sacrifice filter that compares with an extremum
+/// ("with the greatest power among ...").
+fn greatest_property(printed: &ast::ObjectFilter) -> Option<&ast::PropertyConstraint> {
+    match printed.properties.as_deref() {
+        Some([property])
+            if matches!(
+                property.comparison.value.as_ref(),
+                ast::Amount::AttributeExtremum(_)
+            ) =>
+        {
+            Some(property)
+        }
+        _ => None,
+    }
+}
+
+/// CR 608.2h: member `var` of a group sacrifices among the creatures it
+/// controls whose power is the greatest among the creatures it controls.
+fn member_sacrifice(
+    cx: &mut StepCx<'_>,
+    sacrifice: &ast::EffectSacrifice,
+    selection: &ast::ObjectRefFilter,
+    property: &ast::PropertyConstraint,
+    var: u32,
+) -> Result<Instruction, Failure> {
+    let who = &sacrifice.who;
+    let member = PlayerExpr::Is {
+        who: Ref::BoundVar { id: var },
+    };
+    let player = pilot_player(cx, who)?;
+    if player != member {
+        return Err(operand("sacrifice_filter", "member"));
+    }
+    let count = pilot_amount(cx, &selection.count)?;
+    let mut source_filter = (*selection.filter).clone();
+    let other = source_filter.other.take();
+    greatest_power_filter(&mut source_filter, &selection.filter, property, who)?;
+    let value = pilot_amount(cx, &property.comparison.value)?;
+    let member_controls = |filter: &Pred| {
+        filter.0.contains(&Atom::ControlledBy {
+            player: member.clone(),
+        })
+    };
+    match value.greatest_stat() {
+        Some((
+            SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                filter,
+            },
+            kir::Stat::Power,
+        )) if member_controls(filter) => {}
+        _ => return Err(operand("sacrifice_filter", "greatest_power_population")),
+    }
+    let mut filter = lower_sacrifice_filter(&source_filter, cx.context)?;
+    filter
+        .0
+        .push(crate::operands::measured_property(property, value)?);
+    match other {
+        Some(true) => filter.0.push(Atom::IsNot {
+            object: Ref::Source,
+        }),
+        Some(false) => return Err(operand("sacrifice_filter", "other:false")),
+        None => {}
+    }
+    Ok(wrap(
+        cx,
+        Verb::Sacrifice {
+            player,
+            count: Some(count),
+            what: SetExpr::battlefield(filter),
+        },
+        sacrifice.optional.is_some(),
+    ))
 }
