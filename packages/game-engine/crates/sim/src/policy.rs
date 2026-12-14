@@ -1383,12 +1383,14 @@ impl Strategy<'_> {
                 }
             }
             // CR 701.23a, 608.2d: find or choose as many of the offered
-            // cards as allowed, in the offered order.
+            // cards as allowed, in the offered order; CR 101.4: keep as many
+            // permanents as a choice for each player allows.
             (
                 Reason::SearchLibrary
                 | Reason::SearchSplitBattlefield
                 | Reason::ChooseInspected
-                | Reason::ResolveCardChoice,
+                | Reason::ResolveCardChoice
+                | Reason::ChooseForEach { .. },
                 Shape::Pick { slots, .. },
             ) => Answer::Pick {
                 picks: slots

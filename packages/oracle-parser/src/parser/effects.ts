@@ -62,7 +62,7 @@ import { parseLibraryScan } from "./library-scan.ts";
 import { parseLibraryTopMana } from "./library-top-mana.ts";
 import { parseContextualLibraryPlacement, parseLibraryDepth, parseSameLibraryPlacement, parseSplitPairMember } from "./library-placement.ts";
 import { parseCounterChoice } from "./counter-choices.ts";
-import { foldMillRepetition, parseExileAndSearchPlacement, parseExileReturnReplacement, parsePermanentRepresentatives, parseDistinctFights, parsePerObjectCounterKind, parseLinkedOwnersBottomPlacement, parseGroupedSearchPlacement, parseGroupedRevealPlacements } from "./compound-results.ts";
+import { foldMillRepetition, parseExileAndSearchPlacement, parseExileReturnReplacement, parsePermanentRepresentatives, parseRestSacrifice, parseDistinctFights, parsePerObjectCounterKind, parseLinkedOwnersBottomPlacement, parseGroupedSearchPlacement, parseGroupedRevealPlacements } from "./compound-results.ts";
 import { disjointPools } from "./pooled-counts.ts";
 import { parseRemoveCountedCounters } from "./counter-anaphora.ts";
 import { parsePlacementChoice } from "./placement-choices.ts";
@@ -198,7 +198,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
         if (sentences.length === 1 && foldMillRepetition(c, lastSentence)) continue;
         const continuation = parseExileAndSearchPlacement(c, lastSentence, parseShuffle)
           ?? parseGroupedSearchPlacement(c, lastSentence, sentences.at(-2)) ?? parseGroupedRevealPlacements(c, lastSentence)
-          ?? parseDistinctFights(c, lastSentence) ?? parseRandomReselectionOfSpellAndCopy(c, lastSentence)
+          ?? parseDistinctFights(c, lastSentence) ?? parseRestSacrifice(c, lastSentence) ?? parseRandomReselectionOfSpellAndCopy(c, lastSentence)
           ?? (sentences.length === 1 ? parsePairedPlayerAttackRule(c, lastSentence) : null);
         if (continuation) { sentences.push(continuation); continue; }
         if (foldCopyAbilityGrant(c, lastSentence)) continue;
