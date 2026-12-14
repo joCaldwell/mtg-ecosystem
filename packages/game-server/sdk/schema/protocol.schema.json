@@ -1501,7 +1501,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.",
+            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
                 "const": "counters_on",
@@ -6259,7 +6259,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.",
+            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
                 "const": "counters_on",
@@ -12125,6 +12125,17 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 603.6c: \"is put into [zone] from the battlefield\": the zone\nthe permanent's card moved to; none is any zone. A face-down\nexile still fires the trigger, but the exiled card is a new\nhidden object, so the effect finds no successor and does\nnothing (CR 400.7e, 406.3a; as for a milled face-down card)."
               },
               "without_dying": {
                 "description": "\"Leaves the battlefield without dying\": not put into a graveyard\nfrom the battlefield (CR 700.4).",
@@ -19519,7 +19530,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 122.1: players have counters as permanents do.",
+            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 701.10e: omit players only for doubling. Here alone,\nCountersOn { Recipient, None } reads each kind's own balance\non the recipient. Elsewhere an unnamed kind counts all kinds.",
             "properties": {
               "amount": {
                 "$ref": "#/definitions/Amount"
@@ -19528,7 +19539,14 @@
                 "$ref": "#/definitions/SetExpr"
               },
               "players": {
-                "$ref": "#/definitions/PlayerExpr"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "verb": {
                 "const": "add_existing_counters",
@@ -19538,7 +19556,6 @@
             "required": [
               "verb",
               "on",
-              "players",
               "amount"
             ],
             "type": "object"
@@ -20671,7 +20688,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.",
+            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
                 "const": "counters_on",
@@ -25881,7 +25898,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.",
+            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
                 "const": "counters_on",
@@ -32194,6 +32211,17 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 603.6c: \"is put into [zone] from the battlefield\": the zone\nthe permanent's card moved to; none is any zone. A face-down\nexile still fires the trigger, but the exiled card is a new\nhidden object, so the effect finds no successor and does\nnothing (CR 400.7e, 406.3a; as for a milled face-down card)."
               },
               "without_dying": {
                 "description": "\"Leaves the battlefield without dying\": not put into a graveyard\nfrom the battlefield (CR 700.4).",
@@ -42707,7 +42735,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 122.1: players have counters as permanents do.",
+            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 701.10e: omit players only for doubling. Here alone,\nCountersOn { Recipient, None } reads each kind's own balance\non the recipient. Elsewhere an unnamed kind counts all kinds.",
             "properties": {
               "amount": {
                 "$ref": "#/definitions/Amount"
@@ -42716,7 +42744,14 @@
                 "$ref": "#/definitions/SetExpr"
               },
               "players": {
-                "$ref": "#/definitions/PlayerExpr"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "verb": {
                 "const": "add_existing_counters",
@@ -42726,7 +42761,6 @@
             "required": [
               "verb",
               "on",
-              "players",
               "amount"
             ],
             "type": "object"
@@ -47126,7 +47160,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.",
+            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
                 "const": "counters_on",
@@ -53439,6 +53473,17 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 603.6c: \"is put into [zone] from the battlefield\": the zone\nthe permanent's card moved to; none is any zone. A face-down\nexile still fires the trigger, but the exiled card is a new\nhidden object, so the effect finds no successor and does\nnothing (CR 400.7e, 406.3a; as for a milled face-down card)."
               },
               "without_dying": {
                 "description": "\"Leaves the battlefield without dying\": not put into a graveyard\nfrom the battlefield (CR 700.4).",
@@ -64029,7 +64074,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 122.1: players have counters as permanents do.",
+            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 701.10e: omit players only for doubling. Here alone,\nCountersOn { Recipient, None } reads each kind's own balance\non the recipient. Elsewhere an unnamed kind counts all kinds.",
             "properties": {
               "amount": {
                 "$ref": "#/definitions/Amount"
@@ -64038,7 +64083,14 @@
                 "$ref": "#/definitions/SetExpr"
               },
               "players": {
-                "$ref": "#/definitions/PlayerExpr"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "verb": {
                 "const": "add_existing_counters",
@@ -64048,7 +64100,6 @@
             "required": [
               "verb",
               "on",
-              "players",
               "amount"
             ],
             "type": "object"
@@ -67798,6 +67849,41 @@
               "from",
               "cards",
               "looked"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 800.4a, 104.5: `player` left the game, and the objects they owned\noutside the stack left with it. One per departing player, after the\nlife or poison change that caused it and before their stack objects\nleave. `objects` are this seat's handles, in its handle order: never a\nlibrary card, a hand card only if this seat saw it, a face-down card\nby handle alone (708.9). `permanents` counts those on the battlefield,\nphased-out ones included (702.26k).",
+            "properties": {
+              "kind": {
+                "const": "player_left",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "permanents": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "objects",
+              "permanents"
             ],
             "type": "object"
           }

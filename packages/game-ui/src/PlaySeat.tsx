@@ -65,29 +65,32 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   // keeps it whole): never an ellipsis. On a table that waits on players, another
   // seat's room reserves the Acting tag, so the choice holds as the table waits
   // on one seat, then the next.
+  // For one room, text and font the choice only ever shortens, so a
+  // measure that shifts with what it shows settles instead of looping.
   const nameRef = useRef<HTMLElement>(null);
   const [brief, setBrief] = useState<0 | 1 | 2>(0);
   const [, remeasure] = useState(0);
+  const settled = useRef('');
   const fitted = !!seat.commander && !seat.out;
   useEffect(() => {
     const top = nameRef.current?.parentElement;
     if (!top || !fitted) return;
     const observer = new ResizeObserver(() => remeasure((n) => n + 1));
     observer.observe(top);
-    void document.fonts?.ready.then(() => remeasure((n) => n + 1));
+    void top.ownerDocument.fonts?.ready.then(() => remeasure((n) => n + 1));
     return () => observer.disconnect();
   }, [fitted]);
   useLayoutEffect(() => {
     const name = nameRef.current, mark = name?.querySelector<HTMLElement>('[data-play-commander]');
     if (!name || !mark || getComputedStyle(mark).display === 'none') return;
     const full = seat.commander ?? '', tiers = [full, commanderShort(full)];
-    // The name up to the mark: the choice never depends on what it shows.
-    const range = document.createRange();
+    // What precedes the mark, which the mark's own text and margin never change.
+    const page = name.ownerDocument, range = page.createRange();
     range.setStart(name, 0);
     range.setEndBefore(mark);
     // Probes in the name's own styles measure what is not shown.
     const span = (className: string, text: string) => {
-      const probe = document.createElement('span');
+      const probe = page.createElement('span');
       probe.className = className;
       probe.textContent = text;
       name.append(probe);
@@ -98,7 +101,9 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
     const rest = range.getBoundingClientRect().width + (seat.acting === false && !self ? span(styles.acting!, 'Acting') : 0);
     const room = name.getBoundingClientRect().width + (parseFloat(getComputedStyle(name).marginInlineEnd) || 0);
     const fits = tiers.findIndex((text) => rest + span(styles.commander!, text) <= room);
-    const next = (fits < 0 ? 2 : fits) as 0 | 1 | 2;
+    const key = [room, seat.name, full, !!seat.acting, page.fonts?.status].join('|');
+    const next = Math.max(fits < 0 ? 2 : fits, key === settled.current ? brief : 0) as 0 | 1 | 2;
+    settled.current = key;
     if (next !== brief) setBrief(next);
   });
   // A compact cell drops its life steps (the total still edits on click).

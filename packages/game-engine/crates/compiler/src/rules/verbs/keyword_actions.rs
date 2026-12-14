@@ -310,9 +310,9 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                         on: SetExpr::Pool {
                             pool: Ref::BoundVar { id: objects.id() },
                         },
-                        players: PlayerExpr::Is {
+                        players: Some(PlayerExpr::Is {
                             who: Ref::BoundVar { id: players.id() },
-                        },
+                        }),
                         amount: Amount::fixed(1),
                     })),
                 }),

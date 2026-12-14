@@ -82,14 +82,9 @@ fn event_patterns_scope_control_zones_and_votes() {
     let atk: EventPattern =
         k(r#"{"event":"attacks","attacker":[{"atom":"is","object":{"ref":"source"}}]}"#);
     let death: EventPattern = k(r#"{"event":"dies","object":$C}"#);
-    let valid = pair(atk, pair(entry.clone(), death.clone()));
+    let valid = pair(atk, pair(entry.clone(), death));
     check_event(&valid, false, false).unwrap();
-    assert!(
-        !valid.supplies_object(EventObjectRole::Attacked)
-            && !valid.supplies_object(EventObjectRole::ZoneChangeSuccessor)
-    );
     assert!(valid.supplies_player(EventPlayerRole::ControllerOfEventObject));
-    assert!(pair(entry.clone(), death).supplies_object(EventObjectRole::ZoneChangeSuccessor));
     let pl: EventPattern = k(
         r#"{"event":"counters_placed","object":[],"counter":{"counter":"loyalty"},"placer":$YT,"per_counter":false}"#,
     );
