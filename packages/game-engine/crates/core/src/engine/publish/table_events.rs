@@ -26,6 +26,7 @@ pub(in crate::engine) enum Beat {
     Token(PlayerId, ObjectId),
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
+    Phased(Vec<ObjectId>, bool),
     Draw(PlayerId),
     Life(LifeChange),
     Reveal(Reveal),
@@ -144,7 +145,16 @@ impl TableEvents {
                 self.pending.push(Beat::Left(*player, members, permanents));
             }
         }
-        for occurrence in actuals {
+        for (facts, occurrence) in occurrences.iter().zip(actuals) {
+            // CR 702.26b-c, 502.1: a status change in place, phasing out
+            // before phasing in; 702.26g attachments are already members.
+            let phased_in = facts.actual.turn.as_ref().map(|t| &t.phased_in);
+            let phased_out: Vec<_> = facts.actual.phased.iter().map(|&(id, _)| id).collect();
+            for (ids, out) in [(Some(&phased_out), true), (phased_in, false)] {
+                if let Some(ids) = ids.filter(|ids| !ids.is_empty()) {
+                    self.pending.push(Beat::Phased(ids.clone(), out));
+                }
+            }
             // CR 120.4b-c: damage is dealt before it is processed into its
             // results (counters, life loss, lifelink) in the same occurrence.
             for actual in occurrence {
@@ -399,6 +409,19 @@ impl Beat {
                     },
                     amount: hit.amount.clone(),
                     combat: kind == DamageKind::Combat,
+                }
+            }
+            // CR 400.2: phasing happens on the battlefield, so every seat
+            // reads it; a member with no handle is dropped.
+            Self::Phased(ref ids, out) => {
+                let objects: Vec<_> = ids
+                    .iter()
+                    .filter_map(|&id| new(id).or_else(|| old(id)))
+                    .collect();
+                match (objects.is_empty(), out) {
+                    (true, _) => return None,
+                    (false, true) => Event::PhasedOut { objects },
+                    (false, false) => Event::PhasedIn { objects },
                 }
             }
             Self::Draw(player) => Event::Drawn {

@@ -55,7 +55,8 @@ pub struct Env<'a> {
     /// CR 107.3: the object has {X} in its cost.
     pub announced_x: bool,
     /// CR 601.2d: the program divides an amount among its targets, so a
-    /// damage hit to slot `k` may read [`Ref::DividedShare`] `k`.
+    /// damage hit to, or a counter part on, slot `k` may read
+    /// [`Ref::DividedShare`] `k`.
     pub divided: bool,
     /// CR 113.10a, 201.5a: the program is an activated ability a static
     /// grants in quotes, so `Ref::Grantor` names the granting object.
@@ -1277,11 +1278,12 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
             // CR 601.2d, 608.2d: a slot's announced share, read only as the
-            // amount of the damage hit dealt to that slot's target.
+            // amount of the damage hit dealt to, or the counters put on,
+            // that slot's target.
             Ref::DividedShare { slot } => {
                 self.domain(*slot)?;
                 if !self.env.divided || self.divided_hit != Some(*slot) {
-                    return scope("divided share outside its slot's damage hit");
+                    return scope("divided share outside its slot's damage hit or counter part");
                 }
                 RefKind::Number
             }
@@ -2519,7 +2521,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::PlayerCounters { player, .. } if player.is_you() || member(player) => Ok(()),
             // CR 208.1, 608.2h: the source's stat, read from its current
             // information or, once it has left, the last-known facts its
-            // stack entry saved; a negative value reads as zero (CR 107.1b).
+            // stack entry saved; the consumer clamps a negative (CR 107.1b).
             Amount::StatOf {
                 object: Ref::Source,
                 ..

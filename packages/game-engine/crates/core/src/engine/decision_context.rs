@@ -574,6 +574,22 @@ fn object_candidate_text(
     .into()
 }
 
+/// CR 207.2c, 702.138a: a keyword route or ability word names the card it
+/// works from as the viewer's zone shows it, on the face the action casts
+/// (CR 702.127a: Aftermath names its half).
+fn keyword_text(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    word: &str,
+    handle: &ObjectHandle,
+    back: bool,
+) -> String {
+    format!(
+        "{word} {}",
+        object_candidate_text(txn, viewer, handle, back)
+    )
+}
+
 fn effect_source_handle(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -840,7 +856,7 @@ fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<C
 /// CR 601.2b, f: label a visible priority cast by the route it will take.
 /// A target-dependent reduction makes the pre-target quote a ceiling.
 struct ZoneCastOffer {
-    keyword: Option<&'static str>,
+    keyword: Option<String>,
     mana: Option<ManaCost>,
     terms: Vec<String>,
     permission_oracle_id: Option<String>,
@@ -880,7 +896,8 @@ fn zone_cast_offer(
             && !mana_symbols(cost).is_empty()
     });
     Some(ZoneCastOffer {
-        keyword: wording::cast_route(offer.route),
+        keyword: wording::cast_route(offer.route)
+            .map(|word| keyword_text(txn, viewer, word, card, face == CardFace::Back)),
         mana,
         terms: wording::term_words(offer.terms).unwrap_or_default(),
         permission_oracle_id: casting::permission_oracle_id(txn, offer.permission.as_ref(), None),
@@ -993,7 +1010,7 @@ fn candidate_label(
                                 .ok()
                                 .flatten()
                                 .filter(|quote| !mana_symbols(quote).is_empty());
-                            name.clone()
+                            keyword_text(txn, viewer, name, object, false)
                         }
                         None => wording::activation(ability, source.as_ref()),
                     },
@@ -1023,11 +1040,14 @@ fn candidate_label(
                     .and_then(|definition| definition.hand_exile.as_ref())
                     .map(|action| &action.exiled)
                 {
-                    Some(HandExiled::Foretold { .. }) => "Foretell",
-                    Some(HandExiled::WithCounters { .. }) => "Suspend",
-                    None => "Exile from hand",
+                    Some(HandExiled::Foretold { .. }) => {
+                        keyword_text(txn, viewer, "Foretell", card, false)
+                    }
+                    Some(HandExiled::WithCounters { .. }) => {
+                        keyword_text(txn, viewer, "Suspend", card, false)
+                    }
+                    None => "Exile from hand".into(),
                 }
-                .into()
             }
             Action::ActivateMana { object } => {
                 // The source is described whole; its options name each ability.
@@ -1234,8 +1254,8 @@ fn candidate_label(
         && matches!(txn.state.rules.frame, Frame::Priority)
         && let Some(offer) = zone_cast_offer(txn, viewer, action)
     {
-        if let Some(word) = offer.keyword {
-            text = word.into();
+        if let Some(keyword) = offer.keyword {
+            text = keyword;
         }
         mana = offer.mana;
         terms = offer.terms;

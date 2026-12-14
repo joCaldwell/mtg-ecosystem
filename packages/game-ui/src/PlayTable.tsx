@@ -673,6 +673,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const board = shownSeat?.seat;
   const zones = board?.zones ?? model.player.zones;
   const piles = board?.piles ?? model.piles;
+  const railRef = useRef<HTMLElement>(null);
+  useRailNames(railRef, zones.map((zone) => zone.cards.map((card) => `${card.id}:${card.face.name}`).join(',')).join('|'));
   const matTone = useRef(1);
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
@@ -850,9 +852,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {model.player.pool && <PlayManaPoolView className={mana.shelf} pool={model.player.pool} label={`${model.player.name}: mana pool`}
             onAdjust={adapter.adjustMana && ((delta) => adapter.adjustMana!(delta))} />}
         </>}
-        <aside className={styles.rail} aria-label={`${board?.name ?? model.player.name}: command zone and piles`} data-play-rail=""
-          style={{ '--game-rail-stacks': zones.length + piles.length,
-            '--game-rail-titles': zones.reduce((n, zone) => n + Math.max(0, zone.cards.length - 1), 0) } as CSSProperties}>
+        <aside ref={railRef} className={styles.rail} aria-label={`${board?.name ?? model.player.name}: command zone and piles`} data-play-rail=""
+          style={{ '--game-rail-stacks': zones.length + piles.length } as CSSProperties}>
           {/* The shown board's own zones, else the viewer's, set back while another board is shown. */}
           {zones.length > 0 && <div className={styles.zones} data-dim={board && !board.zones ? '' : undefined}>
             {zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
@@ -1157,8 +1158,56 @@ function StackHead({ label, count }: { label: string; count: number }) {
   </span>;
 }
 
+/** Fits the rail's zone cards to their names: no card is narrower than its
+ * longest name word or cost (`--game-rail-word`), and each card covered by
+ * the next shows its whole name as a band above it (`--game-band`). The rail
+ * budgets those bands (`--game-rail-bands`) at that narrowest width, where
+ * names wrap most, so its cards never depend on their own size. */
+function useRailNames(rail: { readonly current: HTMLElement | null }, key: string) {
+  useLayoutEffect(() => {
+    const box = rail.current;
+    if (!box) return;
+    const ctx = document.createElement('canvas').getContext('2d');
+    const fit = () => {
+      const names = [...box.querySelectorAll<HTMLElement>('[data-play-cascade] [data-face-name]')];
+      const text = names[0]?.closest<HTMLElement>('[data-face-text]');
+      if (!ctx || !text) { box.style.removeProperty('--game-rail-word'); box.style.removeProperty('--game-rail-bands'); return; }
+      const css = getComputedStyle(text), font = getComputedStyle(names[0]!);
+      ctx.font = `${font.fontStyle} ${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+      const pad = parseFloat(css.paddingInlineStart) + parseFloat(css.paddingInlineEnd);
+      const line = parseFloat(font.lineHeight) || parseFloat(font.fontSize) * 1.25;
+      const top = parseFloat(css.paddingBlockStart), gap = parseFloat(css.rowGap) || 0;
+      const words = names.map((name) => (name.textContent ?? '').split(/\s+/).filter(Boolean));
+      const cost = Math.max(0, ...names.map((name) => (name.nextElementSibling as HTMLElement | null)?.offsetWidth ?? 0));
+      const inner = Math.ceil(Math.max(cost, ...words.flat().map((word) => ctx.measureText(word).width))) + 1;
+      // Each covered name wrapped greedily at the narrowest inner width.
+      const lines = (list: string[]) => {
+        let n = 0, at = '';
+        for (const word of list) {
+          if (at && ctx.measureText(`${at} ${word}`).width <= inner) at = `${at} ${word}`;
+          else { n += 1; at = word; }
+        }
+        return n;
+      };
+      const bands = names.reduce((sum, name, i) => name.closest('[data-play-slot]')?.nextElementSibling ? sum + top + lines(words[i]!) * line + gap : sum, 0);
+      box.style.setProperty('--game-rail-word', `${inner + pad}px`);
+      box.style.setProperty('--game-rail-bands', `${Math.ceil(bands)}px`);
+      for (const name of names) {
+        const slot = name.closest<HTMLElement>('[data-play-slot]');
+        slot?.style.setProperty('--game-band', `${name.offsetTop + name.offsetHeight + gap}px`);
+      }
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    // Slots, not names: a face rebuilt by its art or the text setting keeps its slot.
+    for (const slot of box.querySelectorAll('[data-play-cascade] > [data-play-slot]')) observer.observe(slot);
+    void document.fonts?.ready.then(fit);
+    return () => observer.disconnect();
+  }, [rail, key]);
+}
+
 /** A small zone of the viewer's, such as the command zone, in the rail: its
- * cards at pile size, several cascading so each title shows (pointing at one
+ * cards at pile size, several cascading so each name shows (pointing at one
  * raises it whole); empty, a faint card-sized space. */
 function ZoneView({ zone }: { zone: PlayZone }) {
   const drop = useDrop({ zone: zone.id }, false);
@@ -1168,7 +1217,7 @@ function ZoneView({ zone }: { zone: PlayZone }) {
   return <div ref={drop.ref} className={styles.stack} role="group" aria-label={emblems.length ? `${label}, ${emblems.length} ${emblems.length === 1 ? 'emblem' : 'emblems'}` : label}
     data-empty={count === 0 || undefined} {...drop.state} {...drop.handlers}>
     <StackHead label={zone.label} count={count} />
-    {zone.cards.length > 0 && <div className={styles.cascade}>
+    {zone.cards.length > 0 && <div className={styles.cascade} data-play-cascade="">
       {zone.cards.map((card) => <PlayCardView key={card.id} card={card} zone={zone.id} size="mini" />)}
     </div>}
     {emblems.map((emblem) => <EmblemView key={emblem.id} emblem={emblem} zone={zone.id} />)}

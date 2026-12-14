@@ -54,6 +54,7 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
             &mut phase.what
         }
         ast::Effect::PutCounters(counters) => &mut counters.on,
+        ast::Effect::DistributeCounters(d) if plain_distribution(d) => &mut d.among,
         ast::Effect::Exile(exile) => &mut exile.what,
         ast::Effect::ReturnToHand(movement) => &mut movement.what,
         ast::Effect::MoveZone(movement) => &mut movement.what,
@@ -132,16 +133,52 @@ fn group(field: &ast::ObjectRef, total: Option<u32>) -> Option<Group> {
     })
 }
 
-/// CR 601.2d: the fixed total a "divided as you choose" damage step
-/// divides, `Some(None)` for a total that is not fixed, `None` for a step
+/// CR 601.2d: the fixed total a "divided as you choose" damage step or a
+/// counter distribution divides, `Some(None)` for a total that is not fixed, `None` for a step
 /// that divides nothing.
 fn divided_total(step: &ast::Effect) -> Option<Option<u32>> {
     match step {
         ast::Effect::Damage(damage) if matches!(&*damage.to, ast::DamageTarget::Divided(to) if to.evenly.is_none()) => {
             Some(fixed(&damage.amount))
         }
+        ast::Effect::DistributeCounters(d) if plain_distribution(d) => Some(fixed(&d.count)),
         _ => None,
     }
+}
+
+/// CR 601.2d: "distribute N counters among ... target ..." with none of
+/// the optional, chooser, starting, per-count or duration riders.
+pub(crate) fn plain_distribution(d: &ast::EffectDistributeCounters) -> bool {
+    d.optional.is_none()
+        && d.decided_by.is_none()
+        && d.starting_with.is_none()
+        && d.for_each.is_none()
+        && d.for_each_beyond.is_none()
+        && d.for_each_vote.is_none()
+        && d.duration.is_none()
+}
+
+/// CR 601.2d: a member of a counter division is one counter put on its
+/// one target; its amount becomes the slot's announced share.
+fn distributed_member(step: &mut ast::Effect) {
+    let ast::Effect::DistributeCounters(d) = step else {
+        return;
+    };
+    *step = ast::Effect::PutCounters(Box::new(ast::EffectPutCounters {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        counter: d.counter.clone(),
+        count: Box::new(ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }))),
+        on: d.among.clone(),
+        who: None,
+        up_to: None,
+        max_total: None,
+    }));
 }
 
 /// CR 115.1d: a declared occurrence of a fixed number of objects.
@@ -244,6 +281,7 @@ fn members(step: &ast::Effect) -> Option<(Group, Vec<crate::references::Copied<a
             }
             member(field(&mut copy)?, &group, index).ok()?;
             single_recipient(&mut copy);
+            distributed_member(&mut copy);
             Some(crate::references::copied(step, copy))
         })
         .collect::<Option<Vec<_>>>()?;
@@ -597,6 +635,26 @@ pub(super) fn lower(
         let out: Vec<Instruction> = runs.into_iter().flatten().collect();
         return Ok(Some(vec![placement(cx, &out)?]));
     }
+    if let (Some(total), ast::Effect::DistributeCounters(_)) = (divided, step) {
+        let out: Vec<Instruction> = runs.into_iter().flatten().collect();
+        let verb = divide_counters(&out)?;
+        if cx.program.division.is_some() {
+            return Err(operand("target", "divided:shared"));
+        }
+        if !matches!(
+            cx.program
+                .targets
+                .last()
+                .and_then(mtg_contracts::TargetSpec::route),
+            Some(kir::TargetRoute::Entity | kir::TargetRoute::Object)
+        ) {
+            return Err(operand("target", "divided:route"));
+        }
+        cx.program.division = Some(kir::Division {
+            total: kir::Amount::fixed(i64::from(total)),
+        });
+        return Ok(Some(vec![cx.act(verb)]));
+    }
     // CR 608.2f: each run is one action over the group when it batches.
     let batched: Option<Vec<Instruction>> = runs.iter().map(|run| batch(cx, run)).collect();
     // Damage dealt to the members apart would be one event per member
@@ -667,6 +725,28 @@ fn divide(batched: Option<&[Instruction]>, count: u32) -> Option<Verb> {
             .collect(),
     };
     verb.batches_targets(count as usize).then_some(verb)
+}
+
+/// CR 601.2d, 608.2f: one placement event; slot `k`'s target gets the share
+/// announced for slot `k`.
+fn divide_counters(members: &[Instruction]) -> Result<Verb, Failure> {
+    let mut parts = vec![];
+    for (index, instruction) in members.iter().enumerate() {
+        let Some(part) = instruction.verb().and_then(Verb::sole_counter_part) else {
+            return Err(operand("target", "divided:counters:leaf"));
+        };
+        if part.on != SetExpr::target(index as u32) || part.amount != kir::Amount::fixed(1) {
+            return Err(operand("target", "divided:counters:leaf"));
+        }
+        parts.push(kir::CounterPart {
+            on: part.on.clone(),
+            counter: part.counter.clone(),
+            amount: kir::Amount::Var {
+                of: kir::Ref::DividedShare { slot: index as u32 },
+            },
+        });
+    }
+    Ok(Verb::PutCounters { parts })
 }
 
 /// CR 608.2b, 608.2f: the per-member placements of one counted occurrence,
