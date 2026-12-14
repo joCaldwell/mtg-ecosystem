@@ -1585,7 +1585,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing, tones]);
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing, tones, request]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
@@ -1596,13 +1596,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!list.some((item) => item.key === badge.key)) list.push(badge);
       marks.set(handle, list);
     };
-    const keeping = !!current && asked?.reason.reason === 'choose_for_each';
-    // Core's announced picks, for every view but the keeper's own: the mark
-    // never guesses what a pick does; the prompt says. Each sits in the
+    // Core's announced picks. A set kept one pick at a time marks them for its
+    // keeper, even before the next draft binds, so a card kept for one slot
+    // does not read as fresh for the next. Every other view gets a neutral
+    // mark that never guesses what a pick does (the prompt says), in the
     // colour of the player whose set it is.
-    if (!keeping) for (const [member, handle] of view.choosing?.picks ?? []) {
+    const keeping = view.choosing?.chooser === view.viewer && request?.player === view.viewer && request.reason.reason === 'choose_for_each';
+    for (const [member, handle] of view.choosing?.picks ?? []) {
       const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
-      mark(handle, { key: 'chosen', short: 'Chosen', label: `Chosen for ${whose}`, seat: tones.get(member) ?? 0 });
+      mark(handle, keeping ? { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' }
+        : { key: 'chosen', short: 'Chosen', label: `Chosen for ${whose}`, seat: tones.get(member) ?? 0 });
     }
     if (current && pick && asked && explanation) {
       for (const { hit, text } of explanation.candidates ?? []) {
@@ -1621,14 +1624,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
           if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
         }
       });
-      // A set kept one pick at a time: core's earlier picks show where they sit,
-      // so a card kept for one slot does not read as fresh for the next.
-      if (keeping) {
-        for (const [member, handle] of view.choosing?.picks ?? []) {
-          const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
-          mark(handle, { key: 'kept', short: 'Kept', label: `Kept for ${whose}`, tone: 'neutral' });
-        }
-      }
     }
     if (!marks.size) return table;
     const marked = (card: PlayCard) => {
