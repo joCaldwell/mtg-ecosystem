@@ -1390,6 +1390,11 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
     if super::turn_facts::paid_cost_read(condition).is_some() {
         return true;
     }
+    // CR 601.2c, 601.2f: "if it targets [an object]" reads the announcing
+    // spell's or ability's own targets; only a cost change lowers it.
+    if matches!(condition, C::Targets(_)) {
+        return true;
+    }
     matches!(
         condition,
         C::Attacked(_)
@@ -3213,11 +3218,29 @@ impl<'a> Walker<'a> {
             self.paths.effect(&object.path),
             Some(ast::Effect::PutCounters(_))
         );
+        // CR 601.2c, 608.2c: "[this spell] costs {N} less ... if it targets":
+        // the trailing condition's "it" is the spell its effect printed
+        // first. Only a targets condition is reordered; any other
+        // effect-first condition keeps its walk, so its "it" never rebinds.
+        let trailing = tree.nodes(&object.path).any(|node| {
+            matches!(
+                node,
+                ast::AbilityNode::StaticEffect(ast::StaticEffect::Conditional(c))
+                    if matches!(&*c.condition, ast::Condition::Targets(_))
+            )
+        }) && matches!(
+            (
+                self.starts.get(&format!("{}/condition", object.path)),
+                self.starts.get(&format!("{}/effect", object.path)),
+            ),
+            (Some(Some(condition)), Some(Some(effect))) if effect < condition
+        );
         let rank = |member: &Member<'_>| match member {
             Member::Object(child) => {
                 let child = &tree.objects[*child];
                 match child.field.as_deref() {
                     Some("steps") if sentence => 0,
+                    Some("effect") if trailing => 0,
                     // CR 608.2c: the group a selection is made "from among"
                     // exists before the selection drawn from it.
                     Some("fromAmong") => 0,
