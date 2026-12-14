@@ -1712,7 +1712,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         None
     };
     Ok(VisibleObject {
-        entry_selection: object.entry_selection,
+        entry_selection: object.entry_selection.clone(),
         faces: faces.filter(|_| identified),
         face_down: object.face_down.is_some(),
         exiled_by,

@@ -701,13 +701,32 @@ fn object_triggered_abilities(
 ) -> Result<Vec<(EffectiveTriggerAbility, &mtg_contracts::TriggeredAbility)>, String> {
     let mut abilities = vec![];
     if !txn.printed_abilities_lost(object)? {
-        for (index, ability) in txn
-            .copiable_definition(object)?
-            .triggered
+        let definition = txn.copiable_definition(object)?;
+        // CR 614.12c, 607.2m: an ability an anchor word marks exists only
+        // while that word is this object's entry choice; with no live
+        // object there is no choice, so it does not exist.
+        let anchor = definition
+            .static_abilities
             .iter()
-            .enumerate()
-        {
+            .find_map(|static_ability| match &static_ability.effect {
+                StaticEffect::ChooseOnEntry {
+                    choice: choice @ mtg_contracts::kir::EntryChoiceSpec::Anchor { .. },
+                } => Some(choice),
+                _ => None,
+            });
+        let chosen = anchor.and_then(|_| {
+            match txn.current(object).ok()?.entry_selection.as_ref()? {
+                EntrySelection::Anchor { word } => Some(word.as_str()),
+                _ => None,
+            }
+        });
+        for (index, ability) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
+            if let Some(word) = anchor.and_then(|choice| choice.linked_word(index))
+                && chosen != Some(word)
+            {
+                continue;
+            }
             abilities.push((EffectiveTriggerAbility::Intrinsic { index }, ability));
         }
     }

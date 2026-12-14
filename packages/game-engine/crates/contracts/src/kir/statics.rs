@@ -59,7 +59,7 @@ pub struct AnchorOption {
 impl EntryChoiceSpec {
     /// CR 614.12c: the word whose choice keeps triggered ability `index`,
     /// if an anchor word marks it.
-    pub fn anchor_word(&self, index: u32) -> Option<&str> {
+    pub fn linked_word(&self, index: u32) -> Option<&str> {
         let Self::Anchor { options } = self else {
             return None;
         };

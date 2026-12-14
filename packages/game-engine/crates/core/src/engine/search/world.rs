@@ -428,7 +428,7 @@ impl SampleBuildWork {
             self.game.rules_mut().objects.insert(
                 object.card,
                 Object {
-                    entry_selection: row.visible.as_ref().and_then(|v| v.entry_selection),
+                    entry_selection: row.visible.as_ref().and_then(|v| v.entry_selection.clone()),
                     exiled_face_down: None,
                     phased_out: None,
                     attached_to,

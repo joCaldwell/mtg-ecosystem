@@ -571,7 +571,7 @@ fn validate_trigger_witness(
     // CR 607.2d: the source's linked chosen type as it was when the event
     // triggered the ability.
     let linked = source_facts
-        .and_then(|facts| facts.entry_selection)
+        .and_then(|facts| facts.entry_selection.as_ref())
         .and_then(|selection| selection.chosen_type())
         .map(|chosen| {
             definition

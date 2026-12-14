@@ -1037,8 +1037,8 @@ fn candidate_label(
             }
         }
         Candidate::CardType { kind } => kind.name().into(),
-        Candidate::Instruction { index } => txn
-            .instruction_option_label(*index)
+        Candidate::Instruction { index } => wording::anchor_word(&txn.state.rules.frame, *index)
+            .or_else(|| txn.instruction_option_label(*index))
             .unwrap_or_else(|| format!("Option {}", u32::from(*index) + 1)),
         Candidate::Color { color } => wording::colour(color).into(),
         Candidate::ManaBundle { symbols } => symbols

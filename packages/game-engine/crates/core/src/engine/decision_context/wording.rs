@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
 };
 mod events;
 mod offers;
-pub(super) use offers::{activation, cost_name, mode};
+pub(super) use offers::{activation, anchor_word, cost_name, mode};
 
 fn counted(verb: &str, n: u32, noun: &str) -> String {
     let plural = if n == 1 { "" } else { "s" };

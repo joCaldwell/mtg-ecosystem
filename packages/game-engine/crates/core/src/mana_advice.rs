@@ -1002,7 +1002,7 @@ fn could_produce_table(
                 }
                 production => {
                     let production =
-                        production.bind_color(o.entry_selection.and_then(|choice| choice.color()));
+                        production.bind_color(o.entry_selection.as_ref().and_then(|choice| choice.color()));
                     types.extend(production_colors(
                         catalog,
                         view,
@@ -1357,7 +1357,7 @@ fn plan_quote(
                         .map(|symbols| (ManaProduction::Fixed { symbols }, true))
                         .collect(),
                     production => vec![(
-                        production.bind_color(o.entry_selection.and_then(|choice| choice.color())),
+                        production.bind_color(o.entry_selection.as_ref().and_then(|choice| choice.color())),
                         false,
                     )],
                 };

@@ -17,7 +17,7 @@ pub struct ExilePermission {
 }
 
 /// Identity of the permission used for a cast (CR 601.2a).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PlayPermissionId {
     Resolved(EffectId),
@@ -38,7 +38,7 @@ pub(crate) enum PlayPermissionId {
     Resolution(StackId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayPermissionUse {
     pub(super) permission: PlayPermissionId,
@@ -427,7 +427,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn permission_uses(&self, player: PlayerId, permission: PlayPermissionId) -> u32 {
+    fn permission_uses(&self, player: PlayerId, permission: &PlayPermissionId) -> u32 {
         permission_uses(self, player, permission)
     }
 
@@ -439,7 +439,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn play_permission_limit(
         &self,
-        permission: PlayPermissionId,
+        permission: &PlayPermissionId,
     ) -> Option<TurnUseLimit> {
         play_permission_limit(self, permission)
     }
@@ -658,13 +658,13 @@ fn priority_spell_with_grant(
         choice => Some(
             txn.play_permissions(player, object, face, false)?
                 .into_iter()
-                .find_map(|(id, limit)| match (choice, id, limit) {
+                .find_map(|(id, limit)| match (choice, &id, limit) {
                     (GrantChoice::Unlimited, _, None) => Some(id),
                     (
                         GrantChoice::Limited(wanted),
                         PlayPermissionId::Static { source, .. },
                         Some(_),
-                    ) if source == wanted => Some(id),
+                    ) if *source == wanted => Some(id),
                     _ => None,
                 })
                 .ok_or_else(|| RuleError::illegal("missing or used play permission"))?,
@@ -1279,7 +1279,7 @@ fn begin_spell_announcement(
             cast_from,
             None,
             &play_cost,
-            play_permission,
+            play_permission.clone(),
         )?)
     };
     let id = StackId(txn.state.rules.next_stack_id);
@@ -1316,7 +1316,14 @@ fn begin_spell_announcement(
         .successor;
     let total_cost = match printed_cost {
         Some(cost) => cost,
-        None => txn.casting_cost(source, player, cast_from, None, &play_cost, play_permission)?,
+        None => txn.casting_cost(
+            source,
+            player,
+            cast_from,
+            None,
+            &play_cost,
+            play_permission.clone(),
+        )?,
     };
     // CR 400.2, 708.4: a face-down departure could have been any hand
     // card, so it consumed one copy of every known identity; a reversal
@@ -1559,7 +1566,7 @@ fn play_permission_matches(
     let rule_admits = |filter: &Pred| {
         let PlayPermissionId::Static {
             source, selection, ..
-        } = permission.id
+        } = &permission.id
         else {
             return Ok(false);
         };
@@ -1574,7 +1581,7 @@ fn play_permission_matches(
             txn.spell_values(&object, player, definition, base.into_owned())?;
         txn.declaration_predicate(
             filter,
-            effects::Holder::permission(player, source, selection),
+            effects::Holder::permission(player, *source, selection.clone()),
             &spell,
             &characteristics,
             &[],
@@ -1631,7 +1638,7 @@ fn static_play_permission<'a>(
         Scope::Matching { filter, .. } => PlayScope::Rule(filter),
     };
     Some(PlayPermission {
-        id: *id,
+        id: id.clone(),
         origin: PlayOrigin::Zone(*zone),
         action: *action,
         scope,
@@ -1675,7 +1682,7 @@ fn play_permissions(
         if txn.play_permission_matches(&permission, player, object, face, land)?
             && permission
                 .use_limit
-                .is_none_or(|limit| txn.permission_uses(player, permission.id) < limit.maximum)
+                .is_none_or(|limit| txn.permission_uses(player, &permission.id) < limit.maximum)
         {
             matches.push((permission.id, permission.use_limit));
         }
@@ -1710,7 +1717,7 @@ fn play_permissions(
                     &PlayPermissionId::Static {
                         source: source.id,
                         key: txn.values_key(source.id)?,
-                        selection: source.entry_selection,
+                        selection: source.entry_selection.clone(),
                     },
                     rule,
                 )
@@ -1730,10 +1737,10 @@ fn may_play_land_with_permission(
 ) -> Result<bool, String> {
     Ok(!txn.play_permissions(player, object, face, true)?.is_empty())
 }
-fn permission_uses(txn: &RulesTxn, player: PlayerId, permission: PlayPermissionId) -> u32 {
+fn permission_uses(txn: &RulesTxn, player: PlayerId, permission: &PlayPermissionId) -> u32 {
     txn.state.rules.play_permission_uses[player.0 as usize]
         .iter()
-        .find(|used| used.permission == permission)
+        .find(|used| used.permission == *permission)
         .map_or(0, |used| used.count)
 }
 fn static_permission_rule(
@@ -1752,28 +1759,28 @@ fn static_permission_rule(
             _ => None,
         })
 }
-fn play_permission_limit(txn: &RulesTxn, permission: PlayPermissionId) -> Option<TurnUseLimit> {
+fn play_permission_limit(txn: &RulesTxn, permission: &PlayPermissionId) -> Option<TurnUseLimit> {
     match permission {
         PlayPermissionId::Static { key, .. } => {
-            RulesTxn::static_play_permission(&permission, txn.static_permission_rule(key)?)?
+            RulesTxn::static_play_permission(permission, txn.static_permission_rule(*key)?)?
                 .use_limit
         }
         _ => None,
     }
 }
 fn consume_play_permission(txn: &mut RulesTxn, entry: &StackInstance) -> Result<(), String> {
-    let Some(permission) = entry.play_permission else {
+    let Some(permission) = entry.play_permission.clone() else {
         return Ok(());
     };
-    let Some(limit) = txn.play_permission_limit(permission) else {
+    let Some(limit) = txn.play_permission_limit(&permission) else {
         return Ok(());
     };
-    let used = txn.permission_uses(entry.controller, permission);
+    let used = txn.permission_uses(entry.controller, &permission);
     if used >= limit.maximum {
         return Err("cast permission use limit reached".into());
     }
     let uses = &mut txn.rules_mut().play_permission_uses[entry.controller.0 as usize];
-    match uses.binary_search_by_key(&permission, |used| used.permission) {
+    match uses.binary_search_by(|used| used.permission.cmp(&permission)) {
         Ok(index) => uses[index].count = used + 1,
         Err(index) => uses.insert(
             index,
@@ -1822,7 +1829,7 @@ fn valid_play_scope(
         })
 }
 fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
-    let (Some(source), Some(id)) = (entry.source, entry.play_permission) else {
+    let (Some(source), Some(id)) = (entry.source, entry.play_permission.clone()) else {
         return Ok(false);
     };
     let (Ok(current), Some(incarnation)) = (txn.current(source), source.incarnation.checked_sub(1))
@@ -1846,8 +1853,8 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
     {
         return Ok(false);
     }
-    let permission = match id {
-        PlayPermissionId::Resolved(id) => txn
+    let permission = match &id {
+        &PlayPermissionId::Resolved(id) => txn
             .state
             .rules
             .effects
@@ -1860,15 +1867,15 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
             selection,
         } => {
             let Some(permission) = txn
-                .static_permission_rule(key)
+                .static_permission_rule(*key)
                 .and_then(|rule| RulesTxn::static_play_permission(&id, rule))
             else {
                 return Ok(false);
             };
             // CR 601.2e-g: check the choice against the same incarnation
             // while it remains. The saved grant survives payment.
-            match txn.current(source) {
-                Ok(grantor) if grantor.entry_selection != selection => return Ok(false),
+            match txn.current(*source) {
+                Ok(grantor) if grantor.entry_selection != *selection => return Ok(false),
                 Err(_)
                     if matches!(permission.scope, PlayScope::Rule(_))
                         && !txn.stack_entry_complete(entry)
@@ -1884,7 +1891,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
         }
         // The cast itself ended the exile object's grant; the rule that
         // made it is the card's.
-        PlayPermissionId::Exile(designation) => txn
+        &PlayPermissionId::Exile(designation) => txn
             .physical_definition(source.card)
             .ok()
             .filter(|def| match designation {
@@ -1908,7 +1915,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
         // CR 608.2g: an earlier stack entry cast this while resolving.
         // While that entry remains it records the cast its offer named
         // exactly; once it has resolved, only the finished cast remains.
-        PlayPermissionId::Resolution(owner) => {
+        &PlayPermissionId::Resolution(owner) => {
             let rules = &txn.state.rules;
             let recorded = match rules
                 .stack
@@ -1920,7 +1927,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
                 None => owner.0 < entry.id.0 && txn.stack_entry_complete(entry),
             };
             recorded.then(|| PlayPermission {
-                id,
+                id: id.clone(),
                 origin: PlayOrigin::Instruction,
                 action: PlayAction::Cast,
                 scope: PlayScope::Exact(std::slice::from_ref(&prior.id)),
@@ -1935,7 +1942,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
     Ok(
         txn.play_permission_matches(&permission, entry.controller, &prior, source.face, false)?
             && permission.use_limit.is_none_or(|limit| {
-                let uses = txn.permission_uses(entry.controller, id);
+                let uses = txn.permission_uses(entry.controller, &id);
                 if txn.stack_entry_complete(entry) {
                     uses > 0 && uses <= limit.maximum
                 } else {
