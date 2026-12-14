@@ -171,6 +171,9 @@ macro_rules! effect_field {
     ($value:ident, targets) => {
         $value.into_iter().map(|row| row.convert()).collect()
     };
+    ($value:ident, optional_handle) => {
+        $value.as_ref().map(P::from)
+    };
     ($value:ident, handles) => {
         $value.iter().map(P::from).collect()
     };
@@ -338,5 +341,18 @@ visible_effects! {
         filter: Option<Pred>,
         action: PlayAction,
         duration: VisibleDuration,
+    },
+    // CR 603.7, 603.7d-e: a delayed trigger a resolution created, while it
+    // waits for its event. `source` is the source's current handle (none once
+    // it moved, or for an emblem's); `text` is the creating line.
+    DelayedTrigger(handle) {
+        controller: PlayerId,
+        source: Option<O> => optional_handle,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oracle_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        event: mtg_contracts::kir::DelayedEvent,
+        turn: u64,
     },
 }
