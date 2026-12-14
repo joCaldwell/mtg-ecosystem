@@ -257,6 +257,20 @@ for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', '
   });
 }
 
+test('the open event horizon stops and holds still while reduced motion is on, and resumes after', async ({ page }) => {
+  await host(page, 'opening');
+  const horizon = page.locator('[aria-hidden="true"][data-open]');
+  await expect(horizon).toHaveAttribute('data-run', '');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(horizon).not.toHaveAttribute('data-run');
+  const pixels = () => horizon.locator('canvas').evaluateAll((all) => all.map((c) => (c as HTMLCanvasElement).toDataURL()).join());
+  const still = await pixels();
+  await page.waitForTimeout(300);
+  expect(await pixels()).toBe(still);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(horizon).toHaveAttribute('data-run', '');
+});
+
 // A pick that changes the bar moves it smoothly: no control jumps from one frame to the next.
 /** Clicks `pick`, tracing the decision bar's edges and its controls every frame
  * until the motion ends: fails on any that moved in one jump, and returns how far

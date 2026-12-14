@@ -184,8 +184,9 @@ function threads(c: Canvas2D, g: Geo, time: number, pulse: number) {
       c.beginPath(); trace(c, rim(g, s, off, (rnd() * 22 + 7 + Math.cos(wave) * 8) * s));
       stroke(c, j % 5 ? '#f75b14' : TINT, (.035 + rnd() * .115) * strength, rnd() * 1.3);
     }
+    // A blur each frame would cost several times the rest: a wide faint stroke is its glow.
     c.beginPath(); trace(c, rim(g, s, 3 + 2 * Math.sin(time * 1.5), (20 + 6 * Math.cos(time)) * s));
-    stroke(c, TINT, .32 + .20 * pulse, .8, 5);
+    stroke(c, TINT, (.32 + .20 * pulse) * .22, 3.4); stroke(c, TINT, .32 + .20 * pulse, .8);
     for (let n = 0; n < 29; n++) {
       const u = (rnd() + time * (.045 + .21 * rnd())) % 1, out = rnd() ** 2 * 18 + 1 + Math.sin(time * 1.7 + n) * 3;
       const tail = Math.max(0, u - (rnd() ** 4 * 6 + .55) / (2 * g.r)), at = (k: number) => s > 0 ? 1 - k : k;
@@ -410,7 +411,9 @@ export class TableVoidEngine {
       t.setTransform(1, 0, 0, 1, 0, 0);
       t.clearRect(0, 0, t.canvas.width, t.canvas.height);
       t.setTransform(k, 0, 0, k, g.cx * k, g.h * k / 2);
-      t.globalCompositeOperation = 'lighter';
+      // Source-over, not lighter: as faint as the threads are, it looks the
+      // same and rasterizes several times faster (the canvas still adds to the table).
+      t.globalCompositeOperation = 'source-over';
       threads(t, g, still ? 0 : clock, pulse);
     }
     const glow = this.canvases[VOID_LAYERS.indexOf('pulse')];
