@@ -2,7 +2,7 @@
 use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
-    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, Ref, SelectionZone},
+    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr},
 };
 use replacement::ReplacementChoice;
 
@@ -94,7 +94,7 @@ fn from_battlefield(node: Option<&Node>) -> bool {
         Some(Node::Choose {
             domain: ChoiceDomain::Objects {
                 set: SetExpr::Matching {
-                    zone: mtg_contracts::kir::ZoneExpr::Battlefield,
+                    zone: ZoneExpr::Battlefield,
                     ..
                 },
                 ..
@@ -103,6 +103,7 @@ fn from_battlefield(node: Option<&Node>) -> bool {
         })
     )
 }
+
 type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
