@@ -65,8 +65,10 @@ test('every effect arm is said from its structure', () => {
   assert.equal(say(effect('move_replacement', { affects: { scope: 'target', target: target('a') }, from: { zone: 'anywhere' }, to: { zone: 'graveyard', of: { player: 'owner_of', object: { ref: 'source' } } }, instead: { to: 'exile_until_source_leaves' } })).text,
     'If it would be put into a graveyard, exile it until Source Card leaves the battlefield instead');
 
+  // Bident of Thassa's row says "This turn"; Juggernaut's ongoing static keeps "each combat".
   const one = say(effect('combat_prohibition', { affects: { scope: 'target', target: target('b') }, restriction: 'attack_each_combat' }));
-  assert.equal(one.text, 'Attacks each combat if able');
+  assert.equal(one.text, 'Attacks if able');
+  assert.equal(say(effect('combat_prohibition', { affects: { scope: 'target', target: target('b') }, restriction: 'attack_each_combat' }, { duration: 'indefinite' })).text, 'Attacks each combat if able');
   assert.deepEqual(one.cards, ['card-b']);
   // CR 611.2c: a class names no cards; "you" is the effect's controller.
   const opponents = { atom: 'controlled_by' as const, player: { player: 'opponents_of' as const, of: { player: 'is' as const, who: { ref: 'controller' as const, role: 'static_controller' as const } } } };

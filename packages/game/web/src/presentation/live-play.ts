@@ -2,7 +2,7 @@ import type { Observation, SeatResume, VisiblePaidObject } from '@multiverse/gam
 import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { liveEffects, type EffectNames } from './live-effects.ts';
+import { byOther, liveEffects, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
@@ -301,6 +301,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     handBadge(player.hand_count),
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
+  // A seat that left the game, the viewer's own included, shrinks to a pill.
+  const out = (player: View['players'][number]) => player.status === 'left'
+    ? { out: { label: `${name(player.player)} left the game`, short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
   const seats: PlaySeat[] = ordered.map((player, i) => {
     const rows = lanes(player.player);
     return {
@@ -311,7 +314,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       zones: [{ ...command(`command:${seatHandle(player.player)}`, player.player), seat: seatHandle(player.player) }],
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
-      ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1}, out` } } : {}),
+      ...out(player),
     };
   });
   const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
@@ -414,6 +417,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const statics: PlayEffect[] = view.objects.flatMap((object) => (object.statics ?? []).map((line) => {
     const face = faceOf(object, printed, images);
     return { id: `${object.handle}:static:${line.index}`, text: line.text, ends: 'ongoing' as const, endsLabel: 'Static abilities', duration: 'printed',
+      by: byOther(object.controller, names),
       source: { name: face.name, image: face.image ?? null, id: aliases.get(object.handle) ?? object.handle } };
   }));
   const effects = [...liveEffects(view.effects ?? [], names), ...statics];
@@ -423,7 +427,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
       designations: viewer ? designations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
-      ...(viewer ? { pool: livePool(viewer, names) } : {}),
+      ...(viewer ? { pool: livePool(viewer, names), ...out(viewer) } : {}),
     },
     // Pools are public (CR 106.4): each seat's chip shows what it holds.
     opponents: seats.map((seat, i) => ({ ...seat, pool: livePool(ordered[i]!, names), piles: pilesOf(ordered[i]!, `${seat.id}:`, seat.id) })),
@@ -477,7 +481,8 @@ function objectState(object: VisibleObject, name: (player: number) => string): s
     object.activation_ban === 'all' ? "Its activated abilities can't be activated"
       : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
     !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
-      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}` : `Chosen player: ${name(choice.player)}`,
+      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}`
+      : choice.chosen === 'anchor' ? `Chosen: ${choice.word}` : `Chosen player: ${name(choice.player)}`,
   ].filter((fact): fact is string => fact !== null);
 }
 

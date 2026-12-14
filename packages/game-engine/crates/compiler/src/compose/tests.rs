@@ -104,8 +104,8 @@ pub(super) fn accounted(
         }
     });
     let arc = accepted_manifest(CURRENT).unwrap();
-    let (res, mut typed) = block_account::account(&edited_card(arc, &ed)?)?;
-    Ok((res, typed.swap_remove(0).swap_remove(idx)))
+    let (res, mut typed) = block_account::account(&mut edited_card(arc, &ed)?)?;
+    Ok((res, typed.swap_remove(0).0.swap_remove(idx)))
 }
 
 fn lower<'a>(a: &AcceptedArchive, f: impl Into<Fixture<'a>>) -> Result<Definition, Failure> {

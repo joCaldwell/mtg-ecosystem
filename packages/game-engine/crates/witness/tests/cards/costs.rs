@@ -41,6 +41,8 @@ const AGONIZING_DEMISE: &str = record!("41681a1f-0777-4b96-8c7e-d6a5d1b1c8fc");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const BONE_SPLINTERS: &str = record!("0c936582-d4c0-4da8-bc7e-49da5a433939");
 const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
+const GHAVE: &str = record!("e579a72f-4933-40fe-9e57-96f8d65370bc");
+const POWER_CONDUIT: &str = record!("2e358f7e-c282-4b92-8255-1436c99cda49");
 const SPIKE_FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
 const QUAGMIRE_DRUID: &str = record!("560e1e81-6675-4d08-8e82-cdf1abd4b3d0");
 const GUTTERSNIPE: &str = record!("c6bdaf76-6a03-4695-9c4b-f040e73435af");
@@ -57,16 +59,6 @@ const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
 const CRUEL_SADIST: &str = record!("9fceca3c-fc10-4e46-a727-122aafcef349");
 const FUMAROLE: &str = record!("a9e33138-e1c0-4b69-b868-1ce8493c073d");
 const FLAMEBLAST_DRAGON: &str = record!("3180ee4f-66d7-4b73-bc10-9ee0c790ec18");
-
-fn pick(g: &mut Game, seat: u8, reason: Reason<Rules>, candidates: &[Candidate<Rules>]) {
-    let d = g.expect_decision(seat, reason);
-    let picks = candidates.iter().map(|c| d.index(c).unwrap()).collect();
-    g.reply(&d, Answer::Pick { picks: vec![picks] });
-}
-
-fn offered_objects(d: &Decision<Rules>) -> Vec<ObjectId> {
-    d.objects_offered()
-}
 
 /// Core cost mechanics table: Phyrexian life/mana/reversal, kicker, buyback, sacrifice cost,
 /// life activation cost, counter-removal cost, and a revealed card (CR 701.20a) that every seat
@@ -178,6 +170,18 @@ fn core_cost_mechanics_table() {
             "0B Cruel Sadist; 0B Swamp*4; 1B Grizzly Bears",
             "use 0 pay=1 check; to_turn 0; to_main 0; act 0.1; num 1; t 5; pay 2..=4; settle",
             "ctr 0:+1=0; dmg 5=1; life 0=39",
+        ),
+        (
+            "ghave and power conduit remove a named or any counter from a chosen permanent",
+            &[
+                GHAVE,
+                POWER_CONDUIT,
+                record!("1380f0cc-e875-46ec-a802-c6684bf3965c"),
+            ],
+            "empty; 0H Ghave, Guru of Spores; 0B Power Conduit; 0B Plains; 0B Swamp; 0B Forest*4; 0B Grizzly Bears; 0B Power Conduit; 0H Protection Magic; 0B Plains*2",
+            "cast 0; pay 2..=6; settle; act 0; pay 7; req; chk offer_objs=0; pickc 0; settle; act 1; mode 1; t 8; req; chk offer_objs=0; pickc 0; settle; \
+             play 10 t=0 pay=11,12; chk ctr 0:+1=3; chk ctr 0:shield=1; act 9; mode 1; t 8; req; pickc 0; req; chk reason=ChooseValue; recover; pick 1; settle",
+            "ctr 0:+1=3; ctr 0:shield=0; tok 0=1; ctr 8:+1=2",
         ),
         (
             "flameblast dragon: X chosen as its payment starts, saved mid-payment",
@@ -483,30 +487,13 @@ fn delve_convoke_and_improvise_payments() {
             let ans = strat.choose_with_game(&view, &g).unwrap();
             g.reply(&d, ans);
             g.req();
-            assert_eq!(
-                g.state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|o| o.zone == Zone::Exile)
-                    .count(),
-                6
-            );
-            assert_eq!(
-                g.state.rules.stack.last().unwrap().total_cost.generic,
-                7.into()
-            );
+            check(&g, "exile=6; cost=7+U");
             assert_restorable(&g);
             break;
         }
-        if matches!(
-            d.reason,
-            Reason::ChosenObjectCost {
-                action: CostChoiceAction::Exile {
-                    from: mtg_contracts::CostCardZone::Graveyard
-                }
-            }
-        ) {
+        let from = mtg_contracts::CostCardZone::Graveyard;
+        let action = CostChoiceAction::Exile { from };
+        if d.reason == (Reason::ChosenObjectCost { action }) {
             assert_eq!(d.candidates.len(), 6);
             saw = true;
         }
@@ -526,6 +513,34 @@ fn delve_convoke_and_improvise_payments() {
     let unfunded = short.observe_seat(0).decision.unwrap();
     assert_eq!(unfunded.mana_hint, Some(ManaHint::Insufficient));
     assert!(unfunded.cancel);
+
+    use super::payment_advice::{DRUDGE_SKELETONS, GLORIOUS_ANTHEM};
+    let keep = record!("79638767-fbc7-451a-b29f-d93f2ac6f102");
+    let refuge = record!("07462467-e4a3-409e-bcef-9cc92ca4c299");
+    // Mana-only offers stay. A chosen discard needs a fundable assignment.
+    let discard = "Pegasus Refuge; 0H Island";
+    for (card, source, land, short) in [
+        (DRUDGE_SKELETONS, "Drudge Skeletons", "Forest", Some(true)),
+        (DRUDGE_SKELETONS, "Drudge Skeletons", "Swamp", Some(false)),
+        (keep, "Kher Keep", "Mountain", Some(true)),
+        (keep, "Kher Keep", "Mountain*2", Some(false)),
+        (refuge, discard, "Forest", None),
+        (refuge, discard, "Forest*2", Some(false)),
+    ] {
+        let board = format!("any; empty; 0B {source}; 0B {land}; 1B Glorious Anthem");
+        let mut g = setup(&[card, GLORIOUS_ANTHEM], &board);
+        g.req();
+        let d = g.observe_seat(0).decision.unwrap();
+        let object = g.handle_for(PlayerId(0), g.obj(0)).unwrap();
+        let ability = ActivatedAbilityIdentity::Printed { index: 0 };
+        let action = Action::ActivateAbility { object, ability };
+        let index = d.index(&Candidate::Action { action });
+        assert_eq!(index.is_some(), short.is_some(), "{board}");
+        let candidates = index.into_iter().collect();
+        let hint = ManaHint::ShortCasts { candidates };
+        let expected = short.unwrap_or(false).then_some(hint);
+        assert_eq!(d.mana_hint, expected, "{board}");
+    }
 
     // CR 601.2g–h, 702.51a: the Insect and both other creatures are
     // reserved, so the Drum cannot tap one. Emmara triggers only at payment.
