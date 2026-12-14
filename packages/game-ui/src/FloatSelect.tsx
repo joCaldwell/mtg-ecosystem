@@ -18,15 +18,16 @@ export function FloatSelect<T extends string>({ label, value, options, onChange,
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const current = options.find((option) => option.value === value) ?? options[0];
+  // A value no option offers any more (the last card of a filtered type left) still shows as itself.
+  const shown = options.find((option) => option.value === value)?.label ?? value;
   return <>
-    <button ref={button} type="button" className={`${styles.trigger} ${className ?? ''}`} aria-label={label} aria-haspopup="menu"
+    <button ref={button} type="button" className={`${styles.trigger} ${className ?? ''}`} aria-label={`${label}: ${shown}`} aria-haspopup="menu"
       aria-expanded={open} onClick={() => setOpen(!open)} onKeyDown={(e) => {
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
         e.preventDefault();
         setOpen(true);
       }}>
-      <span>{current?.label}</span>
+      <span>{shown}</span>
       <svg className={styles.chevron} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round"
         strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4" /></svg>
     </button>
