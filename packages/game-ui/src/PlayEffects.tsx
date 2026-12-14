@@ -4,8 +4,8 @@ import { PlayIcon } from './PlayIcon.tsx';
 import { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
 import styles from './PlayEffects.module.css';
 
-/** A source's full print, including its credit. Without an
- * image it is a blank tile, never stand-in art. */
+/** A source's full print, including its credit. Without an image it is
+ * empty, never stand-in art; effect chips and lines then draw no frame. */
 export function PlayEffectArt({ image, className, onError }: { image?: string | null | undefined; className?: string | undefined; onError?: (() => void) | undefined }) {
   return <span className={className ? `${styles.art} ${className}` : styles.art} aria-hidden="true">
     {image && <img src={image} alt="" loading="lazy" decoding="async" draggable={false} onError={onError} />}
