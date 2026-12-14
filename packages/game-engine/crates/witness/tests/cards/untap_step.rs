@@ -52,20 +52,14 @@ fn untap_step_statics_join_limits_and_skips() {
     // CR 120.3a, 504.1: combat damage is one public LifeChanged and seat 1's
     // draw-step draw one public Drawn, in every stream (CR 402.3).
     for seat in events {
+        use VisibleTableEvent::{Drawn, LifeChanged};
         let kept: Vec<_> = seat
             .iter()
-            .filter(|e| {
-                matches!(
-                    e,
-                    VisibleTableEvent::LifeChanged { .. } | VisibleTableEvent::Drawn { .. }
-                )
-            })
+            .filter(|e| matches!(e, LifeChanged { .. } | Drawn { .. }))
             .collect();
         assert!(
-            matches!(kept[..], [
-                VisibleTableEvent::LifeChanged { player: PlayerId(1), previous, current },
-                VisibleTableEvent::Drawn { player: PlayerId(1), count },
-            ] if *previous == 40.into() && *current == 32.into() && *count == 1.into()),
+            matches!(kept[..], [LifeChanged { player: PlayerId(1), previous, current }, Drawn { player: PlayerId(1), count }]
+                if *previous == 40.into() && *current == 32.into() && *count == 1.into()),
             "{seat:?}"
         );
     }

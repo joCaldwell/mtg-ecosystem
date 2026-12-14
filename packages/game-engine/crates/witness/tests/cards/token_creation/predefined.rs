@@ -246,18 +246,17 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
     // CR 701.9a, 400.2: a discard paid as a cost publishes its move; only the
     // owner, who saw the card in hand, gets the hand handle.
     let discards = events.map(|seat| {
-        seat.into_iter()
-            .filter_map(|e| match e {
-                VisibleTableEvent::Moved {
-                    from: Zone::Hand { .. },
-                    to: Zone::Graveyard { .. },
-                    previous,
-                    successor,
-                    ..
-                } => Some((previous.is_some(), successor.is_some())),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
+        let moved = |e| match e {
+            VisibleTableEvent::Moved {
+                from: Zone::Hand { .. },
+                to: Zone::Graveyard { .. },
+                previous,
+                successor,
+                ..
+            } => Some((previous.is_some(), successor.is_some())),
+            _ => None,
+        };
+        seat.into_iter().filter_map(moved).collect::<Vec<_>>()
     });
     assert!(
         discards[0] == [(true, true)] && discards[1] == [(false, true)],
