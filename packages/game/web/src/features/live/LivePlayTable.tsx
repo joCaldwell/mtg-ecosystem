@@ -610,28 +610,25 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // While core's own fill auto-pays, its projection is what's committed.
   const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
   const hint = asked?.mana_hint?.kind;
-  // CR 702.51a, 702.126a: what core offers to tap for this cost and what is
-  // reserved so far, by handle. Core lists each payer's symbols colours
-  // first and keeps the remaining cost on the decision.
+  // CR 702.51a, 702.126a: the offered payers include the reserved ones.
+  // Resend only indices so core can reassign every symbol, even after reload.
   const objectAt = (candidate: number) => { const c = asked?.candidates[candidate]; return c?.candidate === 'object' ? c.object : null; };
   const tapPayers = new Map(produce?.tap_payers.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   const tapReserved = new Map(produce?.tapped.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   const reserveTaps = (picks: NonNullable<typeof produce>['tapped']) => {
     if (manual.length && carryKey) setEdit({ key: carryKey, picks: manual, chooser: null, from: identity });
-    respond({ answer: 'pay', pay: { step: 'tap', picks: [...picks] } });
+    respond({ answer: 'pay', pay: { step: 'tap', picks: picks.map(({ candidate }) => ({ candidate })) } });
   };
-  /** A click on a payer reserves it for the first symbol core lists (a
-   * colour still due before generic); on a reserved one, takes it back. */
   const tapFor = (id: string) => {
     if (!ready || !produce) return;
     const held = tapReserved.get(id), payer = tapPayers.get(id);
     if (held) reserveTaps(produce.tapped.filter(p => p !== held));
-    else if (payer?.pays[0]) reserveTaps([...produce.tapped, { candidate: payer.candidate, symbol: payer.pays[0] }]);
+    else if (payer) reserveTaps([...produce.tapped, { candidate: payer.candidate }]);
   };
   // A source with mana abilities keeps its click for mana; tapping it for
   // the cost is in its menu.
-  const tapsOnClick = (id: string) => (tapPayers.has(id) || tapReserved.has(id)) && !available.has(id);
-  const payer = produce?.tap_payers[0] ?? produce?.tapped[0];
+  const tapsOnClick = (id: string) => tapPayers.has(id) && !available.has(id);
+  const payer = produce?.tap_payers[0];
   const alternative = payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
   // With nothing staged, Undo takes back the last tap reserved, then the
@@ -818,7 +815,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         if (running) return [];
         if (sources) return current && !insufficient ? [
           ...available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [],
-          ...tapPayers.has(id) || tapReserved.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${alternative ?? 'tap'}` : alternative ?? 'Tap', onSelect: () => tapFor(id) }] : [],
+          ...tapPayers.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${alternative ?? 'tap'}` : alternative ?? 'Tap', onSelect: () => tapFor(id) }] : [],
           // A stack's face is a free copy; a reserved copy under it is taken back here.
           ...((held) => held && !tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${alternative ?? 'tap'}`, onSelect: () => tapFor(held) }] : [])(group.find((g) => tapReserved.has(g))),
         ] : [];
@@ -1331,7 +1328,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const prompt = produce && !production && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
     spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
-    tax={spell ? origin.tax : 0n} taps={produce.tapped.length} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
+    tax={spell ? origin.tax : 0n} tapped={produce.tapped} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
     insufficient={insufficient} proceed={proceed ? {

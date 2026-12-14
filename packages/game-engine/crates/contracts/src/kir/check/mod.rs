@@ -200,12 +200,14 @@ fn check_with_capture(
 }
 
 /// CR 107.3, 608.2h: a number `measured_filter` reads as a set is
-/// measured: fixed, X, or a stat of the source, a target or the event's
+/// measured: fixed, X, a count ("where X is the number of ..."; `pred`
+/// audits its set), or a stat of the source, a target or the event's
 /// object, combined by sums and differences.
 fn measured_value(value: &Amount) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         value if value.is_announced_x() => true,
+        Amount::Count { .. } => true,
         Amount::StatOf { object, .. } => matches!(
             object,
             Ref::Source | Ref::Target { .. } | Ref::EventObject { .. }
