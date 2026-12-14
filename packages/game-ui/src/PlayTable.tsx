@@ -482,8 +482,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
     // ongoing effects, attachments, a face-down card's face the viewer may see or, with
-    // Shift, its other face. A reference shows no card, so always gets one.
-    const adds = Boolean(shown.reference || cut || live.counters?.length || live.marks?.length || live.facts?.length
+    // Shift, its other face. A reference, or a stack banner or row (its art
+    // or a thumb, never the card), shows no card, so always gets one.
+    const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || cut || live.counters?.length || live.marks?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
