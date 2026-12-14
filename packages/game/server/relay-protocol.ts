@@ -12,7 +12,8 @@ export const RELAY_LIMITS = {
   message_bytes: 20 * 1024 * 1024,
   /** Requests the site may have outstanding on one connection. */
   pending: 32,
-  /** Inbound frames per second the site accepts from one connection. */
+  /** Inbound frames per second the site accepts from one connection,
+   * replies to its own pending requests excepted (server-relay.ts). */
   frames_per_second: 100,
   /** The site pings this often and drops a connection silent this long. */
   heartbeat_ms: 15_000,
