@@ -64,7 +64,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
       </div>
       {current === card && (offers?.length ?? 0) > 0 && <ul className={styles.offers} data-play-offers="">
-        {offers!.map((offer, i) => <li key={i} data-quiet={offer.quiet || undefined}>{offer.label}</li>)}
+        {offers!.map((offer, i) => <li key={i} data-quiet={offer.quiet || undefined}><PlayManaText text={offer.label} /></li>)}
       </ul>}
       {(counters.length > 0 || marks.length > 0) && <div className={styles.state}>
         {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}

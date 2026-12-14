@@ -124,7 +124,8 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
     items[at + (e.key === 'ArrowUp' ? -1 : 1)]?.focus();
   }
   const point = (e: { target: EventTarget }) => onPoint((e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null);
-  const count = cards.length;
+  // Triggers being ordered count with the stack, as the peek counts them.
+  const count = cards.length + (order?.cards.length ?? 0);
   return <div ref={section} id={id} role="region" className={styles.stack} {...drop.state} {...drop.handlers} aria-label={`Stack, ${count} ${count === 1 ? 'object' : 'objects'}`} data-play-stack=""
     onKeyDown={keyDown} onPointerOver={point} onFocus={point} onPointerLeave={() => onPoint(null)} onBlur={() => onPoint(null)}>
     <header className={styles.head}>
