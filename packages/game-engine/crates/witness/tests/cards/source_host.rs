@@ -13,6 +13,7 @@ const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 const LIGHTNING_SPEAR: &str = record!("2202faf1-5638-46bf-8bf4-91870b669717");
 const MARK_OF_EVICTION: &str = record!("d9193641-a7f4-40d3-ac62-15015acece4e");
 const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
+const RING_OF_VALKAS: &str = record!("412f57e8-76af-4636-bab0-e0940300ee2e");
 
 /// CR 113.7a, 608.2h, 611.2c, 700.7, 701.19a: Crown of Flames LKI host pump, Heartfire Immolator
 /// LKI power damage, Keldon Mantle host regeneration, Lightning Spear self-sacrifice, and Manacles
@@ -40,6 +41,13 @@ fn source_and_host_lki_regeneration_sacrifice_and_combat_restriction() {
             "0H Keldon Mantle; 0B Grizzly Bears; 0H Lightning Bolt; 0B Mountain*2; 0B Swamp; 0B Mountain",
             "play 0 t=1 pay=3,4 check; use 0.0 pay=5 check; play 2 t=1 pay=6 check",
             "zone 1=B; tap 1=y; attach 0=1",
+        ),
+        (
+            "each Ring of Valkas reads its own host's colour at upkeep (CR 608.2h)",
+            &[RING_OF_VALKAS],
+            "0B Ring of Valkas*2; 0B Kamahl, Pit Fighter; 0B Grizzly Bears; 0B Mountain*2",
+            "use 0.0 t=2 pay=4 check; use 1.0 t=3 pay=5 check; to_turn 0",
+            "pt 2=7/2; pt 3=2/2",
         ),
     ]);
 
