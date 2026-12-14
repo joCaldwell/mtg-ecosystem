@@ -108,6 +108,14 @@ test("an opponent's piles ride its seat: candidate handles, a top core says the 
   assert.equal(table.stack!.cards[0]!.onStack!.targets![0]!.pile, 'seat:1:graveyard');
 });
 
+test("a card the view shows in another player's hand marks that seat's chip", () => {
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const shown = changed.state.observation.view.objects.find(o => o.zone.zone === 'hand')!;
+  Object.assign(shown, { owner: 1, controller: 1, zone: { zone: 'hand', owner: 1 } });
+  const seats = livePlayModel(changed, metadata)!.opponents!;
+  assert.deepEqual(seats.map(seat => [seat.id, seat.revealed?.map(card => card.id) ?? null]), seats.map(seat => [seat.id, seat.id === 'seat:1' ? [shown.handle] : null]));
+});
 test('live model handles face-down cards, stack facts/aliases, monarch/aura, turn order and printed sources', () => {
   // Face-down card shows only core characteristics and never printed art
   const route = ownOriginImages('/api/card-images');
