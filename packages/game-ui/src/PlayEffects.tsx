@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { groupEffects, markGroups, type PlayEffect } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
@@ -24,10 +24,8 @@ export function effectSubline(effect: PlayEffect): string {
  * colour. Pointing at or focusing a line reports it (the host lights it on
  * the table); pressing it reports it to show its board. A host that keeps
  * effects by hand passes `onRemove`, and each line gets its own end control. */
-export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove, empty }: {
+export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove }: {
   effects: readonly PlayEffect[];
-  /** Shown with no effects, such as while the stack holds the panel open. */
-  empty?: ReactNode;
   /** The line the table lights. */
   active?: string | null | undefined;
   /** Other players, for their names' colours. */
@@ -39,8 +37,8 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove,
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const tones = (seats ?? []).map((seat) => `${seat.name}\u0000${seat.tone ?? 1}`).join('\n');
   const names = useMemo(() => panelNames((seats ?? []).map((seat) => [seat.name, seat.tone ?? 1] as const)), [tones]);
-  // With none the panel stays bare: the count beside its control says so.
-  if (effects.length === 0) return empty ? <p className={styles.empty}>{empty}</p> : null;
+  // With none the open panel says so; a bare box reads as broken.
+  if (effects.length === 0) return <p className={styles.empty}>No ongoing effects</p>;
   return <PlayPanel fit>
     <PlayPanelFeed label="Effects" onPointerLeave={() => onHover?.(null)}>
       {groupEffects(effects).map((group) => {
