@@ -52,6 +52,16 @@ pub enum Amount {
         over: Domain,
         of: Box<Amount>,
     },
+    /// CR 701.39a: the least value of `of` over the members of `over`,
+    /// each bound in turn as `BoundVar { id: var }`; the twin of
+    /// [`Self::Greatest`]. Zero when `over` is empty: a reader is sound only
+    /// where nothing acts on that zero, as when a choice compares against the
+    /// least over the same set it chooses from (an empty set offers nothing).
+    Least {
+        var: u32,
+        over: Domain,
+        of: Box<Amount>,
+    },
     /// CR 608.2h: "N for each [filter]": `factor` times a resolution count.
     Times {
         factor: Quantity,
@@ -140,6 +150,14 @@ pub enum Amount {
     },
 }
 
+/// Which end of a set's values an [`Amount::Greatest`] or [`Amount::Least`]
+/// reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extremum {
+    Greatest,
+    Least,
+}
+
 /// The characteristic an [`Amount::Distinct`] counts the values of.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -192,19 +210,33 @@ impl Amount {
     /// The set and stat of a [`Self::Greatest`] that reads one stat of each
     /// object of a set.
     pub fn greatest_stat(&self) -> Option<(&SetExpr, Stat)> {
-        let Self::Greatest {
-            var,
-            over: Domain::Objects { set },
-            of,
-        } = self
-        else {
-            return None;
+        match self.extremum_stat() {
+            Some((Extremum::Greatest, set, stat)) => Some((set, stat)),
+            _ => None,
+        }
+    }
+
+    /// Which extreme, the set and the stat of a [`Self::Greatest`] or
+    /// [`Self::Least`] that reads one stat of each object of a set.
+    pub fn extremum_stat(&self) -> Option<(Extremum, &SetExpr, Stat)> {
+        let (extremum, var, set, of) = match self {
+            Self::Greatest {
+                var,
+                over: Domain::Objects { set },
+                of,
+            } => (Extremum::Greatest, var, set, of),
+            Self::Least {
+                var,
+                over: Domain::Objects { set },
+                of,
+            } => (Extremum::Least, var, set, of),
+            _ => return None,
         };
         match &**of {
             Self::StatOf {
                 object: Ref::BoundVar { id },
                 stat,
-            } if id == var => Some((set, *stat)),
+            } if id == var => Some((extremum, set, *stat)),
             _ => None,
         }
     }
@@ -260,6 +292,7 @@ impl Amount {
         match self {
             Self::Count { .. }
             | Self::Greatest { .. }
+            | Self::Least { .. }
             | Self::Devotion { .. }
             | Self::CountersOn { .. }
             | Self::BlockersOf { .. }
