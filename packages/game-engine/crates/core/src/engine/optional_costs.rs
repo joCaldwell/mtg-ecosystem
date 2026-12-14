@@ -201,7 +201,7 @@ pub(super) fn payable_in_full(
                     .into_iter()
                     .filter(|object| object.card != spell.card)
                     .count();
-                if eligible < chosen.count as usize {
+                if eligible < chosen.least_count() {
                     return Ok(false);
                 }
             }

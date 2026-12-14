@@ -153,7 +153,8 @@ $.state.frame.activation.ability.costs[].cost.amount {minimum}
 $.state.frame.activation.ability.costs[].cost.amount.minimum: string
 $.state.frame.activation.ability.costs[].cost.another: bool
 $.state.frame.activation.ability.costs[].cost.colored: []
-$.state.frame.activation.ability.costs[].cost.count: number
+$.state.frame.activation.ability.costs[].cost.count {fixed}
+$.state.frame.activation.ability.costs[].cost.count.fixed: string
 $.state.frame.activation.ability.costs[].cost.filter[] {atom,kind}
 $.state.frame.activation.ability.costs[].cost.filter[].atom: string
 $.state.frame.activation.ability.costs[].cost.filter[].kind: string
@@ -1628,7 +1629,8 @@ $.state.frames[].activation.ability.costs[] {term}
 $.state.frames[].activation.ability.costs[].cost {action,another,count,filter,subject}
 $.state.frames[].activation.ability.costs[].cost.action: string
 $.state.frames[].activation.ability.costs[].cost.another: bool
-$.state.frames[].activation.ability.costs[].cost.count: number
+$.state.frames[].activation.ability.costs[].cost.count {fixed}
+$.state.frames[].activation.ability.costs[].cost.count.fixed: string
 $.state.frames[].activation.ability.costs[].cost.filter[] {atom,kind}
 $.state.frames[].activation.ability.costs[].cost.filter[].atom: string
 $.state.frames[].activation.ability.costs[].cost.filter[].kind: string
@@ -3986,7 +3988,8 @@ $.state.tokens{}.definition.modal_spell.mode_cost.terms[] {cost,term}
 $.state.tokens{}.definition.modal_spell.mode_cost.terms[].cost {action,another,count,filter,subject}
 $.state.tokens{}.definition.modal_spell.mode_cost.terms[].cost.action: string
 $.state.tokens{}.definition.modal_spell.mode_cost.terms[].cost.another: bool
-$.state.tokens{}.definition.modal_spell.mode_cost.terms[].cost.count: number
+$.state.tokens{}.definition.modal_spell.mode_cost.terms[].cost.count {fixed}
+$.state.tokens{}.definition.modal_spell.mode_cost.terms[].cost.count.fixed: string
 $.state.tokens{}.definition.modal_spell.mode_cost.terms[].cost.filter: []
 $.state.tokens{}.definition.modal_spell.mode_cost.terms[].cost.subject: string
 $.state.tokens{}.definition.modal_spell.mode_cost.terms[].term: string

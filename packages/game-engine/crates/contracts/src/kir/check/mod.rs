@@ -4136,14 +4136,16 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     ResolutionCost::Object {
                         cost:
-                            ObjectCost::Chosen(ChosenObjectCost {
-                                action,
-                                filter,
-                                count: 1,
-                                minimum_power: None,
-                                another,
-                            }),
-                    } => {
+                            ObjectCost::Chosen(
+                                cost @ ChosenObjectCost {
+                                    action,
+                                    filter,
+                                    minimum_power: None,
+                                    another,
+                                    ..
+                                },
+                            ),
+                    } if cost.fixed_count() == Some(1) => {
                         // CR 118.12a: the payer pays with one object the
                         // activation cost names. "Another" excludes the
                         // source of a permanent action only.

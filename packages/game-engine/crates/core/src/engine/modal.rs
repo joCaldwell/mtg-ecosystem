@@ -295,7 +295,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     let Some((cost, eligible)) = payment_objects_for_mode(txn, entry, Some(mask))? else {
         return Ok(true);
     };
-    if eligible.len() < cost.count as usize {
+    if eligible.len() < cost.least_count() {
         return Ok(false);
     }
     let definition = txn.stack_definition(entry)?;

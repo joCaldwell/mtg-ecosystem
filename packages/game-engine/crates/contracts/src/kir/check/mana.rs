@@ -397,7 +397,7 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
         && (!matches!(
             cost.action,
             ChosenCostAction::Tap | ChosenCostAction::Sacrifice
-        ) || cost.action == ChosenCostAction::Sacrifice && cost.count != 1
+        ) || cost.action == ChosenCostAction::Sacrifice && cost.fixed_count() != Some(1)
             || !match &a.production {
                 ManaProduction::Fixed { .. } | ManaProduction::AnyColor => true,
                 ManaProduction::Combination { count, .. } => count.as_fixed().is_some(),
