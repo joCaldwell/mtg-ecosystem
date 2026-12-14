@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { amountIsZero, candidateCount, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { amountIsZero, candidateCount, pileCandidates, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FIT, seatForm } from './play-fit.ts';
@@ -25,7 +25,7 @@ export const SEAT_LIFE = { low: 10 } as const;
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
@@ -43,6 +43,8 @@ export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self =
   cells?: boolean | undefined;
   /** It opens a band row after the first (FitResult.seatBreaks). */
   rowStart?: boolean | undefined;
+  /** The band hosts the stack peek: below FIT.seatNamed the seat gives its life steps to its name. */
+  peeking?: boolean;
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
 }) {
@@ -80,12 +82,15 @@ export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self =
   const attackers = seat.attackers ?? 0;
   // The host's offer, such as this player as a target; the viewer's own act.
   const candidate = host.candidate?.(seat.id) ?? null;
-  // Candidates on a board the field does not show: the chip shows it.
-  const choices = onShow && !showing ? candidateCount(seat.cards, host) : 0;
-  // A narrow seat gives its life steps' room to choices and keywords.
-  // The total still edits on click.
+  // Candidates on a board, or in piles, the field does not show: the chip shows it.
+  const choices = onShow && !showing ? candidateCount(seat.cards, host) + pileCandidates(seat.piles, host) : 0;
+  // A narrow seat gives its life steps' room to its name (beside the peek),
+  // choices and keywords. The total still edits on click.
+  // A name beside the peek may still be cut short: its title holds it whole.
+  const cut = peeking && width !== undefined && width < FIT.seatNamed;
+  const whole = seat.commander ? `${seat.name} (${seat.commander})` : cut ? seat.name : undefined;
   const keywordRoom = keywords.length > 1 ? FIT.seatTwoKeywords : FIT.seatOneKeyword;
-  const tight = width !== undefined && ((width < FIT.seatSteps && (candidate !== null || choices > 0))
+  const tight = width !== undefined && (cut || (width < FIT.seatSteps && (candidate !== null || choices > 0))
     || (keywords.length > 0 && width < keywordRoom));
   const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
@@ -96,11 +101,13 @@ export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self =
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
   // The count leaves once its board shows: focus that board's first
-  // candidate, or the table, rather than dropping focus to the page.
+  // candidate, else a pile holding one, or the table, rather than dropping
+  // focus to the page.
   function showChoices() {
     const table = drop.ref.current?.closest<HTMLElement>('[data-play-table]');
     onShow?.();
-    requestAnimationFrame(() => (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]') ?? table)?.focus());
+    requestAnimationFrame(() => (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]')
+      ?? table?.querySelector<HTMLElement>('[data-play-rail] [data-play-pile][data-candidates] > button') ?? table)?.focus());
   }
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name} ${delta < 0 ? 'loses' : 'gains'} one life`}
@@ -142,12 +149,12 @@ export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self =
       <div className={styles.top}>
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
-          title={[seat.commander && `${seat.name} (${seat.commander})`, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
+          title={[whole, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
           onClick={onShow}>{named}</button>
-          : <span className={styles.name} title={seat.commander && `${seat.name} (${seat.commander})`}>{named}</span>}
+          : <span className={styles.name} title={whole}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {candidate && <button type="button" className={styles.choose} title={candidate.label} aria-pressed={candidate.picked ?? false}
-          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}
+          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.short ?? candidate.label}</button>}
         {choices > 0 && <button type="button" className={styles.choices} title={`${choices} to choose on this board: show it`}
           aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={showChoices}>
           <PlayIcon name="target" />{choices}

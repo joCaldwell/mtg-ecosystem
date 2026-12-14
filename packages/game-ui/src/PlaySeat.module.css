@@ -102,7 +102,7 @@
 .more { inline-size: 1.5rem; block-size: 1.5rem; margin-inline-start: .25rem; }
 .seat:is(:hover, :focus-within) .more, .more[aria-expanded='true'] { color: var(--game-text); }
 .more:hover, .more[aria-expanded='true'] { background: rgb(255 255 255 / .1); }
-/* The seat drops its steps only below the fit for the choice or keyword row. */
+/* The seat drops its steps below the fit for its name beside the peek (FIT.seatNamed) or its choice or keyword row. */
 .seat[data-tight] .step { display: none; }
 /* Without a + step after it (read-only life, or a tight seat) the total keeps
    the same gap before the name. */
@@ -143,9 +143,8 @@ button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)
 .life[data-out] { --game-life: var(--game-disabled); }
 
 /* The name over the seat's counters. */
-/* Nothing paints outside the chip: the name keeps room, and a long
-   choice label ellipsizes rather than pushing past the edge. The clip
-   reaches back over the gap before it for the turn dot. */
+/* Nothing paints outside the chip: the name gives way to the choice's
+   verb. The clip reaches back over the gap before it for the turn dot. */
 .id { flex: 1 1 0; display: grid; align-content: center; gap: .1875rem; min-inline-size: 0; clip-path: inset(-2px -2px -2px -.75rem); }
 .top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; }
 .name {
@@ -248,19 +247,12 @@ button.designation:disabled { cursor: default; }
   font: 700 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-/* The tag keeps its word; the seat's name gives way first. */
-.choose {
-  flex: none;
-  display: block;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  overflow: hidden;
-  line-height: 1.125rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* A verb, whole: the name shrinks for it. */
+.choose { white-space: nowrap; }
 .choose[aria-pressed='true'] { background: var(--game-good); color: var(--game-ink); }
-.choices:hover, .choices:focus-visible { background: color-mix(in srgb, var(--game-good) 24%, transparent); }
+/* The count is a button: a stronger fill than the tag, brighter on hover. */
+.choices { background: color-mix(in srgb, var(--game-good) 28%, transparent); }
+.choices:hover, .choices:focus-visible { background: color-mix(in srgb, var(--game-good) 45%, transparent); }
 .hidden {
   position: absolute;
   inline-size: 1px;

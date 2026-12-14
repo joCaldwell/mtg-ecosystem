@@ -74,7 +74,6 @@ pub(super) fn table(
         &[ast::Sentence],
     ) -> Result<(), Failure>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let (player, sides) = die(cx, s, true)?;
     let ast::Effect::RollDice(roll) = s else {
         return Err(reject_roll("unlowered"));

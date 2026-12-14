@@ -58,6 +58,16 @@ export function finishAnswer(undo: boolean): Answer {
   return { answer: 'pay', pay: { step: 'finish', undo_on_failure: undo } };
 }
 
+/** Core's remaining cost with the symbols it assigned to staged convoke or
+ * improvise taps put back (CR 702.51a, 702.126a): colours in printed order,
+ * each with its index in the remaining cost or null when a tap paid it, and
+ * how many generic units taps paid. */
+export function costWithTaps(cost: ManaCost, tapped: Produce['tapped'], printed: readonly string[]) {
+  const order = (color: string) => { const i = printed.indexOf(color); return i < 0 ? printed.length : i; };
+  const colored = [...cost.colored.map((color, at) => ({ color, at: at as number | null })),
+    ...tapped.flatMap(({ symbol }) => symbol && symbol !== 'generic' ? [{ color: symbol.color, at: null }] : [])];
+  return { colored: colored.sort((a, b) => order(a.color) - order(b.color)), generic: BigInt(tapped.filter(({ symbol }) => symbol === 'generic').length) };
+}
 /** "{4}{G}{U}", core's exact generic amount included. */
 export function costText(cost: ManaCost): string {
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
@@ -130,8 +140,11 @@ export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, de
   const advised = advice && advice !== 'failed' ? advice.advice : null;
   if (!advice || advice === 'failed' || !advised || advised.kind === 'none' || !decision || revision === null || advice.token !== decision.token
     || advice.revision !== revision || decision.shape.shape !== 'pay' || paymentStack(decision, view) !== advised.stack) return null;
-  return { stack: advised.stack, resolving: !!view.stack.at(-1)?.cast_complete, token: decision.token, plan: advised.kind === 'plan' ? advised.activations : [] };
+  return { stack: advised.stack, resolving: announced(view.stack.at(-1)), token: decision.token, plan: advised.kind === 'plan' ? advised.activations : [] };
 }
+
+/** Whether core finished putting `entry` on the stack: cast, activated, or a copy, which is never cast (CR 707.10). */
+export const announced = (entry: View['stack'][number] | undefined) => !!entry && (entry.cast_complete || !!entry.spell_copy);
 
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
 const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color']);
@@ -143,7 +156,7 @@ const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color'
 export function autoPayState(run: AutoPayRun, decision: Decision | null | undefined, view: View): 'running' | 'done' | 'stopped' {
   if (decision?.token === run.token) return 'running';
   const entry = view.stack.find((row) => row.handle === run.stack);
-  if (!run.resolving) return !entry || entry.cast_complete ? 'done' : 'stopped';
+  if (!run.resolving) return !entry || announced(entry) ? 'done' : 'stopped';
   return entry && decision?.player === view.viewer && MANA_REASONS.has(decision.reason.reason) ? 'stopped' : 'done';
 }
 

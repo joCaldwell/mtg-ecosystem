@@ -65,10 +65,26 @@ impl Game {
         &mut self,
         budget: Budget,
     ) -> (AdvanceReport, [Vec<VisibleTableEvent>; 4]) {
+        self.collect_table_events(|game| game.advance_with_report(budget))
+    }
+
+    /// A witness script may advance several times before the next frame.
+    #[cfg(feature = "testkit")]
+    pub fn capture_table_events(
+        &mut self,
+        script: impl FnOnce(&mut Self),
+    ) -> [Vec<VisibleTableEvent>; 4] {
+        self.collect_table_events(script).1
+    }
+
+    fn collect_table_events<T>(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> (T, [Vec<VisibleTableEvent>; 4]) {
         self.committed.table_events = Some(Box::default());
-        let report = self.advance_with_report(budget);
+        let result = run(self);
         let events = self.committed.table_events.take().unwrap_or_default();
-        (report, events.published)
+        (result, events.published)
     }
 
     pub fn fork(&self) -> Self {

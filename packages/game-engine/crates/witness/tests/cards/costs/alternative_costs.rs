@@ -33,6 +33,13 @@ fn alternative_cost_and_graveyard_scenarios() {
             "zone 0=E; life 1=38",
         ),
         (
+            "a returned creature keeps haste through recovery until end-step sacrifice",
+            &[record!("d1a6aa5f-2ad6-4bc7-82f0-4262f66af730")],
+            "0B Apprentice Necromancer; 0G Grizzly Bears; 0B Swamp",
+            "act 0; t 1; pay 2; settle; chk zone 1=B; recover; to Attackers; chk has_offer=1; atk 1->1; to End; settle_order",
+            "zone 1=G0; life 1=38",
+        ),
+        (
             "graveyard activated ability returns to battlefield tapped once",
             &[TUNNEL_RATS],
             "0G Tunnel Rats; 0B Tunnel Rats; 0B Swamp*10",

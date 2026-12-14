@@ -9,6 +9,20 @@
   vertical-align: middle;
 }
 
+/* A card in another seat's pile: its owner's colour along the button's foot,
+   so the label keeps its length. */
+.owned { position: relative; }
+.owned::before {
+  content: '';
+  position: absolute;
+  inset-inline: 1rem;
+  inset-block-end: 3px;
+  block-size: 2px;
+  border-radius: 1px;
+  background: var(--game-seat);
+  pointer-events: none;
+}
+
 /* The one bar sits above the table, so it never covers a card. */
 .live { block-size: 100%; display: flex; flex-direction: column; min-inline-size: 0; }
 .live > :first-child { flex: none; }
@@ -53,11 +67,10 @@
 .row > * { flex: none; }
 .row.over { order: -1; flex: none; block-size: 2.5rem; }
 /* The decision bar inside an open card grid's footer, under its cards. */
-.inGrid { background: none; box-shadow: none; }
 /* Reserve the longer finish label and key throughout declaration payment. */
 .declarationFinish { min-inline-size: 12rem; justify-content: center; }
 /* A card in a bar button: one fixed width, so art never changes a button's width. */
-.band > section :is(button, [role="group"]) > .thumb, .inGrid :is(button, [role="group"]) > .thumb { inline-size: calc(1.75rem * 488 / 680); block-size: 1.75rem; margin: 0 2px 0 -6px; }
+.band > section :is(button, [role="group"]) > .thumb { inline-size: calc(1.75rem * 488 / 680); block-size: 1.75rem; margin: 0 2px 0 -6px; }
 
 .warning {
   padding: 1.25rem;
@@ -70,13 +83,12 @@
 }
 .warning::backdrop { background: rgb(0 0 0 / .45); }
 .warning p { margin: .5rem 0 1rem; color: var(--game-soft); }
-/* A convoke tap's paid symbols before the prompt; the room after them stays blank. */
-.taps { display: inline-flex; gap: 2px; margin-inline-end: 6px; vertical-align: -3px; }
-.room { display: contents; }
 /* A cost every choice adds, such as escalate's, above the choices in their tray. */
 .choiceNote { --game-mana-size: 1.125rem; flex-basis: 100%; padding: 4px 6px 2px; color: var(--game-soft); font: 500 .8125rem/1.3 var(--game-sans); }
-.room > * { visibility: hidden; }
 /* A commit whose label switches: both share one cell, so it keeps the wider's room. */
 .labels { display: inline-grid; justify-items: center; }
 .labels > * { grid-area: 1 / 1; }
 .labels > [aria-hidden] { visibility: hidden; }
+/* The decision's Gallery, held hidden in place under a browsed pile. */
+.held { block-size: 100%; }
+.held[data-held] { position: absolute; inset: 0; visibility: hidden; }

@@ -28,11 +28,11 @@ fn chosen_mana_sacrifices_undo_tokens_colors_and_rechecks() {
     );
     exec(&mut g, "cast 3");
     for (m, total) in members.into_iter().zip([2, 4]) {
-        begin(&mut g, true);
-        assert_eq!(g.req().reason, Reason::SacrificeCost);
-        assert_restorable(&g);
-        Driver::pick_object(&mut g, m);
-        g.req();
+        let c = m.card.0;
+        exec(
+            &mut g,
+            &format!("mana 0; req; chk reason=SacrificeCost; restore; pickc {c}; req"),
+        );
         assert!(g.current(m).is_err());
         check(&g, &format!("mana 0=C:{total}"));
         g = restore_snapshot(&g, &g.snapshot().unwrap());
@@ -61,9 +61,7 @@ fn chosen_mana_sacrifices_undo_tokens_colors_and_rechecks() {
         .unwrap()
         .clone();
     let hist = g.state.rules.history.clone();
-    exec(&mut g, "cast 2");
-    begin(&mut g, true);
-    assert_eq!(g.req().reason, Reason::SacrificeCost);
+    exec(&mut g, "cast 2; mana 0; req; chk reason=SacrificeCost");
     Driver::pick_object(&mut g, tok.id);
     exec(&mut g, "req; restore");
     assert!(g.current(tok.id).is_err());
@@ -77,9 +75,7 @@ fn chosen_mana_sacrifices_undo_tokens_colors_and_rechecks() {
         "any; 0B Phyrexian Altar; 0B Grizzly Bears; 0H Rapacious Dragon; libs Forest*4",
     );
     let (bears, before) = (g.obj(1), g.current(g.obj(1)).unwrap().clone());
-    exec(&mut g, "cast 2");
-    begin(&mut g, true);
-    exec(&mut g, "pickc 1; col G; req");
+    exec(&mut g, "cast 2; mana 0; pickc 1; col G; req");
     check(&g, "mana 0=G:1");
     assert!(g.current(bears).is_err());
     exec(&mut g, "finish_undo; req; restore");
@@ -91,7 +87,7 @@ fn chosen_mana_sacrifices_undo_tokens_colors_and_rechecks() {
         "any; 0B Skirk Prospector; 1>0B Skirk Prospector; 2B Skirk Prospector; 0B Grizzly Bears; libs Forest*4",
     );
     let [src, stolen] = [0, 1].map(|i| g.obj(i));
-    begin(&mut g, false);
+    exec(&mut g, "mana 0");
     assert_eq!(
         g.req().candidates,
         [src, stolen].map(|object| Candidate::Object { object })
@@ -146,8 +142,7 @@ fn chosen_sacrifice_restores_each_exile_redirect() {
             g.stored_handle_for(PlayerId(0), member).unwrap(),
             g.state.rules.history.clone(),
         );
-        exec(&mut g, "cast 1");
-        begin(&mut g, true);
+        exec(&mut g, "cast 1; mana 0");
         g.actual_journal = Some(Box::default());
         exec(&mut g, "pickc 3; req");
         let j = g.actual_journal.take().unwrap();

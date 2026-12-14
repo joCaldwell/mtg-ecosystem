@@ -97,8 +97,9 @@ fn copy_of(
 
 /// CR 707.2, 707.8a: the permanent a copy reads: an announced battlefield
 /// permanent of any controller, or the ability's own source; with
-/// `references`, also the source's host or a trigger event's object. Any
-/// other referent rejects as `verb`'s `copy_of:original`.
+/// `references`, also the source's host, a trigger event's object or a
+/// bound member (the checker proves it one permanent). Any other referent
+/// rejects as `verb`'s `copy_of:original`.
 pub(super) fn copied_permanent(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
@@ -117,7 +118,11 @@ pub(super) fn copied_permanent(
     } else {
         match super::referent::permanent(cx, what)? {
             kir::Ref::Source => Ok(kir::Ref::Source),
-            original @ (kir::Ref::AttachedTo | kir::Ref::EventObject { .. }) if references => {
+            original @ (kir::Ref::AttachedTo
+            | kir::Ref::EventObject { .. }
+            | kir::Ref::BoundVar { .. })
+                if references =>
+            {
                 Ok(original)
             }
             _ => Err(operand(verb, "copy_of:original")),

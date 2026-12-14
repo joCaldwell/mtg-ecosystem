@@ -6,12 +6,15 @@ const URZA: &str = record!("6a448862-e8d8-4a08-8e3d-5460afa29b4d");
 const JUGGERNAUT: &str = record!("4893a301-29a8-4a0e-845c-8ddb5cb8db25");
 const NECRODUALITY: &str = record!("d36acdfe-2b1b-4c19-8b81-0b3127e480fe");
 const GRAVECRAWLER: &str = record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f");
+const CLONE_LEGION: &str = record!("690bd111-5b32-4156-b650-9afad3d6ef3d");
 
 /// CR 707.9a-b: Irenicus's copy has flying and isn't legendary, so it stays
 /// beside its legendary original and restores from its recipe. CR 707.9b,
 /// 707.9d: Urza's copy is a 1/1 Soldier artifact creature (then +2/+2), of
 /// a noncreature artifact or of a creature whose defining ability is not
-/// copied. CR 608.2h: Necroduality copies the Zombie that entered.
+/// copied. CR 608.2h: Necroduality copies the Zombie that entered. CR
+/// 608.2f: Clone Legion copies each of the target player's creatures in
+/// one token event.
 #[test]
 fn token_copy_exceptions_and_referenced_originals() {
     run(
@@ -37,6 +40,20 @@ fn token_copy_exceptions_and_referenced_originals() {
         "0B Necroduality; 0H Gravecrawler; 0B Swamp",
         "play 1 pay=2; settle; restore",
         "tok 0:Gravecrawler=1; zone 1=B; subtypes T0=Zombie",
+    );
+    let g = run(
+        &[CLONE_LEGION, KRENKO_MOB_BOSS],
+        "0H Clone Legion; 0B Island*9; 0B Krenko, Mob Boss; 1B Grizzly Bears; 1B Isamaru, Hound of Konda",
+        "play 0 t=p1 pay=1..=9; settle",
+        "tok 0=2; tok 0:Grizzly Bears=1; tok 0:Isamaru, Hound of Konda=1; tok 1=0",
+    );
+    assert!(
+        g.trace()
+            .records
+            .iter()
+            .any(|e| matches!(&e.record, EvidenceRecord::Batch { batch }
+        if matches!(&batch.group, EventGroup::Simultaneous { occurrences } if occurrences.len() == 2
+            && occurrences.iter().all(|o| matches!(o, ProposedEvent::CreateTokens { .. })))))
     );
 }
 

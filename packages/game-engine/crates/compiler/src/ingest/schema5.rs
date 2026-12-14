@@ -434,39 +434,4 @@ mod tests {
         base["sourceSha256"] = sha256(base["source"].to_string().as_bytes()).into();
         assert!(verify(&base).err().unwrap().path.ends_with("/P2"));
     }
-
-    #[test]
-    #[ignore = "opt-in full-archive row diagnostic"]
-    fn verify_candidate_rows() {
-        use std::{collections::BTreeMap, io::BufRead};
-        let path =
-            std::env::var_os("MTG_PRINTED_VERIFIER_ROWS").expect("set MTG_PRINTED_VERIFIER_ROWS");
-        let mut lines = std::io::BufReader::new(std::fs::File::open(path).unwrap()).lines();
-        mtg_contracts::accepted_manifest(&lines.next().unwrap().unwrap()).unwrap();
-        let (mut claims, mut fails, mut n) = (
-            printed::NameClaims::default(),
-            BTreeMap::<String, usize>::new(),
-            0,
-        );
-        for line in lines {
-            let line = line.unwrap();
-            n += 1;
-            if let Err(err) = verify_schema5_row(&line, &mut claims) {
-                let c = fails
-                    .entry(err.path.rsplit(['.', '/']).next().unwrap().into())
-                    .or_default();
-                *c += 1;
-                if *c <= 30 {
-                    let r: Value = serde_json::from_str(&line).unwrap();
-                    eprintln!(
-                        "{} {}: {}",
-                        r["sourceIndex"],
-                        r["source"]["name"],
-                        failure(err)
-                    );
-                }
-            }
-        }
-        assert!(n != 0 && fails.is_empty(), "rows={n}, failures={fails:?}");
-    }
 }

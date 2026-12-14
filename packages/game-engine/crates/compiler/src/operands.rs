@@ -745,8 +745,13 @@ pub(crate) fn variant<T: std::fmt::Debug>(value: &T) -> String {
 /// excludes that ability's exact source. Composition proves the referent
 /// for every such operand before lowering
 /// ([`Resolution::source_exclusions`](crate::resolution::Resolution::source_exclusions)); a spell's "other"
-/// names an antecedent instead and rejects here.
-pub(crate) fn lower_board_set(what: &ast::ObjectRef, context: Context) -> Result<SetExpr, Failure> {
+/// names an antecedent instead and rejects here. A printed X is the
+/// announced X only when `announced` holds (no sentence binds X).
+pub(crate) fn lower_board_set(
+    what: &ast::ObjectRef,
+    context: Context,
+    announced: bool,
+) -> Result<SetExpr, Failure> {
     if let Some(rest) = picked_rest(what) {
         return Ok(rest);
     }
@@ -755,7 +760,9 @@ pub(crate) fn lower_board_set(what: &ast::ObjectRef, context: Context) -> Result
         ast::ObjectRef::Each(set) => &set.filter,
         other => return Err(operand("set", format!("ref_{}", variant(other)))),
     };
-    Ok(SetExpr::battlefield(board_filter(filter, context, true)?))
+    Ok(SetExpr::battlefield(board_filter(
+        filter, context, announced,
+    )?))
 }
 
 /// The predicate of a battlefield operand read at resolution, ending with
@@ -2344,12 +2351,15 @@ pub(crate) fn lower_token_recipe(
             return Err(unsupported("effects.token.keywords", "repeated changeling"));
         }
     };
-    // CR 702.16a: a token's fixed-colour protection lowers through the
-    // printed creature's mapping (each colour an independent ability).
+    // CR 702.16a, 702.14c: a token's fixed-colour protection and basic
+    // landwalk lower through the printed creature's mappings.
     let keywords = keywords
         .iter()
         .filter(|k| !changeling(k))
         .map(|k| {
+            if k.keyword == "landwalk" {
+                return crate::compose::keywords::landwalk(kind, k).map(|w| vec![w]);
+            }
             if k.keyword == "protection" && crate::compose::keywords::parameters(k) == ["from"] {
                 return crate::compose::keywords::fixed_color_protection(
                     CardKind::Creature,
@@ -3394,12 +3404,14 @@ pub(crate) fn chosen_cards(
 }
 
 /// CR 601.2c, 608.2b. Bind a graveyard card with the printed ownership
-/// and characteristic restrictions.
+/// and characteristic restrictions. A printed X is the announced X only
+/// when `announced` holds (no sentence binds X).
 pub(crate) fn bind_graveyard_target(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     what: &ast::ObjectRef,
     own_only: bool,
+    announced: bool,
 ) -> Result<u32, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let (filter, selection, optional) = target_occurrence(what)?;
@@ -3442,6 +3454,12 @@ pub(crate) fn bind_graveyard_target(
             && property.comparison.op == ast::ComparisonOp::Le
             && matches!(&*property.comparison.value, ast::Amount::X(_)))
     });
+    if at_most_x && !announced {
+        return Err(unsupported(
+            "bindings",
+            "bound X in a card mana-value bound",
+        ));
+    }
     if at_most_x {
         printed.properties = None;
     }

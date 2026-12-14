@@ -9,6 +9,7 @@ mod hand_choices;
 mod prefix_choices;
 mod revealed_prefix;
 
+const UGINS_INSIGHT: &str = record!("ad7b9db0-e061-4360-9b81-0408d18d971d");
 const CAVALIER: &str = record!("08e2fead-53e9-445b-8fd1-c108bb09d81c");
 const ELIXIR: &str = record!("204b71fc-4d5f-40dd-903d-56c733171d84");
 const WAND: &str = record!("dbf7d799-98c9-4dc6-a58c-258bd9c19425");
@@ -34,6 +35,8 @@ const STOCK_UP: &str = record!("2251e34e-4ce8-4452-9dc6-d8cce8583996");
 const LEY_WEAVER: &str = record!("24f1f0e9-8c9b-4f32-95ec-7af883bbeef4");
 const LORE_WEAVER: &str = record!("040f6f11-7fbe-4635-b935-442e41f1e704");
 const ICH_TEKIK: &str = record!("fcbada94-54fe-4330-8303-c46162420228");
+const RIVETEERS_OVERLOOK: &str = record!("5548ff43-e5f6-4a63-8562-a2b1de06d6f5");
+const SNAREMASTER_SPRITE: &str = record!("b0632f1b-14e5-4534-b2c5-af9d557fdcc0");
 
 fn identity(name: &str) -> String {
     oracle_id(FixtureCatalog::Witness.get(), name).to_owned()
@@ -191,6 +194,14 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "zone 3=H0; lib_order 0=4,2",
         ),
         (
+            // CR 608.2h, 701.22a: X is measured as the scry is performed.
+            "Ugin's Insight scries the greatest mana value it controls",
+            &[UGINS_INSIGHT],
+            "profile=r4-library-witness; empty; 0H Ugin's Insight; 0B Island*5; 0B Grizzly Bears; 0L Lightning Bolt; 0L Swamp; 0L Forest; 0L Mountain; 0L Plains; 1L Forest",
+            "cast 0; pay 1..=5; choice; chk reason=0:LibraryPartitionBottom; chk offer_count=2; pickc 7; settle",
+            "zone 8=H0; zone 9=H0; zone 10=H0; lib_order 0=11,7",
+        ),
+        (
             "consider surveil to graveyard then draw",
             &[CONSIDER],
             "profile=r4-library-witness; unstarted; empty; 0H Consider; 0B Island; 0L Grizzly Bears; 0L Swamp; 1L Forest",
@@ -270,6 +281,23 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "profile=r4-library-witness; unstarted; empty; 0H Ich-Tekik, Salvage Splicer; 0B Forest*5",
             "cast 0; pay 1..=5; settle",
             "zone 0=B; tok 0=1; stack=0",
+        ),
+        // CR 603.12: a performed body of several instructions, reading
+        // its own search result.
+        (
+            "tri-land sacrifice fetches a tapped basic and gains 1 life",
+            &[RIVETEERS_OVERLOOK],
+            "profile=r4-library-witness; unstarted; empty; 0H Riveteers Overlook; 0L Swamp; 0L Island; 0L Mountain; 1L Forest",
+            "land 0; choice; chk reason=0:SearchLibrary; chk offer_count=2; recover; pickc 3; settle",
+            "zone 0=G0; zone 3=B; tap 3=y; life 0=41; shuffles 0=1",
+        ),
+        // CR 603.12, 608.2c: "it" names the body's own target.
+        (
+            "paid reflexive taps and stuns its own target",
+            &[SNAREMASTER_SPRITE],
+            "empty; 0H Snaremaster Sprite; 0B Island*3; 1B Grizzly Bears",
+            "cast 0; pay 1; to_choice; opt y; pay 2..=3; t 4; settle",
+            "zone 0=B; tap 4=y; ctr 4:stun=1",
         ),
     ]);
 }

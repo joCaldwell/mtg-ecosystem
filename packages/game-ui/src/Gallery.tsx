@@ -1,0 +1,207 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
+import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
+import { FloatSelect } from './FloatSelect.tsx';
+import { PlayIcon } from './PlayIcon.tsx';
+import { PlayContext, usePlay } from './play-context.ts';
+import { useDrop } from './play-drop.tsx';
+import type { PlayCard } from './play-model.ts';
+import { TableAction, TableDecisionBar } from './TableActions.tsx';
+import type { GalleryDisplay } from './gallery-display.ts';
+import styles from './Gallery.module.css';
+
+// Printed card types, in the type sort's order (CR 300.1).
+const TYPES = ['Artifact', 'Battle', 'Creature', 'Enchantment', 'Instant', 'Kindred', 'Land', 'Planeswalker', 'Sorcery'] as const;
+const typesOf = (card: PlayCard) => {
+  const line = (card.face.typeLine ?? '').split('—')[0]!;
+  return TYPES.filter((type) => line.includes(type));
+};
+type Sort = 'order' | 'name' | 'type';
+const SORTS = [{ value: 'order', label: 'Zone order' }, { value: 'name', label: 'A–Z' }, { value: 'type', label: 'Type' }] as const;
+
+/** A zone's cards over the blurred table (PlayTable's `stage`), from the
+ * pile it opened from: a library search, a graveyard or exile, a large pick
+ * (unified-gallery.html). A grid or a list with a preview, found by name,
+ * type and order. Cards act through PlayTable's adapter like any table card:
+ * the host's candidates pick, the rest select, drag and open menus. With
+ * `eligible`, only those cards act; the others dim and inspect. With
+ * `ordered`, a drag reorders the zone. It holds no rules: what is legal,
+ * how many and where come from the host. Hidden, it keeps its search,
+ * filters and scroll. */
+export function Gallery({ title, detail, cards, zone, eligible, ordered = false, display, onDisplay, onView }: {
+  readonly title: string;
+  /** The host's line under the title, verbatim, such as where found cards go; nothing when absent. */
+  readonly detail?: string | null | undefined;
+  /** In zone order: a pile's top first. */
+  readonly cards: readonly PlayCard[];
+  /** The zone the cards' gestures name, as PlayCardView's. */
+  readonly zone: string;
+  /** The cards the host's decision may take; absent, every card acts. */
+  readonly eligible?: ReadonlySet<string> | undefined;
+  /** A drag inside it reorders the zone (PlayPlace.ordered). */
+  readonly ordered?: boolean | undefined;
+  readonly display: GalleryDisplay;
+  readonly onDisplay: (next: GalleryDisplay) => void;
+  /** Shows the table; the host keeps the Gallery to return to. */
+  readonly onView: () => void;
+}) {
+  const play = usePlay();
+  const [query, setQuery] = useState('');
+  const [type, setType] = useState('');
+  const [sort, setSort] = useState<Sort>('order');
+  const [only, setOnly] = useState(false);
+  const [current, setCurrent] = useState<string | null>(null);
+  const [end, setEnd] = useState(true);
+  const root = useRef<HTMLDivElement>(null);
+  const find = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement | null>(null);
+  const off = (id: string) => eligible !== undefined && !eligible.has(id);
+  const types = useMemo(() => TYPES.filter((t) => cards.some((card) => typesOf(card).includes(t))), [cards]);
+  const needle = query.trim().toLocaleLowerCase();
+  const shown = useMemo(() => {
+    // A face-down card is found by the face its viewer may see.
+    const found = cards.filter((card) => (!only || !off(card.id)) && (!type || typesOf(card).includes(type as never))
+      && (!needle || [card.face.name, card.hiddenFace?.name].some((name) => name?.toLocaleLowerCase().includes(needle))));
+    if (sort === 'order') return found;
+    const rank = (card: PlayCard) => { const at = TYPES.indexOf(typesOf(card)[0]!); return at < 0 ? TYPES.length : at; };
+    return [...found].sort((a, b) => (sort === 'type' ? rank(a) - rank(b) : 0) || a.face.name.localeCompare(b.face.name));
+  }, [cards, only, type, needle, sort, eligible]);
+  const some = eligible !== undefined && cards.some((card) => off(card.id));
+  const list_ = display.view === 'list';
+  const previewed = shown.find((card) => card.id === current) ?? shown[0] ?? null;
+  // Only a whole zone in its own order reorders.
+  const drop = useDrop({ zone, ordered: true }, true, false, ordered && sort === 'order' && !needle && !type && !only);
+
+  // It opens with the keys on its cards; `/` finds while it is shown.
+  useEffect(() => { root.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => {
+    const doc = root.current?.ownerDocument;
+    if (!doc) return;
+    const key = (e: KeyboardEvent) => {
+      const target = e.target as Element | null;
+      if (e.key !== '/' || e.defaultPrevented || root.current?.closest('[inert]')
+        || target?.closest?.('input, textarea, [role="menu"], [role="dialog"]')) return;
+      e.preventDefault();
+      find.current?.focus();
+    };
+    doc.addEventListener('keydown', key);
+    return () => doc.removeEventListener('keydown', key);
+  }, []);
+  const fade = () => { const el = list.current; if (el) setEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 2); };
+  useEffect(() => {
+    const el = list.current;
+    fade();
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(fade);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [shown.length, display.view]);
+
+  // A card the decision may not take inspects instead of acting.
+  const byId = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
+  const guard = (e: MouseEvent<HTMLElement> | KeyEvent<HTMLElement>) => {
+    if ('key' in e && e.key !== 'Enter' && e.key !== ' ') return;
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]');
+    const card = el && byId.get(el.dataset.playId!);
+    if (!card || !off(card.id)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    play.inspect(card, el);
+  };
+  // In the list the hovered or focused card shows in the preview, not over it.
+  const listPlay = useMemo(() => ({ ...play, hover: (card: PlayCard | null) => { if (card) setCurrent(card.id); } }), [play]);
+
+  const clear = () => { setQuery(''); setType(''); setOnly(false); };
+  const cardsShown = shown.map((card) => {
+    const tile = list_
+      ? <PlayCardView key={card.id} card={card} zone={zone} size="row" body={<span className={styles.row}>
+        <span className={styles.art} style={card.face.image ? { backgroundImage: `url("${card.face.image}")` } : undefined} />
+        <span className={styles.caption}><b>{card.face.name}</b><small>{card.face.typeLine}</small></span>
+      </span>}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>
+      : <PlayCardView key={card.id} card={card} zone={zone} size="grid">{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
+    return drop.before === card.id ? [<span key={`gap ${card.id}`} className={styles.gap}>{drop.gap}</span>, tile] : [tile];
+  }).flat();
+  const body: ReactNode = shown.length
+    ? <div ref={(el) => { list.current = el; drop.ref.current = el; }} className={styles.list} role="group" aria-label={`${title}, ${shown.length} shown`}
+      data-end={end || undefined} onScroll={fade} onClickCapture={guard} onKeyDownCapture={guard} {...drop.state} {...drop.handlers}>
+      {cardsShown}{drop.before === null && <span className={styles.gap}>{drop.gap}</span>}
+    </div>
+    : <div className={styles.empty}>{cards.length ? <>No matching cards<TableAction tone="plain" onClick={clear}>Clear filters</TableAction></> : 'Empty'}</div>;
+
+  return <div ref={root} tabIndex={-1} className={styles.gallery} data-view={display.view} aria-label={title}
+    style={{ '--game-gallery-cols': 11 - display.size } as CSSProperties}>
+    <header className={styles.heading}>
+      <h2>{title}</h2>
+      <small>{shown.length === cards.length ? '' : `${shown.length} of `}{cards.length} {cards.length === 1 ? 'card' : 'cards'}</small>
+      {detail && <p className={styles.detail}>{detail}</p>}
+      {some && <button type="button" className={styles.only} aria-pressed={only} onClick={() => setOnly(!only)}>Eligible only</button>}
+      <button type="button" className={styles.peek} onClick={onView}><PlayIcon name="eye" />View table</button>
+    </header>
+    <div className={styles.tools}>
+      <label className={styles.find}>
+        <PlayIcon name="search" />
+        <input ref={find} type="search" aria-label="Search cards" placeholder="Search cards" value={query} onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            if (query) setQuery('');
+            else root.current?.focus({ preventScroll: true });
+          }} />
+      </label>
+      <FloatSelect label="Card type" className={styles.pick} value={type} onChange={setType}
+        options={[{ value: '', label: 'All types' }, ...types.map((t) => ({ value: t, label: t }))]} />
+      <FloatSelect<Sort> label="Sort cards" className={styles.pick} value={sort} onChange={setSort} options={SORTS} />
+      <label className={styles.size} title="Card size" hidden={list_}>
+        <input aria-label="Card size" type="range" min={3} max={8} step={1} value={display.size}
+          onChange={(e) => onDisplay({ ...display, size: Number(e.target.value) })} />
+      </label>
+      <div className={styles.display} role="group" aria-label="Layout">
+        <button type="button" aria-label="Grid" title="Grid" aria-pressed={!list_} onClick={() => onDisplay({ ...display, view: 'grid' })}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 2h6v6H2zM12 2h6v6h-6zM2 12h6v6H2zM12 12h6v6h-6z" /></svg>
+        </button>
+        <button type="button" aria-label="List" title="List" aria-pressed={list_} onClick={() => onDisplay({ ...display, view: 'list' })}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h1m4 0h11M2 10h1m4 0h11M2 16h1m4 0h11" /></svg>
+        </button>
+      </div>
+    </div>
+    <div className={styles.body}>
+      {list_ ? <PlayContext.Provider value={listPlay}>{body}</PlayContext.Provider> : body}
+      {list_ && previewed && <aside className={styles.preview} aria-label="Preview">
+        <button type="button" aria-label={`Inspect ${previewed.face.name}`} onClick={(e) => play.inspect(previewed, e.currentTarget)}>
+          <PlayFaceView face={previewed.face} textOnly={!previewed.face.image} />
+        </button>
+      </aside>}
+    </div>
+  </div>;
+}
+
+/** Both of the Gallery's show/hide labels in one cell, so the bar never
+ * changes width as it toggles. */
+function GalleryToggle({ open, noun, onToggle }: { readonly open: boolean; readonly noun: string; readonly onToggle: () => void }) {
+  const back = `Return to ${noun}`;
+  return <TableAction aria-pressed={!open} onClick={onToggle}>
+    <span className={styles.labels}><span aria-hidden={!open || undefined}>View table</span><span aria-hidden={open || undefined}>{back}</span></span>
+  </TableAction>;
+}
+
+/** The decision bar while a pile is browsed: its name and count, the
+ * show/hide toggle and Close; `options` adds the host's own, such as moves.
+ * It answers nothing. `hold` keeps the outline of the bar it stands in for. */
+export function GalleryBar({ title, noun = title.toLocaleLowerCase(), count, selected, open, options, onToggle, onClose, hold, className }: {
+  readonly title: string;
+  /** What the toggle returns to, such as "graveyard" for "Opal, Graveyard". */
+  readonly noun?: string | undefined;
+  readonly count: number;
+  /** How many cards are selected, when the host moves them. */
+  readonly selected?: number | undefined;
+  readonly open: boolean;
+  readonly options?: ReactNode;
+  readonly onToggle: () => void;
+  readonly onClose: () => void;
+  readonly hold?: boolean | undefined;
+  readonly className?: string | undefined;
+}) {
+  return <TableDecisionBar className={className} label={`Browsing ${title}`} layoutKey={`gallery:${title}`} hold={hold}
+    name="Browsing" progress={selected ? `${selected} selected` : `${count} ${count === 1 ? 'card' : 'cards'}`} prompt={title}
+    options={<>{options}<GalleryToggle open={open} noun={noun} onToggle={onToggle} /></>}
+    commits={<TableAction tone="go" onClick={onClose}>Close</TableAction>} stack />;
+}

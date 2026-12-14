@@ -1716,10 +1716,22 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
     }
 }
 
+// CR 613.4c: scaling by a positive constant preserves the underlying read
+// and its binding. A nonpositive factor remains unsupported.
+fn pt_operand(mut amount: &Amount) -> &Amount {
+    while let Amount::Times { factor, of } = amount
+        && *factor > Quantity::zero()
+    {
+        amount = of;
+    }
+    amount
+}
+
 pub(super) fn pt_modifier_amount(amount: &Amount) -> bool {
-    match amount {
+    match pt_operand(amount) {
         Amount::History { query } => query.static_read(),
-        Amount::Times { factor, of } => *factor > Quantity::zero() && pt_modifier_amount(of),
+        source @ Amount::CountersOn { .. } => condition_amount(source),
+        Amount::CountPlayers { players } => players.is_opponents_of_you(),
         other => cda_amount(other),
     }
 }
@@ -2742,8 +2754,8 @@ impl crate::StaticAbility {
                 // the change applies to it. Mana value is copiable (CR 202.3,
                 // 707.2, 708.2): only layer 1 changes it, and a layer-7 read
                 // sees the result of every layer-1 effect (CR 613.8a), so it
-                // depends on no other effect. Every other read of the member
-                // is rejected.
+                // depends on no other effect. Only additive modifications may
+                // also read counters on the recipient (CR 122.1, 613.4c).
                 let member_read = |amount: &Amount| {
                     affects.member().is_some_and(|id| {
                         *amount
@@ -2753,10 +2765,16 @@ impl crate::StaticAbility {
                             }
                     })
                 };
+                let modifier_member = |amount: &Amount| {
+                    member_read(amount)
+                        || matches!(pt_operand(amount),
+                        Amount::CountersOn {object: Ref::BoundVar { id }, counter: Some(kind)}
+                        if Some(*id) == affects.member() && *kind != CounterKind::Loyalty)
+                };
                 if affects.member().is_some()
                     && !changes.iter().any(|change| match change {
                         Change::PowerToughness { power, toughness } => {
-                            member_read(power) || member_read(toughness)
+                            modifier_member(power) || modifier_member(toughness)
                         }
                         Change::SetPowerToughness { power, toughness } => {
                             [power, toughness].into_iter().flatten().any(member_read)
@@ -2768,16 +2786,14 @@ impl crate::StaticAbility {
                 }
                 for change in changes {
                     let supported = match change {
-                        // CR 608.2h, 613.4c: an additive change is fixed or
-                        // a nonnegative count of public objects read through
-                        // layers 1-5, the values a CDA may read (CR 604.3),
-                        // so it never depends on a layer-7 result.
+                        // CR 613.4c, 613.8a: live opponents and counters
+                        // on objects are independent of layer-7 results.
                         Change::PowerToughness { power, toughness } => {
                             creature_type_scope(affects, definition)
                                 && [power, toughness].into_iter().all(|n| {
                                     n.as_fixed().is_some()
                                         || pt_modifier_amount(n)
-                                        || member_read(n)
+                                        || modifier_member(n)
                                 })
                         }
                         Change::SetPowerToughness {

@@ -218,16 +218,16 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
     }
 }
 
-pub(super) fn tap_payment(txn: &RulesTxn) -> (&'static str, &'static str) {
+pub(super) fn tap_payment(txn: &RulesTxn) -> &'static str {
     if txn
         .top()
         .ok()
         .and_then(|e| txn.stack_definition(e).ok())
         .is_some_and(|d| d.convoke)
     {
-        ("Tap creatures for convoke", "Convoke")
+        "Convoke"
     } else {
-        ("Tap artifacts for improvise", "Improvise")
+        "Improvise"
     }
 }
 
@@ -238,7 +238,6 @@ pub(super) fn chosen(
     use CostChoiceAction::*;
     let spending = matches!(txn.state.rules.frame, Frame::SpendMana { .. });
     let (prompt, action) = match action {
-        Tap if spending => tap_payment(txn),
         Tap if matches!(txn.state.rules.frame, Frame::ChosenObjectCost { .. })
             && txn
                 .top()

@@ -65,7 +65,6 @@ pub(super) fn lower(
     abilities: &[ast::GainedAbility],
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     // CR 400.7j, 611.2a, 702.62a: only the card this ability just
     // exiled gains the keyword and both exile triggers.
     let Some(duration) = duration else {
@@ -82,6 +81,24 @@ pub(super) fn lower(
             return Ok(cx.act(continuous::effect(
                 what,
                 kir::Change::suspend_grant(cx.source_block),
+                kir::Until::Indefinite,
+            )));
+        }
+        // CR 611.2a, 400.7: no stated duration. The keyword follows
+        // just this battlefield incarnation, even after the source leaves.
+        if let ast::EffectGainAbilitiesWhat::ObjectRef(object) = what
+            && let Some(recipient) = card_result::single_entry_result(cx, object)?
+        {
+            let keywords = abilities
+                .iter()
+                .map(keyword)
+                .collect::<Result<Vec<_>, _>>()?;
+            if !mtg_contracts::supported_temporary_keywords(&keywords) {
+                return Err(step("gain-abilities", "unsupported_keyword_list"));
+            }
+            return Ok(cx.act(continuous::effect(
+                recipient,
+                vec![kir::Change::AddKeywords { keywords }],
                 kir::Until::Indefinite,
             )));
         }

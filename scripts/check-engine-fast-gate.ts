@@ -74,10 +74,10 @@ function gateCacheDir(env: NodeJS.ProcessEnv): string {
 /**
  * Exact content key covering every file in RUST_AREA, rustc/clippy versions,
  * gate driver scripts and relevant Cargo/test environment overrides. Returns
- * null when caching is disabled (MTG_ENGINE_GATE_NO_CACHE=1) or probing fails.
+ * null when probing fails. MTG_ENGINE_GATE_NO_CACHE=1 skips only the lookup, so
+ * a forced uncached gate still seeds the cache for later unchanged reruns.
  */
 export function rustGateCacheKey(root: string, env: NodeJS.ProcessEnv): string | null {
-  if (env.MTG_ENGINE_GATE_NO_CACHE === "1") return null;
   const git = (...args: string[]) => {
     const r = spawnSync("git", ["--no-optional-locks", ...args], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     return r.status === 0 ? r.stdout : null;
@@ -615,6 +615,11 @@ export async function runFastGate(
       rust: selection.rust,
       skipped: gatePhases.map(p => p.label).filter(label => !selection.run.has(label)),
     });
+    // 0. Fail in the first second, not after Cargo, when client-typecheck's installs are missing.
+    if (selection.run.has(clientTypecheck.label)) {
+      const deps = await measuredCommand("client-deps", clientTypecheck.command, [...clientTypecheck.args, "--deps-only"], { ...options, env, lockFd: undefined });
+      if (deps.code !== 0) return finish(deps.code ?? 1, "client-deps");
+    }
     // 1. Cache preflight (must run under held lock fd 3 before Cargo).
     const preflight = await measuredCommand(cachePreflight.label, cachePreflight.command, [...cachePreflight.args], {
       ...options,
@@ -664,7 +669,7 @@ export async function runFastGate(
 
     const cacheDir = gateCacheDir(env);
     const preRustKey = rustGateCacheKey(options.cwd, env);
-    if (preRustKey && readRustGateCache(cacheDir, preRustKey)) {
+    if (preRustKey && env.MTG_ENGINE_GATE_NO_CACHE !== "1" && readRustGateCache(cacheDir, preRustKey)) {
       options.record({ kind: "rust-gate-cache", hit: true, key: preRustKey });
       console.error(`rust-gate-cache: unchanged Rust inputs ${preRustKey.slice(0, 16)} passed before; reused (MTG_ENGINE_GATE_NO_CACHE=1 to force)`);
       const cachedDiffArgs = reviewDiff.args.map(arg => arg === "--built" ? "--cached" : arg);

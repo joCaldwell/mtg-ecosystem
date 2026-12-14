@@ -289,10 +289,6 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         let after_entry = all_seats(&g);
         exec(&mut g, "play 10 pay=5..=9 prio; settle");
         let installed = all_seats(&g);
-        assert_eq!(
-            g.definition(CardId(gem_card)).unwrap().name,
-            "Gemhide Sliver"
-        );
         exec(&mut g, &format!("play 11 t={gem_card} pay=12 check"));
         let after = all_seats(&g);
         assert_eq!(

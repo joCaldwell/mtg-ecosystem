@@ -160,7 +160,6 @@ pub(super) fn lower(
             let Some(selection) = selection(&movement.what, movement.optional.is_some())? else {
                 return Ok(None);
             };
-            uncounted(cx)?;
             reads_only(
                 s,
                 &["what", "to", "optional", "order", "tapped", "controller"],
@@ -182,7 +181,6 @@ pub(super) fn lower(
             let Some(selection) = selection(&shown.what, shown.optional.is_some())? else {
                 return Ok(None);
             };
-            uncounted(cx)?;
             reads_only(s, &["who", "what", "optional"])?;
             if !matches!(shown.who.as_ref(), ast::PlayerRef::You(_)) {
                 return Err(step("reveal", "revealer"));

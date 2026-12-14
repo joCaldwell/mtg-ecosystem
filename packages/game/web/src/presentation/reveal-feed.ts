@@ -1,0 +1,53 @@
+import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
+import type { LogStep } from './live-log.ts';
+import type { View } from './live-play.ts';
+
+type Revealed = Extract<VisibleTableEvent, { kind: 'revealed' }>;
+type VisibleObject = View['objects'][number];
+
+/** One reveal or look core published (CR 701.20a, 701.20e, 708.9), on the
+ * delta of each seat that saw it: its player's cards, the zone as sent and
+ * the source object as this step or the one before it showed it. */
+export interface Reveal {
+  readonly player: number;
+  readonly from: Revealed['from']['zone'];
+  readonly cards: readonly string[];
+  readonly source: VisibleObject | null;
+}
+
+/** The reveals one step's events carry; `before` is the view before the step. */
+export function revealsIn(events: readonly VisibleTableEvent[], view: View, before: View | null): Reveal[] {
+  const object = (handle: string) => view.objects.find((o) => o.handle === handle) ?? before?.objects.find((o) => o.handle === handle) ?? null;
+  return events.flatMap((e) => e.kind === 'revealed'
+    ? [{ player: e.player, from: e.from.zone, cards: e.cards, source: e.source ? object(e.source) : null }] : []);
+}
+
+/** A reveal the table shows beside its player for a beat; `id` orders them. */
+export interface QueuedReveal extends Reveal { readonly id: number }
+export interface RevealFeed {
+  readonly scope: string;
+  readonly cursor: string | null;
+  readonly view: View | null;
+  readonly next: number;
+  readonly queue: readonly QueuedReveal[];
+}
+
+const MAX_PENDING_REVEALS = 3;
+
+/** Queues the reveals of steps after the first: a reload or reconnect replays nothing. */
+export function observeReveals(feed: RevealFeed | null, scope: string, steps: readonly LogStep[]): RevealFeed {
+  let next: RevealFeed = feed?.scope === scope ? feed : { scope, cursor: null, view: null, next: 0, queue: [] };
+  for (const { cursor, observation, events } of steps) {
+    if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
+    const view = observation.view;
+    const added = next.view ? revealsIn(events ?? [], view, next.view) : [];
+    const [active, ...pending] = next.queue;
+    const latest = [...pending, ...added.map((reveal, i) => ({ ...reveal, id: next.next + i }))].slice(-MAX_PENDING_REVEALS);
+    next = { scope, cursor, view, next: next.next + added.length, queue: added.length ? (active ? [active, ...latest] : latest) : next.queue };
+  }
+  return next;
+}
+
+/** The table finished showing reveal `id`. */
+export const dismissReveal = (feed: RevealFeed, id: number): RevealFeed =>
+  feed.queue[0]?.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed;

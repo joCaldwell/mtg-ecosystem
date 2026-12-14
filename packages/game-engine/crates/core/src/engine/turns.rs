@@ -485,20 +485,14 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     txn.grant_turn_priority()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testkit"))]
 mod tests {
     use super::*;
+    use crate::testkit::FixtureCatalog;
 
     #[test]
     fn land_and_absent_active_transition_capture_consumed_turn_facts() {
-        let raw = include_str!("../../../../tests/fixtures/expected-ir.json");
-        let mut g = Game::new(
-            Prepared::admit(
-                Catalog::read(raw).unwrap(),
-                ScenarioConfig::turns_permanents(),
-            )
-            .unwrap(),
-        );
+        let mut g = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::turns_permanents()));
         let landed = g
             .commit(
                 ProposedEvent::LandPlayed {

@@ -235,6 +235,7 @@ fn linked_source_readable(txn: &RulesTxn, source: ObjectId) -> bool {
         || rules
             .resolution_triggers
             .values()
+            .flatten()
             .any(|watcher| names(watcher.source()))
 }
 /// A link made while its source's ability resolved after the source left is

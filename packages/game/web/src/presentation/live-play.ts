@@ -119,8 +119,6 @@ export interface LiveTableModel extends PlayTableModel {
   /** Every card in a graveyard or exile pile, by pile id, newest first where
    * core gives an order (graveyards); exile comes in core's handle order. */
   readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
-  /** Each opponent's piles by seat handle, shown while their board is. */
-  readonly seatPiles: ReadonlyMap<string, readonly PlayPile[]>;
   /** Every visible object's card by handle off the stack, wherever it is: a
    * decision option naming a card in a pile or a library still has its name
    * and art. A spell's object finds its stack card through `stackAliases`. */
@@ -333,7 +331,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const objectTarget = (t: Target): PlayStackTarget => {
     if (!t.current) return targetInfo(t, 'a target that is gone');
     const object = byHandle.get(t.current);
-    return { ...targetInfo(t, named(t.current)), card: t.current, ...(object ? { seat: seatHandle(object.controller) } : {}) };
+    // A card in a graveyard or exile pile: the arrow can end on its owner's pile.
+    const zone = object?.zone.zone;
+    const pile = object && (zone === 'graveyard' || zone === 'exile') ? `${object.owner === view.viewer ? '' : `${seatHandle(object.owner)}:`}${zone}` : null;
+    return { ...targetInfo(t, named(t.current)), card: t.current, ...(object ? { seat: seatHandle(object.controller) } : {}), ...(pile ? { pile } : {}) };
   };
   const playerTarget = (player: number): PlayStackTarget => ({ label: name(player), seat: seatHandle(player) });
   // CR 601.2d: a divided amount's shares follow the targets in order.
@@ -345,29 +346,33 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => ({
     ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
-    targets: targetsOf(entry), casting: !entry.cast_complete, copy: Boolean(entry.spell_copy),
+    targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.spell_copy),
     source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
   });
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
   // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
   const pileCards = new Map<string, readonly PlayCard[]>();
+  // A library's top card is shown only where core says this viewer knows it
+  // (a public tuck or reveal, or this seat's look: position 1); nothing else is inferred.
+  const knownTop = (owner: number): PlayCard | null => {
+    const row = view.known_library_positions?.find((known) => known.library_owner === owner && known.position === 1);
+    const face = row ? printed.cards.get(row.oracle_id)?.faces[0] : undefined;
+    return face ? { id: `known:${owner}:top`, face: { name: face.name, image: face.image_url ? images(face.image_url, 'library') : null,
+      manaCost: face.mana_cost ?? null, typeLine: face.type_line ?? null, text: face.oracle_text ?? null, stats: null } } : null;
+  };
   const pilesOf = (player: View['players'][number], prefix: string, seat?: string): PlayPile[] => {
     const yard = graveyards.get(player.player) ?? [];
     const exiled = inZone('exile', player.player);
-    const top = yard.at(-1);
+    const top = yard.at(-1), known = knownTop(player.player);
     pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
     return [
-      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...own },
-      { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ...own },
-      { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ...own },
+      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}), ...own },
+      { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ids: yard.map((o) => o.handle), ...own },
+      { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ids: exiled.map((o) => o.handle), ...own },
     ];
   };
-  const seatPiles = new Map(others.map((player) => {
-    const seat = seatHandle(player.player);
-    return [seat, pilesOf(player, `${seat}:`, seat)] as const;
-  }));
   const aliases = stackAliases(view);
   const names: EffectNames = {
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
@@ -404,12 +409,11 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(viewer ? { pool: livePool(viewer, names) } : {}),
     },
     // Pools are public (CR 106.4): each seat's chip shows what it holds.
-    opponents: seats.map((seat, i) => ({ ...seat, pool: livePool(ordered[i]!, names) })),
+    opponents: seats.map((seat, i) => ({ ...seat, pool: livePool(ordered[i]!, names), piles: pilesOf(ordered[i]!, `${seat.id}:`, seat.id) })),
     battlefield: lanes(view.viewer),
     hand: zone('hand', 'Hand', inZone('hand', view.viewer)),
     piles: viewer ? pilesOf(viewer, '') : [],
     pileCards,
-    seatPiles,
     objects: new Map(view.objects.filter((object) => object.zone.zone !== 'stack').map((object) => [object.handle, card(object)])),
     stack,
     passed: (view.passed ?? []).map(seatHandle),
@@ -475,8 +479,8 @@ function counters(object: VisibleObject): PlayBadge[] {
     if (kind.counter === 'minus_one_minus_one') return counterBadge('m1m1', '−1/−1', counter.count);
     if (kind.counter === 'loyalty') return counterBadge('loyalty', 'Loyalty', counter.count);
     if (kind.counter === 'shield') return counterBadge('shield', 'Shield', counter.count);
-    const label = kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name
-      : kind.counter[0]!.toUpperCase() + kind.counter.slice(1);
+    const name = kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name : kind.counter;
+    const label = name[0]!.toUpperCase() + name.slice(1);
     return counterBadge(kind.counter === 'named' ? kind.name : JSON.stringify(kind), label, counter.count);
   });
 }
@@ -662,6 +666,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
   // Modes, X and costs, as the stack section shows them.
   const lines = [
+    entry.spell_copy ? 'Copy' : null,
     entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
       : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
@@ -673,11 +678,10 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.cant_be_countered ? "Can't be countered" : null,
   ].filter((line): line is string => line !== null);
   const facts = [
-    entry.spell_copy ? 'Copy' : null,
     ...lines,
     entry.mana_value != null ? `Mana value: ${entry.mana_value}` : null,
     targetNames.length ? `Target${targetNames.length > 1 ? 's' : ''}: ${targetNames.join(', ')}` : null,
-    entry.cast_complete ? null : 'Being cast',
+    announcing(entry) ?? null,
   ].filter((fact): fact is string => fact !== null);
   // Copies and triggers that read alike, with the same targets, fold into one row.
   const run = (face: PlayFace) => entry.spell_copy || entry.triggered
@@ -706,6 +710,13 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
  * names its active face; once it has gone, its printed card by Oracle
  * identity (all names of a several-faced card, with no text, since which
  * face it had is unknown). */
+/** An entry core has not finished announcing, in words for its kind: a
+ * spell is being cast (CR 601.2), an activated ability activated (CR 602.2),
+ * a trigger put on the stack (CR 603.3). A copy is never cast (CR 707.10). */
+function announcing(entry: View['stack'][number]): string | undefined {
+  return entry.cast_complete || entry.spell_copy ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
+}
+
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;

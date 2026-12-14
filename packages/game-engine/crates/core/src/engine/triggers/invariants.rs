@@ -72,7 +72,10 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn valid_cast_facts(&self, cast: &CastOccurrence) -> Result<bool, String> {
+    pub(in crate::engine) fn valid_cast_facts(
+        &self,
+        cast: &CastOccurrence,
+    ) -> Result<bool, String> {
         valid_cast_facts(self, cast)
     }
 
@@ -1350,16 +1353,14 @@ fn validate_trigger_branch(
                     }
                     _ => {
                         cast.comparison_types.is_empty()
-                            && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, from, not_from }
-                        if player_in(caster, Some(cast.caster), controller)
-                            && cast_zone_holds(*from, *not_from, cast.cast_from, controller)
-                            && (!*targets_source || source.is_some_and(|id| cast.targets.contains(&id)))
+                            && matches!(pattern, EventPattern::Cast { targets_source, target, .. }
+                        if (!*targets_source || source.is_some_and(|id| cast.targets.contains(&id)))
                             && (target.is_empty() || cast.target_facts.iter().any(|f| {
                                 f.zone == Zone::Battlefield
                                     && holds(target, Some(&frozen(f)), controller, f.object,
                                         &identity(f.object))
                             }))
-                            && cast_spell_holds(txn, spell, cast, controller, true, &identity(cast.spell.object)))
+                            && cast_spell_holds(txn, pattern, cast, controller, true, &identity(cast.spell.object)))
                     }
                 }
                 && death_controller.is_none()
@@ -2009,9 +2010,9 @@ fn check_trigger_entry(
         return Err("snapshot immediate mana trigger on stack".into());
     }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
-    if let EffectiveTriggerAbility::Followup { creator } = *ability {
+    if let EffectiveTriggerAbility::Followup { creator, cursor } = *ability {
         txn.validate_resolution_trigger_invocation(
-            creator,
+            ResolutionTriggerKey { creator, cursor },
             entry.source,
             controller,
             *trigger_id,
@@ -2171,9 +2172,9 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("snapshot pending trigger identity invariant".into());
         }
-        if let EffectiveTriggerAbility::Followup { creator } = trigger.ability {
+        if let EffectiveTriggerAbility::Followup { creator, cursor } = trigger.ability {
             txn.validate_resolution_trigger_invocation(
-                creator,
+                ResolutionTriggerKey { creator, cursor },
                 trigger.source,
                 trigger.controller,
                 trigger.id,

@@ -91,7 +91,7 @@
 }
 .action[data-tone="quiet"][data-busy]::after, .action[data-tone="plain"][data-busy]::after { border-color: var(--game-soft); border-inline-end-color: transparent; }
 @keyframes game-action-spin { to { transform: rotate(1turn); } }
-@media (prefers-reduced-motion: reduce) { .action[data-busy]::after { animation-duration: 2s; } }
+@media (prefers-reduced-motion: reduce) { .action[data-busy]::after { animation-duration: 2s; } [data-zone][data-swap] { animation: none; } }
 /* The key that performs it, after the label: a quiet key cap at the
    design system's key size, dimmed while another button holds the key. */
 .keys { display: inline-flex; gap: 3px; margin-inline-start: 2px; }
@@ -106,7 +106,8 @@
   font: 500 .6875rem/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
   opacity: .7;
 }
-.keysIdle kbd { opacity: .35; }
+/* An idle key keeps a whole outlined cap, so it never reads as cut off. */
+.keysIdle kbd { background: none; box-shadow: inset 0 0 0 1px currentColor; opacity: .45; }
 .note { display: inline-flex; align-items: center; gap: .3em; color: var(--game-muted); font: 500 .8125rem/1.3 var(--game-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .note b { color: var(--game-text); font-weight: 650; }
 .note[data-alert] b { color: var(--game-action-alert); }
@@ -244,6 +245,9 @@
 .zc[data-empty] { padding: 0; box-shadow: none; }
 .zr { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .zc > *, .zr > * { flex: none; }
+/* Contents swapped in a held outline fade in; the outline stays still. */
+[data-zone][data-swap] { animation: swap .2s ease-out; }
+@keyframes swap { from { opacity: 0; } }
 /* A prompt that wraps grows the bar upward; C and R stay on its bottom line. */
 .bar:not([data-stacked]) > :is(.zc, .zr) { align-self: end; }
 .toggleProbe { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
@@ -283,6 +287,8 @@
 /* A long option, such as a whole Confluence bundle, wraps in the tray. */
 .tray > .action { block-size: auto; min-block-size: 2.5rem; padding-block: 6px; white-space: normal; text-align: start; line-height: 1.25; }
 .tray > .action [role="img"] { flex-wrap: wrap; min-inline-size: 0; }
+/* Why a pressed answer falls short, in the host's words: whole, never cut. */
+.reason { flex-basis: 100%; margin: 0; padding: 4px 6px; color: var(--game-action-alert); font: 600 .875rem/1.35 var(--game-sans); overflow-wrap: break-word; text-wrap: pretty; }
 .findSlot { display: inline-flex; }
 /* A section of options, such as one opponent's permanents. */
 .heading { color: var(--game-muted); font: 600 var(--game-text-body)/1.3 var(--game-sans); white-space: nowrap; }

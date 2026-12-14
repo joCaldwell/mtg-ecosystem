@@ -89,6 +89,20 @@ fn effect_moves_source(effect: &Effect) -> bool {
     }
 }
 
+/// CR 603.6e, 603.10a: the trigger is the enchanted permanent dying or
+/// leaving the battlefield, which an Aura's own trigger looks back on.
+pub(super) fn host_departure(trigger: &Trigger) -> bool {
+    let what = match trigger {
+        Trigger::Dies(trigger) => &trigger.what,
+        Trigger::Leaves(trigger) => &trigger.what,
+        _ => return false,
+    };
+    matches!(
+        &**what,
+        ast::ObjectRef::Variant29(host) if host.r#ref == ast::ObjectRefVariant29Ref::Enchanted
+    )
+}
+
 pub(super) fn departure(trigger: &Trigger) -> bool {
     let what = match trigger {
         Trigger::AnyOf(trigger) => return trigger.events.iter().any(departure),
