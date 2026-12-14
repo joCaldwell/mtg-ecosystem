@@ -1,0 +1,97 @@
+/* The Gallery over the blurred table (gallery-studies/unified-gallery.html):
+   no panel, a heading, a tool row, then the cards. PlayTable's stage box
+   is its size container. */
+.gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 1em;
+  block-size: 100%;
+  padding: clamp(8px, 2.4cqh, 26px) clamp(10px, 3.4cqw, 52px) 0;
+  color: #fafafa;
+  font: 500 clamp(12px, 1.17cqw, 16px)/1.3 var(--game-sans);
+}
+.gallery:focus { outline: none; }
+.gallery button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.gallery button:focus-visible { outline: 2px solid #ffd883; outline-offset: 2px; }
+.gallery svg { inline-size: 16px; block-size: 16px; flex: none; }
+
+.heading { display: flex; align-items: center; gap: .85em; }
+.heading h2 { margin: 0; font: 700 1.6em/1.1 var(--game-sans); letter-spacing: -.04em; white-space: nowrap; }
+.heading small { font-size: .98em; color: #c5c5be; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.heading .detail { margin: 0; min-inline-size: 0; font-size: .98em; color: #e4e1d7; }
+.gallery .only { font-size: .88em; padding: .48em .85em; border-radius: 20px; background: rgb(255 255 255 / .05); color: #ccc; white-space: nowrap; }
+.gallery .only[aria-pressed='true'] { background: #e4e1d7; color: #111; }
+.gallery .peek { margin-inline-start: auto; display: flex; align-items: center; gap: .5em; padding: 6px; color: #c6c6c3; font-size: .96em; white-space: nowrap; }
+.gallery .peek:hover, .gallery .display button:hover { filter: brightness(1.22); }
+
+.tools { display: flex; align-items: center; gap: 1em; }
+.find { display: flex; align-items: center; gap: 8px; flex: 1; min-inline-size: 0; block-size: 2.9em; padding: 0 10px; border-radius: 9px; background: rgb(255 255 255 / .06); color: #adada9; }
+.find:focus-within { box-shadow: 0 0 0 1px #ebbf7b; }
+.find input { inline-size: 100%; min-inline-size: 0; border: 0; background: none; color: #fff; font: inherit; outline: none; }
+.find input::placeholder { color: #adafae; }
+.tools select { padding: .5em .1em; border: 0; background: none; color: #ddd; font: inherit; outline: none; cursor: pointer; }
+.tools select option { background: #171817; }
+.tools select:focus-visible { outline: 1px solid #ffb776; }
+.size { display: flex; align-items: center; }
+.size[hidden] { display: none; }
+.size input { inline-size: clamp(60px, 8cqw, 108px); block-size: 4px; margin: 0; accent-color: #ece9df; cursor: pointer; }
+.display { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 9px; background: rgb(255 255 255 / .06); }
+.gallery .display button { display: grid; place-items: center; padding: 6px; border-radius: 6px; color: #aaa; }
+.gallery .display button[aria-pressed='true'] { color: #fff; background: rgb(255 255 255 / .13); }
+.display svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+.body { flex: 1; min-block-size: 0; display: flex; gap: 2em; }
+.list {
+  flex: 1;
+  min-inline-size: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--game-gallery-cols, 6), minmax(0, 1fr));
+  align-content: start;
+  gap: clamp(11px, 1.55cqw, 23px);
+  padding: 6px 7px 16px 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / .22) transparent;
+  mask-image: linear-gradient(#000 95%, transparent);
+}
+.list[data-end] { mask-image: none; }
+.list[data-target] { outline: 1px dashed rgb(255 255 255 / .3); outline-offset: -1px; border-radius: 8px; }
+.gap { display: contents; }
+
+/* Cards: no ring but the gold one a selected card wears. A card the
+   decision may not take dims until it is pointed at; it inspects. */
+.list [data-play-card] { --game-ring: transparent; transition: transform .16s, box-shadow .16s; }
+.list [data-play-card]::after { content: none !important; }
+.list [data-play-card]:hover { transform: translateY(-3px); box-shadow: 0 0 0 1px #efdcbe; }
+.list [data-play-card]:focus-visible { --game-ring: #ffd883; }
+.list [data-play-card]:is([data-selected], [data-candidate='picked']) { --game-ring: #ffc857; --game-ring-w: 2px; outline-offset: 2px; box-shadow: 0 3px 10px rgb(0 0 0 / .5); transform: none; }
+.list [data-play-slot]:has(> [data-gallery-off]):not(:hover, :focus-within) { opacity: .37; filter: saturate(.46); }
+.list [data-play-slot]:has(> [data-gallery-off]) [data-play-card] { cursor: zoom-in; }
+
+/* The list: art, name and type in rows, the hovered card in the preview. */
+.gallery[data-view='list'] .list { display: flex; flex-direction: column; gap: 7px; padding-block-start: 0; --game-row-h: 4.25em; }
+.gallery[data-view='list'] .list [data-play-slot] { flex: none; }
+.gallery[data-view='list'] .list [data-play-card] { overflow: hidden; border-radius: 9px; background: rgb(255 255 255 / .024); }
+.gallery[data-view='list'] .list [data-play-card]:hover { transform: none; box-shadow: none; background: rgb(255 255 255 / .086); }
+.gallery[data-view='list'] .list [data-play-card]:is([data-selected], [data-candidate='picked']) { outline-offset: -2px; }
+.row { display: flex; align-items: center; block-size: 100%; inline-size: 100%; }
+.art { flex: none; inline-size: 26%; block-size: 100%; background: center 22% / 121% auto no-repeat; mask-image: linear-gradient(90deg, #000 70%, transparent); }
+.caption { display: flex; flex-direction: column; align-items: start; min-inline-size: 0; padding: 0 1em; font-size: 1.05em; text-align: start; }
+.caption b { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.caption small { margin-block-start: .2em; color: #b4b6b1; font-size: .82em; white-space: nowrap; }
+.preview { position: relative; flex: none; inline-size: 36%; background: radial-gradient(ellipse, rgb(233 189 108 / .15), transparent 70%); }
+/* The face fills its button (PlayFaceView is absolute): the button holds the card's shape, centred, at most 400px tall. */
+.gallery .preview button { position: absolute; top: 50%; left: 50%; translate: -50% -50%; block-size: min(100%, 400px); max-inline-size: 100%; aspect-ratio: 5 / 7; padding: 0; border-radius: 5.5%; overflow: hidden; box-shadow: 0 3px 10px rgb(0 0 0 / .5); cursor: zoom-in; }
+
+.empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #ddd; }
+
+.labels { display: inline-grid; justify-items: center; }
+.labels > * { grid-area: 1 / 1; }
+.labels > [aria-hidden] { visibility: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .list [data-play-card] { transition: none; }
+  .list [data-play-card]:hover { transform: none; }
+}

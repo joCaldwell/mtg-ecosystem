@@ -318,6 +318,8 @@ export interface PlayPlace {
   readonly seat?: string;
   /** The battlefield card the drop landed on (PlayAdapter.cardDrops). */
   readonly card?: string;
+  /** The drop lands in the zone's own order (the Gallery): its cards reorder. */
+  readonly ordered?: boolean;
 }
 
 export interface PlayMenuItem {
