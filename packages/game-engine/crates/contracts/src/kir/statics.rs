@@ -2900,11 +2900,13 @@ impl crate::StaticAbility {
                         }
                         Change::SetPowerToughness { .. } => false,
                         // CR 702.16a: listed colours only; a chosen colour
-                                        // needs a resolving choice, and a source's entry
-                                        // choice is not yet read by a static grant.
+                        // needs a resolving choice, and a source's entry
+                        // choice is not yet read by a static grant.
                         Change::ColorProtection {
                             colors: ColorsValue::Listed { colors },
-                        } => colors_within(colors, 1, 5) && creature_type_scope(affects, definition),
+                        } => {
+                            colors_within(colors, 1, 5) && creature_type_scope(affects, definition)
+                        }
                         Change::ColorProtection { .. } => false,
                         Change::AddKeywords { keywords } => {
                             !keywords.is_empty()

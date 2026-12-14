@@ -156,7 +156,11 @@ pub(super) fn lower(
     let protection = protection.map(|colors| kir::Change::ColorProtection { colors });
     let instruction = cx.act(continuous::effect(
         what,
-        keywords.into_iter().chain(protection).chain(quoted).collect(),
+        keywords
+            .into_iter()
+            .chain(protection)
+            .chain(quoted)
+            .collect(),
         until,
     ));
     let Some(bound) = fresh else {

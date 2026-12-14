@@ -740,7 +740,10 @@ impl Change {
     /// CR 613.1f: a keyword grant, fixed or a colour's protection. Every
     /// site that reads grant semantics asks this, never a variant.
     pub fn grants_keywords(&self) -> bool {
-        matches!(self, Self::AddKeywords { .. } | Self::ColorProtection { .. })
+        matches!(
+            self,
+            Self::AddKeywords { .. } | Self::ColorProtection { .. }
+        )
     }
 
     /// The keywords this grant can give: a chosen colour may be any of the
@@ -751,7 +754,11 @@ impl Change {
             Self::AddKeywords { keywords } => keywords.clone(),
             Self::ColorProtection {
                 colors: ColorsValue::Listed { colors },
-            } => colors.iter().filter_map(|c| keyword_for_color(*c)).copied().collect(),
+            } => colors
+                .iter()
+                .filter_map(|c| keyword_for_color(*c))
+                .copied()
+                .collect(),
             Self::ColorProtection { .. } => KEYWORDS.to_vec(),
             _ => Vec::new(),
         }
@@ -845,7 +852,10 @@ impl Verb {
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
             Self::Continuous { what, changes, .. } => match changes.as_slice() {
-                [change] if change.grants_keywords() || matches!(change, Change::PowerToughness { .. }) => {
+                [change]
+                    if change.grants_keywords()
+                        || matches!(change, Change::PowerToughness { .. }) =>
+                {
                     Some((what, change))
                 }
                 _ => None,

@@ -685,7 +685,10 @@ pub(crate) fn fixed_color_grant(from: &[ast::ProtectionScope]) -> Result<Vec<Col
         }
         keywords
     };
-    Ok(keywords.iter().filter_map(|k| k.fixed_protection_color()).collect())
+    Ok(keywords
+        .iter()
+        .filter_map(|k| k.fixed_protection_color())
+        .collect())
 }
 
 // CR 702.16a,g,h: each printed color is an independent protection ability.

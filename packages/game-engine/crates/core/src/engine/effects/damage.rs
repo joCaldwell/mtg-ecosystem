@@ -81,7 +81,6 @@ impl RulesTxn {
         end_durations(self)
     }
 
-
     // CR 702.16e,g and 616.1: separate printed qualities have separate
     // candidate identities even when a multicolored source matches both.
     #[inline]

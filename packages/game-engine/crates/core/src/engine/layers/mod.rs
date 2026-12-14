@@ -120,9 +120,10 @@ fn reject_simultaneous_timestamp_order(txn: &RulesTxn) -> Result<(), String> {
                 let overlaps = match (grant, removed) {
                     (grant, None) if grant.grants_keywords() => true,
                     (Change::GrantAbility { .. }, None) => true,
-                    (grant, Some(removed)) if grant.grants_keywords() => {
-                        grant.possible_keywords().iter().any(|k| removed.contains(k))
-                    }
+                    (grant, Some(removed)) if grant.grants_keywords() => grant
+                        .possible_keywords()
+                        .iter()
+                        .any(|k| removed.contains(k)),
                     _ => false,
                 };
                 if overlaps

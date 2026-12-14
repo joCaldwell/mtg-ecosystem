@@ -183,7 +183,8 @@ fn historical_chosen_colors(txn: &RulesTxn, colors: &[mtg_contracts::Color]) -> 
 fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
     // CR 611.2c: a granted keyword can also come from a nested step,
     // including a grant on a player action's creation result.
-    let grants = |change: &Change| change.grants_keywords() && change.possible_keywords().contains(&keyword);
+    let grants =
+        |change: &Change| change.grants_keywords() && change.possible_keywords().contains(&keyword);
     txn.static_change_vocabulary().any(grants)
         || catalog_programs(txn).flat_map(|p| &p.instructions).any(
             |Instruction::Kernel { node, .. }| {

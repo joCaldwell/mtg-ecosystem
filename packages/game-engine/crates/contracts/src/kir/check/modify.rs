@@ -973,8 +973,10 @@ impl Walk<'_, '_> {
     fn audit_temporary_grant(&self, what: &SetExpr, changes: &[Change]) -> Result<Tiers, KirError> {
         let granted = changes.iter().take_while(|c| c.grants_keywords()).count();
         let quotes = &changes[granted..];
-        let keywords: Vec<KeywordAbility> =
-            changes[..granted].iter().flat_map(Change::possible_keywords).collect();
+        let keywords: Vec<KeywordAbility> = changes[..granted]
+            .iter()
+            .flat_map(Change::possible_keywords)
+            .collect();
         // CR 113.6, 611.2c, 702.62a: only abilities functioning in
         // exile and markers read there can affect a live exiled result.
         if matches!(
