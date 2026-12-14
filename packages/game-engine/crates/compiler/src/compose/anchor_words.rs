@@ -71,9 +71,9 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
             who,
             options: vec![],
         }));
-        lines.push(part_line(&line, &head, parts[0], |key| {
+        lines.push(part_line(&line, parts[0], |key| {
             (key != "/options" && !key.starts_with("/options/")).then(|| key.to_owned())
-        })?);
+        }));
         typed.push(head);
         anchors.push(Some(Anchor::Choice(words.clone())));
         let mut start = parts[0].len() + 1;
@@ -84,10 +84,10 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
             let ability = option_ability(*option.ability, &words[word])?;
             let shift = start + BULLET.len();
             let prefix = format!("/options/{word}/ability");
-            let mut part = part_line(&line, &ability, text, |key| {
+            let mut part = part_line(&line, text, |key| {
                 let rest = key.strip_prefix(prefix.as_str())?;
                 (rest.is_empty() || rest.starts_with('/')).then(|| rest.to_owned())
-            })?;
+            });
             for at in part.node_starts.values_mut().flatten() {
                 *at = at
                     .checked_sub(shift)
@@ -106,15 +106,16 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
     })
 }
 
-/// One printed part of a split block: its text, its AST and the node starts
-/// `rooted` keeps, re-rooted at the part.
+/// One printed part of a split block: its text and the node starts `rooted`
+/// keeps, re-rooted at the part. The printed-line check has already run and
+/// the returned typed abilities carry the AST from here, so the part keeps no
+/// raw ability.
 fn part_line(
     line: &SourceLine,
-    ability: &ast::Ability,
     text: &str,
     rooted: impl Fn(&str) -> Option<String>,
-) -> Result<SourceLine, Failure> {
-    Ok(SourceLine {
+) -> SourceLine {
+    SourceLine {
         recorded_costs: Default::default(),
         node_starts: line
             .node_starts
@@ -123,8 +124,8 @@ fn part_line(
             .collect(),
         text: text.to_owned(),
         ok: line.ok,
-        ability: serde_json::to_value(ability).map_err(|e| invalid("lines", e.to_string()))?,
-    })
+        ability: Default::default(),
+    }
 }
 
 /// CR 614.12c: an option links only a triggered ability here; it is read
