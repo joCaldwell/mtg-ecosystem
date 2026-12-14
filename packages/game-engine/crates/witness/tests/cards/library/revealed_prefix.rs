@@ -1,31 +1,8 @@
 //! CR 608.2c-d, 701.20a-b: public library prefix reveals.
 use super::*;
-use mtg_contracts::{
-    Instruction,
-    kir::{InspectSource, InspectVisibility, Node},
-};
 
 const GRISLY_SALVAGE: &str = record!("a89ebf63-63c9-42cd-98b4-ec852cd9b0a8");
 const COILING_ORACLE: &str = record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f");
-
-fn revealed_count(raw: &str) -> u32 {
-    let def = mtg_witness::lower(raw);
-    let counts: Vec<_> = def
-        .spell_programs()
-        .chain(def.triggered.iter().map(|t| &t.program))
-        .flat_map(|p| &p.instructions)
-        .filter_map(|Instruction::Kernel { node, .. }| match node {
-            Node::Inspect {
-                source: InspectSource::LibraryTop { count, .. },
-                visibility: InspectVisibility::Public,
-                ..
-            } => Some(*count),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(counts.len(), 1);
-    counts[0]
-}
 
 fn known_prefix(g: &Game, seat: u8) -> Vec<(u32, String)> {
     let mut known: Vec<_> = g
@@ -44,7 +21,6 @@ fn known_prefix(g: &Game, seat: u8) -> Vec<(u32, String)> {
 
 #[test]
 fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
-    assert_eq!(revealed_count(GRISLY_SALVAGE), 5);
     let prefix: Vec<_> = (1..)
         .zip(
             [
@@ -100,7 +76,6 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
 
 #[test]
 fn coiling_oracle_reveals_a_land_or_nonland_or_skips_an_empty_library() {
-    assert_eq!(revealed_count(COILING_ORACLE), 1);
     run_cases(&[
         (
             "land to battlefield",

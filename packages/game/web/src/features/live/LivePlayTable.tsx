@@ -1,6 +1,7 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
+import type { QueuedReveal } from '../../presentation/reveal-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayAmount, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CountPrompt, effectBoard, HotkeySheet, LibraryView, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, PlayZoneView, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayLogCard, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -18,7 +19,7 @@ import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } f
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import { voteProgress, type LiveLogPanel } from '../../presentation/live-log.ts';
 import { artOf, decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
-import type { BeatSpeed } from '../../presentation/live-beats.ts';
+import { heldSeat, type BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
@@ -57,7 +58,7 @@ export interface LiveBeats {
 }
 
 export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, beats }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, beats }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -106,6 +107,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly coin?: QueuedCoin | undefined;
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: (id: number) => void;
+  /** The oldest reveal not yet shown (reveal-feed.ts), its cards resolved. */
+  readonly reveal?: (Omit<QueuedReveal, 'cards'> & { readonly cards: readonly PlayLogCard[] }) | undefined;
+  readonly onRevealDone?: (id: number) => void;
   readonly checkDraft: CheckDraft;
   /** Core's payment advice for the current decision; none means manual payment only. */
   readonly advise?: Advise | undefined;
@@ -395,6 +399,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),
     onDone: onCoinDone,
   } : null;
+  const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player),
+    player: seatHandle(reveal.player) === own ? 'You' : model.opponents?.find((seat) => seat.id === seatHandle(reveal.player))?.name ?? `Seat ${reveal.player + 1}` },
+  onDone: onRevealDone } : null;
   const seatName = (player: number) => player === view.viewer ? 'You'
     : model.opponents?.find((seat) => seat.id === seatHandle(player))?.name ?? `Seat ${player + 1}`;
   const topEntry = view.stack.at(-1);
@@ -610,28 +617,25 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // While core's own fill auto-pays, its projection is what's committed.
   const committed = staging && (running && !manual.length ? staging.projected ?? staging.paid : staging.paid);
   const hint = asked?.mana_hint?.kind;
-  // CR 702.51a, 702.126a: what core offers to tap for this cost and what is
-  // reserved so far, by handle. Core lists each payer's symbols colours
-  // first and keeps the remaining cost on the decision.
+  // CR 702.51a, 702.126a: the offered payers include the reserved ones.
+  // Resend only indices so core can reassign every symbol, even after reload.
   const objectAt = (candidate: number) => { const c = asked?.candidates[candidate]; return c?.candidate === 'object' ? c.object : null; };
   const tapPayers = new Map(produce?.tap_payers.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   const tapReserved = new Map(produce?.tapped.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   const reserveTaps = (picks: NonNullable<typeof produce>['tapped']) => {
     if (manual.length && carryKey) setEdit({ key: carryKey, picks: manual, chooser: null, from: identity });
-    respond({ answer: 'pay', pay: { step: 'tap', picks: [...picks] } });
+    respond({ answer: 'pay', pay: { step: 'tap', picks: picks.map(({ candidate }) => ({ candidate })) } });
   };
-  /** A click on a payer reserves it for the first symbol core lists (a
-   * colour still due before generic); on a reserved one, takes it back. */
   const tapFor = (id: string) => {
     if (!ready || !produce) return;
     const held = tapReserved.get(id), payer = tapPayers.get(id);
     if (held) reserveTaps(produce.tapped.filter(p => p !== held));
-    else if (payer?.pays[0]) reserveTaps([...produce.tapped, { candidate: payer.candidate, symbol: payer.pays[0] }]);
+    else if (payer) reserveTaps([...produce.tapped, { candidate: payer.candidate }]);
   };
   // A source with mana abilities keeps its click for mana; tapping it for
   // the cost is in its menu.
-  const tapsOnClick = (id: string) => (tapPayers.has(id) || tapReserved.has(id)) && !available.has(id);
-  const payer = produce?.tap_payers[0] ?? produce?.tapped[0];
+  const tapsOnClick = (id: string) => tapPayers.has(id) && !available.has(id);
+  const payer = produce?.tap_payers[0];
   const alternative = payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
   // With nothing staged, Undo takes back the last tap reserved, then the
@@ -818,7 +822,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         if (running) return [];
         if (sources) return current && !insufficient ? [
           ...available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [],
-          ...tapPayers.has(id) || tapReserved.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${alternative ?? 'tap'}` : alternative ?? 'Tap', onSelect: () => tapFor(id) }] : [],
+          ...tapPayers.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${alternative ?? 'tap'}` : alternative ?? 'Tap', onSelect: () => tapFor(id) }] : [],
           // A stack's face is a free copy; a reserved copy under it is taken back here.
           ...((held) => held && !tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${alternative ?? 'tap'}`, onSelect: () => tapFor(held) }] : [])(group.find((g) => tapReserved.has(g))),
         ] : [];
@@ -1331,7 +1335,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const prompt = produce && !production && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
     spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
-    tax={spell ? origin.tax : 0n} taps={produce.tapped.length} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
+    tax={spell ? origin.tax : 0n} tapped={produce.tapped} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
     insufficient={insufficient} proceed={proceed ? {
@@ -1425,14 +1429,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return () => window.removeEventListener('keydown', onKey);
   }, [model.opponents]);
   // S focuses the stack: its first object, or the first trigger being ordered.
+  // On a narrow table it opens the stack from its peek, focus following.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 's' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
       if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], [popover], dialog')) return;
       const item = scope.current?.querySelector<HTMLElement>('[data-play-stack] [data-order-id], [data-play-stack] [data-play-card]');
-      if (!item) return;
+      const peek = scope.current?.querySelector<HTMLButtonElement>('[data-play-peek] button:enabled');
+      if (!item && !peek) return;
       e.preventDefault();
-      item.focus();
+      if (item) item.focus();
+      else peek!.click();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1461,7 +1468,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
   // The stack holds the panel open from its first object until the turn ends.
   const [stackHeld, releaseStack] = useStackHold(view.stack.length > 0 || !!beat.stack?.length || stackOrder !== null, view.turn.number);
-  const effectsShown = effectsOpen || (stackHeld && !logOpen);
+  // A narrow table's stack peeks from the band: Effects then opens only when asked.
+  const [stackPeeks, setStackPeeks] = useState(false);
+  const effectsShown = effectsOpen || (stackHeld && !logOpen && !stackPeeks);
   const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals}
       onLight={(line) => setLogLit(line?.lights ? { id: `log:${line.key}`, text: '', source: { name: '' }, ends: 'ongoing', endsLabel: '', duration: '', cards: line.lights.cards ?? [], seats: line.lights.seats ?? [] } : null)} /> }
@@ -1473,12 +1482,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const base = focus && model.seatPiles.has(focus) ? { ...shown, piles: model.seatPiles.get(focus)! } : shown;
     const waits = acting === null || !base.opponents ? base
       : { ...base, opponents: base.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
-    // Life a beat has still to land reads as it was until then.
-    const before = <T extends { readonly id?: string | undefined; readonly life: PlayAmount }>(seat: T): T => {
-      const owed = beat.owed.get(seat.id ?? '');
-      return owed ? { ...seat, life: typeof seat.life === 'number' ? seat.life - owed : String(BigInt(seat.life) - BigInt(owed)) } : seat;
-    };
-    const held = beat.owed.size ? { ...waits, player: before(waits.player), ...(waits.opponents ? { opponents: waits.opponents.map(before) } : {}) } : waits;
+    // Life and hand size a beat has still to land read as they were until then.
+    const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
+      ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
     return beat.stack && held.stack ? { ...held, stack: { ...held.stack, cards: beat.stack } } : held;
   }, [shown, acting, focus, model.seatPiles, beat.stack, beat.owed]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
@@ -1576,9 +1582,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack} onStackPeek={setStackPeeks}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : logOpen ? logLit : null}
-        focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
+        focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
         {...overlay} />
     </div>
     {warn && <dialog ref={dialog} className={styles.warning} aria-label="Pass with mana floating?"

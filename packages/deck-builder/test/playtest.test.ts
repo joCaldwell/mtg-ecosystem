@@ -817,6 +817,22 @@ test("blocks clear when an attacker leaves and marked damage stays until cleared
   t.act({ type: "clear-damage" });
   assert.equal(objects()[ball]!.damage, undefined);
 });
+test("recorded targets save as picked, drop a target that leaves the table and clear when their object leaves the stack", () => {
+  const t = table(["id-squadron-hawk"], 1);
+  const [hawk] = field(t, "id-squadron-hawk"), objects = () => t.view.session.frame.objects;
+  t.act({ type: "token", oracle_id: "id-llanowar" });
+  const elf = ids(t).battlefield.at(-1)!;
+  t.act({ type: "ability", source: hawk, kind: "activated", text: "Deal 1 damage." });
+  const ability = ids(t).stack[0]!;
+  t.act({ type: "targets", id: ability, targets: [{ id: elf }, { seat: 1 }, { id: hawk }] });
+  assert.deepEqual(shown(t).at(-1)!.labels, ["Llanowar Elves", "Opponent 1", "Squadron Hawk"]);
+  t.act({ type: "remove-token", ids: [elf] });
+  assert.deepEqual(reload(t).frame.objects[ability]!.targets, [{ seat: 1 }, { id: hawk }]);
+  t.act({ type: "move", ids: [hawk], zone: "stack", intent: "cast" });
+  t.act({ type: "targets", id: hawk, targets: [{ seat: 0 }] });
+  t.act({ type: "move", ids: [hawk], zone: "battlefield", intent: "resolve" });
+  assert.deepEqual([objects()[hawk]!.targets, objects()[ability]!.targets], [undefined, [{ seat: 1 }, { id: hawk }]]);
+});
 test("an attack on a face-down permanent keeps only its public name when it leaves", () => {
   const t = table([], 1);
   const [ring, land] = field(t, "id-solring", "id-forest");

@@ -68,6 +68,9 @@ pub struct Env<'a> {
     /// CR 607.2d: the source's "as this enters, choose a creature type"
     /// answer is linked to this program, so a hidden-card filter may read it.
     pub linked_type: bool,
+    /// CR 303.4: the source face is an Aura, so its host-departure trigger
+    /// may read [`Ref::SourceSuccessor`].
+    pub aura: bool,
 }
 
 /// What a reference denotes.
@@ -161,14 +164,32 @@ pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError
     check_with_capture(node, env, None)
 }
 
+/// CR 603.7c: what a delayed or reflexive body may read of its creator's
+/// capture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Captured {
+    Nothing,
+    /// [`SetExpr::Captured`]: the captured incarnations.
+    Objects,
+    /// [`Ref::Captured`]: a departed target's facts, which name its
+    /// controller when its domain records one (CR 608.2h).
+    Facts {
+        records_controller: bool,
+    },
+}
+
 /// `nested` is `Some(capture)` for a delayed or reflexive program's body.
 fn check_with_capture(
     node: &Node,
     env: &Env<'_>,
-    nested: Option<bool>,
+    nested: Option<Captured>,
 ) -> Result<DerivedRequirements, KirError> {
     let mut walk = Walk::new(env);
-    walk.capture = nested == Some(true);
+    walk.capture = nested == Some(Captured::Objects);
+    walk.captured_facts = match nested {
+        Some(Captured::Facts { records_controller }) => Some(records_controller),
+        _ => None,
+    };
     walk.nested_trigger = nested.is_some();
     walk.node(node, false)?;
     if node.uses_continuation() {
@@ -179,12 +200,14 @@ fn check_with_capture(
 }
 
 /// CR 107.3, 608.2h: a number `measured_filter` reads as a set is
-/// measured: fixed, X, or a stat of the source, a target or the event's
+/// measured: fixed, X, a count ("where X is the number of ..."; `pred`
+/// audits its set), or a stat of the source, a target or the event's
 /// object, combined by sums and differences.
 fn measured_value(value: &Amount) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         value if value.is_announced_x() => true,
+        Amount::Count { .. } => true,
         Amount::StatOf { object, .. } => matches!(
             object,
             Ref::Source | Ref::Target { .. } | Ref::EventObject { .. }
@@ -443,7 +466,7 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     walk.out.target_slots
 }
 
-/// CR 603.7c: whether a delayed body reads its creator's captured objects.
+/// CR 603.7c: whether a delayed body reads its creator's capture.
 pub fn reads_capture(node: &Node) -> bool {
     let env = scan_env();
     let mut walk = Walk::scan(&env, None);
@@ -638,6 +661,7 @@ fn scan_env() -> Env<'static> {
         // A reads scan admits nothing; definition admission decides it.
         linked_costs: &[],
         linked_type: true,
+        aura: true,
         granted: false,
         context: Context::Spell,
         source_zone: FunctioningZone::Stack,
@@ -659,7 +683,7 @@ fn resolution_trigger_body(program: &SpellProgram) -> Result<&Node, KirError> {
     Ok(node)
 }
 
-/// CR 603.12: a paid reflexive trigger is its own ability, whose
+/// CR 603.12: a reflexive trigger is its own ability, whose
 /// instructions each pass the ordinary audit.
 fn resolution_trigger_instructions(program: &SpellProgram) -> Result<Vec<&Node>, KirError> {
     if program.instructions.is_empty() {
@@ -703,7 +727,10 @@ struct Walk<'a, 'e> {
     required_target: Option<u32>,
     /// CR 603.7c: the enclosing delayed ability supplies a captured result.
     capture: bool,
-    /// Scan only: a body read [`SetExpr::Captured`].
+    /// CR 603.7c: it supplies a departed target's facts; whether they
+    /// record its controller.
+    captured_facts: Option<bool>,
+    /// Scan only: a body read [`SetExpr::Captured`] or [`Ref::Captured`].
     reads_capture: bool,
     /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
     /// may keep no source facts.
@@ -986,6 +1013,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             required_target: None,
             capture: false,
             reads_capture: false,
+            captured_facts: None,
             nested_trigger: false,
             event_subject: None,
             event_reads: None,
@@ -1025,6 +1053,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             required_target: None,
             capture: false,
             reads_capture: false,
+            captured_facts: None,
             nested_trigger: false,
             event_subject,
             event_reads: None,
@@ -1176,6 +1205,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ref::BoundVar { id } => {
                     self.bound_reads.insert(*id);
                 }
+                Ref::Captured => self.reads_capture = true,
                 _ => {}
             }
             if let Some(reads) = &mut self.absent_reads {
@@ -1348,6 +1378,23 @@ impl<'a, 'e> Walk<'a, 'e> {
                 return unaudited("spell host as an object operand");
             }
             Ref::AttachedTo => RefKind::Object,
+            // CR 603.7c: a departed target is read only as its controller.
+            Ref::Captured => return scope("captured target outside its controller"),
+            // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger
+            // finds the card the Aura became in its owner's graveyard.
+            Ref::SourceSuccessor
+                if self.env.aura
+                    && self.env.context == Context::Triggered
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| event.pattern().host_departs()) =>
+            {
+                RefKind::Object
+            }
+            Ref::SourceSuccessor => {
+                return scope("source successor outside an Aura's host-departure trigger");
+            }
             Ref::EventObject { role } => {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
                     return scope("event object outside a triggered ability");
@@ -1429,6 +1476,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             PlayerExpr::Is { who } => self
                 .expect(who, &[RefKind::Player, RefKind::Players], "player")
                 .map(drop),
+            PlayerExpr::ControllerOf {
+                object: Ref::Captured,
+            } if self.captured_facts == Some(true) => Ok(()),
             PlayerExpr::ControllerOf { object } => self
                 .expect(
                     object,
@@ -4059,7 +4109,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         self.resolution_trigger_children(
                             program,
                             &children,
-                            false,
+                            Captured::Nothing,
                             event.as_ref(),
                         )?;
                         self.resolution_trigger();
@@ -4108,20 +4158,32 @@ impl<'a, 'e> Walk<'a, 'e> {
                 let child = resolution_trigger_body(program)?;
                 if let Some(slot) = capture_target.filter(|_| event.watched_target().is_none()) {
                     self.reference(&Ref::Target { slot })?;
+                    let domain = self.domain(slot)?;
+                    // CR 603.7c, 608.2h: any other target is captured as the
+                    // facts the creator's frame recorded; the body reads them
+                    // only as [`Ref::Captured`].
+                    if !domain.is_battlefield_permanent() {
+                        let records_controller = domain.records_controller();
+                        self.resolution_trigger_child(
+                            program,
+                            child,
+                            Captured::Facts { records_controller },
+                        )?;
+                        self.resolution_trigger();
+                        return Ok(());
+                    }
                     // CR 603.7c, 400.7: only the captured permanent, while it
                     // is still the incarnation the creator targeted.
-                    if !self.domain(slot)?.is_battlefield_permanent()
-                        || !matches!(
-                            child,
-                            Node::Do(Verb::Destroy {
-                                what: SetExpr::Captured {},
-                                ..
-                            })
-                        )
-                    {
+                    if !matches!(
+                        child,
+                        Node::Do(Verb::Destroy {
+                            what: SetExpr::Captured {},
+                            ..
+                        })
+                    ) {
                         return unaudited("delayed target capture body");
                     }
-                    self.resolution_trigger_child(program, child, true)?;
+                    self.resolution_trigger_child(program, child, Captured::Objects)?;
                     self.resolution_trigger();
                     return Ok(());
                 }
@@ -4198,7 +4260,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     if !uses_capture {
                         return unaudited("delayed event capture body");
                     }
-                    self.resolution_trigger_child(program, child, true)?;
+                    self.resolution_trigger_child(program, child, Captured::Objects)?;
                     self.resolution_trigger();
                     return Ok(());
                 }
@@ -4215,7 +4277,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         {
                             return unaudited("exiled capture needs the next end step");
                         }
-                        self.resolution_trigger_child(program, child, true)?;
+                        self.resolution_trigger_child(program, child, Captured::Objects)?;
                     }
                     // CR 603.7c: the enclosing program proves the capture's
                     // producer. The child checks its verb and capture read normally.
@@ -4232,7 +4294,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                             },
                         ),
                     ) => {
-                        self.resolution_trigger_child(program, child, true)?;
+                        self.resolution_trigger_child(program, child, Captured::Objects)?;
                     }
                     (
                         None,
@@ -4245,7 +4307,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     ) if *player == PlayerExpr::you(Context::Triggered)
                         && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()) =>
                     {
-                        self.resolution_trigger_child(program, child, false)?;
+                        self.resolution_trigger_child(program, child, Captured::Nothing)?;
                     }
                     (None, Node::Do(Verb::Draw { player, amount }))
                         if player.is_you()
@@ -4254,7 +4316,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         self.resolution_trigger_children(
                             program,
                             &[child],
-                            false,
+                            Captured::Nothing,
                             condition.as_ref(),
                         )?;
                     }
@@ -4267,13 +4329,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                         ),
                     ) if *player == PlayerExpr::you(Context::Triggered) && !event.this_turn => {
                         let step = TriggerCondition::on(event.pattern.clone());
-                        self.resolution_trigger_children(program, &[child], false, Some(&step))?;
+                        self.resolution_trigger_children(
+                            program,
+                            &[child],
+                            Captured::Nothing,
+                            Some(&step),
+                        )?;
                     }
                     (None, Node::Do(Verb::Damage { .. })) if condition.is_some() => {
                         self.resolution_trigger_children(
                             program,
                             &[child],
-                            false,
+                            Captured::Nothing,
                             condition.as_ref(),
                         )?;
                     }
@@ -4296,7 +4363,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 ..
                             },
                         ),
-                    ) => self.resolution_trigger_child(program, child, false)?,
+                    ) => self.resolution_trigger_child(program, child, Captured::Nothing)?,
                     _ => return unaudited("delayed trigger body"),
                 }
                 self.resolution_trigger();
@@ -4350,8 +4417,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                         }
                     }
                 }
-                let child = resolution_trigger_body(program)?;
-                self.resolution_trigger_child(program, child, false)?;
+                // CR 603.12: like a paid body, each instruction passes the
+                // ordinary audit.
+                let children = resolution_trigger_instructions(program)?;
+                self.resolution_trigger_children(program, &children, Captured::Nothing, None)?;
                 self.resolution_trigger();
                 Ok(())
             }
@@ -4369,7 +4438,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         &mut self,
         program: &SpellProgram,
         child: &Node,
-        capture: bool,
+        capture: Captured,
     ) -> Result<(), KirError> {
         self.resolution_trigger_children(program, &[child], capture, None)
     }
@@ -4378,7 +4447,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         &mut self,
         program: &SpellProgram,
         children: &[&Node],
-        capture: bool,
+        capture: Captured,
         event: Option<&TriggerCondition>,
     ) -> Result<(), KirError> {
         super::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
@@ -4386,6 +4455,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             in_combat: event.is_some_and(TriggerCondition::only_in_combat),
             linked_costs: self.env.linked_costs,
             linked_type: false,
+            aura: false,
             granted: false,
             context: Context::Triggered,
             source_zone: self.env.source_zone,

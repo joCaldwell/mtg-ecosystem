@@ -77,7 +77,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [deckSeat, setDeckSeat] = useState<number | null>(null),
     // The pile whose viewer is open: view state only, never saved, so it
     // opens and closes at once and no save's echo can reopen it.
-    [viewer, setViewer] = useState<Zone | null>(null);
+    [viewer, setViewer] = useState<Zone | null>(null),
+    // The stack object whose targets are being picked on the table.
+    [targetingId, setTargeting] = useState<string | null>(null);
   // A focused seat that plays a deck shows its own side: its hand, piles and
   // panel in place of yours (you play every seat). A focused board-only seat
   // shows its board in place of yours.
@@ -205,7 +207,13 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
   const looking = look !== null;
   const options: ModelOptions = { drawn, looking, side };
-  const model = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
+  const targeting = targetingId && f.zones.stack.includes(targetingId) ? targetingId : null;
+  // Picking ends for good once its object leaves the stack: an undo that brings it back does not resume it.
+  useEffect(() => { if (targetingId && !targeting) setTargeting(null); }, [targetingId, targeting]);
+  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The object being targeted wears the accent ring while its targets are picked.
+  const model = useMemo(() => !targeting || !built.stack ? built
+    : { ...built, stack: { ...built.stack, cards: built.stack.cards.map((x) => x.id === targeting ? { ...x, current: true } : x) } }, [built, targeting]);
   const card = useMemo(() => cardMaker(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
   const library = ownedIds(v, "library", side);
   // A pile's press toggles its viewer, or swaps to it from another pile's;
@@ -253,7 +261,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // Each card's own tokens, for its menu's Create token.
   const printings = useTokenPrintings(useMemo(() => [...new Set(Object.values(f.objects).flatMap((o) => o.token ? [] : [o.oracle_id]))], [f.objects]));
   const play = playtestActions(v, act, { viewing: viewer, openViewer, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
-    tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }) }, boardShown ? focusSeat : side, side);
+    tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), targeting, target: setTargeting }, boardShown ? focusSeat : side, side);
   /** Shows a seat by its number, or yours with 0. */
   const showSeat = (seat: number) => () => {
     if (seat === 0) setFocus(null);
@@ -345,7 +353,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "mod+z": (e) => { e.preventDefault(); undo(); },
     "mod+shift+z": (e) => { e.preventDefault(); redo(); },
     // The panel's opener (the pile) may hold focus: Escape closes the panel first.
-    escape: () => (counting ? closePanel() : viewer ? setViewer(null) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
+    // An open zone panel, where targets may be picked too, closes before picking ends.
+    escape: () => (viewer ? setViewer(null) : targeting ? setTargeting(null) : counting ? closePanel() : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
     0: showSeat(0),
     1: showSeat(1),
     2: showSeat(2),
@@ -406,7 +415,12 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} rollButton={rollButton} trayOpen={dialog === "roll"} onNewGame={newGame} gameMenuAt={gameMenuAt}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
-      <div className={styles.area}>
+      {/* Escape ends picking targets before the table's own Escape (selection, stack list), after an open zone panel. */}
+      <div className={styles.area} onKeyDownCapture={(e) => {
+        if (!targeting || viewer || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
+        e.preventDefault();
+        setTargeting(null);
+      }}>
         <PlayTable key={game}
           label="Playtest table"
           stackTurn={`${f.turn}:${f.active}`}

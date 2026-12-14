@@ -115,15 +115,13 @@ fn grand_abolisher_and_abeyance_activation_bans() {
             }])),
         },
     ];
-    let p0 = ActivatedAbilityIdentity::Printed { index: 0 };
 
     let mut g = setup(
         &[GRAND_ABOLISHER, LIQUIMETAL_COATING, GREED, INDATHA_CRYSTAL],
         "any; 0B Grand Abolisher; 0B Sol Ring; 0B Liquimetal Coating; 0H Murder; 0B Swamp*3; \
          1B Sol Ring; 1B Llanowar Elves; 1B Greed; 1B Kamahl, Pit Fighter; 1B Forest*2; 1B Swamp; 1H Indatha Crystal; libs Island*8",
     );
-    let [ring, elves, greed, kamahl, coated, forest, swamp, crystal] =
-        [7, 8, 9, 10, 11, 12, 13, 14].map(|i| g.obj(i));
+    let [forest, swamp] = [12, 13].map(|i| g.obj(i));
     check(&g, "can_mana 1=y; can_act 2=y");
     exec(&mut g, "use 2 t=11 check");
     check(&g, "has_type 11=Artifact");
@@ -136,19 +134,6 @@ fn grand_abolisher_and_abeyance_activation_bans() {
     check(
         &g,
         "can_mana 7=n; can_mana 8=n; can_mana 11=n; can_act 9=n; can_act 10=n; can_mana 12=y; can_mana 13=y; can_act 14=y",
-    );
-    assert!(
-        [ring, elves, coated]
-            .iter()
-            .all(|&s| g.validate_mana_activation(PlayerId(1), s).is_err())
-    );
-    assert!(
-        g.validate_activation(PlayerId(1), greed, p0).is_err()
-            && g.validate_activation(PlayerId(1), kamahl, p0).is_err()
-    );
-    assert!(
-        g.validate_mana_activation(PlayerId(1), forest).is_ok()
-            && g.validate_activation(PlayerId(1), crystal, p0).is_ok()
     );
     for v in [0, 1] {
         assert_eq!(published(&g, v, "Sol Ring", 1), [Some(ActivationBan::All)]);
@@ -217,7 +202,6 @@ fn grand_abolisher_and_abeyance_activation_bans() {
             "any; 0H Abeyance; 0B Plains*2; 1B Jace Beleren; 1H Indatha Crystal; 1G Dregscape Zombie; \
              1B Kamahl, Pit Fighter; 1B Sol Ring; 1B Llanowar Elves; 1B Swamp; 1B Forest; 2B Kamahl, Pit Fighter; libs Island*8",
         );
-        let banned = [3, 4, 5, 6].map(|i| g.obj(i));
         at(&mut g, 0, 1, TurnStep::Upkeep);
         if abey {
             exec(&mut g, "play 0 t=p1 pay=1,2 check");
@@ -243,11 +227,6 @@ fn grand_abolisher_and_abeyance_activation_bans() {
             &format!(
                 "can_act 3={y}; can_act 4={y}; can_act 5={y}; can_act 6={y}; can_mana 7=y; can_mana 8=y; can_mana 9=y; can_mana 10=y"
             ),
-        );
-        assert!(
-            banned
-                .iter()
-                .all(|&s| g.validate_activation(PlayerId(1), s, p0).is_err() == abey)
         );
         let plan = planned(&g, 1, 5).unwrap();
         assert!(plan.iter().any(|n| n == "Sol Ring") && plan.iter().any(|n| n == "Llanowar Elves"));

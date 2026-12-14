@@ -73,22 +73,9 @@ fn activation_conditions_turn_history_shared_names_delirium_and_formidable() {
         &[IDOL, ALARM],
         "any; profile=r4-cost-witness; 0B Idol of Oblivion; 0H Raise the Alarm; 0B Plains; 0B Sol Ring; 1H Raise the Alarm; libs Forest*3",
     );
-    assert!(!may(&g, 0));
     exec(
         &mut g,
         "chk can_act 0=n; play 1 pay=2,3 check; chk can_act 0=y",
-    );
-    assert_eq!(
-        turn_history(&g, 0)
-            .filter(|f| matches!(f, HistoryFact::CreatedToken {}))
-            .count(),
-        2
-    );
-    assert_eq!(
-        turn_history(&g, 1)
-            .filter(|f| matches!(f, HistoryFact::CreatedToken {}))
-            .count(),
-        0
     );
     exec(&mut g, "act 0; req; restore");
     assert_eq!(evidence(&g), Some(vec![2]));

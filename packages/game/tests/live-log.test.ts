@@ -1,9 +1,11 @@
 import { ownOriginImages, seatHandle } from '../web/src/presentation/live-play.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
-import { decisionBudget, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
+import { decisionBudget, heldSeat, owedBy, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
+import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, observeLog, voteProgress, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import type { View } from '../web/src/presentation/live-play.ts';
 import opening from './current-opening.ts';
@@ -80,6 +82,21 @@ test('a card revealed from an opening hand is logged for its owner by Oracle ide
   assert.deepEqual(lines(log), ['You: Kept 7', 'Seat 2: Kept 7', 'Seat 2: Revealed [Bear]', 'Seat 2: Revealed [Relic]', 'You: Revealed [Bear]']);
 });
 
+test('an in-game hand reveal is logged and shown once; a returning cast or the viewer\'s own look is not', () => {
+  const known = (...rows: [number, string][]) => view({ known_searched_hand: rows });
+  const casting = view({ known_searched_hand: [[1, 'bear']], objects: [card('s1', 'relic', stack, 1)], stack: [spell('s1', 1, { cast_complete: false })] });
+  const mine = view({ known_searched_hand: [[1, 'bear'], [0, 'bear']], stack: [spell('s9', 0)] });
+  // Seat 2 reveals a Bear, then Relic leaves its hand to be cast and the cast reverses; you reveal; your spell shows you Seat 2's Alpha.
+  const trail = steps(known(), known([1, 'bear']), casting, known([1, 'bear'], [1, 'relic']), mine, view({ known_searched_hand: [[1, 'bear'], [0, 'bear'], [1, 'alpha']] }));
+  assert.deepEqual(lines(observeLog(null, 'match', trail)), ['Seat 2: Revealed [Bear]', 'You: Revealed [Bear]']);
+  const feed = observeReveals(null, 'match', trail);
+  assert.deepEqual(feed.queue.map(({ player, from, cards }) => ({ player, from, cards })),
+    [{ player: 1, from: 'hand', cards: ['bear'] }, { player: 0, from: 'hand', cards: ['bear'] }]);
+  assert.deepEqual(dismissReveal(feed, 0).queue.map((r) => r.player), [0]);
+  // Across a resume gap another player's new row may be your private look: nothing shows.
+  assert.deepEqual(observeReveals(null, 'match', [trail[0]!, { ...trail[1]!, cursor: String(BigInt(trail[1]!.cursor) + 2n) }]).queue, []);
+});
+
 test('your draws name their cards; another player\'s draws are a count, never a card', () => {
   const a = view({ step: 'upkeep', players: [seat(0, { hand_count: 0 }), seat(1, { hand_count: 3, library_count: 50 })] });
   const b = view({ objects: [card('h1', 'alpha', hand())], players: [seat(0, { hand_count: 1, library_count: 79 }), seat(1, { hand_count: 3, library_count: 50 })] });
@@ -135,6 +152,21 @@ test('stack beats play events in order: a counter after its counterspell, tagged
     [['k3', 'resolved', ['k2', 'k3'], [0, 1], [{ kind: 'appear', id: 't1', creator: 0 }]], ['k2', 'countered', ['countered'], [], []]]);
   const passes = stepBeats('8', { ...before, view: view({ passed: [0] }) }, { ...before, view: view({ passed: [0, 1] }) }, []);
   assert.deepEqual(passes.map((b) => [b.passes, b.fills]), [[true, [1]]]);
+});
+test('a seat chip reads its hand size and life from before each beat until that beat lands', () => {
+  const on = (id: string) => ({ id, seat: seatHandle(1), onStack: {} }) as unknown as PlayCard;
+  const sized = (n: number) => [seat(0), seat(1, { hand_count: n })];
+  const at = { view: view({ priority: 0, passed: [], players: sized(5) }), stack: [on('k2'), on('k3')] };
+  const beats = stepBeats('7', at, { view: view({ players: sized(7) }), stack: [] }, [{ kind: 'resolving', handle: 'k3', passed: [0, 1] }, { kind: 'drawn', player: 1, count: '2' },
+    { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: hand(1) }, { kind: 'resolving', handle: 'k2', passed: [0, 1] },
+    { kind: 'moved', from: hand(1), to: yard(1), successor: 'g1' }, { kind: 'life_changed', player: 1, previous: '40', current: '37' },
+    { kind: 'departed', handle: 'k2', outcome: { result: 'resolved' }, destination: yard(1) }]);
+  const chip = { id: seatHandle(1), life: 37, counters: [handBadge('7')] };
+  const read = (landed: boolean, queue = beats) => { const seat = heldSeat(chip, owedBy(queue, landed)); return [seat.life, seat.counters[0]!.value]; };
+  assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '8'], [37, '7'], [37, '7']]);
+  // A draw whose hidden put-backs were not published (another seat's Brainstorm) holds nothing.
+  const hidden = stepBeats('8', { view: view({ players: sized(0) }), stack: [] }, { view: view({ players: sized(1) }), stack: [] }, [{ kind: 'drawn', player: 1, count: '3' }]);
+  assert.deepEqual(read(false, hidden), [37, '7']);
 });
 test('a trigger the host and bots pass in one page arrives and resolves at speed before the viewer\'s next decision', () => {
   const trigger = { id: 'k9', seat: seatHandle(0), onStack: {} } as unknown as PlayCard;

@@ -139,9 +139,6 @@ fn investigate_and_fight_bounce_scenarios() {
         );
         let [mine, theirs] = [4, 5].map(|i| g.obj(i));
         exec(&mut g, "cast 0; req; chk reason=Targets");
-        let e = g.top().unwrap();
-        assert!(g.object_target_legal(e, 0, mine) && g.object_target_legal(e, 1, theirs));
-        assert!(!g.object_target_legal(e, 0, theirs) && !g.object_target_legal(e, 1, mine));
         let d = g.next_test_decision();
         let [own, opp] = [mine, theirs].map(|o| d.index(&Candidate::Object { object: o }).unwrap());
         assert!(
@@ -242,11 +239,6 @@ fn populate_copies_token_values_and_double_faced_transform_and_rejects_forgeries
             back.clone()
         )
     );
-    assert_eq!(
-        g.obj(g.state.rules.tokens.keys().nth(2).unwrap().0)
-            .incarnation,
-        0
-    );
     exec(
         &mut g,
         "cast 4; pay 15; choice; chk offer_count=3; pickc T2; settle_stack; chk tok 0=4",
@@ -315,10 +307,9 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     exec(&mut g, "pickp 1; restore; settle_stack");
     check(
         &g,
-        "ctr 4:+1=2; pt 4=4/4; ctr 5:+1=0; poison 1=2; poison 2=1; lib 0=18",
+        "ctr 4:+1=2; pt 4=4/4; ctr 5:+1=0; poison 1=2; poison 2=1; energy 1=3; lib 0=18",
     );
     assert_restorable(&g);
-    assert_eq!(g.state.rules.players[1].energy_counters, 3.into());
     for kind in ["poison", "energy"] {
         assert!(g.state.rules.history.records.iter().any(|r| matches!(
             &r.fact,

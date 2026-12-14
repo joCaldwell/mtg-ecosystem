@@ -261,7 +261,14 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       const tray = c > 0 && (!!trayed || chrome + want + c + r > room);
       const wc = tray ? toggle : c;
       const wl = Math.max(low, Math.min(Math.max(l, 200), room - chrome - wc - r));
-      setFit({ key: layoutKey, room, width: Math.min(room, chrome + wl + wc + r), l: wl, c: wc, r, tray, stacked: null });
+      // Each zone then grows to a 2rem grid while the room allows, so
+      // decisions whose words differ a little, such as attackers and then
+      // blockers, open in one outline: R first, then L, then C.
+      const grid = 2 * (parseFloat(getComputedStyle(element.ownerDocument.documentElement).fontSize) || 16);
+      let spare = room - chrome - wl - wc - r;
+      const grow = (w: number) => { const g = Math.max(0, Math.min(Math.ceil(w / grid - 0.01) * grid - w, spare)); spare -= g; return w + g; };
+      const gr = grow(r), gl = grow(wl), gc = wc && grow(wc);
+      setFit({ key: layoutKey, room, width: Math.min(room, chrome + gl + gc + gr), l: gl, c: gc, r: gr, tray, stacked: null });
     }
     setOpen(layoutKey);
   });

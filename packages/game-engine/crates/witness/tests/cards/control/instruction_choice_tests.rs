@@ -1,4 +1,5 @@
 //! CR 401.1, 603.3d, 608.2d, 701.26a–b: resolution instruction choices, impossibility filtering, and candidate labels.
+use super::next_choice;
 use mtg_contracts::kir::ValueKind;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record as r7, setup};
@@ -6,27 +7,6 @@ use mtg_witness::{check, exec, record as r7, setup};
 const TOILS: &str = r7!("a50be01d-821f-4fdc-b12a-4a1a76432a21");
 const PESTERMITE: &str = r7!("83cf4235-eb4e-4c55-839a-f2740d41ed5e");
 const NOT_FORGOTTEN: &str = r7!("e0fa6d08-1808-4a29-b1e4-5cec9d31d798");
-
-fn next_choice(g: &mut Game, q: u64) -> Option<Decision<Rules>> {
-    for _ in 0..16 {
-        let d = Driver::request(g, q);
-        if d.reason != Reason::Priority {
-            return Some(d);
-        }
-        if g.state.rules.stack.is_empty() {
-            g.checked_recoverable();
-            return None;
-        }
-        g.reply(
-            &d,
-            d.pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap(),
-        );
-    }
-    panic!("no boundary")
-}
 
 fn accept_may(g: &mut Game, q: u64) {
     let d = next_choice(g, q).unwrap();

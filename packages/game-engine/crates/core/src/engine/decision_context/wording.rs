@@ -381,12 +381,12 @@ pub(super) fn describe(
         Attackers => {
             commit = Some("Attack");
             empty = Some("No attacks");
-            ("Combat", "Choose attackers and defenders".into())
+            ("Attacks", "Choose creatures to attack with".into())
         }
         Blockers => {
             commit = Some("Block");
             empty = Some("No blocks");
-            ("Combat", "Choose blockers and attackers".into())
+            ("Blocks", "Choose creatures to block with".into())
         }
         AttackDestination => {
             verb = Some("Attack");
@@ -718,13 +718,10 @@ pub(super) fn describe(
         },
         Mana { .. } => {
             if let Shape::Pay {
-                step:
-                    PayStep::Produce {
-                        tap_payers, tapped, ..
-                    },
+                step: PayStep::Produce { tap_payers, .. },
                 ..
             } = &d.shape
-                && (!tap_payers.is_empty() || !tapped.is_empty())
+                && !tap_payers.is_empty()
             {
                 verb = Some(offers::tap_payment(txn).1);
                 if txn.quote_finish_spell_mana(viewer).unwrap_or(false) {

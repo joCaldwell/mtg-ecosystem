@@ -2009,9 +2009,9 @@ fn check_trigger_entry(
         return Err("snapshot immediate mana trigger on stack".into());
     }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
-    if let EffectiveTriggerAbility::Followup { creator } = *ability {
+    if let EffectiveTriggerAbility::Followup { creator, cursor } = *ability {
         txn.validate_resolution_trigger_invocation(
-            creator,
+            ResolutionTriggerKey { creator, cursor },
             entry.source,
             controller,
             *trigger_id,
@@ -2171,9 +2171,9 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("snapshot pending trigger identity invariant".into());
         }
-        if let EffectiveTriggerAbility::Followup { creator } = trigger.ability {
+        if let EffectiveTriggerAbility::Followup { creator, cursor } = trigger.ability {
             txn.validate_resolution_trigger_invocation(
-                creator,
+                ResolutionTriggerKey { creator, cursor },
                 trigger.source,
                 trigger.controller,
                 trigger.id,
