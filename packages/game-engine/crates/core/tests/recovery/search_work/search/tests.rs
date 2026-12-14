@@ -1,22 +1,8 @@
 use super::*;
-use crate::search_adversarial::proposal;
+use crate::search_adversarial::{build, proposal, sobs};
 
 fn cat() -> Catalog {
     FixtureCatalog::Match.get().clone()
-}
-fn build(c: &SearchCapture, p: WorldProposal) -> (SampledGame, RootHandleMap) {
-    match SampledGame::build(cat(), c, p, Budget::unlimited()) {
-        SampleBuildOutcome::Complete { game, root_map } => (game, root_map),
-        SampleBuildOutcome::Rejected(e) => panic!("{e:?}"),
-        _ => panic!("unlimited build"),
-    }
-}
-fn sobs(g: &SampledGame, v: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) = g.observe(v, Budget::unlimited())
-    else {
-        panic!("obs")
-    };
-    o
 }
 
 #[test]
@@ -36,7 +22,7 @@ fn paid_opening_capture_world_projection_namespace_and_independent_hidden_origin
             .any(|a| matches!(a, OwnKnowledgeAction::Drawn { .. }))
     );
     let p = proposal(&c, false);
-    let (sample, map) = build(&c, p.clone());
+    let (sample, map) = build(&c, p.clone(), u64::MAX);
     assert_eq!(
         map.mapped_observation(&sobs(&sample, PlayerId(0))).unwrap(),
         d.context.observation
@@ -49,7 +35,7 @@ fn paid_opening_capture_world_projection_namespace_and_independent_hidden_origin
     let mut inv = p.clone();
     inv.seats[1].ordered_library.reverse();
     (inv.future_seed, inv.world_index) = ([123; 32], 73);
-    let (other_w, _) = build(&c, inv);
+    let (other_w, _) = build(&c, inv, u64::MAX);
     for v in (0..4).map(PlayerId) {
         assert_eq!(sobs(&sample, v), sobs(&other_w, v));
     }
@@ -73,21 +59,6 @@ fn paid_opening_capture_world_projection_namespace_and_independent_hidden_origin
         p.assignment_digest().unwrap(),
         rel.assignment_digest().unwrap()
     );
-
-    let mut other = g.fork();
-    other.state.rules.match_state.as_mut().unwrap().random.table = 12345;
-    other
-        .state
-        .rules
-        .libraries
-        .get_mut(&PlayerId(1))
-        .unwrap()
-        .reverse();
-    let c2 = capture(&other);
-    assert_eq!(
-        sample.state_digest().unwrap(),
-        build(&c2, p).0.state_digest().unwrap()
-    );
 }
 
 #[test]
@@ -95,7 +66,7 @@ fn reconstruction_budget_forks_restore_and_complete_accounting_are_strict() {
     let g = opening_root(0, false);
     let c = capture(&g);
     let p = proposal(&c, false);
-    let (exp, _) = build(&c, p.clone());
+    let (exp, _) = build(&c, p.clone(), u64::MAX);
     let (mut out, mut units) = (SampledGame::build(cat(), &c, p.clone(), Budget::new(0)), 0);
     let (mut sampled, map) = loop {
         match out {

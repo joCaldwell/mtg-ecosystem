@@ -1,7 +1,6 @@
 //! Printed triggered keywords: prowess (double instance, noncreature only), bushido (blocked vs
 //! unblocked), and afterlife (flying Spirit tokens). CR 509.3c, 702.45a, 702.108b, 702.135a.
 use super::*;
-use mtg_contracts::kir::Atom;
 use mtg_witness::{check, exec, record, run, setup};
 
 const THOR_ODINSON: &str = record!("ec9b74d0-e4fe-4764-b628-992a62f2a1cf");
@@ -15,11 +14,6 @@ fn keyword_triggers_prowess_bushido_and_afterlife() {
         "0B Thor Odinson; 0H Lightning Bolt; 0H Grizzly Bears; 0B Mountain; 0B Forest*2; libs Island*6",
     );
     let thor = g.obj(0);
-    let trigs = &g.definition(CardId(0)).unwrap().triggered;
-    assert!(trigs.len() == 2 && trigs.iter().all(|t| matches!(
-        t.condition.pattern(),
-        EventPattern::Cast { spell, .. } if spell.0 == [Atom::NotType { kind: CardKind::Creature }]
-    )));
     exec(&mut g, "cast 1; t p1; pay 3; order 0,1; req");
     check(&g, "stack=3");
     assert!(

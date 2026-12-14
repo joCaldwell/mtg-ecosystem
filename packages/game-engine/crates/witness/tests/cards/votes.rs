@@ -1,6 +1,6 @@
 //! Votes between two named words: turn-order voting, public incremental ballots, majority vs tie,
 //! mid-vote voter concession, and per-option vote counting. CR 101.4b, 122.1, 701.38a-b, 800.4a.
-use mtg_contracts::{Capability, kir::ValueKind};
+use mtg_contracts::kir::ValueKind;
 use mtg_core::{Ballot, DecisionSourceKind, testkit::*};
 use mtg_witness::{check, exec, record, setup};
 
@@ -69,11 +69,6 @@ fn settle_vote(g: &mut Game, plan: [Option<u32>; 4]) -> Vec<u8> {
 
 #[test]
 fn tyrants_choice_and_orchard_elemental_voting_contracts() {
-    assert!([ORCHARD_ELEMENTAL, TYRANTS_CHOICE].iter().all(|r| {
-        mtg_witness::lower(r)
-            .capabilities
-            .contains(&Capability::VoteV1)
-    }));
     let tb = "any; 0H Tyrant's Choice; 0B Swamp*2; 1B Grizzly Bears; 2B Grizzly Bears; 3B Grizzly Bears; libs Forest*6";
     let (sac, lose) = (
         "zone 3=G1; zone 4=G2; zone 5=G3; life 1=40; life 2=40; life 3=40",

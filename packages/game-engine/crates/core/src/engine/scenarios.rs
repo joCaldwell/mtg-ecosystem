@@ -395,14 +395,14 @@ impl ScenarioConfig {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testkit"))]
 mod tests {
     use super::*;
+    use crate::testkit::FixtureCatalog;
 
     #[test]
     fn combat_admission_rejects_every_unreviewed_setup_mutation() {
-        let cat =
-            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap();
+        let cat = FixtureCatalog::Base.get();
         let edits: [fn(&mut ScenarioConfig); 13] = [
             |c| c.mode = Mode::CommanderMatch,
             |c| c.players = 3,

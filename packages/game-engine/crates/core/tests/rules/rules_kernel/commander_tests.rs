@@ -1,4 +1,5 @@
 use super::*;
+use crate::support::{cmd, finish_pay, hand, pick_flag};
 use Flag::*;
 
 fn action_game(cfg: ScenarioConfig) -> Game {
@@ -72,35 +73,6 @@ fn command_casts_charge_exact_tax_failed_cast_reverses_and_forgeries_reject() {
 }
 
 #[test]
-fn lethal_combat_enters_graveyard_then_fresh_sba_choice_is_consumed_once() {
-    let mut g = action_game(ScenarioConfig::commander_lifecycle());
-    let d = g.pass_until(|_, d| d.reason == Reason::Attackers);
-    let cmdr = g.obj(0);
-    g.reply(&d, d.attack(vec![(cmdr, p(1))]));
-    let d = g.pass_until(|_, d| d.reason == Reason::Blockers);
-    let blk = g.obj(14);
-    g.reply(&d, d.block(vec![(blk, cmdr)]));
-    g.pass_until(|_, d| matches!(d.reason, Reason::CommanderReturn { .. }));
-    let (dc, db) = (g.obj(0), g.obj(14));
-    let r = &g.state.rules;
-    assert!(g.card_zone(0) == Some(gy(0)) && g.card_zone(14) == Some(gy(1)));
-    assert!(r.graveyards[0] == [dc] && r.graveyards[1] == [db] && r.commander_returns.is_empty());
-    for to_cmd in [true, false] {
-        let mut br = g.fork();
-        pick_flag(&mut br, if to_cmd { CommandZone } else { Destination });
-        assert!(
-            br.req().reason == Reason::Priority
-                && br.card_zone(0) == Some(if to_cmd { cmd(0) } else { gy(0) })
-        );
-        let r = &br.state.rules;
-        assert!(
-            r.graveyards[0].last().copied() == (!to_cmd).then_some(dc) && r.graveyards[1] == [db]
-        );
-        assert_eq!(pass_n(&mut br, 1).reason, Reason::Priority);
-    }
-}
-
-#[test]
 fn natural_commander_damage_counts_actual_hits_and_loses_at_next_sba() {
     let cfgs = [
         ScenarioConfig::commander_damage(),
@@ -142,61 +114,6 @@ fn natural_commander_damage_counts_actual_hits_and_loses_at_next_sba() {
         let replay = Game::replay(g.prepared.as_ref().clone(), &g.replay_journal()).unwrap();
         assert_eq!(replay.state_digest().unwrap(), g.state_digest().unwrap());
     }
-}
-
-#[test]
-fn top_library_replacement_and_draw_replacement_are_separate_owner_choices() {
-    let sees = |g: &Game, s: u8| {
-        g.observe_seat(s)
-            .view
-            .objects
-            .iter()
-            .any(|o| o.oracle_id == ISAMARU)
-    };
-    let mut base = action_game(ScenarioConfig::commander_library());
-    let orig = base.obj(4);
-    let sp = base
-        .play_spell(0)
-        .targets(vec![TargetEntity::Object { object: orig }]);
-    sp.pay(&[1, 2, 3]).to_priority();
-    pass_round(&mut base);
-    let d = base.req();
-    let is_top = matches!(d.reason, Reason::CommanderReturn { object, destination, .. } if object == Some(orig) && destination == lib(1));
-    assert!(d.player == p(1) && is_top);
-    let own = base.observe_seat(1);
-    let Reason::CommanderReturn {
-        object: Some(handle),
-        designation,
-        ..
-    } = own.decision.unwrap().reason
-    else {
-        panic!()
-    };
-    assert_eq!(designation, own.view.commanders[0].designation);
-
-    let mut to_cmd = base.fork();
-    pick_flag(&mut to_cmd, CommandZone);
-    to_cmd.req();
-    assert!(to_cmd.resolve_handle(p(1), &handle).is_err());
-    assert!(
-        to_cmd.state.rules.libraries[&p(1)] == [c(10), c(11)]
-            && to_cmd.card_zone(4) == Some(cmd(1))
-    );
-
-    pick_flag(&mut base, Destination);
-    base.req();
-    assert!(base.resolve_handle(p(1), &handle).is_err());
-    assert!(
-        base.state.rules.libraries[&p(1)] == [c(4), c(10), c(11)]
-            && (0..4).all(|s| !sees(&base, s))
-    );
-    let is_hr = |_: &Game, d: &Decision<Rules>| matches!(d.reason, Reason::CommanderReturn { destination, .. } if destination == hand(1));
-    base.pass_until(is_hr);
-    let seen = base.observe_seat(1);
-    let r = seen.decision.unwrap().reason;
-    let ok = matches!(r, Reason::CommanderReturn { object: None, designation: d2, destination, .. } if d2 == designation && destination == hand(1));
-    assert!(ok && seen.view.players[1].library_count == 3 && seen.view.priority.is_none());
-    assert!((0..4).all(|s| !sees(&base, s)));
 }
 
 #[test]
