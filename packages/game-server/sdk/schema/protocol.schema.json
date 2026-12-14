@@ -13215,6 +13215,14 @@
         ],
         "type": "string"
       },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
+        ],
+        "type": "string"
+      },
       "ManaAbility": {
         "additionalProperties": false,
         "properties": {
@@ -17225,8 +17233,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -17237,7 +17248,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -33158,6 +33170,14 @@
         ],
         "type": "string"
       },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
+        ],
+        "type": "string"
+      },
       "ManaAbility": {
         "additionalProperties": false,
         "properties": {
@@ -39615,8 +39635,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -39627,7 +39650,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -53821,6 +53845,14 @@
         ],
         "type": "string"
       },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
+        ],
+        "type": "string"
+      },
       "ManaAbility": {
         "additionalProperties": false,
         "properties": {
@@ -60339,8 +60371,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -60351,7 +60386,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
