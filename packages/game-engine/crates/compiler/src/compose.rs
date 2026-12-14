@@ -802,7 +802,7 @@ fn activation_header(
     printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
-    let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::exile_source(costs)? {
+    let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::source_zone(costs)? {
         Some((cost, zone)) => (cost, zone, vec![], 0),
         None => {
             let (cost, hybrid, x) = costs::announced_terms(costs)?;

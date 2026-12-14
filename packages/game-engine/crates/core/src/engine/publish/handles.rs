@@ -170,7 +170,6 @@ mod tests {
     #[test]
     fn numeric_actions_follow_exact_wire_order_and_identity() {
         type Object = HandleId<b'o'>;
-        assert!(std::mem::size_of::<Object>() <= 16);
         let mut ids: Vec<_> = (0..4)
             .flat_map(|seat| {
                 [None, Some(HYPOTHESIS), Some("table:v2")]

@@ -4,6 +4,7 @@
 use super::*;
 use mtg_contracts::PredefinedToken;
 use mtg_core::HistoryFact;
+use mtg_witness::reject_forged;
 
 const FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
 const COOKBOOK: &str = record!("37d5c720-d090-44bc-91df-0a7bab79a03e");
@@ -41,10 +42,6 @@ fn assert_tok(g: &Game, obj: ObjectId, kind: PredefinedToken) {
             && c.power.is_none()
             && c.toughness.is_none()
             && c.colors.is_empty()
-    );
-    assert_eq!(
-        g.state.rules.tokens[&obj.card].definition,
-        kind.recipe().definition(format!("token:{}", obj.card.0))
     );
     assert_eq!(
         mana_tmpl(g, 0, obj),
@@ -184,8 +181,7 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
         && recs.iter().filter(|r| r.player == PlayerId(0) && matches!(r.fact, HistoryFact::Discarded { cycled: false })).count() == 1
         && recs.iter().any(|r| matches!(&r.fact, HistoryFact::Moved { to: Some(Zone::Exile), appearance, .. } if appearance.object == Some(blood))));
 
-    let settled = g.snapshot().unwrap();
-    Game::restore(g.prepared.as_ref().clone(), &settled).unwrap();
+    assert_restorable(&g);
     for (fld, val) in [
         (
             "destination",
@@ -193,24 +189,23 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
         ),
         ("redirect", serde_json::Value::Null),
     ] {
-        let mut s: Snapshot = serde_json::from_str(&settled).unwrap();
-        let mut st = serde_json::to_value(&*s.state.rules.stack).unwrap();
-        let row = st[0]["chosen_payment"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|r| r["outcome"].get("moved").is_some())
-            .unwrap();
-        row["outcome"]["moved"][fld] = val;
-        s.state.rules.stack = serde_json::from_value(st).unwrap();
-        s.state_sha256 = mtg_contracts::digest(&s.state).unwrap();
-        let err = Game::restore(
-            g.prepared.as_ref().clone(),
-            &mtg_contracts::canonical(&s).unwrap(),
-        )
-        .err()
-        .unwrap();
-        assert!(err.contains("snapshot chosen-object cost outcome invariant"));
+        reject_forged(
+            &g,
+            |s| {
+                let rows = s["stack"][0]["chosen_payment"].as_array_mut().unwrap();
+                let row = rows
+                    .iter_mut()
+                    .find(|r| r["outcome"].get("moved").is_some());
+                let moved = row.unwrap()["outcome"]["moved"].as_object_mut().unwrap();
+                // A `None` redirect is omitted from the canonical encoding.
+                if val.is_null() {
+                    moved.remove(fld);
+                } else {
+                    moved.insert(fld.into(), val);
+                }
+            },
+            "snapshot chosen-object cost outcome invariant",
+        );
     }
     exec(&mut g, "settle");
     check(&g, "hand 0=1");

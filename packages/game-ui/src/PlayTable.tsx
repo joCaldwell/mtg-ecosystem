@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, bandSeats, boardSeats, candidateSplit, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandSeats, boardSeats, candidateSplit, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
+import { PlayRevealNotice, type PlayReveal } from './PlayRevealNotice.tsx';
 import { TableDice } from './TableThrow.tsx';
 import { TableVoid } from './TableVoid.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
@@ -89,6 +90,8 @@ export interface PlayTableProps {
    * its chip when it holds one of them or the effect applies to its player. */
   highlight?: PlayEffect | null | undefined;
   rollNotice?: { outcome: PlayRollOutcome; early: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
+  /** Cards a player revealed, shown under their seat chip after any roll. */
+  revealNotice?: { reveal: PlayReveal; onDone: (id: number) => void } | null | undefined;
   /** A right-click on empty table space (not a card, pile, seat or
    * control): the host opens its table menu at the pointer. */
   onTableMenu?: ((x: number, y: number) => void) | undefined;
@@ -105,7 +108,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, onStackClose, onStackPeek, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, onTableMenu }: PlayTableProps) {
+  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, onStackClose, onStackPeek, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -383,8 +386,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const rollAnchor = sourceCard && !opening && (sourceBoard === rollBoard || model.stack?.cards.some((card) => card.id === sourceCard))
     ? sourceCard : null;
   const [landedDiceId, setLandedDiceId] = useState<number | null>(null);
-  const [rollAnnouncement, setRollAnnouncement] = useState<{ id: number; message: string } | null>(null);
-  const announceRoll = useCallback((id: number, message: string) => {
+  const [rollAnnouncement, setRollAnnouncement] = useState<{ id: number | string; message: string } | null>(null);
+  const announceRoll = useCallback((id: number | string, message: string) => {
     setRollAnnouncement((previous) => previous?.id === id ? previous : { id, message });
   }, []);
   // A narrow table's stack peeks from the band's first row instead of
@@ -531,7 +534,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   }, [overlay, overlayAnchor, overlayPlacement, dockHeight, box, model]);
 
   const live = shown ? cards.get(shown.card.id) ?? shown.card : null;
-  const menuLabel = menu?.pile ? model.piles.find((pile) => pile.id === menu.pile)?.label ?? menu.pile
+  const menuLabel = menu?.pile ? [...model.piles, ...(shownSeat?.seat.piles ?? [])].find((pile) => pile.id === menu.pile)?.label ?? menu.pile
     : menu ? menuTitle(menu.target, cards) : '';
   const menuItems = menu ? (menu.pile ? adapter.pileMenu?.(menu.pile) ?? [] : adapter.menu(menu.target)) : [];
   // A menu whose items all went (the table moved on) closes.
@@ -539,6 +542,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   useEffect(() => { if (menuGone) setMenu(null); }, [menuGone]);
   const board = shownSeat?.seat;
   const zones = board?.zones ?? model.player.zones;
+  const piles = board?.piles ?? model.piles;
   const matTone = useRef(1);
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
@@ -585,13 +589,21 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   }, [listed, box, fit]);
   const peek = peeking && stack ? <PlayStackPeek key="peek" zone={stack} order={stackOrder} busy={busy} open={Boolean(listed)} list={listId} button={peekButton}
     onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} /> : null;
-  // The peek closes the band's first row.
+  // The peek closes the band's first row: one keyed list with the seats, so
+  // a row that reflows moves it without remounting it.
   const firstBreak = fit?.seatBreaks.indexOf(true) ?? -1;
   // An empty stack held open can be closed for the rest of the turn; focus
   // returns to the table as the drawer goes.
   const closeStack = stacked && !busy ? () => { release(); onStackClose?.(); root.current?.focus({ preventScroll: true }); } : null;
   const opened = drawer?.open ? drawer : null;
   const aside = Boolean(opened || shownStack);
+  // Below 80rem the drawer lies over the board: it starts under the seat band
+  // (as the CSS container rule applies it), so every seat stays in reach.
+  const [bandEnd, setBandEnd] = useState(0);
+  useLayoutEffect(() => {
+    const at = band.current, table = root.current;
+    if (aside && at && table) setBandEnd(Math.round(at.getBoundingClientRect().bottom - table.getBoundingClientRect().top + 6));
+  }, [aside, box, fit]);
   // A drawer or viewer opening takes over from the preview.
   const covered = Boolean(opened) || Boolean(overlay);
   useEffect(() => {
@@ -635,11 +647,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
-          {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <Fragment key={seat.id}>{i === firstBreak && peek}<PlaySeatView seat={seat}
-            width={fit?.seatWidths[i]} cells={fit?.seatCells} rowStart={fit?.seatBreaks[i]} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
+          {seats.flatMap(({ seat, shown, readOnly, self, player, handle }, i) => [...i === firstBreak && peek ? [peek] : [], <PlaySeatView key={seat.id} seat={seat}
+            width={fit?.seatWidths[i]} cells={fit?.seatCells} rowStart={fit?.seatBreaks[i]} peeking={peeking} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
-            onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} /></Fragment>)}
-          {firstBreak < 0 && peek}
+            onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />]).concat(firstBreak < 0 && peek ? [peek] : [])}
         </div>}
         {seats.length > 0 && <PlayHorizon band={band}
           layoutKey={seats.map(({ seat }, i) => `${seat.id}:${seat.active ? 1 : 0}:${fit?.seatWidths[i] ?? ''}`).join()} />}
@@ -658,15 +669,15 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {model.player.pool && <PlayManaPoolView className={mana.shelf} pool={model.player.pool} label={`${model.player.name}: mana pool`}
             onAdjust={adapter.adjustMana && ((delta) => adapter.adjustMana!(delta))} />}
         </>}
-        <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail=""
-          style={{ '--game-rail-stacks': zones.length + model.piles.length,
+        <aside className={styles.rail} aria-label={`${board?.name ?? model.player.name}: command zone and piles`} data-play-rail=""
+          style={{ '--game-rail-stacks': zones.length + piles.length,
             '--game-rail-titles': zones.reduce((n, zone) => n + Math.max(0, zone.cards.length - 1), 0) } as CSSProperties}>
           {/* The shown board's own zones, else the viewer's, set back while another board is shown. */}
           {zones.length > 0 && <div className={styles.zones} data-dim={board && !board.zones ? '' : undefined}>
             {zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
           </div>}
-          {/* A host may show the shown board's own piles here: they stay bright. */}
-          <div className={styles.piles} data-dim={board && !model.piles.every((pile) => pile.seat === board.id) ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile}
+          {/* The shown board's own piles stay bright; the viewer's are set back. */}
+          <div className={styles.piles} data-dim={board && !piles.every((pile) => pile.seat === board.id) ? '' : undefined}>{piles.map((pile) => <PileView key={pile.id} pile={pile}
             open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
         {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId}
@@ -678,7 +689,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {rollNotice && <PlayRollNotice key={rollNotice.outcome.id} frame={layout} outcome={rollNotice.outcome}
           anchor={rollAnchor} dockSeat={rollSeat} early={rollNotice.early} announce={announceRoll}
           diceLanded={landedDiceId === rollNotice.outcome.id} onLand={rollNotice.onLand} onDone={rollNotice.onDone} />}
-        {rollNotice !== undefined && <div className={styles.rollAnnouncement} role="status" aria-live="polite" aria-atomic="true">
+        {/* A reveal waits for a roll, and for an open zone chooser it would cover. */}
+        {revealNotice && !rollNotice && !overlay && <PlayRevealNotice key={revealNotice.reveal.id} frame={layout} reveal={revealNotice.reveal}
+          announce={announceRoll} onDone={revealNotice.onDone} />}
+        {(rollNotice !== undefined || revealNotice !== undefined) && <div className={styles.rollAnnouncement} role="status" aria-live="polite" aria-atomic="true">
           {rollAnnouncement && <span key={rollAnnouncement.id}>{rollAnnouncement.message}</span>}
         </div>}
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
@@ -689,7 +703,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         data-bare={!opened || opened.bare || undefined} data-peek={listed && !opened || undefined}
         // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
         style={{ ...fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } : {},
-          ...listed && !opened ? { insetBlockStart: listTop } : {} } as CSSProperties}
+          ...bandEnd ? { '--game-band-end': `${bandEnd}px` } : {},
+          ...listed && !opened ? { insetBlockStart: Math.max(listTop, bandEnd) } : {} } as CSSProperties}
         onKeyDown={closeStack ? (e) => {
           // From the stack section only, and after an open overlay; a stack
           // opened from its peek closes itself instead.
@@ -776,7 +791,7 @@ function indexCards(model: PlayTableModel, seats: readonly PlaySeat[]): Map<stri
   model.hand.cards.forEach(add);
   model.stack?.cards.forEach(add);
   for (const zone of model.player.zones) zone.cards.forEach(add);
-  for (const seat of seats) { seat.cards.forEach(add); seat.zones?.forEach((zone) => zone.cards.forEach(add)); }
+  for (const seat of seats) { seat.cards.forEach(add); seat.zones?.forEach((zone) => zone.cards.forEach(add)); seat.piles?.forEach((pile) => pile.top && add(pile.top)); }
   for (const pile of model.piles) if (pile.top) add(pile.top);
   return map;
 }
@@ -999,7 +1014,8 @@ function HandView({ hand, scroll, inPlay }: { hand: PlayZone; scroll: boolean; i
 
 /** A pile in the rail: its label and count above its top card (a back for a
  * hidden library), or a faint card-sized space when empty. `open` marks the
- * pile whose viewer is showing; its press closes it. */
+ * pile whose viewer is showing; its press closes it. A pile holding the
+ * host's candidates is ringed and counts them on its corner. */
 function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const play = usePlay();
   const drop = useDrop({ zone: pile.id }, false);
@@ -1007,11 +1023,12 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const text = play.settings.textCards || !top?.face.image;
   const empty = pile.count === 0;
   const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
+  const choices = pileCandidates([pile], play.adapter);
   return <div ref={drop.ref} className={`${styles.stack} ${styles.pile}`} data-play-pile={pile.id} data-empty={empty || undefined}
-    data-open={open || undefined} {...drop.state} {...drop.handlers}>
+    data-open={open || undefined} data-candidates={choices || undefined} {...drop.state} {...drop.handlers}>
     <StackHead label={pile.label} count={pile.count} />
     <button type="button" className={styles.pileCard} data-play-id={top?.id}
-      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${seenFaceDown(top) ? `${seenFaceDown(top)!.name}, face down` : top.face.name}`.replace(',  ', ', ') : ''}. ${open ? 'Close' : 'Open'}`}
+      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${seenFaceDown(top) ? `${seenFaceDown(top)!.name}, face down` : top.face.name}`.replace(',  ', ', ') : ''}${choices ? `, ${choices} to choose` : ''}. ${open ? 'Close' : 'Open'}`}
       disabled={!play.adapter.openPile}
       draggable={Boolean(pile.dragId)}
       onClick={() => { play.hover(null, null); play.adapter.openPile?.(pile.id); }}
@@ -1047,6 +1064,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         : top && !top.faceDown ? <PlayFaceView face={top.face} textOnly={text} />
         : top && seenFaceDown(top) ? <><PlayFaceView face={seenFaceDown(top)!} textOnly={text || !seenFaceDown(top)!.image} /><FaceDownMark /></>
         : <span className={styles.back} aria-hidden="true" />}
+      {choices > 0 && <span className={styles.pileChoices} aria-hidden="true"><PlayIcon name="target" />{choices}</span>}
     </button>
   </div>;
 }

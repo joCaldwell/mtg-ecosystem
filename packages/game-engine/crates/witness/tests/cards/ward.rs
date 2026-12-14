@@ -93,12 +93,10 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
             .libraries("Island", 6)
             .seed([31; 32])
             .game(TraceMode::Detailed);
-        exec(&mut g, "cast 0; t 4; pay 1");
-        assert_eq!(
-            g.expect_decision(1, Reason::OrderTriggers).candidates.len(),
-            2
+        exec(
+            &mut g,
+            "cast 0; t 4; pay 1; req; restore; chk reason=1:OrderTriggers; chk offer_count=2; order 0,1",
         );
-        exec(&mut g, "order 0,1");
         assert!(
             g.req().reason == Reason::Priority
                 && g.state.rules.stack.len() == 3
@@ -143,11 +141,7 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
     );
     exec(
         &mut g,
-        "play 0 t=p2 pay=4 check; play 1 t=p2 pay=5 check; play 2 t=p2 pay=6,7 prio; choice; pickc 3; choice; pickc 3; choice",
-    );
-    assert_eq!(
-        g.expect_decision(1, Reason::OrderTriggers).player,
-        PlayerId(1)
+        "play 0 t=p2 pay=4 check; play 1 t=p2 pay=5 check; play 2 t=p2 pay=6,7 prio; choice; pickc 3; choice; pickc 3; choice; req; restore; chk reason=1:OrderTriggers",
     );
     let obs = g.observe_seat(1);
     let handles: Vec<_> = obs

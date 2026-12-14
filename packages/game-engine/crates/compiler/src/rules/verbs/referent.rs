@@ -155,10 +155,10 @@ fn unmeasured_board_set(
     let filter = match printed {
         ast::ObjectRef::All(set) => &set.filter,
         ast::ObjectRef::Each(set) => &set.filter,
-        _ => return lower_board_set(what, cx.context),
+        _ => return lower_board_set(what, cx.context, cx.x.is_none()),
     };
     let Some(host) = filter.attached_to.as_deref() else {
-        return lower_board_set(what, cx.context);
+        return lower_board_set(what, cx.context, cx.x.is_none());
     };
     let ast::DamageHistoryPredicateSourceTo::ObjectRef(host) = host else {
         return Err(operand("filter", "attached_to:player"));
@@ -170,7 +170,9 @@ fn unmeasured_board_set(
         ast::ObjectRef::Each(set) => set.filter.attached_to = None,
         _ => unreachable!("checked set shape"),
     }
-    let SetExpr::Matching { zone, mut filter } = lower_board_set(&plain, cx.context)? else {
+    let SetExpr::Matching { zone, mut filter } =
+        lower_board_set(&plain, cx.context, cx.x.is_none())?
+    else {
         unreachable!("board set lowering always matches the battlefield");
     };
     filter.0.push(Atom::AttachedTo { host });
@@ -599,6 +601,8 @@ fn bound_ref(
 fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
     Ok(match of {
         ResolvedRef::Source(_) => Ref::Source,
+        // CR 603.7c, 608.2h: the creator's target this delayed ability captured.
+        ResolvedRef::Target(target) if cx.captured_target == Some(target.slot) => Ref::Captured,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
         },
@@ -637,6 +641,9 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
             Ref::Grantor
         }
         ResolvedRef::Source(_) => Ref::Source,
+        ResolvedRef::Target(target) if !acting && cx.captured_target == Some(target.slot) => {
+            Ref::Captured
+        }
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
         },

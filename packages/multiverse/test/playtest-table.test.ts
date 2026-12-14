@@ -581,3 +581,20 @@ test("a card's printed abilities go on the stack, where one shows its source and
   const { name, typeLine, text } = cardMaker(view, options)("a").face;
   assert.deepEqual([name, typeLine, text], ["Test Elf: ability", "Activated ability", "{T}: Add {G}."]);
 });
+
+test("while picking targets, graveyard and face-up exiled cards are candidates and a face-down exiled card is not", () => {
+  const view = table([object("S", "sorcery", { targets: [{ id: "G" }] }), object("G", "creature"), object("E", "creature"),
+    object("D", "creature", { face_down: true })], { stack: ["S"], graveyard: ["G"], exile: ["E", "D"] });
+  const { play, sent } = recorder(view, 0, 0, { targeting: "S", target: () => {} });
+  assert.deepEqual(["G", "E", "D"].map((id) => play.adapter.candidate?.(id)?.picked ?? null), [true, false, null]);
+  play.adapter.choose?.("E");
+  assert.deepEqual(sent, [{ type: "targets", id: "S", targets: [{ id: "G" }, { id: "E" }] }]);
+  // The arrow to a card in the shown side's pile ends on that pile.
+  assert.equal(buildModel(view, options).stack?.cards[0].onStack?.targets?.[0].pile, "graveyard");
+  // Another seat's piles ride its seat, its ids carrying the seat, and an arrow ends there too.
+  const theirs = buildModel(table([object("S", "sorcery", { targets: [{ id: "O" }] }), object("O", "creature", { owner: 2, controller: 2 })],
+    { stack: ["S"], graveyard: ["O"] }, [opponent(1), opponent(2)]), options);
+  assert.deepEqual(theirs.opponents![1]!.piles!.map((p) => [p.id, p.ids ?? null, p.top?.id ?? null, p.seat]),
+    [["graveyard:opponent:2", ["O"], "O", "opponent:2"], ["exile:opponent:2", [], null, "opponent:2"], ["library:opponent:2", null, null, "opponent:2"]]);
+  assert.equal(theirs.stack?.cards[0].onStack?.targets?.[0].pile, "graveyard:opponent:2");
+});

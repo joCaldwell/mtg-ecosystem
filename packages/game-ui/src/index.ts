@@ -8,7 +8,7 @@ export { FactList } from './FactList.tsx';
 export { cardName, inspectableCards } from './table-model.ts';
 export type { CardView, SeatView, TableView } from './table-model.ts';
 export { PlayTable } from './PlayTable.tsx';
-export { PlayStack, useStackHold, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
+export { PlayStack, departPeek, useStackHold, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 export type { PlayTableProps } from './PlayTable.tsx';
 export { PlayBadgeView, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 export type { PlayCardSize } from './PlayCard.tsx';
@@ -28,6 +28,7 @@ export { PLAY_MANA, boardSeats, decodeHandles, effectBoard, groupEffects, markGr
 export { DieShape, type PlayDieSides } from './PlayDie.tsx';
 export { coinSummary, type CoinFace, type CoinResult } from './coin-result.ts';
 export type { PlayRollOutcome } from './PlayRollNotice.tsx';
+export type { PlayReveal } from './PlayRevealNotice.tsx';
 export { TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus, TableKeys, TableSteps } from './TableBar.tsx';
 export type { TableBarArt, TableBarIconName, TableStep, TableStepMenu } from './TableBar.tsx';
 export { TableAction, TableActionFind, TableActionGroup, TableActionHeading, TableActionNote, TableActions, TableActionStepper, TableChoiceRow, TableDecisionBar, useSpaceAction } from './TableActions.tsx';
