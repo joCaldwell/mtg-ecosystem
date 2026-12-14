@@ -3,6 +3,7 @@ import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue, type PlayT
 import { useDrop } from './play-drop.tsx';
 import { attachmentTree, bandSeats, boardSeats, candidateSplit, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
+import { PlayRevealNotice, type PlayReveal } from './PlayRevealNotice.tsx';
 import { TableDice } from './TableThrow.tsx';
 import { TableVoid } from './TableVoid.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
@@ -89,6 +90,8 @@ export interface PlayTableProps {
    * its chip when it holds one of them or the effect applies to its player. */
   highlight?: PlayEffect | null | undefined;
   rollNotice?: { outcome: PlayRollOutcome; early: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
+  /** Cards a player revealed, shown under their seat chip after any roll. */
+  revealNotice?: { reveal: PlayReveal; onDone: (id: number) => void } | null | undefined;
   /** A right-click on empty table space (not a card, pile, seat or
    * control): the host opens its table menu at the pointer. */
   onTableMenu?: ((x: number, y: number) => void) | undefined;
@@ -105,7 +108,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, onStackClose, onStackPeek, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, onTableMenu }: PlayTableProps) {
+  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, onStackClose, onStackPeek, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -383,8 +386,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const rollAnchor = sourceCard && !opening && (sourceBoard === rollBoard || model.stack?.cards.some((card) => card.id === sourceCard))
     ? sourceCard : null;
   const [landedDiceId, setLandedDiceId] = useState<number | null>(null);
-  const [rollAnnouncement, setRollAnnouncement] = useState<{ id: number; message: string } | null>(null);
-  const announceRoll = useCallback((id: number, message: string) => {
+  const [rollAnnouncement, setRollAnnouncement] = useState<{ id: number | string; message: string } | null>(null);
+  const announceRoll = useCallback((id: number | string, message: string) => {
     setRollAnnouncement((previous) => previous?.id === id ? previous : { id, message });
   }, []);
   // A narrow table's stack peeks from the band's first row instead of
@@ -678,7 +681,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {rollNotice && <PlayRollNotice key={rollNotice.outcome.id} frame={layout} outcome={rollNotice.outcome}
           anchor={rollAnchor} dockSeat={rollSeat} early={rollNotice.early} announce={announceRoll}
           diceLanded={landedDiceId === rollNotice.outcome.id} onLand={rollNotice.onLand} onDone={rollNotice.onDone} />}
-        {rollNotice !== undefined && <div className={styles.rollAnnouncement} role="status" aria-live="polite" aria-atomic="true">
+        {/* A reveal waits for a roll, and for an open zone chooser it would cover. */}
+        {revealNotice && !rollNotice && !overlay && <PlayRevealNotice key={revealNotice.reveal.id} frame={layout} reveal={revealNotice.reveal}
+          announce={announceRoll} onDone={revealNotice.onDone} />}
+        {(rollNotice !== undefined || revealNotice !== undefined) && <div className={styles.rollAnnouncement} role="status" aria-live="polite" aria-atomic="true">
           {rollAnnouncement && <span key={rollAnnouncement.id}>{rollAnnouncement.message}</span>}
         </div>}
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
