@@ -1271,7 +1271,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                 // not establish the origin of this one.
                                 origin_copy(program, origin).is_some()
                             })? && !granted_creates(&|program: &SpellProgram| {
-                                // CR 113.10a, 603.7e: or a static grant's.
+                                // CR 113.10, 603.7e: or a static grant's.
                                 origin_copy(program, origin).is_some()
                             })?
                         {

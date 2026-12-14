@@ -2259,9 +2259,9 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
 /// refused: it would need the condition read before the event (CR 603.10a).
 /// A limit or
 /// turn window (use rows are keyed by printed index), an intervening "if",
-/// modes, a chapter, an event that reads an attachment and a delayed or
-/// reflexive trigger in its program (CR 603.7, 603.12; their creators are
-/// keyed by printed ability) are not granted.
+/// modes, a chapter, an event that reads an attachment and a trigger its
+/// program creates in a shape [`granted_creator_refused`] names
+/// (CR 603.7, 603.12) are not granted.
 pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
     condition.is_none_or(|_| !a.condition.pattern().looks_back())
         && held_trigger_supported(a, crate::FunctioningZone::Battlefield)
