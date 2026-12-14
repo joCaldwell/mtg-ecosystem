@@ -793,6 +793,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const next = chooseTablePick(asked, state.picks, options, pick.single ? 0 : targetSlots(asked, explanation) ? state.armed : null);
     if (next) draftStep({ picks: next, focus: null, armed: null });
   }
+  // Whether `take` would change the answer: a held pick gives itself back;
+  // otherwise core's bounds, such as a slot at its max, must leave it room.
+  const takes = (options: readonly TableOption[]) => !asked || !pick || pick.single || openingAction
+    || options.some((option) => state.picks[option.slot]?.includes(option.index))
+    || chooseTablePick(asked, state.picks, options, targetSlots(asked, explanation) ? state.armed : null) !== null;
   const offered = (handle: string) => pick?.options.filter((option) => option.handle === handle) ?? [];
   const openingAction = asked?.reason.reason === 'opening_hand_action';
   const bottoming = asked?.reason.reason === 'bottom_opening';
@@ -842,7 +847,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         return here.map((option): PlayMenuItem => {
           const picked = state.picks[option.slot]?.includes(option.index) ?? false;
           return { id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : {}),
-            disabled: !pick.single && !openingAction && !picked && !admitsTablePick(asked, state.picks, option), onSelect: () => take([option]) };
+            disabled: !takes([option]), onSelect: () => take([option]) };
         });
       }
       const slots = ids.flatMap((id) => subjectSlots(declaring, id).slice(0, 1));
@@ -917,7 +922,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!here.length) return null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
       // No slot can take it and it holds no pick: unlit until a pick is removed.
-      if (!pick.single && !picked && !here.some((option) => admitsTablePick(asked!, state.picks, option))) return null;
+      if (!takes(here)) return null;
       const verbs = [...new Set(here.map((option) => option.verb))];
       // An ordered card shows its place in the order.
       const places = pick.ordered ? here.flatMap((option) => { const at = state.picks[0]?.indexOf(option.index) ?? -1; return at < 0 ? [] : [at + 1]; }) : [];
@@ -1068,7 +1073,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
       const owner = option.handle ? pileOwner.get(option.handle) : undefined;
-      return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current || short.includes(option.index), media: media(option),
+      return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: media(option),
         ...(owner !== undefined ? { owner } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered ? { badge: at < 0 ? null : at + 1 } : {}), onSelect: () => take([option]) };
     };
@@ -1119,7 +1124,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (set) return [{ id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
         media: media(option), members: groups.get(set.first)!.map(button) }];
       const same = option.handle ? offered(option.handle) : [option];
-      const card: RowAction = same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), onSelect: () => take(same) } : button(option);
+      const card: RowAction = same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), disabled: !current || !takes(same), onSelect: () => take(same) } : button(option);
       return [...(seat && seat !== before ? [{ id: `seat:${seat}`, heading: chipNames.get(seat) ?? 'Opponent' } as const] : []), card];
     });
     // Modes (CR 700.2) and additional costs (CR 601.2b): a row per printed
