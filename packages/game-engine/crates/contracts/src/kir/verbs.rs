@@ -97,6 +97,76 @@ pub enum PlayAction {
     Cast,
 }
 
+/// CR 118.9: the mana a permission's alternative cost pays instead of the
+/// card's mana cost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PermissionMana {
+    /// "equal to that card's mana cost": the cast face's own mana cost.
+    OwnManaCost,
+    /// A stated cost; {0} when the alternative names only other terms.
+    Cost(crate::ManaCost),
+}
+
+/// CR 118.9, 601.2f-h: what a cast from its owner's graveyard under a play
+/// permission pays. An `alternative` replaces the mana cost; without one,
+/// `terms` are paid in addition to it. CR 702.34a: `exile_on_leave` exiles
+/// the spell whenever it would leave the stack.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PermissionCost {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternative: Option<PermissionMana>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terms: Vec<crate::CostTerm>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub exile_on_leave: bool,
+}
+
+impl PermissionCost {
+    /// CR 118.9, 601.2f-h: own or stated mana (no X, hybrid or {C}), or
+    /// added terms only; then at most one positive life payment and one
+    /// chosen sacrifice or discard, the terms a graveyard cast pays. Only
+    /// an alternative exiles the spell (CR 702.34a).
+    pub(crate) fn valid(&self) -> bool {
+        let mana = match &self.alternative {
+            None => !self.terms.is_empty() && !self.exile_on_leave,
+            Some(PermissionMana::OwnManaCost) => true,
+            Some(PermissionMana::Cost(mana)) => {
+                !mana.generic.is_negative() && !mana.colored.contains(&crate::Color::C)
+            }
+        };
+        let (mut life, mut chosen) = (0, 0);
+        mana && self.terms.iter().all(|term| match term {
+            crate::CostTerm::PayLife { amount } => {
+                life += 1;
+                *amount > crate::Quantity::zero()
+            }
+            crate::CostTerm::Object {
+                cost: crate::ObjectCost::Chosen(cost),
+            } => {
+                chosen += 1;
+                cost.valid()
+                    && !cost.another
+                    && cost.minimum_power.is_none()
+                    && matches!(
+                        cost.action,
+                        crate::ChosenCostAction::Sacrifice | crate::ChosenCostAction::Discard
+                    )
+            }
+            _ => false,
+        }) && life <= 1
+            && chosen <= 1
+    }
+
+    /// CR 702.34a: the granted flashback, "equal to that card's mana cost".
+    pub fn own_mana_flashback(&self) -> bool {
+        self.alternative == Some(PermissionMana::OwnManaCost)
+            && self.exile_on_leave
+            && self.terms.is_empty()
+    }
+}
+
 /// CR 400.7, 611.2: zone from which a play permission applies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

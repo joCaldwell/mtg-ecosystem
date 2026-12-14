@@ -2723,6 +2723,20 @@ impl Definition {
             || self.has_graveyard_discard()
     }
 
+    /// CR 118.9, 601.2f-h: the cost a play permission of this face states
+    /// (a face has at most one graveyard permission).
+    pub fn play_permission_cost(&self) -> Option<&kir::PermissionCost> {
+        self.static_abilities
+            .iter()
+            .find_map(|ability| match &ability.effect {
+                kir::StaticEffect::Rule {
+                    rule: kir::StaticRule::PlayPermission { cost, .. },
+                    ..
+                } => cost.as_ref(),
+                _ => None,
+            })
+    }
+
     /// CR 702.133a: this route uses printed mana and one unrestricted discard.
     pub fn has_graveyard_discard(&self) -> bool {
         self.flashback.is_none()
@@ -3053,7 +3067,12 @@ impl Definition {
                     .iter()
                     .filter(|term| !matches!(term, CostTerm::Mana { .. }))
                     .count();
-            count + self.graveyard_costs.len() > 1
+            count
+                + self.graveyard_costs.len().max(
+                    self.play_permission_cost()
+                        .map_or(0, |cost| cost.terms.len()),
+                )
+                > 1
                 || phyrexian && (count != 0 || self.retrace || self.has_graveyard_discard())
         };
         let modal_terms = self.modal_spell.iter().flat_map(|modal| {
