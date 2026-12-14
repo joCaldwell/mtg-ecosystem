@@ -548,7 +548,7 @@ export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle 
   const drop = useDrop({ zone: zone.id }, false);
   const play = usePlay();
   const top = zone.cards.at(-1) ?? order?.cards[0];
-  const name = top ? top.onStack?.name ?? top.face.name : null;
+  const name = top ? `${stackName(top)}${top.onStack?.copy ? ' · copy' : ''}` : null;
   const count = zone.cards.length + (order?.cards.length ?? 0);
   const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
   return <div ref={drop.ref} className={styles.peek} {...drop.state} {...drop.handlers} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>

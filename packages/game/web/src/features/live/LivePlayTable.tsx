@@ -5,7 +5,7 @@ import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
 import { bindingKey, completeDecision, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
-import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
+import { adviceAt, announced, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
@@ -546,14 +546,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const sources = useMemo(() => asked ? paymentSources(asked) : null, [asked]);
   const production = explanation?.production;
   const payStack = asked && !production ? paymentStack(asked, view) : null;
-  const payResolving = !!payStack && !!view.stack.at(-1)?.cast_complete;
+  const payResolving = !!payStack && announced(view.stack.at(-1));
   // Paying holds the board still: from the first payment step until the
   // entry is cast (or resolved) or leaves the stack, a permanent tapped for
   // it keeps its untapped place, dimmed, and the cost stays in the row.
   const tappedNow = useMemo(() => new Set(view.objects.flatMap((o) => o.tapped ? [o.handle] : [])), [view]);
   const [payHeld, setPayHeld] = useState<Payment | null>(null);
   const heldEntry = payHeld ? view.stack.find((entry) => entry.handle === payHeld.stack) : undefined;
-  let payment = payHeld && heldEntry && !!heldEntry.cast_complete === payHeld.resolving ? payHeld : null;
+  let payment = payHeld && heldEntry && announced(heldEntry) === payHeld.resolving ? payHeld : null;
   if (payStack && current && asked?.shape.shape === 'pay' && payment?.stack !== payStack)
     payment = { stack: payStack, resolving: payResolving, cost: asked.shape.cost, tapped: tappedNow };
   if (payment !== payHeld) setPayHeld(payment);
