@@ -61,24 +61,6 @@ fn linked_payments() {
     check(&g, "pt 0=2/2; tok 0=0");
 }
 
-fn pass_until(g: &mut Game, done: impl Fn(&Game) -> bool) {
-    for _ in 0..80 {
-        let d = Driver::request(g, 1);
-        match d.reason {
-            Reason::Priority if done(g) => return,
-            Reason::Priority => Driver::pass(g),
-            Reason::OrderTriggers => g.reply(
-                &d,
-                Answer::Order {
-                    order: (0..d.candidates.len() as u32).collect(),
-                },
-            ),
-            _ => panic!("unexpected {d:?}"),
-        }
-    }
-    panic!("priority never reached");
-}
-
 fn completions(g: &Game) -> Vec<(&CompletedSpell, Option<StackId>)> {
     g.state
         .rules
@@ -120,8 +102,9 @@ fn jin_copies_skyclave_relic_and_forged_completing_spell_rejected() {
         let original = g.top().unwrap().id;
         exec(&mut g, if kicked { "pay 2..=7" } else { "pay 2..=4" });
         if kicked {
-            pass_until(&mut g, |g| {
-                matches!(g.top().map(|e| &e.kind), Ok(StackKind::Triggered { .. }))
+            g.pass_until(|g, d| {
+                d.reason == Reason::Priority
+                    && matches!(g.top().map(|e| &e.kind), Ok(StackKind::Triggered { .. }))
                     && !completions(g).is_empty()
             });
             let [(copy, joined)] = completions(&g)[..] else {
@@ -187,7 +170,7 @@ fn jin_copies_skyclave_relic_and_forged_completing_spell_rejected() {
                 "completing spell movement invariant",
             );
         }
-        pass_until(&mut g, |g| g.state.rules.stack.is_empty());
+        g.pass_until(|g, d| d.reason == Reason::Priority && g.state.rules.stack.is_empty());
         let toks: Vec<_> = g
             .state
             .rules
@@ -253,12 +236,13 @@ fn reanimated_woodreaders_and_copied_evoked_mulldrifter() {
         &mut g,
         "cast 0; add_cost evoke; pay 2..=4; cast 1; t s0; pay 5..=6",
     );
-    pass_until(&mut g, |g| {
-        matches!(g.top().map(|e| &e.kind), Ok(StackKind::Triggered { .. }))
+    g.pass_until(|g, d| {
+        d.reason == Reason::Priority
+            && matches!(g.top().map(|e| &e.kind), Ok(StackKind::Triggered { .. }))
             && !completions(g).is_empty()
     });
     exec(&mut g, "recover");
-    pass_until(&mut g, |g| g.state.rules.stack.is_empty());
+    g.pass_until(|g, d| d.reason == Reason::Priority && g.state.rules.stack.is_empty());
     check(&g, "zone 0=G0");
     assert!(
         draws(&g, 0) == 4

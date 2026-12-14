@@ -170,7 +170,6 @@ pub(super) fn control(
     what: &ast::ObjectRef,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let spelled = duration.map(variant).unwrap_or_default();
     let unread = || step("gain-control", &format!("duration:{spelled}"));
     if matches!(
@@ -274,7 +273,7 @@ fn owners_regain(
     };
     Ok(Instruction::Kernel {
         node: kir::Node::Do(effect(
-            SetExpr::battlefield(board_filter(&filter, cx.context, true)?),
+            SetExpr::battlefield(board_filter(&filter, cx.context, cx.x.is_none())?),
             vec![Change::Controller {
                 player: PlayerExpr::OwnerOf {
                     object: Ref::Recipient,
@@ -292,7 +291,6 @@ pub(super) fn lower_become(
     spec: &ast::BecomeSpec,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     // CR 707.2, 611.2c: "becomes a copy of [permanent]", with no other
     // change, for its printed duration, except it has the ability that made
     // it (CR 707.9a). Other exceptions (CR 707.9) reject.
@@ -542,9 +540,6 @@ pub(super) fn modify(
             other => return Err(step("modify-characteristics", &variant(other))),
         }
     }
-    if !cx.x_consumed {
-        uncounted(cx)?;
-    }
     let mut changes = types.unwrap_or_default();
     changes.extend(colors);
     changes.extend(keywords);
@@ -688,13 +683,10 @@ pub(super) fn set_pt(
             let shared = pilot_amount(cx, power)?;
             (shared.clone(), shared)
         }
-        (ast::Amount::Fixed(_), ast::Amount::Fixed(_)) => {
-            uncounted(cx)?;
-            (
-                Amount::fixed(fixed_stat(power)?),
-                Amount::fixed(fixed_stat(toughness)?),
-            )
-        }
+        (ast::Amount::Fixed(_), ast::Amount::Fixed(_)) => (
+            Amount::fixed(fixed_stat(power)?),
+            Amount::fixed(fixed_stat(toughness)?),
+        ),
         _ => return Err(step("set-pt", "base_stat_amount")),
     };
     let mut changes = vec![];
@@ -736,7 +728,6 @@ pub(super) fn lose_abilities(
     removal: &ast::AbilityRemoval,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::AbilityRemoval::All(_) = removal else {
         return Err(step("lose-abilities", &variant(removal)));
     };
@@ -757,7 +748,6 @@ pub(super) fn land_plays(
     allowance: &ast::LandPlayAllowance,
     duration: &ast::EffectGrantPlayPermissionDuration,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     use ast::EffectGrantPlayPermissionDuration as D;
     if !matches!(duration, D::ThisTurn(_) | D::EndOfTurn(_)) {
         return Err(operand("land_play_duration", variant(duration)));
