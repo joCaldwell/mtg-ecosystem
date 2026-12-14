@@ -99,6 +99,8 @@ impl TableEvents {
             cause,
             BatchCause::Instruction { .. }
                 | BatchCause::InstructionDraw { .. }
+                // CR 504.1: the draw step's turn-based draw.
+                | BatchCause::DrawStep { .. }
                 | BatchCause::SpellCompletion { .. }
                 | BatchCause::CommanderReturn
                 | BatchCause::StateBased
