@@ -510,3 +510,36 @@ export function useStackHold(busy: boolean, turn: unknown): readonly [boolean, (
   if (next !== hold) setHold(next);
   return [next.held, () => setHold((h) => ({ ...h, held: false, released: true }))] as const;
 }
+
+/** The stack on a table narrower than FIT.seatEndUntil: a FIT.seatEnd slot
+ * at the end of the band's first row, kept whether or not anything is on
+ * the stack, naming the count and the top object (else the first the viewer
+ * orders). Pressing it opens the full stack (`PlayStack`) over the table and
+ * closes it again; empty, it rests quiet. A card dropped on it goes on the
+ * stack, where the host allows it. */
+export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle }: {
+  zone: PlayZone;
+  order?: PlayStackOrder | null | undefined;
+  busy: boolean;
+  open: boolean;
+  /** The open stack's id, for aria-controls. */
+  list: string;
+  button: RefObject<HTMLButtonElement | null>;
+  onToggle: (keyboard: boolean) => void;
+}) {
+  const drop = useDrop({ zone: zone.id }, false);
+  const top = zone.cards.at(-1) ?? order?.cards[0];
+  const name = top ? top.onStack?.name ?? top.face.name : null;
+  const count = zone.cards.length;
+  return <div ref={drop.ref} className={styles.peek} {...drop.state} {...drop.handlers} data-play-peek="" data-open={open || undefined}>
+    <button ref={button} type="button" className={styles.peekButton} disabled={!busy} aria-expanded={busy ? open : undefined}
+      aria-controls={open ? list : undefined} aria-label={busy ? `Stack, ${count} ${count === 1 ? 'object' : 'objects'}${name ? `: ${name} on top` : ''}` : 'Stack, empty'}
+      title={name ?? undefined} onClick={(e) => onToggle(e.detail === 0)}>
+      <span className={styles.peekHead} aria-hidden="true">
+        Stack{busy && <span className={styles.peekCount}>{count}</span>}
+        {busy && <svg className={styles.peekCaret} viewBox="0 0 12 12"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>}
+      </span>
+      <span className={styles.peekName} aria-hidden="true">{name ?? 'Empty'}</span>
+    </button>
+  </div>;
+}
