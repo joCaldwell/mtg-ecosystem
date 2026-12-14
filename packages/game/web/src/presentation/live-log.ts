@@ -143,7 +143,9 @@ class Lines {
 /** Adjacent lines of one view that say the same of another copy of the same
  * card read as one with a count ("Spike Feeder ×2 died"); one card twice
  * stays two lines. Only a line naming one card and
- * carrying nothing but lights merges, so no tally is lost. */
+ * carrying nothing but lights merges, so no tally is lost; damage reads per
+ * card ("Grizzly Bears ×2 dealt 2 combat damage each to Seat 2", "Dealt 2
+ * damage each to Grizzly Bears ×2"). */
 function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
   const prev = entries.at(-1), was = prev && soleCard(prev), now = soleCard(entry);
   if (!prev || !was || !now || prev.player !== entry.player || prev.turn !== entry.turn
@@ -151,12 +153,13 @@ function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
   const count = (e: LogEntry, at: number) => Number(COUNT.exec(String(e.parts[at + 1]))?.[1] ?? 0);
   const n = (count(prev, was.at) || 1) + (count(entry, now.at) || 1);
   const lights = [...prev.lights ?? [], ...entry.lights ?? []];
-  return [...entries.slice(0, -1), { ...prev, parts: [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + (count(entry, now.at) ? 2 : 1)).map((p, i) => (i || typeof p !== 'string' ? p : p.replace(/^ was /, ' were ')))], ...(lights.length ? { lights } : {}) }];
+  const parts = [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + (count(entry, now.at) ? 2 : 1)).map((p, i) => (i || typeof p !== 'string' ? p : p.replace(/^ was /, ' were ')))];
+  return [...entries.slice(0, -1), { ...prev, parts: parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+ (?:combat )?damage) to $/, '$1 each to ') : p)), ...(lights.length ? { lights } : {}) }];
 }
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights']);
 /** A line's words with its card as a slot and any count dropped. */
-const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ')]) : 'object' in p ? [0] : [p]));
+const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')]) : 'object' in p ? [0] : [p]));
 /** A line's only card, when it names exactly one and carries no more than lights. */
 function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
   if (!Object.keys(entry).every((k) => MERGEABLE.has(k))) return null;
@@ -352,6 +355,9 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
 
   const priorStack = new Map(before.stack.flatMap((entry) => entry.handle ? [[entry.handle, entry] as const] : []));
   const departed = departures(lines, priorStack, events, was, now);
+  // A removal core reports itself (a stack departure, a player leaving the
+  // game, CR 800.4a) is never derived again from the views.
+  const reported = new Set([...departed, ...events.flatMap((e) => (e.kind === 'player_left' ? e.objects : []))]);
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;
@@ -455,7 +461,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     // Every move to a hand reads one way, a token's (gone at once, CR 704.5d) too.
     const returned = (object: VisibleObject): LogPart[] => ['Returned ', { object }, ` to hand${source !== 'battlefield' ? words : ''}`, ...why];
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
-    if (from && source === 'stack' && departed.has(from.handle)) continue;
+    if (from && reported.has(from.handle)) continue;
     if (!to) {
       // A token that left the battlefield ceases to exist where it went (CR 704.5d), so only the host's moves say where.
       const where = went(from!.handle) ?? destination.get(from!);
@@ -713,11 +719,15 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
     const life = amount(player.life) - amount(prior.life);
     lines.at = eventAt(events, (e) => e.kind === 'life_changed' && e.player === id);
     if (life) lines.add(id, [`${life > 0 ? 'Gained' : 'Lost'} ${Math.abs(life)} life (${player.life})`]);
-    lines.at = undefined;
     const poison = amount(player.poison_counters) - amount(prior.poison_counters);
+    lines.at = eventAt(events, (e) => e.kind === 'counters_changed' && e.holder.entity === 'player' && e.holder.player === id && e.counter.counter === 'named' && e.counter.name === 'poison');
     if (poison) lines.add(id, [`${poison > 0 ? 'Got' : 'Lost'} ${Math.abs(poison)} poison counter${Math.abs(poison) === 1 ? '' : 's'}`]);
+    lines.at = undefined;
     if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
-    if (player.status === 'left' && prior.status !== 'left') lines.add(id, ['Left the game']);
+    const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
+    const removed = gone?.kind === 'player_left' && gone.permanents ? ` · ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
+    lines.at = left < 0 ? undefined : left;
+    if (player.status === 'left' && prior.status !== 'left') lines.add(id, [`Left the game${removed}`]);
   }
 }
 

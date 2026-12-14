@@ -139,7 +139,6 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 /* No image, no frame: the name alone, padded evenly. */
 .chipName:first-child { margin-inline-start: 4px; }
 .chipName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.name { border-radius: 4px; color: var(--game-text); cursor: default; }
-.chip:hover, .name:hover { background: rgb(255 255 255 / .13); }
+.chip:hover { background: rgb(255 255 255 / .13); }
 
 @media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }

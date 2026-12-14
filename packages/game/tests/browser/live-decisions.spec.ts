@@ -74,7 +74,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'keep') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
-  if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]] };
+  if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]], fate: 'kept' };
   if (mode === 'aim') read.state.observation.view.stack = hand.slice(1, 3).map(object => (object.zone = { zone: 'stack' } as never, { handle: object.handle, spell: object.handle, controller: 1, cast_complete: true, targets: [] })) as never;
   // Another seat's triggered ability on top of the stack, from a hand object's card.
   // `aimed`: it targets the viewer, so the safety valve stops for it.
@@ -87,7 +87,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
     ...(request.cancel ? { cancel: 'Cancel cast' } : {}),
     ...(mode === 'discard' ? { empty: 'Discard none' } : mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
-    ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 attacks each combat if able' }, { name: 'Card 2' }] } : {}),
+    ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : {}),
     candidates: request.candidates.map((c, i) => ({
       text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
       verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Choose',
@@ -96,9 +96,9 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     })),
   };
   read.state.observation.decision = request;
-  // Seat 2 keeps for the viewer, who only watches.
+  // Seat 2 chooses for the viewer, who only watches; core names the fate.
   if (options.watching) hand[0]!.zone = { zone: 'battlefield' } as never;
-  if (options.watching) Object.assign(read.state.observation, { decision: null, view: { ...read.state.observation.view, priority: null, choosing: { chooser: 1, member: 0, picks: [[0, hand[0]!.handle]] } } });
+  if (options.watching) Object.assign(read.state.observation, { decision: null, view: { ...read.state.observation.view, priority: null, choosing: { chooser: 1, member: 0, picks: [[0, hand[0]!.handle]], fate: 'sacrificed' } } });
   if (options.floating) Object.assign(read.state.observation.view.players[0]!, { mana: { U: '1' }, emptying_mana: { U: '1' } });
   if (mode === 'board') {
     const [dual, talisman] = [hand[5]!, hand[6]!];
@@ -175,7 +175,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       if (options.unchecked) return;
       const { expected_revision: revision, token, draft } = incoming.postDataJSON();
       const admissible = mode !== 'attack' || JSON.stringify(draft.picks) !== '[[3],[]]';
-      const reason = admissible ? {} : { reason: '1 more requirement can be obeyed: Card 1 attacks each combat if able.' };
+      const reason = admissible ? {} : { reason: 'Card 1 must attack.' };
       await route.fulfill({ json: { protocol_version: 2, revision, token, admissible, gates_met: [], ...reason } }); return;
     }
     if (path.endsWith('/payment-advice') && incoming.method() === 'POST') {
@@ -534,8 +534,8 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
   // A draft core finds short stays editable: its reason is the prompt, not an
   // error, Attack waits, and both go with the next pick.
-  const reason = page.getByText('1 more requirement can be obeyed: Card 1 attacks each combat if able.', { exact: true });
-  await expect(page.getByTitle('Card 1 attacks each combat if able', { exact: true })).toBeVisible();
+  const reason = page.getByText('Card 1 must attack.', { exact: true });
+  await expect(page.getByTitle('Card 1 must attack', { exact: true })).toBeVisible();
   await expect(reason).toBeVisible();
   await expect(page.getByRole('button', { name: 'Attack', exact: true })).toBeDisabled();
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -621,9 +621,9 @@ test('a set kept for another seat opens its board, the earlier keep marked', asy
   await expect(page.getByRole('button', { name: /Kept for Seat 2/ })).toHaveCount(1);
 });
 
-test('a seat that watches another keep sees its announced pick marked', async ({ page }) => {
+test('a seat that watches another choice sees its announced pick and fate', async ({ page }) => {
   await host(page, 'keep', { watching: true });
-  await expect(page.getByRole('button', { name: /Chosen for you/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /Sacrificed for you/ })).toHaveCount(1);
 });
 
 test('a target only on the stack opens the narrow stack peek until it is picked', async ({ page }) => {

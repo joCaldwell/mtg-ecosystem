@@ -780,7 +780,9 @@ impl<O> VisibleAttacker<O> {
 /// existence is public, and the player it is made for (itself unless an
 /// APNAP choice among public objects is made for another). `picks` are the
 /// choices of that APNAP choice already announced, each with the player it
-/// was made for. A decision whose existence is hidden (CR 702.94a) is absent.
+/// was made for, and `fate`, what the effect that follows does to them
+/// (CR 101.4c, 400.2), present only with picks. A decision whose existence
+/// is hidden (CR 702.94a) is absent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleChoosing")]
@@ -790,6 +792,8 @@ pub struct VisibleChoosing<O = ObjectHandle> {
     pub member: PlayerId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub picks: Vec<(PlayerId, O)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fate: Option<PickFate>,
 }
 impl<O> VisibleChoosing<O> {
     pub fn convert<T: for<'a> From<&'a O>>(&self) -> VisibleChoosing<T> {
@@ -797,6 +801,7 @@ impl<O> VisibleChoosing<O> {
             chooser: self.chooser,
             member: self.member,
             picks: self.picks.iter().map(|(p, o)| (*p, T::from(o))).collect(),
+            fate: self.fate,
         }
     }
 }
@@ -1884,5 +1889,17 @@ pub enum VisibleTableEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<ObjectHandle>,
         looked: bool,
+    },
+    /// CR 800.4a, 104.5: `player` left the game, and the objects they owned
+    /// outside the stack left with it. One per departing player, after the
+    /// life or poison change that caused it and before their stack objects
+    /// leave. `objects` are this seat's handles, in its handle order: never a
+    /// library card, a hand card only if this seat saw it, a face-down card
+    /// by handle alone (708.9). `permanents` counts those on the battlefield,
+    /// phased-out ones included (702.26k).
+    PlayerLeft {
+        player: PlayerId,
+        objects: Vec<ObjectHandle>,
+        permanents: u32,
     },
 }

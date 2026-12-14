@@ -88,9 +88,10 @@ fn fixed(amount: &ast::Amount) -> Option<u32> {
 }
 
 /// The counted occurrence an operand announces. `total` is a divided
-/// amount's fixed total (CR 601.2d): each target receives at least one, so
-/// the occurrence names at least one and at most `total` targets, and "any
-/// number of targets" is up to `total` of them.
+/// amount's fixed total (CR 601.2d): each chosen target receives at least
+/// one, so the occurrence names at most `total` targets, and "any number of
+/// targets" is up to `total` of them. "Up to" and "any number of" allow zero
+/// (CR 115.6); a printed minimum ("one, two, or three") stays.
 fn group(field: &ast::ObjectRef, total: Option<u32>) -> Option<Group> {
     let (count, up_to, selection) = match field {
         ast::ObjectRef::Target(target) => (&*target.count, target.up_to, &target.selection_id),
@@ -121,9 +122,9 @@ fn group(field: &ast::ObjectRef, total: Option<u32>) -> Option<Group> {
         }
     };
     let (count, required) = match total {
-        // CR 601.2d: "divide ... among one or more targets. Each of these
-        // targets must receive at least one".
-        Some(total) => (count.min(total), required.max(1)),
+        // CR 601.2d binds each chosen target to at least one, not the count;
+        // with zero chosen (CR 115.6) there is nothing to divide.
+        Some(total) => (count.min(total), required),
         None => (count, required),
     };
     (count >= 2 && required <= count).then_some(Group {
