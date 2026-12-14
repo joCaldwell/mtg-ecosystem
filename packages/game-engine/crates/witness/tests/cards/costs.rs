@@ -287,14 +287,7 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
     exec(&mut g, "cast 0");
     assert_eq!(
         g.expect_decision(0, Reason::ManaCostChoices).candidates,
-        vec![
-            Candidate::HybridPayment {
-                payment: HybridPayment::Mana(Color::R)
-            },
-            Candidate::HybridPayment {
-                payment: HybridPayment::Mana(Color::W)
-            },
-        ]
+        [Color::R, Color::W].map(|c| mtg_witness::outcome(&[HybridPayment::Mana(c)]))
     );
     exec(&mut g, "hyb W; pay 1; settle");
     check(&g, "zone 0=B");
@@ -399,16 +392,16 @@ fn cycling_flashback_and_concession_during_announcement() {
     exec(&mut g, "play 0 pay=3,4,5 check");
     check(&g, "zone 0=E; hand 0=1; life 1=38; can_cast 0=n");
 
-    // Corrosive Gale: concession during hybrid or X finishes validly; forged X-before-hybrid rejected.
-    for at_x in [false, true] {
+    // Corrosive Gale: concession during X or hybrid finishes validly; forged hybrid-before-X rejected.
+    for at_hybrid in [false, true] {
         let mut g = setup(&[CORROSIVE_GALE], "empty; 0H Corrosive Gale; 0B Forest*2");
-        exec(&mut g, if at_x { "cast 0; hyb G" } else { "cast 0" });
+        exec(&mut g, if at_hybrid { "cast 0; x 1" } else { "cast 0" });
         g.expect_decision(
             0,
-            if at_x {
-                Reason::AnnounceX
-            } else {
+            if at_hybrid {
                 Reason::ManaCostChoices
+            } else {
+                Reason::AnnounceX
             },
         );
         exec(&mut g, "concede 1; concede 2; concede 3");
@@ -425,11 +418,14 @@ fn cycling_flashback_and_concession_during_announcement() {
         g.checked_recoverable();
         let entry = g.state.rules.stack.last().unwrap();
         assert!(
-            entry.paid.is_none() && entry.x.is_none() && entry.hybrid_colors.is_empty() == !at_x
+            entry.paid.is_none()
+                && entry.x.is_some() == at_hybrid
+                && entry.hybrid_colors.is_empty()
         );
-        if !at_x {
+        if !at_hybrid {
             let mut forged = g.fork();
-            forged.state.rules.stack.last_mut().unwrap().x = Some(1.into());
+            forged.state.rules.stack.last_mut().unwrap().hybrid_colors =
+                vec![HybridPayment::Mana(Color::G)];
             assert!(
                 forged
                     .validate_state()
@@ -512,6 +508,60 @@ fn delve_convoke_and_improvise_payments() {
         Some(ManaHint::Insufficient)
     );
 
+    // CR 601.2g–h, 702.51a: the Insect and both other creatures are
+    // reserved, so the Drum cannot tap one. Emmara triggers only at payment.
+    let mut g = setup(
+        &[
+            record!("e938ee4c-d5df-4d93-bd61-9e518fb1dc30"),
+            record!("123d2b6e-114e-4767-860d-50790382ca4a"),
+            record!("c65ba242-3369-48a9-864f-1b1f85238f67"),
+            BLAZE,
+            DRUM,
+        ],
+        "0H Conclave Tribunal; 0B Hornet Nest; 0B Emmara, Soul of the Accord; \
+         0B Plains; 0B Springleaf Drum; 0H Blaze; 0B Mountain*2; libs Island*2",
+    );
+    exec(&mut g, "play 5 x=1 t=1 pay=6,7; chk tok 0=1; cast 0");
+    let d = g.req();
+    let Shape::Pay {
+        step: PayStep::Produce { tap_payers, .. },
+        ..
+    } = &d.shape
+    else {
+        panic!()
+    };
+    assert!(
+        tap_payers
+            .iter()
+            .any(|p| p.pays.contains(&TapSymbol::Color(Color::W))
+                && p.pays.contains(&TapSymbol::Generic))
+    );
+    let picks = tap_payers
+        .iter()
+        .map(|p| TapPick {
+            candidate: p.candidate,
+            symbol: TapSymbol::Generic,
+        })
+        .collect();
+    g.reply(
+        &d,
+        Answer::Pay {
+            pay: PayAnswer::Tap { picks },
+        },
+    );
+    let d = g.req();
+    assert!(
+        matches!(d.shape, Shape::Pay { cost, step: PayStep::Produce { tap_payers, tapped, equivalent: false, .. }, .. }
+        if cost.generic == 0.into() && cost.colored == [Color::W] && tap_payers.is_empty() && tapped.len() == 3)
+    );
+    check(&g, "tap 1=n; tap 2=n; tap T0=n; can_mana 4=n; stack=1");
+    assert!(g.observe_seat(1).decision.is_none());
+    exec(&mut g, "recover; mana 3; finish; req");
+    check(
+        &g,
+        "reason=Priority; tap 1=y; tap 2=y; tap T0=y; tap 3=y; stack=2",
+    );
+
     // Convoke: Hour of Reckoning white+generic slots; Elf tapped for Springleaf Drum excluded.
     let mut g = setup(
         &[HOUR, DRUM],
@@ -526,10 +576,8 @@ fn delve_convoke_and_improvise_payments() {
     exec(&mut g, "cast 0; req");
     crate::payment_advice::assert_no_advice(&g, PlayerId(0));
     exec(&mut g, "mana 10; pickc 2; col G; req");
-    assert_eq!(
-        g.observe_seat(0).decision.unwrap().mana_hint,
-        Some(ManaHint::Convoke)
-    );
+    assert!(matches!(g.observe_seat(0).decision.unwrap().shape,
+        Shape::Pay { step: PayStep::Produce { tap_payers, .. }, .. } if tap_payers.len() == 6));
     for _ in 0..3 {
         let d = g.req();
         if let Shape::Pick { slots, .. } = &d.shape {
@@ -603,7 +651,10 @@ fn delve_convoke_and_improvise_payments() {
         } = &d.shape
         {
             assert!(saw && cost.generic == 0.into() && cost.colored == [Color::W, Color::W]);
-            crate::payment_advice::assert_no_advice(&g, d.player);
+            assert!(matches!(
+                mtg_core::mana_advice::payment_advice(&g.prepared.catalog, &g.observe_seat(0)),
+                Some(mtg_core::mana_advice::PaymentAdvice::Answer { .. })
+            ));
             assert_restorable(&g);
         }
         let ans = strat.choose_with_game(&g.observe_seat(0), &g).unwrap();

@@ -90,12 +90,6 @@
   cursor: pointer;
 }
 .dialog :focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
-@media (max-width: 52rem) {
-  .rule { flex-wrap: wrap; }
-  .rule:has(.seg) .name { flex-basis: 14rem; white-space: normal; }
-  .seg { flex-wrap: wrap; max-inline-size: 100%; }
-  .segOption { white-space: normal; }
-}
 @media (forced-colors: active) {
   .box[aria-pressed='true'], .segOption[aria-checked='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
 }

@@ -172,7 +172,7 @@ fn printed<'a>(
                     resolved: None,
                     event_pattern: None,
                     set: &|_, _| Err(reject("set")),
-                    amount: &|_| Err(reject("amount")),
+                    amount: &|_, _| Err(reject("amount")),
                     reject: &reject,
                     object: None,
                     at: condition::ReadAt::SpellAnnouncement,

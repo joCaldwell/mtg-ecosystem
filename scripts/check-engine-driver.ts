@@ -85,12 +85,13 @@ export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_contract
 export const expectedTestTargets = [
   ["mtg-compiler", "mtg_compiler"], ["mtg-compiler", "printed_decoder"],
   ["mtg-contracts", "mtg_contracts"],
-  ["mtg-core", "mtg_core"], ["mtg-core", "recovery"], ["mtg-core", "rules"],
+  ["mtg-core", "mtg_core"],
+  ["mtg-core-tests", "recovery"], ["mtg-core-tests", "rules"],
   ["mtg-env", "mtg_env"],
   ["mtg-observe", "mtg_observe"],
   ["mtg-oracle-ast", "field_inventory"],
   ["mtg-server", "host"], ["mtg-server", "mtg_server"],
-  ["mtg-sim", "mtg-sim"], ["mtg-sim", "mtg_sim"],
+  ["mtg-sim", "mtg_sim"],
   ["mtg-view", "mtg_view"],
   ["mtg-witness", "cards"],
 ] as const;
@@ -313,7 +314,7 @@ export const engineCheckPlans = {
   check: {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards, format,
-      { label: "rust-check", command: "cargo", args: ["check", ...SHAPE, "--all-targets"] },
+      { label: "rust-check", command: "cargo", args: ["check", ...SHAPE, "--lib", "--bins", "--tests", "--examples"] },
       productionCheck],
     coverage: "Live structure/documentation/generated-AST guards and cache admission, Rust formatting, all-target workspace compilation (testkit shape), production host/simulator compilation.",
     omitted: "Clippy; all tests; parser typecheck and archive agreement; verifier harness self-tests (run check:engine:gate).",
@@ -321,7 +322,7 @@ export const engineCheckPlans = {
   gate: {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, clientTypecheck, format,
-      { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
+      { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--lib", "--bins", "--tests", "--examples", "--", "-D", "warnings"] },
       { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
       reviewDiff,
       { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },

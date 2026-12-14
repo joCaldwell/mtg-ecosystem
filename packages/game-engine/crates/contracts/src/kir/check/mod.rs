@@ -3078,8 +3078,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Node::Seq(nodes) => nodes.first(),
                     node => Some(node),
                 };
+                let pool = SetExpr::Pool {
+                    pool: Ref::BoundVar { id: *var },
+                };
                 let count = match first {
-                    Some(Node::Do(Verb::Draw { amount, .. })) => amount,
+                    // CR 608.2c: the step acts on exactly the snapshot that
+                    // later steps of the resolution call "those".
+                    Some(Node::Do(verb)) if !graveyard && verb.acted_set() == Some(&pool) => None,
+                    Some(Node::Do(Verb::Draw { amount, .. })) => Some(amount),
                     Some(Node::Choose {
                         domain:
                             ChoiceDomain::Value {
@@ -3090,10 +3096,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                                     },
                             },
                         ..
-                    }) => amount,
+                    }) => Some(amount),
                     _ => return unaudited("counted set producer"),
                 };
-                if !matches!(count, Amount::Count { set: SetExpr::Pool { pool: Ref::BoundVar { id } } } if id == var)
+                if count
+                    .is_some_and(|count| !matches!(count, Amount::Count { set } if *set == pool))
                 {
                     return unaudited("producer must count its binding");
                 }

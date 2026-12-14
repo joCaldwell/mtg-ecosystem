@@ -1,0 +1,36 @@
+[package]
+name = "mtg-core-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Development-only integration harnesses for mtg-core (`rules`, `recovery`).
+# Hosted in their own workspace package so [profile.dev.package.mtg-core]
+# opt-level = 1 optimizes mtg-core's library hot path without compiling these
+# integration test harnesses at opt-level = 1 (~5.6x faster recovery compile,
+# ~600 MB less RSS). Sources remain under crates/core/tests/.
+[dependencies]
+mtg-contracts.workspace = true
+mtg-core = { workspace = true, features = ["testkit"] }
+mtg-view = { workspace = true, features = ["test-intents"] }
+rand_chacha = { version = "=0.10.0", default-features = false }
+rand_core = { version = "=0.10.0", default-features = false }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[[test]]
+name = "rules"
+path = "../core/tests/rules/main.rs"
+
+[[test]]
+name = "recovery"
+path = "../core/tests/recovery/main.rs"

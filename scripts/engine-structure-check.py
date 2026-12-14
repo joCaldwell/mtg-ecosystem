@@ -58,7 +58,7 @@ def dependency_errors(root):
 
 # Only these test crates may enable a `testkit` harness feature (mtg-core's or
 # mtg-sim's) or depend on the dev-only witness crate.
-TESTKIT_CRATES = {'mtg-witness'}
+TESTKIT_CRATES = {'mtg-witness', 'mtg-core-tests'}
 TESTKIT_PROVIDERS = ('mtg-core', 'mtg-sim')
 
 
@@ -92,8 +92,8 @@ def testkit_errors(root):
                 for alias, value in table.get(kind, {}).items():
                     spec = value if isinstance(value, dict) else {}
                     package = spec.get('package', alias)
-                    if package == 'mtg-witness':
-                        errors.append(f'{rel}: {kind} depends on dev-only mtg-witness')
+                    if package in TESTKIT_CRATES:
+                        errors.append(f'{rel}: {kind} depends on dev-only {package}')
                     if package in TESTKIT_PROVIDERS and 'testkit' in spec.get('features', []):
                         errors.append(f'{rel}: {kind} enables {package}/testkit; only {sorted(TESTKIT_CRATES)} may')
     return errors

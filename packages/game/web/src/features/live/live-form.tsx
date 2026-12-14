@@ -59,7 +59,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
     || gate.requires.every(([bucket, least]) => BigInt(draftValue(draft, String(bucket)) || '0') >= BigInt(least)));
   const answer = gatesMet ? completeDecision(request, labels, draft, context) : null;
   const done = (options: ReactNode, trayed: boolean, progress: string | null = null): LiveForm => ({ options, trayed, progress, answer });
-  const mark = (option: Option) => option.symbol || option.color ? <PlayManaSymbol symbol={option.symbol ?? option.color!} /> : media(option);
+  const mark = (option: Option) => option.color ? <PlayManaSymbol symbol={option.color} /> : media(option);
   switch (control.kind) {
     case 'quantity': {
       const min = shape.shape === 'number' ? shape.min : '0', max = shape.shape === 'number' ? shape.max ?? null : null;

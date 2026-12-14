@@ -20,7 +20,7 @@ fn linked_payments() {
         (
             &[WOLFBRIAR][..],
             "0H Wolfbriar Elemental; 0B Forest*6; libs Forest*20",
-            "cast 0; add_cost kicker,kicker; pay 1..=6; settle_stack; to_main 2; recover",
+            "cast 0; add_cost kicker,kicker; chk chosen_costs 1=Multikicker|Multikicker; pay 1..=6; settle_stack; to_main 2; recover",
             "tok 0:Wolf Token=2",
         ),
         (

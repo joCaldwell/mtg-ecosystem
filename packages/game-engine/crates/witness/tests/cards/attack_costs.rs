@@ -290,9 +290,19 @@ fn declaration_costs_follow_the_chosen_creatures() {
         &[ARCHANGEL],
         "0B Grizzly Bears; 0B Plains; 1B Archangel of Tithes",
     );
-    exec(
-        &mut g,
-        "atk 0->1; req; chk reason=0:Mana; pay 1; chk mana 0=-",
-    );
+    exec(&mut g, "atk 0->1; req; chk reason=0:Mana");
+    for exit in [true, false] {
+        let d = g.req();
+        let seen = crate::checked_decision_labels(&g, &d);
+        assert!(!d.cancel);
+        assert_eq!(
+            seen.decision_context.unwrap().production.unwrap().exit,
+            exit
+        );
+        if exit {
+            exec(&mut g, "mana 1");
+        }
+    }
+    exec(&mut g, "finish; chk mana 0=-");
     assert_eq!(attacking(&g), [g.obj(0)]);
 }

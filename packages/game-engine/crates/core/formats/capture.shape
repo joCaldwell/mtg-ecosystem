@@ -218,7 +218,12 @@ $.context.permitted_history[].stack[] {cast_complete,controller,handle,spell,tar
 $.context.permitted_history[].stack[].cast_complete: bool
 $.context.permitted_history[].stack[].controller: number
 $.context.permitted_history[].stack[].handle: string
-$.context.permitted_history[].stack[].selected_additional_costs[]: string
+$.context.permitted_history[].stack[].selected_additional_costs[] {id,mana,text}
+$.context.permitted_history[].stack[].selected_additional_costs[].id: string
+$.context.permitted_history[].stack[].selected_additional_costs[].mana {colored,generic}
+$.context.permitted_history[].stack[].selected_additional_costs[].mana.colored: []
+$.context.permitted_history[].stack[].selected_additional_costs[].mana.generic: string
+$.context.permitted_history[].stack[].selected_additional_costs[].text: string
 $.context.permitted_history[].stack[].spell: string
 $.context.permitted_history[].stack[].targets: []
 $.context.permitted_history[].turn {lands_played,number,schedule,step}
