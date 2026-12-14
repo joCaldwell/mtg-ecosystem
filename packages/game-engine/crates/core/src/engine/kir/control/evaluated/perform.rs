@@ -500,7 +500,7 @@ fn perform_step(
                 remaining: players,
                 chosen: vec![],
                 count: amount,
-                private: false,
+                shown: Some(mtg_contracts::PickFate::Sacrificed),
             });
             txn.install_kernel(task);
             Ok(())
@@ -1796,14 +1796,14 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         mut remaining,
         mut chosen,
         count,
-        private,
+        shown,
     }) = task.stage.clone()
     else {
         return Err("missing sacrifice collection".into());
     };
     let Some(player) = remaining.first().copied() else {
         chosen.retain(|(player, object)| {
-            if private {
+            if shown.is_none() {
                 txn.is_live(*player) && txn.zone(*object) == Some(Zone::Hand { owner: *player })
             } else {
                 txn.sacrificeable(*player, *object)
@@ -1832,7 +1832,7 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         remaining,
         chosen,
         count,
-        private,
+        shown,
     });
     txn.install_kernel(task);
     Ok(())
@@ -1964,7 +1964,7 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
         remaining,
         chosen,
         count,
-        private,
+        shown,
     } = progress
     else {
         return Err("missing sacrifice collection".into());
@@ -1975,13 +1975,17 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
         .and_then(Verb::evaluated)
         .ok_or("missing collection signature")?;
     let player = match operands {
-        Evaluated::Sacrifice { player, .. } if !private => player,
+        Evaluated::Sacrifice { player, .. }
+            if *shown == Some(mtg_contracts::PickFate::Sacrificed) =>
+        {
+            player
+        }
         Evaluated::Discard {
             player,
             amount: Some(amount),
             random: false,
             what: None,
-        } if *private => {
+        } if shown.is_none() => {
             return txn.validate_private_choices(task, player, remaining, chosen, count, amount);
         }
         _ => return Err("invalid object collection mode".into()),

@@ -34,7 +34,9 @@
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
-use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
+use mtg_contracts::{
+    CardFace, Color, HybridPayment, KeywordAbility, PickFate, Quantity, kir::CounterKind,
+};
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;
 
@@ -1121,10 +1123,16 @@ fn check_one(g: &Game, raw: &str) {
         // `progress S=J`: seat S's cost step counts as wire JSON J (`null`: none).
         "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
         "title" => assert_eq!(context().name, rhs, "{raw}"),
-        // `choosing V=C,M,N`: seat V sees C choose for M, N picks shown; `-` if none.
+        // `choosing V=C,M,N[,k|s]`: seat V sees C choose for M, N picks shown,
+        // kept or sacrificed; `-` if none.
         "choosing" => {
             let c = g.observe_seat(parse_u8(arg)).view.choosing;
-            let got = c.map(|c| format!("{},{},{}", c.chooser.0, c.member.0, c.picks.len()));
+            let got = c.map(|c| {
+                let f = c
+                    .fate
+                    .map_or("", |f| [",k", ",s"][(f == PickFate::Sacrificed) as usize]);
+                format!("{},{},{}{f}", c.chooser.0, c.member.0, c.picks.len())
+            });
             assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");
         }
         // `seen V,O=N`: seat V identifies N cards in seat O's hand.
