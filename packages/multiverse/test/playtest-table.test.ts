@@ -550,6 +550,8 @@ test("a permanent that entered this turn says so, and a roll reads as the live l
   assert.equal(cardMaker(view, options)("c").facts![0], "Entered this turn");
   const roll = { step: 1, turn: 1, seat: 1, kind: "roll", roll: { kind: "coin", coins: [{ heads: true, won: true }] } } as LogEntry;
   assert.equal(lineText(describe(view.session, roll)), "Opponent 1 flipped a coin: heads (won)");
+  const made = { step: 1, turn: 1, seat: 0, kind: "token", cards: ["creature"], count: 3, to: "battlefield" } as LogEntry;
+  assert.equal(lineText(describe(view.session, made)), "Created Test Creature ×3");
 });
 test("a drop on an attacker blocks it, the blocker names it, and marked damage steps on the counter panel", () => {
   const view = table([object("x", "creature", { owner: 1, controller: 1, attacking: 0 }), object("b", "walker"), object("c", "walker", { blocking: ["x"], damage: 2 })],
