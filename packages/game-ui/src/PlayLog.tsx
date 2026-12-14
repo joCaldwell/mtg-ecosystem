@@ -106,7 +106,7 @@ function Line({ line, names, light }: { line: PlayLogLine; names: PlayPanelNames
     }
     if ('word' in part) return <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>;
     const open = glued(parts[i - 1], OPENS), close = glued(parts[i + 1], CLOSES);
-    return open || close ? <span key={i} className={styles.keep}>{open}<Card card={part} />{close}</span> : <Card key={i} card={part} />;
+    return open || close ? <span key={i} className={styles.keep} data-stop={/^[)\]},.;:!?]/u.test(close) || undefined}>{open}<Card card={part} />{close}</span> : <Card key={i} card={part} />;
   })}</li>;
 }
 

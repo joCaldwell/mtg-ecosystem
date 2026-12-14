@@ -17,7 +17,7 @@ type VisibleObject = View['objects'][number];
 type Player = View['players'][number];
 type Zone = VisibleObject['zone'];
 const base = opening.resume.state.observation.view as unknown as View;
-const NAMES: Record<string, string> = { alpha: 'Alpha', bravo: 'Bravo', land: 'Plain Land', bolt: 'Zap', bear: 'Bear', relic: 'Relic' };
+const NAMES: Record<string, string> = { alpha: 'Alpha', bravo: 'Bravo', land: 'Plain Land', bolt: 'Zap', bear: 'Bear', elf: 'Elf', relic: 'Relic' };
 const metadata = { cards: Object.entries(NAMES).map(([oracle_id, name]) => ({ oracle_id, faces: [{ face_index: 0, name, image_url: null, mana_cost: null, type_line: null, oracle_text: null }] })) } as unknown as PresentationArtifact;
 const KIND: Record<string, string> = { alpha: 'creature', bravo: 'creature', land: 'land', bolt: 'instant', bear: 'creature', relic: 'artifact' };
 
@@ -225,13 +225,13 @@ test('on another seat\'s turn, each player\'s losses read under their own name, 
   const log = read(view({ ...at, objects: [card('p', 'alpha', field, 1), card('q', 'bravo', field, 3), card('m', 'bear', field)] }), view(at));
   assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.flatMap((r) => r.turns ?? [r]).flatMap((t) => t.runs().map((run) => run.name)), ['Seat 2', 'Seat 4', 'You']);
 });
-test('deaths, discards, mills and tokens read by where a card came from; one view\'s like deaths read as one', () => {
-  const a = view({ objects: [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1)], players: [seat(0), seat(1, { hand_count: 5, library_count: 40 })] });
+test('deaths, discards, mills and tokens read by where a card came from; one view\'s like deaths read as one whatever their order', () => {
+  const a = view({ objects: [card('b1', 'bear', field, 1), card('e1', 'elf', field, 1), card('b2', 'bear', field, 1)], players: [seat(0), seat(1, { hand_count: 5, library_count: 40 })] });
   // Seat 2's hand shrank by one: one card was discarded; the other left the library.
-  const b = view({ objects: [card('g1', 'bear', yard(1), 1), card('g4', 'bear', yard(1), 1), card('g2', 'alpha', yard(1), 1), card('g3', 'bravo', yard(1), 1),
+  const b = view({ objects: [card('g1', 'bear', yard(1), 1), card('g5', 'elf', yard(1), 1), card('g4', 'bear', yard(1), 1), card('g2', 'alpha', yard(1), 1), card('g3', 'bravo', yard(1), 1),
     card('t1', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } }), card('t2', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } })],
   players: [seat(0), seat(1, { hand_count: 4, library_count: 39 })] });
-  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] ×2 died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created [Gem] ×2']);
+  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] ×2 died', 'Seat 2: [Elf] died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created [Gem] ×2']);
 });
 test('a move the host names reads where it went, even a token\'s that ceased to exist (a return reads as any card\'s); a replaced one where it would have gone and why', () => {
   const exile: Zone = { zone: 'exile' };
@@ -332,14 +332,15 @@ test('face-down cards pair by a shared identity, or as a face-down spell resolvi
   const f = view({ turn: 4, active: 1, objects: [card('x1', '', field, 1, down)], players: [seat(0), seat(1, { hand_count: 4, library_count: 49 })] });
   assert.deepEqual(lines(readDraws([[1, 1]], e, f)).map((l) => l.replace(/\[.*\]/, '[card]')), ['Seat 2: Drew a card', 'Seat 2: Put [card] onto the battlefield']);
 });
-test('core\'s damage reads per hit before the life it costs; alike hits say each; a face-down exile reads the zone core names', () => {
+test('core\'s damage reads per hit before the life it costs, a line per life change; one source\'s alike hits in a resolution say each; a face-down exile reads the zone core names', () => {
   const objects = [card('x', 'alpha', field), card('w', 'alpha', field), card('v', 'alpha', field), card('y', 'bravo', field)], down = { face_down: true } as Partial<VisibleObject>, exile: Zone = { zone: 'exile' };
   const hit = (source: string, amount: number, recipient: { entity: 'player', player: number } | { entity: 'object', object: string }, controller = 0, combat = true) =>
     ({ kind: 'damage_dealt' as const, source, ...(source === 'z' && { oracle_id: 'bolt' }), controller, recipient, amount: String(amount), combat });
   const [a, b] = steps(view({ objects }), view({ objects, players: [seat(0), seat(1, { life: '37' })] }));
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [hit('x', 1, { entity: 'player', player: 1 }), hit('w', 1, { entity: 'player', player: 1 }), hit('v', 1, { entity: 'player', player: 1 }), hit('y', 2, { entity: 'player', player: 1 }),
-    hit('z', 3, { entity: 'object', object: 'x' }, 1, false), hit('q', 2, { entity: 'object', object: 'w' }, 1, false), hit('q', 2, { entity: 'object', object: 'v' }, 1, false), { kind: 'life_changed', player: 1, previous: '40', current: '37' }] }])), [
-    'You: [Alpha] ×3 dealt 1 combat damage each to Seat 2', 'You: [Bravo] dealt 2 combat damage to Seat 2', 'Seat 2: [Zap] dealt 3 damage to [Alpha]', 'Seat 2: Dealt 2 damage each to [Alpha] ×2', 'Seat 2: Lost 3 life (37)',
+    hit('z', 3, { entity: 'object', object: 'x' }, 1, false), hit('q', 2, { entity: 'object', object: 'w' }, 1, false), hit('q', 2, { entity: 'object', object: 'y' }, 1, false), hit('q', 2, { entity: 'object', object: 'v' }, 1, false),
+    { kind: 'life_changed', player: 1, previous: '40', current: '38' }, { kind: 'life_changed', player: 1, previous: '38', current: '37' }] }])), [
+    'You: [Alpha] ×3 dealt 1 combat damage each to Seat 2', 'You: [Bravo] dealt 2 combat damage to Seat 2', 'Seat 2: [Zap] dealt 3 damage to [Alpha]', 'Seat 2: Dealt 2 damage each to [Alpha] ×2', 'Seat 2: Dealt 2 damage to [Bravo]', 'Seat 2: Lost 2 life (38)', 'Seat 2: Lost 1 life (37)',
   ]);
   for (const owner of [0, 1]) {
     const [c, d] = steps(view(), view({ objects: [card('e1', '', exile, owner, down)], players: [seat(0, { library_count: 80 - (owner ? 0 : 1) }), seat(1, { library_count: 80 - owner })] }));

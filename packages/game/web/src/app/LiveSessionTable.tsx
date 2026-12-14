@@ -85,8 +85,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
   const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, requestFetch);
-  const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens) : null,
-    [log, coinScope, view, snapshot.metadata, images, tokens]);
+  const outcome = snapshot.read?.outcome;
+  const winner = outcome?.outcome === 'win' ? outcome.player : undefined;
+  const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens, winner) : null,
+    [log, coinScope, view, snapshot.metadata, images, tokens, winner]);
   function dismissCoin(id: number) {
     setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
   }
@@ -156,7 +158,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     [coin, snapshot.metadata, images]);
   const connected = interactive && snapshot.connection === 'ready';
   const onRetry = () => { if (interactive) void session.retryCommand(); };
-  const outcome = snapshot.read?.outcome;
   // An ended game says who won in the bar; a stale connection line or seat
   // still "deciding" would only mislead.
   const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `Seat ${outcome.player + 1} wins`
