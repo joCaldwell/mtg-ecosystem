@@ -65,7 +65,6 @@ pub(super) fn lower(
     abilities: &[ast::GainedAbility],
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     // CR 400.7j, 611.2a, 702.62a: only the card this ability just
     // exiled gains the keyword and both exile triggers.
     let Some(duration) = duration else {

@@ -111,10 +111,12 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
         .map_or(text, |(_, rest)| rest);
     let mut start = end - text.len();
     for (index, cost) in costs.iter().enumerate() {
-        let chosen = matches!(
-            cost,
-            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::PutCounters(_)
-        ) || matches!(cost, ast::Cost::Exile(exile) if !matches!(*exile.what, ast::ObjectRef::This(_)));
+        let chosen = !discards_source(cost)
+            && matches!(
+                cost,
+                ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::PutCounters(_)
+            )
+            || matches!(cost, ast::Cost::Exile(exile) if !matches!(*exile.what, ast::ObjectRef::This(_)));
         let rest = line.text.get(start..end).ok_or_else(mismatch)?;
         let term_end = if chosen {
             let span = line.recorded_costs.get(&index).ok_or_else(mismatch)?;
@@ -165,6 +167,7 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
                 }
                 _ => chosen,
             },
+            ast::Cost::Discard(_) if !chosen => term == "Discard this card",
             ast::Cost::Discard(_) | ast::Cost::TapObjects(_) => chosen,
             other => return Err(unread(other)),
         };
@@ -195,19 +198,55 @@ fn exile_gap() -> Failure {
     )
 }
 
-/// CR 113.6j, 602.2, 700.7: the explicit graveyard phrase changes the
-/// functioning zone. The battlefield noun proved by printed and source_nouns
-/// identifies the source even if its type changes before payment.
-pub(super) fn exile_source(
+/// "Discard this card": the source card itself, never a chosen card.
+fn discards_source(cost: &ast::Cost) -> bool {
+    matches!(cost, ast::Cost::Discard(discard) if discard.random.is_none()
+        && matches!(&*discard.what, ast::CostDiscardWhat::ObjectRef(what)
+            if matches!(&**what, ast::ObjectRef::This(this) if this.noun == "card")))
+}
+
+/// CR 113.6j, 602.2, 700.7: a cost that moves the source out of a zone sets
+/// the zone the ability functions from: the explicit graveyard phrase, the
+/// battlefield, or the hand for "Discard this card" (Channel, Bloodrush).
+/// The battlefield noun proved by printed and source_nouns identifies the
+/// source even if its type changes before payment.
+pub(super) fn source_zone(
     costs: &[ast::Cost],
 ) -> Result<Option<(ActivationCost, FunctioningZone)>, Failure> {
-    let Some((ast::Cost::Exile(exile), prefix)) = costs.split_last() else {
+    let Some((last, prefix)) = costs.split_last() else {
         return Ok(None);
     };
-    if !matches!(*exile.what, ast::ObjectRef::This(_)) {
-        return Ok(None);
-    }
-    let (action, zone) = match (exile.from.as_deref(), prefix) {
+    let (action, zone) = match last {
+        ast::Cost::Discard(_) if discards_source(last) => match prefix {
+            [] | [ast::Cost::Mana(_)] => (ChosenCostAction::Discard, FunctioningZone::Hand),
+            _ => {
+                return Err(unsupported(
+                    "compose.cost",
+                    "activation discard-source cost beside other terms",
+                ));
+            }
+        },
+        ast::Cost::Exile(exile) if matches!(*exile.what, ast::ObjectRef::This(_)) => {
+            exile_zone(exile, prefix)?
+        }
+        _ => return Ok(None),
+    };
+    let mut terms = if prefix.is_empty() {
+        vec![]
+    } else {
+        lower(prefix)?.0
+    };
+    terms.push(CostTerm::Object {
+        cost: ObjectCost::Source { action },
+    });
+    Ok(Some((ActivationCost(terms), zone)))
+}
+
+fn exile_zone(
+    exile: &ast::CostExile,
+    prefix: &[ast::Cost],
+) -> Result<(ChosenCostAction, FunctioningZone), Failure> {
+    Ok(match (exile.from.as_deref(), prefix) {
         (Some(from), [ast::Cost::Mana(_)]) if your_graveyard(from) => (
             ChosenCostAction::EXILE_FROM_GRAVEYARD,
             FunctioningZone::Graveyard,
@@ -223,16 +262,7 @@ pub(super) fn exile_source(
             FunctioningZone::Battlefield,
         ),
         _ => return Err(exile_gap()),
-    };
-    let mut terms = if prefix.is_empty() {
-        vec![]
-    } else {
-        lower(prefix)?.0
-    };
-    terms.push(CostTerm::Object {
-        cost: ObjectCost::Source { action },
-    });
-    Ok(Some((ActivationCost(terms), zone)))
+    })
 }
 
 /// A cost whose mana term announces nothing: a keyword or graveyard

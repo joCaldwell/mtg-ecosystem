@@ -16,7 +16,7 @@
   font: 13px/1.4 var(--game-sans);
   user-select: none;
 }
-.panel[aria-busy] .strip, .panel[aria-busy] .grid { opacity: .6; pointer-events: none; }
+.panel[aria-busy] .strip { opacity: .6; pointer-events: none; }
 .head { display: flex; align-items: center; gap: .75rem; flex: none; min-block-size: 44px; padding: .5rem .5rem .25rem 1.25rem; }
 .title { display: flex; align-items: baseline; gap: .5rem; margin: 0; font: 600 14px/1.3 var(--game-sans); white-space: nowrap; }
 .count { color: var(--game-muted); font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -121,9 +121,12 @@
   display: grid;
   min-inline-size: 11rem;
   padding: .375rem;
-  border-radius: 10px;
-  background: var(--game-raised, var(--game-dialog));
-  box-shadow: 0 12px 28px rgb(0 0 0 / .6);
+  /* The Float surface (FloatPanel.module.css); 13px less the 6px inset gives the rows' 7px. */
+  border-radius: 13px;
+  background: linear-gradient(130deg, rgb(36 37 34 / .93), rgb(12 13 11 / .97) 80%);
+  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 1px rgb(0 0 0 / .25);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
 }
 .menu[data-side='start'] { inset-inline: auto calc(100% + .5rem); }
 .menuItem {
@@ -132,7 +135,7 @@
   gap: 1rem;
   padding: .375rem .625rem;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: none;
   color: var(--game-text);
   font: inherit;
@@ -150,75 +153,3 @@
 .mini:focus-visible { outline: 2px solid var(--game-text); outline-offset: 1px; }
 .mini[data-dragging] { opacity: .35; }
 .actions { flex: none; display: flex; flex-direction: column; justify-content: flex-end; gap: .5rem; }
-
-/* Choosing: find, type filters, then a grid that scrolls. */
-.find {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-  inline-size: 11rem;
-  block-size: 28px;
-  padding-inline: .625rem;
-  border-radius: 7px;
-  background: var(--game-control-bg);
-  color: var(--game-faint);
-}
-.find:focus-within { color: var(--game-muted); box-shadow: 0 0 0 1px var(--game-accent); }
-.find input { flex: 1; min-inline-size: 0; padding: 0; border: 0; background: none; color: var(--game-text); font: inherit; outline: none; }
-.find input::placeholder { color: var(--game-faint); }
-.find input::-webkit-search-cancel-button { display: none; }
-/* Whole chips scroll sideways when the header is narrow; none is cut through. */
-.chips { display: flex; flex: 0 1 auto; gap: .25rem; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
-.chip {
-  flex: none;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: .375rem;
-  block-size: 26px;
-  padding: 0 .625rem;
-  border: 0;
-  border-radius: 13px;
-  background: var(--game-control-bg);
-  color: var(--game-muted);
-  font: inherit;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.chip span { color: var(--game-faint); font-variant-numeric: tabular-nums; }
-.chip[aria-pressed='true'] { background: var(--game-text); color: var(--game-dialog); }
-.chip[aria-pressed='true'] span { color: inherit; opacity: .6; }
-.grid {
-  --game-library-w: 8.5rem;
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, var(--game-library-w));
-  align-content: start;
-  gap: .75rem;
-  inline-size: min(100vw, calc(8 * var(--game-library-w) + 7 * .75rem + 2.5rem));
-  min-block-size: 0;
-  margin: 0;
-  padding: .5rem 1.25rem 1rem;
-  overflow: auto;
-  list-style: none;
-  scrollbar-width: thin;
-}
-.pick { position: relative; border-radius: calc(var(--game-library-w) * .048); cursor: pointer; }
-.pick:focus-visible { outline: none; }
-.pick:focus-visible .card, .pick[aria-selected='true'] .card { --game-face-edge: transparent; box-shadow: 0 0 0 3px var(--game-text); }
-.pick[data-full] .card { opacity: .45; }
-.tick {
-  position: absolute;
-  inset-block-start: -.375rem;
-  inset-inline-end: -.375rem;
-  display: grid;
-  place-items: center;
-  inline-size: 1.375rem;
-  block-size: 1.375rem;
-  border-radius: 50%;
-  background: var(--game-text);
-  color: var(--game-dialog);
-  font-weight: 700;
-  box-shadow: 0 1px 4px rgb(0 0 0 / .5);
-}
-.empty { margin: 0; padding: .5rem 1.25rem 1.25rem; color: var(--game-muted); }

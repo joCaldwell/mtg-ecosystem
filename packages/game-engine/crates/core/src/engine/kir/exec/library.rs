@@ -797,6 +797,15 @@ fn commit_entry_group(
                     .and_then(|(_, card)| *card);
                 if let Some(card) = card {
                     shown.entry(player).or_default().push(card);
+                    let hand = Zone::Hand { owner: player };
+                    publish::table_events::push_reveal(
+                        txn,
+                        kir::Shown::All,
+                        player,
+                        hand,
+                        &[card],
+                        Some(*object),
+                    )?;
                 }
                 card.is_some()
             }

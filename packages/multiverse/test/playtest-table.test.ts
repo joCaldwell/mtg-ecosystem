@@ -51,7 +51,7 @@ function recorder(view: PlaytestView, shown = 0, side = 0, host: Partial<TableHo
     const resolved = typeof action === "function" ? action(view) : action;
     if (resolved) sent.push(resolved);
   }, {
-    openViewer: (zone, search) => opened.push(search ? `${zone} search` : zone),
+    openGallery: (pile) => opened.push(`${pile} gallery`),
     openLibrary: () => opened.push("library panel"),
     openToken: (seat) => opened.push(`token ${seat}`),
     askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
@@ -230,7 +230,7 @@ test("double-click and Play/Cast carry the intent: lands are played, spells go t
   ]);
 });
 
-test("the library opens its panel; its top shows only when revealed, and never during a look", () => {
+test("the library opens its panel, its search the Gallery, where a drag reorders it; its top shows only when revealed, never during a look", () => {
   const view = table([object("a", "creature"), object("b", "walker")], { library: ["a", "b"] });
   const library = (o = options) => buildModel(view, o).piles.find((p) => p.id === "library")!;
   assert.equal(library().top ?? null, null);
@@ -258,7 +258,11 @@ test("the library opens its panel; its top shows only when revealed, and never d
   assert.deepEqual(sent, [
     { type: "shuffle" }, { type: "draw", count: 1, bottom: true }, { type: "reveal" }, { type: "top-revealed", value: false },
   ]);
-  assert.deepEqual(opened, ["library search", "library panel", "graveyard"]);
+  assert.deepEqual(opened, ["library gallery", "library panel", "graveyard gallery"]);
+  // Only the Gallery's own order takes the library's cards back, where dropped: last is the bottom.
+  assert.equal(play.adapter.canDrop!(["a"], { zone: "library", before: null }), false);
+  play.adapter.move(["a"], { zone: "library", before: null, ordered: true });
+  assert.deepEqual(sent.at(-1), { type: "move", ids: ["a"], zone: "library" });
 });
 test("the log reads by turn with each turn's counts and hides undone steps", () => {
   const view = table([], {});
@@ -580,4 +584,21 @@ test("a card's printed abilities go on the stack, where one shows its source and
     { type: "ability", source: "a", kind: "activated", text: "{T}: Add {G}." }]);
   const { name, typeLine, text } = cardMaker(view, options)("a").face;
   assert.deepEqual([name, typeLine, text], ["Test Elf: ability", "Activated ability", "{T}: Add {G}."]);
+});
+
+test("while picking targets, graveyard and face-up exiled cards are candidates and a face-down exiled card is not", () => {
+  const view = table([object("S", "sorcery", { targets: [{ id: "G" }] }), object("G", "creature"), object("E", "creature"),
+    object("D", "creature", { face_down: true })], { stack: ["S"], graveyard: ["G"], exile: ["E", "D"] });
+  const { play, sent } = recorder(view, 0, 0, { targeting: "S", target: () => {} });
+  assert.deepEqual(["G", "E", "D"].map((id) => play.adapter.candidate?.(id)?.picked ?? null), [true, false, null]);
+  play.adapter.choose?.("E");
+  assert.deepEqual(sent, [{ type: "targets", id: "S", targets: [{ id: "G" }, { id: "E" }] }]);
+  // The arrow to a card in the shown side's pile ends on that pile.
+  assert.equal(buildModel(view, options).stack?.cards[0].onStack?.targets?.[0].pile, "graveyard");
+  // Another seat's piles ride its seat, its ids carrying the seat, and an arrow ends there too.
+  const theirs = buildModel(table([object("S", "sorcery", { targets: [{ id: "O" }] }), object("O", "creature", { owner: 2, controller: 2 })],
+    { stack: ["S"], graveyard: ["O"] }, [opponent(1), opponent(2)]), options);
+  assert.deepEqual(theirs.opponents![1]!.piles!.map((p) => [p.id, p.ids ?? null, p.top?.id ?? null, p.seat]),
+    [["graveyard:opponent:2", ["O"], "O", "opponent:2"], ["exile:opponent:2", [], null, "opponent:2"], ["library:opponent:2", null, null, "opponent:2"]]);
+  assert.equal(theirs.stack?.cards[0].onStack?.targets?.[0].pile, "graveyard:opponent:2");
 });

@@ -53,21 +53,14 @@ impl SnapshotVerifier {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testkit"))]
 mod tests {
     use super::*;
-
-    fn prep(cfg: ScenarioConfig) -> Prepared {
-        Prepared::admit(
-            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap(),
-            cfg,
-        )
-        .unwrap()
-    }
+    use crate::testkit::FixtureCatalog;
 
     #[test]
     fn sequence_verification_departures_and_forged_snapshots() {
-        let p = prep(ScenarioConfig::combat_interactions());
+        let p = FixtureCatalog::Base.admit(ScenarioConfig::combat_interactions());
         let (mut g, mut v) = (
             Game::with_trace(p.clone(), TraceMode::Detailed),
             SnapshotVerifier::new(p.clone(), TraceMode::Detailed),
@@ -109,7 +102,7 @@ mod tests {
         }
         assert!(fin && auto && dec);
 
-        let p = prep(ScenarioConfig::land_return());
+        let p = FixtureCatalog::Base.admit(ScenarioConfig::land_return());
         let (mut g, mut v) = (
             Game::new(p.clone()),
             SnapshotVerifier::new(p.clone(), TraceMode::Detailed),
@@ -136,7 +129,7 @@ mod tests {
         );
         v.verify(&g.snapshot().unwrap()).unwrap();
 
-        let p = prep(ScenarioConfig::combat_game());
+        let p = FixtureCatalog::Base.admit(ScenarioConfig::combat_game());
         let (mut g, mut v) = (
             Game::new(p.clone()),
             SnapshotVerifier::new(p, TraceMode::Detailed),

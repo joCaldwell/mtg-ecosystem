@@ -99,6 +99,14 @@ test("seats keep full floors only while they fit; otherwise compact cells share 
     assert.deepEqual(fit.seatBreaks, seats.map((_, i) => rows.slice(1).some((row) => row[0] === i)), `${width}`);
   }
 });
+test("four full seats beside the stack peek keep a 14-character name's room, dropping life steps only where they must", () => {
+  // PlaySeat.module.css: padding, total and menu take 100px; the two life steps another 72px.
+  for (const [width, peek] of [[1024, true], [1100, true], [1440, false]]) {
+    const fit = fitCards({ ...at1280, width, rows: small, seats: Array(4).fill(live), peek });
+    assert.ok(!fit.seatCells && fit.seatWidths.every((w) => w - (w < FIT.seatNamed ? 100 : 172) >= 100), `${width}: ${fit.seatWidths}`);
+    if (!peek) assert.ok(fit.seatWidths.every((w) => w >= FIT.seatNamed), `${width}: ${fit.seatWidths}`);
+  }
+});
 test("an empty lane keeps its drop height, and a full board still fits around it", () => {
   // Tall lanes, so the board's height binds: attachments and tapped cards in two rows, the middle row empty.
   const rows = [[lane(5, 1, 4)], [lane(0)], [lane(5, 1, 4)]];

@@ -114,7 +114,12 @@ fn target_name(spec: &TargetSpec) -> String {
     role
 }
 
-fn slot_labels(d: &Decision<Viewer>, slots: &[Slot], labels: &[CandidateLabel]) -> Vec<SlotLabel> {
+fn slot_labels(
+    txn: &RulesTxn,
+    d: &Decision<Viewer>,
+    slots: &[Slot],
+    labels: &[CandidateLabel],
+) -> Vec<SlotLabel> {
     let mut names = Vec::new();
     for (i, slot) in slots.iter().enumerate() {
         let subject = slot.subject.map(|index| &labels[index as usize].text);
@@ -155,13 +160,98 @@ fn slot_labels(d: &Decision<Viewer>, slots: &[Slot], labels: &[CandidateLabel]) 
             }
             .into()
         });
+        let requirement = match (slot.role, subject, slot.subject) {
+            (SlotRole::AttackWith, Some(text), Some(index)) => {
+                match &d.candidates[index as usize] {
+                    Candidate::Object { object } => attack_requirement(txn, d.player, text, object),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         names.push(SlotLabel {
             name,
             empty,
             original: None,
+            requirement,
         });
     }
     names
+}
+
+/// CR 508.1d, 701.15b: every attack requirement on the creature, each
+/// clause naming the ability's source when it is another object.
+fn attack_requirement(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    subject: &str,
+    handle: &ObjectHandle,
+) -> Option<String> {
+    let object = txn.resolve_handle(viewer, handle).ok()?;
+    let mut clauses = vec![];
+    for (source, requirement) in txn.combat_requirements(object, None).ok()? {
+        let clause = match requirement {
+            // A resolved effect lasts its own duration, not every combat.
+            mtg_contracts::kir::CombatRequirement::AttackEachCombat
+                if matches!(source, RequirementSource::Effect(..)) =>
+            {
+                "attacks if able".to_owned()
+            }
+            mtg_contracts::kir::CombatRequirement::AttackEachCombat => {
+                "attacks each combat if able".to_owned()
+            }
+            mtg_contracts::kir::CombatRequirement::AttackPlayer { player } => {
+                format!("attacks {} if able", player_name(player))
+            }
+            _ => continue,
+        };
+        // A resolved effect names the face recorded when it was created,
+        // never the current object; a source with no identity shown to the
+        // viewer gives no name.
+        let named = match source {
+            RequirementSource::Static(id) if id != object => txn
+                .handle_for(viewer, id)
+                .ok()
+                .map(|h| object_candidate_text(txn, viewer, &h, false)),
+            RequirementSource::Effect(id, key) if txn.visible_ability_oracle_id(id).is_ok() => {
+                txn.face_definition(key).ok().map(|d| d.name.clone())
+            }
+            _ => None,
+        };
+        clauses.push(match named {
+            Some(name) => format!("{clause} ({name})"),
+            None => clause,
+        });
+    }
+    let goaders = txn
+        .object_designations(txn.current(object).ok()?)
+        .ok()?
+        .goaders;
+    if !goaders.is_empty() {
+        let names: Vec<_> = goaders.into_iter().map(player_name).collect();
+        clauses.push(format!(
+            "attacks each combat if able and attacks a player other than {} if able",
+            names.join(" and ")
+        ));
+    }
+    (!clauses.is_empty()).then(|| format!("{subject} {}", clauses.join(" and ")))
+}
+
+/// The reason a draft obeys fewer attack requirements than it could,
+/// worded from the labels of the slots that could close the shortfall.
+pub fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) -> String {
+    let labels: Vec<&str> = unmet
+        .slots
+        .iter()
+        .filter_map(|i| context.slots.get(*i as usize)?.requirement.as_deref())
+        .collect();
+    let n = unmet.shortfall;
+    let noun = if n == 1 {
+        "requirement"
+    } else {
+        "requirements"
+    };
+    format!("{n} more {noun} can be obeyed: {}.", labels.join("; "))
 }
 
 fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> Option<String> {
@@ -718,13 +808,10 @@ pub(super) fn describe(
         },
         Mana { .. } => {
             if let Shape::Pay {
-                step:
-                    PayStep::Produce {
-                        tap_payers, tapped, ..
-                    },
+                step: PayStep::Produce { tap_payers, .. },
                 ..
             } = &d.shape
-                && (!tap_payers.is_empty() || !tapped.is_empty())
+                && !tap_payers.is_empty()
             {
                 verb = Some(offers::tap_payment(txn).1);
                 if txn.quote_finish_spell_mana(viewer).unwrap_or(false) {
@@ -849,14 +936,18 @@ pub(super) fn describe(
     distinguish(txn, d, &mut ctx.candidates);
     let retarget =
         matches!(d.reason, ResolveEntityChoice) && matches!(frame, Frame::ResolutionChoice { .. });
-    if retarget
+    let shown = retarget
         || slots.len() > 1
         || one.is_some_and(|s| {
             matches!(s.role, SlotRole::Target { .. })
                 || s.subject.is_some() && matches!(d.reason, ChosenObjectCost { .. })
-        })
-    {
-        ctx.slots = slot_labels(d, slots, &ctx.candidates);
+        });
+    if !shown && !slots.iter().any(|s| s.role == SlotRole::AttackWith) {
+        return Ok(());
+    }
+    let labels = slot_labels(txn, d, slots, &ctx.candidates);
+    if shown || labels.iter().any(|label| label.requirement.is_some()) {
+        ctx.slots = labels;
         if retarget {
             events::originals(txn, d, slots, ctx);
         }

@@ -3,7 +3,7 @@
 //! CR 120.3, 614.9, 615.7, 616.1-2.
 use super::*;
 use mtg_contracts::kir::{StaticEffect, StaticRule, Tiers};
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, reject_forged, setup};
 
 const PARIAH: &str = record!("2c5c8250-1860-42a1-a335-071f54830d37");
 const PARIAHS_SHIELD: &str = record!("f2103ab8-a183-4db8-98dd-4146217b5125");
@@ -12,40 +12,6 @@ const DEFEND: &str = record!("1dd64972-5713-4c25-b7a5-a35a56886ef4");
 const COURSER: &str = record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e");
 const FLICKER: &str = record!("ad0070db-6454-41cb-861f-8f5b8fc2a3b8");
 
-fn attack_to_main2(
-    g: &mut Game,
-    attacks: &[(u32, u8)],
-    mut choose: impl FnMut(&Game, &Decision<Rules>) -> usize,
-) -> usize {
-    let mut choices = 0;
-    for _ in 0..80 {
-        let d = g.req();
-        let ans = match &d.reason {
-            Reason::Attackers => d.attack(
-                attacks
-                    .iter()
-                    .map(|&(a, p)| (g.obj(a), PlayerId(p)))
-                    .collect(),
-            ),
-            Reason::Blockers => d.block(vec![]),
-            Reason::Replacement { .. } => {
-                choices += 1;
-                g.validate_state().unwrap();
-                assert_recoverable_pending(g);
-                d.select(d.candidates[choose(g, &d)].clone())
-            }
-            Reason::Priority if g.state.rules.turn.step == TurnStep::PostcombatMain => {
-                g.checked_recoverable();
-                return choices;
-            }
-            Reason::Priority => default_answer(&d),
-            r => panic!("combat {r:?}"),
-        };
-        g.reply(&d, ans);
-    }
-    panic!("combat did not finish");
-}
-
 fn pick_static(g: &mut Game, d: &Decision<Rules>, card: u32) {
     let src = g.obj(card);
     let c = d.candidates.iter().find(|c| matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage { effect: EffectKey::StaticAbility { source, .. }, .. } } if *source == src)).unwrap().clone();
@@ -53,17 +19,16 @@ fn pick_static(g: &mut Game, d: &Decision<Rules>, card: u32) {
 }
 
 fn reject_forged_rider(g: &Game, field: &str, value: serde_json::Value) {
-    let mut snap: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let grp = &mut snap["state"]["frame"]["batch"]["occurrences"][0]["group"];
-    let slot = if field == "original_recipient" {
-        &mut grp["entries"][0][field]
-    } else {
-        &mut grp["applications"][0][field]
-    };
-    assert!(!slot.is_null());
-    *slot = value;
-    snap["state_sha256"] = mtg_contracts::digest(&snap["state"]).unwrap().into();
-    assert!(Game::restore(g.prepared.as_ref().clone(), &snap.to_string()).is_err());
+    let list = ["applications", "entries"][usize::from(field == "original_recipient")];
+    reject_forged(
+        g,
+        |s| {
+            let slot = &mut s["frame"]["batch"]["occurrences"][0]["group"][list][0][field];
+            assert!(!slot.is_null());
+            *slot = value;
+        },
+        "",
+    );
 }
 
 /// CR 120.3, 614.9, 615.7, 616.1-2: simultaneous redirects group before budget shields (with &
