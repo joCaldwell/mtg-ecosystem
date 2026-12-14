@@ -353,7 +353,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "mod+z": (e) => { e.preventDefault(); undo(); },
     "mod+shift+z": (e) => { e.preventDefault(); redo(); },
     // The panel's opener (the pile) may hold focus: Escape closes the panel first.
-    escape: () => (targeting ? setTargeting(null) : counting ? closePanel() : viewer ? setViewer(null) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
+    // An open panel, where targets may be picked too, closes before picking ends.
+    escape: () => (counting ? closePanel() : viewer ? setViewer(null) : targeting ? setTargeting(null) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
     0: showSeat(0),
     1: showSeat(1),
     2: showSeat(2),
@@ -414,9 +415,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} rollButton={rollButton} trayOpen={dialog === "roll"} onNewGame={newGame} gameMenuAt={gameMenuAt}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
-      {/* Escape ends picking targets before the table's own Escape (selection, stack list). */}
+      {/* Escape ends picking targets before the table's own Escape (selection, stack list), after an open panel. */}
       <div className={styles.area} onKeyDownCapture={(e) => {
-        if (!targeting || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
+        if (!targeting || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"]')
+          || e.currentTarget.querySelector("[data-play-overlay]")) return;
         e.preventDefault();
         setTargeting(null);
       }}>
