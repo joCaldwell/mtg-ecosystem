@@ -734,7 +734,12 @@ fn priority_spell_with_grant(
         match &definition.alternative_spell {
             Some(alternate)
                 if txn
-                    .alternative_cost_offer(definition, object.zone, player, play_permission.as_ref())?
+                    .alternative_cost_offer(
+                        definition,
+                        object.zone,
+                        player,
+                        play_permission.as_ref(),
+                    )?
                     .is_some()
                     && txn
                         .spell_proposal_obstacle(alternate, player, &values)?
@@ -1820,7 +1825,10 @@ fn static_permissions<'a>(
 /// CR 118.9, 601.2f-h, 702.34a: the cost of the static graveyard permission
 /// a spell is cast under. A face has at most one graveyard permission
 /// (Executes), so the recorded source key names the rule that admitted it.
-fn permission_cost<'a>(txn: &'a RulesTxn, permission: &PlayPermissionId) -> Option<&'a PermissionCost> {
+fn permission_cost<'a>(
+    txn: &'a RulesTxn,
+    permission: &PlayPermissionId,
+) -> Option<&'a PermissionCost> {
     let PlayPermissionId::Static { key, .. } = permission else {
         return None;
     };

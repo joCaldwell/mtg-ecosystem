@@ -244,10 +244,13 @@ fn announced_condition<'t>(
         return Ok(None);
     }
     let definition = txn.stack_definition(entry)?;
-    Ok(
-        alternative_cost_in_zone(txn, definition, entry.cast_from, entry.play_permission.as_ref())
-            .and_then(|cost| cost.condition.as_ref()),
+    Ok(alternative_cost_in_zone(
+        txn,
+        definition,
+        entry.cast_from,
+        entry.play_permission.as_ref(),
     )
+    .and_then(|cost| cost.condition.as_ref()))
 }
 fn record_alternative_condition(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;
@@ -315,9 +318,12 @@ fn offered_alternative_cost<'txn>(
     } else if txn.is_spell_copy(entry) {
         definition.alternative_cost.as_ref()
     } else {
-        let Some(cost) =
-            alternative_cost_in_zone(txn, definition, entry.cast_from, entry.play_permission.as_ref())
-        else {
+        let Some(cost) = alternative_cost_in_zone(
+            txn,
+            definition,
+            entry.cast_from,
+            entry.play_permission.as_ref(),
+        ) else {
             return Ok(None);
         };
         // CR 601.2b: the condition was read once, as the cast announced.

@@ -490,7 +490,9 @@ fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTer
         terms.extend(modal.selected_cost_terms(mask, is_copy)?);
     }
     if matches!(entry.cast_from, Zone::Graveyard { .. }) && !is_copy {
-        terms.extend_from_slice(txn.graveyard_route_terms(definition, entry.play_permission.as_ref()));
+        terms.extend_from_slice(
+            txn.graveyard_route_terms(definition, entry.play_permission.as_ref()),
+        );
     }
     Ok(terms)
 }

@@ -501,8 +501,13 @@ pub(super) fn cast_route(
         .as_ref()
         .filter(|cost| choices.optional.contains(&cost.identity))
     {
-        if optional_costs::alternative_cost_in_zone(txn, definition, from, choices.permission.as_ref())
-            .is_none()
+        if optional_costs::alternative_cost_in_zone(
+            txn,
+            definition,
+            from,
+            choices.permission.as_ref(),
+        )
+        .is_none()
             || granted.is_some()
             || !choices.cost.is_printed()
             || x.is_some()
@@ -553,7 +558,10 @@ pub(super) fn cast_route(
         // replaces the mana cost and excludes every other; one that exiles
         // the spell is flashback.
         Zone::Graveyard { .. } if ordinary_graveyard => {
-            let cost = choices.permission.as_ref().and_then(|id| txn.permission_cost(id));
+            let cost = choices
+                .permission
+                .as_ref()
+                .and_then(|id| txn.permission_cost(id));
             let route = if cost.is_some_and(|cost| cost.exile_on_leave) {
                 Flashback
             } else {
