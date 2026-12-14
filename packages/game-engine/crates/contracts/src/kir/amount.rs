@@ -29,7 +29,9 @@ pub enum Amount {
         players: PlayerExpr,
     },
     /// A characteristic of one object, using last known information if it
-    /// has left (CR 608.2h).
+    /// has left (CR 608.2h). The read keeps its sign; the consuming effect
+    /// uses zero for a negative result unless it sets a power or toughness
+    /// or compares (CR 107.1b).
     StatOf {
         object: Ref,
         stat: Stat,
@@ -37,7 +39,7 @@ pub enum Amount {
     /// CR 107.1b: a power or toughness of one object read with its sign,
     /// where a rule keeps a negative value ("double its power", CR
     /// 701.10b-c). Every other read of a stat as an amount is a
-    /// [`Self::StatOf`], which reads a negative value as zero.
+    /// [`Self::StatOf`].
     SignedStatOf {
         object: Ref,
         stat: Stat,

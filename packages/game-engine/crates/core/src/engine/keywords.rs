@@ -36,13 +36,6 @@ impl RulesTxn {
         has_keyword(self, object, keyword)
     }
 
-    // CR 105.1/702.16b–h. Evaluate the source colors at their applicable boundary, including
-    // instantiated token colors. C denotes colorless and is not a sixth color.
-    #[inline]
-    pub(crate) fn has_color(source: &Characteristics) -> bool {
-        has_color(source)
-    }
-
     #[inline]
     pub(super) fn printed_protection_from_everything(
         &self,
@@ -116,9 +109,6 @@ fn has_keyword<'a>(
         KeywordSource::Historical(object) => object.keywords.contains(&keyword),
     })
 }
-fn has_color(source: &Characteristics) -> bool {
-    source.colors.iter().any(|color| *color != Color::C)
-}
 fn printed_protection_from_everything(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(txn
         .copiable_keywords(object)?
@@ -147,10 +137,7 @@ fn protected_from(
         && (txn.printed_protection_from_everything(target)?
             || txn
                 .effective_protection_colors(target)?
-                .any(|color| source.colors.contains(&color))
-            || (!txn.state.rules.effects.is_empty()
-                && RulesTxn::has_color(source)
-                && txn.has_keyword(target, KeywordAbility::ProtectionFromEachColor)?)))
+                .any(|color| source.colors.contains(&color))))
 }
 /// Protection needs only the source's color layer (CR 702.16).
 fn targeting_characteristics<'a>(

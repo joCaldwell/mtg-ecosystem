@@ -122,7 +122,9 @@ pub(super) fn lower(
     // a grant's durations (`ContinuousKind::admits_until`).
     let unread = || operand("granted_ability_duration", variant(duration));
     let early = continuous::early_until(cx, Some(duration), &unread)?;
-    let (mut keywords, mut quoted) = (Vec::new(), Vec::new());
+    let vars = cx.vars;
+    let (mut keywords, mut quoted, mut protection, mut fresh) =
+        (Vec::new(), Vec::new(), None, None);
     for ability in abilities {
         if let ast::GainedAbility::Quoted(grant) = ability {
             quoted.push(quoted_grant(&grant.ability, "gain-abilities")?);
@@ -130,18 +132,16 @@ pub(super) fn lower(
             && grant.keyword.keyword == "protection"
             && let Some(from) = &grant.keyword.from
             && !from.is_empty()
+            && protection.is_none()
         {
             bare_keyword(ability, Some(from))?;
-            keywords.extend(
-                crate::compose::keywords::fixed_color_grant(from)
-                    .map_err(|reason| operand("granted_protection", reason))?,
-            );
+            protection = Some(protection_colors(vars, from, &mut fresh)?);
         } else {
             keywords.push(keyword(ability)?);
         }
     }
-    if !(keywords.is_empty() && !quoted.is_empty())
-        && !mtg_contracts::supported_temporary_keywords(&keywords)
+    if (keywords.is_empty() && quoted.is_empty() && protection.is_none())
+        || (!keywords.is_empty() && !mtg_contracts::supported_temporary_keywords(&keywords))
     {
         return Err(step("gain-abilities", "unsupported_keyword_list"));
     }
@@ -153,11 +153,69 @@ pub(super) fn lower(
     };
     let (what, until) = continuous::late_until(cx, Some(duration), early, what, &unread)?;
     let keywords = (!keywords.is_empty()).then_some(kir::Change::AddKeywords { keywords });
-    Ok(cx.act(continuous::effect(
+    let protection = protection.map(|colors| kir::Change::ColorProtection { colors });
+    let instruction = cx.act(continuous::effect(
         what,
-        keywords.into_iter().chain(quoted).collect(),
+        keywords
+            .into_iter()
+            .chain(protection)
+            .chain(quoted)
+            .collect(),
         until,
-    )))
+    ));
+    let Some(bound) = fresh else {
+        return Ok(instruction);
+    };
+    // CR 608.2d, 105.4, 611.2c: one colour is chosen as the effect begins,
+    // for the whole group it fixes then.
+    let Instruction::Kernel { node, source_block } = instruction;
+    Ok(Instruction::Kernel {
+        node: kir::Node::Choose {
+            var: bound.id(),
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+            domain: kir::ChoiceDomain::Value {
+                kind: kir::ValueDomain::Colors {
+                    minimum: 1,
+                    maximum: 1,
+                },
+            },
+            body: Box::new(node),
+        },
+        source_block,
+    })
+}
+
+/// CR 702.16a: the colours one protection grant names. "The color of your
+/// choice" binds `fresh`, a colour chosen as the effect is applied; "the
+/// chosen color" reads an enclosing colour choice (CR 608.2d, 105.4).
+fn protection_colors<'v>(
+    vars: &'v crate::compose::vars::VarIds,
+    from: &[ast::ProtectionScope],
+    fresh: &mut Option<crate::compose::vars::BoundId<'v>>,
+) -> Result<kir::ColorsValue, Failure> {
+    use ast::ProtectionScope as P;
+    match from {
+        [P::FreshChoice(choice)]
+            if choice.category == ast::ProtectionScopeFreshChoiceCategory::Color
+                && matches!(*choice.who, ast::PlayerRef::You(_)) =>
+        {
+            let bound = vars.bind();
+            let var = bound.id();
+            *fresh = Some(bound);
+            Ok(kir::ColorsValue::Chosen { var })
+        }
+        [P::ChosenValue(chosen)]
+            if chosen.value.category == ast::ChosenValueCategory::Color
+                && chosen.value.which == ast::ObjectFilterChosenColorWhich::Chosen =>
+        {
+            crate::operands::read_chosen_color()
+                .map(|var| kir::ColorsValue::Chosen { var })
+                .ok_or_else(|| operand("granted_protection", "chosen_value"))
+        }
+        _ => crate::compose::keywords::fixed_color_grant(from)
+            .map(|colors| kir::ColorsValue::Listed { colors })
+            .map_err(|reason| operand("granted_protection", reason)),
+    }
 }
 
 fn object_recipient(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {

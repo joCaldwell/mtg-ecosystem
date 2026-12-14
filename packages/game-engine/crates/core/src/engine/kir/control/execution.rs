@@ -18,9 +18,6 @@ fn scalar_payment(
     match payment {
         ResolutionCost::PayLife { amount } => {
             let amount = txn.control_amount(task, amount)?;
-            if amount.is_negative() {
-                return Err("negative kernel life payment".into());
-            }
             let event = (txn.is_live(player) && txn.can_pay_life(player, &amount)?)
                 .then(|| activation_payment::life_cost_event(player, amount.clone()));
             Ok((amount, event))

@@ -425,6 +425,18 @@ impl HistoryLedger {
                 what: SetExpr::One { .. },
                 ..
             } => Zone::Graveyard { owner },
+            // CR 400.7, 608.2f: each card a mass return moved from its
+            // owner's zone (`kir::mass_return`).
+            Verb::Move {
+                what: SetExpr::Matching { zone, .. },
+                ..
+            } => match zone {
+                mtg_contracts::kir::ZoneExpr::Graveyard { .. }
+                | mtg_contracts::kir::ZoneExpr::Graveyards => Zone::Graveyard { owner },
+                mtg_contracts::kir::ZoneExpr::Hand { .. } => Zone::Hand { owner },
+                mtg_contracts::kir::ZoneExpr::Exile => Zone::Exile,
+                _ => return false,
+            },
             _ => return false,
         };
         self.records.iter().rev().any(|row| {
