@@ -43515,6 +43515,60 @@
               "duration"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "effect": {
+                "const": "delayed_trigger",
+                "type": "string"
+              },
+              "event": {
+                "$ref": "#/definitions/DelayedEvent"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn": {
+                "format": "uint64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "controller",
+              "source",
+              "event",
+              "turn"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -64506,6 +64560,60 @@
               "targets",
               "action",
               "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "effect": {
+                "const": "delayed_trigger",
+                "type": "string"
+              },
+              "event": {
+                "$ref": "#/definitions/DelayedEvent"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn": {
+                "format": "uint64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "controller",
+              "source",
+              "event",
+              "turn"
             ],
             "type": "object"
           }

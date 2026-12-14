@@ -380,7 +380,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {
       const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;
-      const print = printed.cards.get(origin.oracle_id);
+      const print = origin.oracle_id ? printed.cards.get(origin.oracle_id) : undefined;
       const single = print?.faces.length === 1 ? print.faces[0] : undefined;
       const face = object ? faceOf(object, printed, images) : null;
       const shown = object && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack');
