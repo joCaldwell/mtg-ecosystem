@@ -671,9 +671,9 @@ fn token_creator_oracle_id<'t>(
                 else {
                     return Ok(None);
                 };
-                // CR 113.10a: a granted ability's key is its holder's, whose
-                // card does not print the recipe; only the printing program
-                // names a creator.
+                // CR 113.10a: a granted ability's key is its grantor's or
+                // holder's, whose printed programs do not hold the granted
+                // recipe; only the printing program names a creator.
                 if !tokens::creator_program_holds(txn, Some(origin), &mut |program| {
                     tokens::matches_origin_recipe(program, origin, &recipe)
                 })? {
