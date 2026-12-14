@@ -201,7 +201,7 @@ fn retain_damage_control_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
 fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
     let o = txn.current(object)?;
     Ok(ObjectBefore {
-        entry_selection: o.entry_selection,
+        entry_selection: o.entry_selection.clone(),
         completion_costs: o.completion_costs.clone(),
         transforms: o.transforms,
         face_down: o.face_down,

@@ -4913,24 +4913,25 @@ impl<'a, 'e> Walk<'a, 'e> {
         measured: bool,
         bound: &[(u32, RefKind)],
     ) -> Result<(), KirError> {
-        let mut rest = self.without_source_exclusion(filter)?;
-        rest.0.retain(|atom| {
-            !matches!(atom, Atom::ControlledBy { player }
-                if self.supplies_event_player(player)
-                    || matches!(self.player_target(player), Ok(Some(TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))))
-        });
-        Self::audit_set_filter(&ZoneExpr::Battlefield, &rest, measured, bound)
+        let rest = self.without_source_exclusion(filter)?;
+        Self::audit_set_filter(
+            &ZoneExpr::Battlefield,
+            &rest,
+            measured,
+            bound,
+            Controllers::Resolving(self),
+        )
     }
 
     /// The atoms the core can evaluate for a set in this zone (CR 608.2h).
     fn audited_filter(zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
-        Self::audit_set_filter(zone, filter, false, &[])
+        Self::audit_set_filter(zone, filter, false, &[], Controllers::Plain)
     }
 
     /// [`Self::audited_filter`], also reading the variables enclosing
     /// `ForEach` nodes bind.
     pub(super) fn bound_filter(&self, zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
-        Self::audit_set_filter(zone, filter, false, &self.bound)
+        Self::audit_set_filter(zone, filter, false, &self.bound, Controllers::Plain)
     }
 
     /// Bind `var` over a body. The one scope rule for every binder: an id
@@ -5031,11 +5032,16 @@ impl<'a, 'e> Walk<'a, 'e> {
         Ok(rest)
     }
 
+    /// `controllers` reaches only the filter's own top-level atoms: a nested
+    /// extremum set or `AnyOf` alternative is audited with
+    /// [`Controllers::Plain`], because the resolving frame and the evaluator
+    /// supply their players only to the set they read.
     fn audit_set_filter(
         zone: &ZoneExpr,
         filter: &Pred,
         measured: bool,
         bound: &[(u32, RefKind)],
+        controllers: Controllers<'_, '_, '_>,
     ) -> Result<(), KirError> {
         for atom in &filter.0 {
             match atom {
@@ -5076,15 +5082,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotToken
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. } => {}
-                // CR 101.4: the player a choice for each player binds.
-                Atom::ControlledBy {
-                    player: PlayerExpr::Is { who: Ref::BoundVar { id } },
-                } if bound_player(bound, *id) => {}
-                Atom::ControlledBy { player } => {
-                    if !player.is_you() && !player.is_opponents_of_you() {
-                        return unaudited("set controller");
-                    }
-                }
+                Atom::ControlledBy { player } => set_controller(player, bound, controllers)?,
                 Atom::OwnedBy { player } if player.is_you() => {}
                 // CR 608.2c: the player an enclosing per-player step binds.
                 Atom::OwnedBy {
@@ -5116,7 +5114,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     )) = value.extremum_stat()
                         && measured
                     {
-                        Self::audit_set_filter(inner, extreme, false, bound)?;
+                        Self::audit_set_filter(inner, extreme, false, bound, Controllers::Plain)?;
                     } else if value.as_fixed().is_none() && !(measured && measured_value(value)) {
                         return unaudited("computed set comparison");
                     }
@@ -5148,7 +5146,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     alternatives
                         .iter()
-                        .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, measured, bound))?;
+                        .try_for_each(|alternative| {
+                            Self::audit_set_filter(zone, alternative, measured, bound, Controllers::Plain)
+                        })?;
                 }
                 Atom::Equipped | Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesValue { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
                 | Atom::AttachedTo { .. }
@@ -5485,6 +5485,48 @@ fn locks_its_reads(verb: &Verb) -> bool {
         | Change::AllCreatureTypes => true,
         _ => false,
     }))
+}
+
+/// Which players a set filter's `ControlledBy` may name beyond you, your
+/// opponents and a bound player.
+#[derive(Clone, Copy)]
+enum Controllers<'w, 'a, 'e> {
+    Plain,
+    /// A resolving board set (CR 608.2b,h).
+    Resolving(&'w Walk<'a, 'e>),
+    /// A set the evaluator reads (`evaluated_singleton`).
+    Evaluated,
+}
+
+/// The one rule for a set filter's `ControlledBy` (CR 109.5): you or your
+/// opponents; a player an enclosing choice for each player binds
+/// (CR 101.4); on a resolving board set, the event's player or an
+/// announced player target (CR 608.2b,h); on an evaluated set, any player
+/// expression that denotes one player when read.
+fn set_controller(
+    player: &PlayerExpr,
+    bound: &[(u32, RefKind)],
+    controllers: Controllers<'_, '_, '_>,
+) -> Result<(), KirError> {
+    let admitted = player.is_you()
+        || player.is_opponents_of_you()
+        || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if bound_player(bound, *id))
+        || match controllers {
+            Controllers::Plain => false,
+            Controllers::Resolving(walk) => {
+                walk.supplies_event_player(player)
+                    || matches!(
+                        walk.player_target(player),
+                        Ok(Some(TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))
+                    )
+            }
+            Controllers::Evaluated => Walk::evaluated_singleton(player),
+        };
+    if admitted {
+        Ok(())
+    } else {
+        unaudited("set controller")
+    }
 }
 
 /// Whether `id` is a player variable in `bound`, innermost binding first.

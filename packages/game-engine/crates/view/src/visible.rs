@@ -42,7 +42,7 @@ pub struct VisibleCounter {
 
 /// A CR 614.1c choice attached to one public battlefield incarnation.
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntrySelection {
@@ -55,11 +55,15 @@ pub enum EntrySelection {
     Player {
         player: PlayerId,
     },
+    /// CR 614.12c: the chosen anchor word.
+    Anchor {
+        word: String,
+    },
 }
 
 impl EntrySelection {
-    pub fn color(self) -> Option<mtg_contracts::Color> {
-        match self {
+    pub fn color(&self) -> Option<mtg_contracts::Color> {
+        match *self {
             Self::Color { color } => Some(color),
             _ => None,
         }
@@ -67,8 +71,8 @@ impl EntrySelection {
 
     /// CR 607.2d: the linked creature-type answer, as the value
     /// [`mtg_contracts::kir::Pred::with_source_choice`] reads in.
-    pub fn chosen_type(self) -> Option<mtg_contracts::kir::ChosenValue> {
-        match self {
+    pub fn chosen_type(&self) -> Option<mtg_contracts::kir::ChosenValue> {
+        match *self {
             Self::CreatureType { kind } => {
                 Some(mtg_contracts::kir::ChosenValue::CreatureType { kind })
             }
