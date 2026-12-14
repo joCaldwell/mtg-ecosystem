@@ -287,7 +287,8 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   const style = fit && !probing ? { '--game-bar-w': `${fit.width}px`, '--game-bar-l': `${fit.l}px`, '--game-bar-c': `${fit.c}px`, '--game-bar-r': `${fit.r}px` } as CSSProperties : undefined;
   const tray = !probing && !!fit?.tray;
   const trayOpen = tray && open === layoutKey;
-  const why = reason && !probing ? <p className={styles.reason} role="alert">{reason}</p> : null;
+  // One node from shown to cleared, through a measure or the tray, so it is announced once.
+  const why = reason ? <p className={styles.reason} role="alert">{reason}</p> : null;
   return <section ref={bar} className={`${styles.bar} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined}
     data-play-keep="" data-void={voided || undefined} data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
     <div className={styles.zl} data-zone="l">
@@ -306,8 +307,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     {probing && options && <span className={styles.toggleProbe} data-zone="toggle" aria-hidden="true">
       <TableAction tabIndex={-1}><svg viewBox="0 0 16 16" /> {trayLabel}</TableAction>
     </span>}
-    {trayOpen && <div className={styles.tray} role="group" aria-label={trayLabel}>{why}{options}</div>}
-    {!trayOpen && why && <div className={styles.tray}>{why}</div>}
+    {(trayOpen || why) && <div className={styles.tray} role={trayOpen ? 'group' : undefined} aria-label={trayOpen ? trayLabel : undefined}>{why}{trayOpen && options}</div>}
   </section>;
 }
 
