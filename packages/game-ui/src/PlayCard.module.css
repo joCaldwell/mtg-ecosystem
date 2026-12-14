@@ -250,7 +250,7 @@
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > * { flex-shrink: 0; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > .counters { flex-direction: row; }
 /* What does not fit folds into the "⋯N" chip (PlayCardView), whose width the fit assumes. */
-.badges > [data-over] { display: none; }
+.badges [data-over] { display: none; }
 .badges .fold.mark {
   box-sizing: border-box;
   inline-size: 2.6em;
