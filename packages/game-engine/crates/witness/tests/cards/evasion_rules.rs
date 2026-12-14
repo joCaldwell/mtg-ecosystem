@@ -1,6 +1,6 @@
 //! CR 506.4, 508.1b-d, 509.1b-c, 611.2c, 613.11, 702.111b, 802.3a/4b: combat rules & declaration limits.
 use super::evasion::{accepts, attack, checked, game, lowered, offered, refuses, until};
-use mtg_core::testkit::*;
+use mtg_core::{requirement_reason, testkit::*};
 use mtg_witness::{check, exec, record, setup};
 use std::collections::BTreeMap;
 
@@ -471,12 +471,6 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
     // Seat 0 goads all three. Seat 1's Aura adds a second goad to
     // creature 9. Only seat 3 satisfies both player requirements.
     let mut reasons = vec![];
-    let draft_reason = |g: &Game, d: &Decision<Rules>, draft: &Answer| {
-        let seen = crate::checked_decision_labels(g, d);
-        let unmet = seen.decision?.shape.unmet_requirements(draft)?;
-        let context = seen.decision_context?;
-        Some(mtg_core::requirement_reason(&context, &unmet))
-    };
     for (limit, legal, illegal) in [
         (
             "3B Jace Beleren",
@@ -524,8 +518,11 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
                     .collect(),
             )
         };
-        assert!(d.shape.check(&answer(illegal.clone())).is_err(), "{limit}");
-        reasons.extend(draft_reason(&g, &d, &answer(illegal)));
+        let illegal = answer(illegal);
+        assert!(d.shape.check(&illegal).is_err(), "{limit}");
+        let ctx = g.observe_seat(0).decision_context.unwrap();
+        let reason = |a| Some(requirement_reason(&ctx, &d.shape.unmet_requirements(a)?));
+        reasons.extend(reason(&illegal));
         if let Shape::Pick { rules, .. } = &d.shape {
             for rule in rules {
                 if let mtg_core::JointRule::Maximize { default_picks, .. } = rule {
@@ -549,7 +546,7 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
                 vec![d.index(&Candidate::Object { object: g.obj(12) }).unwrap()];
             assert!(d.shape.check(&walker).is_err());
         }
-        assert_eq!(draft_reason(&g, &d, &good), None);
+        assert_eq!(reason(&good), None);
         g.reply(&d, good);
     }
     // CR 701.15b: only a short creature gets a reason; unlimited, idle ones count every requirement.
