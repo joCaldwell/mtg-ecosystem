@@ -170,7 +170,7 @@ impl RulesTxn {
         task: &Task,
         amount: &Amount,
     ) -> Result<Quantity, String> {
-        Ok(signed_control_amount(self, task, amount)?.max(Quantity::zero()))
+        control_amount(self, task, amount)
     }
 
     /// CR 107.1b: an amount a comparison uses keeps its sign.
@@ -799,6 +799,10 @@ fn chooser(
         [player] => Ok(txn.is_live(*player).then_some(*player)),
         _ => Err("kernel choice requires one player".into()),
     }
+}
+
+fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
+    Ok(signed_control_amount(txn, task, amount)?.max(Quantity::zero()))
 }
 
 fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
