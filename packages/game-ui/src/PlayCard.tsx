@@ -215,10 +215,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
   // The host's own menu on a stack object replaces the card menu there.
   const stackMenu = zone === play.stackZone && (play.adapter.stackMenu?.has(card.id) ?? false);
-  function openMenu(element: HTMLElement, x: number, y: number, id = card.id) {
+  /** With `id`, the menu of that one candidate's choices, not the selection's. */
+  function openMenu(element: HTMLElement, x: number, y: number, id?: string) {
     play.hover(null, null);
     if (stackMenu) { play.adapter.stackMenu!.open(card.id, element); return; }
-    play.openMenu({ id, ids: id === card.id ? menuIds() : [id], group: ids, zone, name: card.face.name }, x, y, element);
+    play.openMenu({ id: id ?? card.id, ids: id ? [id] : menuIds(), group: ids, zone, name: card.face.name }, x, y, element);
   }
   function click(e: MouseEvent<HTMLElement>) {
     if (suppressClick.current) { suppressClick.current = false; return; }

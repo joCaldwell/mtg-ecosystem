@@ -1044,16 +1044,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const here = offered(id);
       // Several candidates on one card (two costs of one spell, two
       // triggers of one object) each stay selectable by index from the bar.
-      // In an open zone panel they open in the card's menu, at the card,
-      // and the panel's bar stays.
+      // In an open panel of the viewer's own zone they open in the card's
+      // menu, at the card, and the panel's bar stays.
       if (new Set(here.map((option) => option.index)).size > 1) {
-        if (browse && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
+        if (browse && model.piles.some((pile) => pile.id === browse.pile) && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
         draftStep({ focus: id });
         return;
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, browse, formDraft]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, browse, model.piles, formDraft]);
 
   const media = (option: Option | TableOption) => option.color
     ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);

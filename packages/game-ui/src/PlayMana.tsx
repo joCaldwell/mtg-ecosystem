@@ -64,7 +64,7 @@ export function PlayManaText({ text }: { text: string }) {
   const parts = text.split(/((?:\{[^{}]+\})+)/g).filter(Boolean);
   if (parts.length === 1 && !parts[0]!.startsWith('{')) return <>{text}</>;
   return <span className={styles.text} aria-label={text} role="img">
-    {parts.map((part, i) => part.startsWith('{') && part.endsWith('}')
+    {parts.map((part, i) => /^(?:\{[^{}]+\})+$/.test(part)
       ? <span key={i} className={styles.run}>{part.match(/\{[^{}]+\}/g)!.map((symbol, j) => <PlayManaSymbol key={j} symbol={symbol} />)}</span>
       : <span key={i} aria-hidden="true">{part}</span>)}
   </span>;
