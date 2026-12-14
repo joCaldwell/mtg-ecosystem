@@ -4,6 +4,7 @@ import { useDrop } from './play-drop.tsx';
 import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
 import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
+import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
 import { chipSpan, grow, LANE, riseAt, RING, TAG_DROP, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
@@ -167,7 +168,7 @@ function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
       {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
       {target.gone && <span className={styles.hidden}> (gone)</span>}
     </span>)}
-    {info?.lines?.map((line) => <span key={line} className={styles.line}>{line}</span>)}
+    {info?.lines?.map((line, i) => <span key={i} className={styles.line}><PlayManaText text={line} /></span>)}
     {info?.casting && <span className={styles.line}>Being cast</span>}
   </div>;
 }
@@ -212,7 +213,7 @@ function RowBody({ card, count }: { card: PlayCard; count: number }) {
       className={`${styles.thumb}${ability ? ` ${styles.round}` : ''}${art ? ` ${styles.crop}` : ''}`} />
     <span className={styles.rowText}>
       <span className={styles.rowName}>{name}</span>
-      <span className={styles.rowSub}>{subline(card)}</span>
+      <span className={styles.rowSub}><PlayManaText text={subline(card)} /></span>
     </span>
   </span>;
 }

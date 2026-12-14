@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { attachmentTree, type PlayCandidate, type PlayCard, type PlayEffect } from './play-model.ts';
 import { PlayBadgeView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
+import { PlayManaText } from './PlayMana.tsx';
 import styles from './PlayPreview.module.css';
 
 /** The preview's widest face, in px (PlayPreview.module.css). */
@@ -67,7 +68,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
         {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
       </div>}
       {(current.facts?.length ?? 0) > 0 && <ul className={styles.facts}>
-        {current.facts!.map((fact) => <li key={fact}>{fact}</li>)}
+        {current.facts!.map((fact, i) => <li key={i}><PlayManaText text={fact} /></li>)}
       </ul>}
       {on.length > 0 && <PlayEffectLines effects={on} className={styles.effects} />}
       {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
