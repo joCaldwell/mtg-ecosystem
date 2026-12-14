@@ -792,6 +792,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
     out.push(g.fork());
     pick_cand(&mut g, &Candidate::Color { color: Color::G });
+    push_r(&mut out, g.fork()); // The submitted colour carries the amount in the pending decision.
     while !matches!(&g.state.rules.frame, Frame::SettleBatch { batch } if batch.damage().is_some())
     {
         susp1(&mut g);
@@ -1351,7 +1352,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         add_sa(
             W,
             "Sol Ring",
-            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"look_permission","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}}}"#,
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"look_permission","audience":"holder","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}}}"#,
         ),
         "Grizzly Bears",
         "0:Sol Ring;0:Forest",

@@ -548,9 +548,29 @@ impl SampleBuildWork {
             return Err(invariant("emblem projection differs from public grants"));
         }
         projection.install_history(&mut self.game, &self.mapping)?;
+        // The proposal matched these positions; the viewer keeps them. A
+        // seat looks only at other libraries, so its own rows were public.
+        let viewer = self.capture.data().context.observation.view.viewer;
+        for known in &self.capture.data().known_library_tops {
+            let rules = &self.game.state.rules;
+            let id = rules
+                .libraries
+                .get(&known.library_owner)
+                .and_then(|cards| cards.get(known.position as usize - 1))
+                .and_then(|card| rules.objects.get(card))
+                .map(|o| o.id)
+                .ok_or_else(|| invariant("remembered library position"))?;
+            let seats = &mut self.game.state.knowledge.visibility;
+            if known.library_owner == viewer {
+                for seat in seats.iter_mut() {
+                    seat.public_tucked_cards.insert(id);
+                }
+            } else {
+                seats[viewer.0 as usize].looked_library.insert(id);
+            }
+        }
         self.game.refresh_visibility().map_err(invariant)?;
         self.game.validate_state().map_err(invariant)?;
-        let viewer = self.capture.data().context.observation.view.viewer;
         let pairs = self
             .mapping
             .iter()

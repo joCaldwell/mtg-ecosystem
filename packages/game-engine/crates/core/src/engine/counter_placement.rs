@@ -549,33 +549,57 @@ fn annihilation(o: &Object) -> Option<ProposedEvent> {
 }
 /// CR 400.7, 608.2b, 609.3: remove as many as possible from the exact
 /// source, legal target or bound object while that incarnation exists
-/// on the battlefield or in exile (CR 701.56a, 702.62a).
+/// on the battlefield or in exile (CR 701.56a, 702.62a). `None` kind is
+/// every kind and `None` amount is all; several objects are one
+/// simultaneous event.
 pub(super) fn counter_removal(
     txn: &RulesTxn,
     task: &kir::Task,
-    from: &mtg_contracts::kir::Ref,
-    counter: &CounterKind,
-    amount: &Quantity,
-) -> Result<Option<ProposedEvent>, String> {
-    let ids = txn.control_objects(task, &mtg_contracts::kir::SetExpr::One { object: *from })?;
-    let object = match ids.as_slice() {
-        [] => None,
-        [object] => Some(*object),
-        _ => return Err("counter removal needs one object".into()),
-    };
-    let recipient = object
-        .and_then(|object| txn.current(object).ok())
-        .filter(|row| row.holds_counters());
-    Ok(recipient.and_then(|row| {
-        let amount = std::cmp::min(row.counter_count(counter), amount.clone());
-        (amount > Quantity::zero()).then(|| ProposedEvent::RemoveCounters {
-            object: row.id,
-            counters: vec![CounterAmount {
-                counter: counter.clone(),
-                amount,
-            }],
-        })
-    }))
+    from: &mtg_contracts::kir::SetExpr,
+    counter: Option<&CounterKind>,
+    amount: Option<&Quantity>,
+) -> Result<Option<EventGroup>, String> {
+    let ids = txn.control_objects(task, from)?;
+    if amount.is_some() && ids.len() > 1 {
+        return Err("counter removal needs one object".into());
+    }
+    let mut occurrences = Vec::new();
+    for object in ids {
+        let Some(row) = txn.current(object).ok().filter(|row| row.holds_counters()) else {
+            continue;
+        };
+        let kinds: Vec<CounterKind> = match counter {
+            Some(kind) => vec![kind.clone()],
+            None => row.counter_kinds().collect(),
+        };
+        let counters: Vec<CounterAmount> = kinds
+            .into_iter()
+            .filter_map(|kind| {
+                let have = row.counter_count(&kind);
+                let take = match amount {
+                    Some(amount) => std::cmp::min(have, amount.clone()),
+                    None => have,
+                };
+                (take > Quantity::zero()).then_some(CounterAmount {
+                    counter: kind,
+                    amount: take,
+                })
+            })
+            .collect();
+        if !counters.is_empty() {
+            occurrences.push(ProposedEvent::RemoveCounters {
+                object: row.id,
+                counters,
+            });
+        }
+    }
+    Ok(match occurrences.len() {
+        0 => None,
+        1 => Some(EventGroup::Occurrence {
+            proposed: occurrences.remove(0),
+        }),
+        _ => Some(EventGroup::Simultaneous { occurrences }),
+    })
 }
 fn authorize_counter_removal(
     txn: &RulesTxn,
@@ -595,11 +619,9 @@ fn authorize_counter_removal(
     else {
         return Err("missing counter removal instruction".into());
     };
-    let EventGroup::Occurrence { proposed } = group else {
-        return Err("counter removal requires one occurrence".into());
-    };
     if *cause != txn.instruction_cause(frame, block)?
-        || counter_removal(txn, task, from, counter, amount)?.as_ref() != Some(proposed)
+        || counter_removal(txn, task, from, counter.as_ref(), amount.as_ref())?.as_ref()
+            != Some(group)
     {
         return Err("counter removal must match its recipient and instruction".into());
     }

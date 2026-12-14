@@ -140,8 +140,9 @@ fn viewer_reason(
         Reason::ManaAbility { source } => Reason::ManaAbility {
             source: object(source)?,
         },
-        Reason::ManaColor { source } => Reason::ManaColor {
+        Reason::ManaColor { source, amount } => Reason::ManaColor {
             source: current(source)?,
+            amount,
         },
         Reason::SpendMana { source } => Reason::SpendMana {
             source: current(source)?,

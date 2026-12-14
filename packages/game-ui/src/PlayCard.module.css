@@ -480,3 +480,13 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot[data-size='row'] > .card { border-radius: .375rem; background: transparent; box-shadow: none; outline-offset: -2px; }
 .slot[data-size='row'] > .card:hover { background: rgb(255 255 255 / .1); box-shadow: none; }
 .slot[data-size='row'] > .corner { inset-block-start: 50%; translate: 0 -50%; inline-size: 1.5rem; block-size: 1.5rem; }
+
+/* A split's amount (PlayAmount) holds a fixed band low on the card: the badge
+   column starts above it, or keeps its own place on art when that is higher.
+   PlayAmount reads the same two lengths. */
+.slot:has(> [data-play-amount]) { --game-amount-h: 1.625rem; --game-amount-at: calc(var(--game-h) * .2); }
+.slot[data-tapped]:has(> [data-play-amount]) { --game-amount-at: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .3); }
+.slot:not([data-size='mini']):has(> [data-play-amount]) > .badges { inset-block-end: calc(var(--game-amount-at) + var(--game-amount-h) + .1875rem); }
+.slot:not([data-tapped], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
+  inset-block-end: max(var(--game-h) * .45, var(--game-amount-at) + var(--game-amount-h) + .1875rem);
+}

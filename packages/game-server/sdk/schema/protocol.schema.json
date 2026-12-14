@@ -13215,6 +13215,14 @@
         ],
         "type": "string"
       },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
+        ],
+        "type": "string"
+      },
       "ManaAbility": {
         "additionalProperties": false,
         "properties": {
@@ -17225,8 +17233,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -17237,7 +17248,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -19106,16 +19118,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -19124,9 +19150,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -33158,6 +33182,14 @@
         ],
         "type": "string"
       },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
+        ],
+        "type": "string"
+      },
       "ManaAbility": {
         "additionalProperties": false,
         "properties": {
@@ -37115,6 +37147,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "amount": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Mana added by this choice, omitted when totals differ or a\nreplacement changes the amount. Excludes separate triggers."
+              },
               "reason": {
                 "const": "mana_color",
                 "type": "string"
@@ -39604,8 +39647,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -39616,7 +39662,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -41771,16 +41818,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -41789,9 +41850,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -43513,6 +43572,60 @@
               "targets",
               "action",
               "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "effect": {
+                "const": "delayed_trigger",
+                "type": "string"
+              },
+              "event": {
+                "$ref": "#/definitions/DelayedEvent"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn": {
+                "format": "uint64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "controller",
+              "source",
+              "event",
+              "turn"
             ],
             "type": "object"
           }
@@ -53810,6 +53923,14 @@
         ],
         "type": "string"
       },
+      "LookAudience": {
+        "description": "CR 401.5: who can see a library owner's current top card.",
+        "enum": [
+          "holder",
+          "all_players"
+        ],
+        "type": "string"
+      },
       "ManaAbility": {
         "additionalProperties": false,
         "properties": {
@@ -56920,8 +57041,15 @@
           },
           {
             "additionalProperties": false,
-            "description": "The seat's full view: its first, the first of each turn, or a gap's.",
+            "description": "The seat's full view: its first, the first of each turn, a change no\nsmaller than it, or a resume read. Live, it carries the advance's\nevents like `ViewChanged`; a resume read carries none.",
             "properties": {
+              "events": {
+                "description": "Best-effort animation facts. Never part of the view or its digest.",
+                "items": {
+                  "$ref": "#/definitions/VisibleTableEvent"
+                },
+                "type": "array"
+              },
               "kind": {
                 "const": "view_replaced",
                 "type": "string"
@@ -57855,6 +57983,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "amount": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Mana added by this choice, omitted when totals differ or a\nreplacement changes the amount. Excludes separate triggers."
+              },
               "reason": {
                 "const": "mana_color",
                 "type": "string"
@@ -60310,8 +60449,11 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 401.5: privately look at the top card of this player's library.",
+            "description": "CR 401.5: look at or reveal the top card of each named player's library.",
             "properties": {
+              "audience": {
+                "$ref": "#/definitions/LookAudience"
+              },
               "player": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -60322,7 +60464,8 @@
             },
             "required": [
               "rule",
-              "player"
+              "player",
+              "audience"
             ],
             "type": "object"
           },
@@ -62493,16 +62636,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.",
+            "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.\n`counter: None` is every kind; `amount: None` is all of them. Over\nseveral objects it is one simultaneous event (CR 608.2f).",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "counter": {
-                "$ref": "#/definitions/CounterKind"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "from": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "remove_counters",
@@ -62511,9 +62668,7 @@
             },
             "required": [
               "verb",
-              "from",
-              "counter",
-              "amount"
+              "from"
             ],
             "type": "object"
           },
@@ -64508,6 +64663,60 @@
               "duration"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "effect": {
+                "const": "delayed_trigger",
+                "type": "string"
+              },
+              "event": {
+                "$ref": "#/definitions/DelayedEvent"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn": {
+                "format": "uint64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "controller",
+              "source",
+              "event",
+              "turn"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -65812,7 +66021,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone. A player's own private looks emit\nnothing. Like every event, it is dropped when the advance publishes a\nfull view (turn start, reconnect), so no reveal is guaranteed here.",
+            "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone (`looked`, 701.20e). A player's own\nprivate looks emit nothing. Like every event it is absent from resume\nreads, from seats whose view did not change, from replayed rows and\nfrom a view too large to carry it, so no reveal is guaranteed here.",
             "properties": {
               "cards": {
                 "items": {
@@ -65826,6 +66035,9 @@
               "kind": {
                 "const": "revealed",
                 "type": "string"
+              },
+              "looked": {
+                "type": "boolean"
               },
               "player": {
                 "format": "uint8",
@@ -65844,7 +66056,8 @@
               "kind",
               "player",
               "from",
-              "cards"
+              "cards",
+              "looked"
             ],
             "type": "object"
           }

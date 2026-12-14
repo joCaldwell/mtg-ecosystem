@@ -1,11 +1,11 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useStackHold, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
-import { bindingKey, completeDecision, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
-import { adviceAt, announced, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
+import { bindingKey, completeDecision, draftValue, setDraftValue, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
+import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
@@ -22,7 +22,7 @@ import { heldSeat, type BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
-import { formStart, liveControl, liveForm } from './live-form.tsx';
+import { formStart, liveControl, liveForm, manaSplit, splitAmounts } from './live-form.tsx';
 import { LiveBar, type LiveBack, type LivePassed, type LivePrimary, type PassOffer } from './LiveBar.tsx';
 import styles from './LivePlayTable.module.css';
 
@@ -379,9 +379,53 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const control = useMemo(() => asked && !pick && !pairing && !(asked.shape.shape === 'pay' && asked.shape.step.step === 'produce')
     ? liveControl(asked, labels, explanation) : null, [asked, pick, pairing, labels, explanation]);
   const [formAt, setFormAt] = useState<{ identity: string; draft: LocalDraft } | null>(null);
-  const formDraft = control ? formAt?.identity === identity ? formAt.draft : formStart(control) : null;
+  const opened = useMemo(() => control && asked && formStart(control, asked), [control, asked]);
+  const formDraft = control ? formAt?.identity === identity ? formAt.draft : opened : null;
+  // A combination of colours split on its source, in the mana chooser's place.
+  const combo = formDraft ? manaSplit(asked) : null;
+  const splitAt = combo?.source ? combo : null;
   const damage = current && control && formDraft && asked?.reason.reason === 'combat_damage' ? completeDecision(asked, labels, formDraft, explanation) : null;
   const damageCheck = useDraftCheck(checkDraft, binding, damage?.answer === 'distribute' ? damage : null);
+  // A split whose amounts each name their own card or player (combat damage,
+  // divided damage or counters) steps each card's amount on that card; the
+  // bar keeps the players' amounts, the prompt, what is left and Confirm.
+  const splitOn = (() => {
+    const shape = asked?.shape;
+    if (!asked || control?.kind !== 'quantities' || !formDraft || !shape) return null;
+    const recipients = shape.shape === 'distribute' ? shape.buckets.map((bucket) => bucket.candidate)
+      : shape.shape === 'combat_distribute' ? shape.groups.flatMap((group) => group.recipients) : null;
+    if (!recipients) return null;
+    const at = new Map<string, number>(), inPlace = new Set<string>();
+    for (const [i, index] of recipients.entries()) {
+      const c = asked.candidates[index];
+      if (c?.candidate === 'player') continue;
+      const handle = c?.candidate === 'object' && cardAt(c.object) ? c.object : null;
+      if (!handle || at.has(handle)) return null;
+      at.set(handle, i);
+      inPlace.add(control.fields[i]!.id);
+    }
+    return at.size ? { at, inPlace, control, amounts: splitAmounts(asked, control, formDraft) } : null;
+  })();
+  const splitStep = (id: string) => {
+    const i = splitOn?.at.get(id);
+    if (!splitOn || i === undefined) return null;
+    const field = splitOn.control.fields[i]!, step = splitOn.amounts.steps[i]!, value = splitOn.amounts.value(field.id);
+    return { field, step, value, up: current && step.up && (step.max === null || value < BigInt(step.max)), down: current && value > BigInt(step.min) };
+  };
+  const stepSplit = (id: string, delta: 1 | -1) => {
+    const at = splitStep(id);
+    if (at && (delta > 0 ? at.up : at.down)) setFormAt({ identity, draft: at.step.to(String(at.value + BigInt(delta))) });
+  };
+  // When every card amount lives on one board, that board shows once per
+  // decision; the viewer may look elsewhere after. Mixed boards keep the chips.
+  const splitBoards = splitOn && current ? new Set([...splitOn.at.keys()].map((id) => opponentCards.get(id) ?? null)) : null;
+  const splitBoard = splitBoards?.size === 1 ? [...splitBoards][0]! : undefined;
+  const splitShown = useRef('');
+  useEffect(() => {
+    if (splitBoard === undefined || splitShown.current === identity) return;
+    splitShown.current = identity;
+    setFocus(splitBoard);
+  }, [identity, splitBoard]);
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
@@ -546,14 +590,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const sources = useMemo(() => asked ? paymentSources(asked) : null, [asked]);
   const production = explanation?.production;
   const payStack = asked && !production ? paymentStack(asked, view) : null;
-  const payResolving = !!payStack && announced(view.stack.at(-1));
+  const payResolving = !!payStack && !!view.stack.at(-1)?.cast_complete;
   // Paying holds the board still: from the first payment step until the
   // entry is cast (or resolved) or leaves the stack, a permanent tapped for
   // it keeps its untapped place, dimmed, and the cost stays in the row.
   const tappedNow = useMemo(() => new Set(view.objects.flatMap((o) => o.tapped ? [o.handle] : [])), [view]);
   const [payHeld, setPayHeld] = useState<Payment | null>(null);
   const heldEntry = payHeld ? view.stack.find((entry) => entry.handle === payHeld.stack) : undefined;
-  let payment = payHeld && heldEntry && announced(heldEntry) === payHeld.resolving ? payHeld : null;
+  let payment = payHeld && heldEntry && heldEntry.cast_complete === payHeld.resolving ? payHeld : null;
   if (payStack && current && asked?.shape.shape === 'pay' && payment?.stack !== payStack)
     payment = { stack: payStack, resolving: payResolving, cost: asked.shape.cost, tapped: tappedNow };
   if (payment !== payHeld) setPayHeld(payment);
@@ -696,6 +740,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     else setClicked({ key: identity, id });
   };
   const choices: PlayManaChoice[] = [];
+  let manaAmount: string | undefined;
   const reason = asked?.reason;
   const follow = pick?.single && (reason?.reason === 'mana_ability' || reason?.reason === 'mana_color') ? reason.source : null;
   if (chooser && shape) {
@@ -707,6 +752,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
       choose: () => commit(p) });
   } else if (follow && pick && asked && !edited) {
+    // Bundles already show every symbol in the output.
+    if (reason?.reason === 'mana_color' && pick.options.every(o => o.color)) manaAmount = reason.amount ?? undefined;
     for (const o of pick.options) {
       const c = asked.candidates[o.index];
       const mana = c?.candidate === 'mana_bundle' ? c.symbols : o.color ? [o.color] : [];
@@ -901,9 +948,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       setHandOrder(moveBefore(handIds, ids, place.before ?? null));
     },
     openPile: (id) => { if (pileCards.has(id)) setBrowse((was) => was?.pile === id && was.open ? null : { pile: id, open: true }); },
+    amount: (id) => {
+      const at = splitStep(id);
+      return at && { value: String(at.value), label: `${splitOn!.control.title}: ${at.field.label}`, up: at.up, down: at.down };
+    },
+    stepAmount: stepSplit,
     candidate: (id) => {
       // The hand's Play offer must not split the preview out of its land stack.
       if (move?.to === 'lands' && move.id === id) return null;
+      if (splitOn) return splitOn.at.has(id) ? { label: splitOn.control.title } : null;
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (sources) {
         if (!insufficient && tapsOnClick(id)) return tapReserved.has(id)
@@ -938,6 +991,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     },
     choose: (id) => {
       if (running) return;
+      // A click adds one, as + does.
+      if (splitOn) { stepSplit(id, 1); return; }
       if (current && pairing && asked) {
         const next = pairChoose(pairing, asked, state, id);
         if (next) draftStep(next);
@@ -952,7 +1007,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (new Set(here.map((option) => option.index)).size > 1) { draftStep({ focus: id }); return; }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, handIds.join(' '), pileCards, formDraft]);
 
   const media = (option: Option | TableOption) => option.color
     ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
@@ -1018,7 +1073,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const home = homes.size === 1 ? [...homes][0]! : '';
     const pile = home ? allPiles.find((p) => p.id === home) : undefined;
     const shown = !pile ? galleryIds.map((id) => cardAt(id)!)
-      : pileCards.get(home) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
+      // A library's browse list holds backs; a decision shows core's objects.
+      : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
     return { title: pile ? pileTitle(pile) : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null, cards: shown };
   }, [galleryIds, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
@@ -1055,13 +1111,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const rows = onStage.mode === 'arrange' ? onStage.rows : [];
       const moves = lone.length === 1 ? rows.map((row) => ({ id: `put:${row.id}`, label: row.put ?? row.short, disabled: !current || !!carried,
         onSelect: () => libraryDone(Object.fromEntries(rows.map((to) => [to.id, to === row ? lone : []]))) })) : null;
-      // A counted stage ("Scry 3") names its source; core's prompt, on the
-      // stage, leaves the bar the card's name and core's own submit word.
+      // A counted stage ("Scry 3") names its source and commits with Confirm:
+      // core's submit there names the move ("Bottom"), which each card's pick
+      // already shows. Otherwise core's prompt, on the stage, leaves the bar
+      // the card's name and core's own submit word.
       const counted = stageAs.title !== null;
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
         progress: moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [view],
-        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit ?? 'Confirm', explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
+        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit!, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
@@ -1309,8 +1367,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
    * host has checked it. */
   function formRow(): Row | null {
     if (!words || !explanation || !asked) return null;
+    if (splitAt) return { ...words, options: [], commits: [], busy: !current };
     const form = control && formDraft && asked ? liveForm({ request: asked, labels, context: explanation, control, draft: formDraft,
-      onDraft: (next) => setFormAt({ identity, draft: next }), onSend: respond, media, owner: holder, disabled: !current,
+      onDraft: (next) => setFormAt({ identity, draft: next }), onSend: respond, media, owner: holder, disabled: !current, inPlace: splitOn?.inPlace,
       cost: asked.reason.reason === 'announce_x' && explanation?.source?.object ? cardAt(explanation.source.object)?.face.manaCost : null }) : null;
     if (!form || !control) return { ...words, options: [], commits: [], busy: !current };
     const combat = asked?.reason.reason === 'combat_damage';
@@ -1559,8 +1618,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }, [shown, acting, beat.stack, beat.owed]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   // The panel takes most of the board's height, its cards readable.
-  const overlay = choices.length && ready ? {
-    overlay: <PlayManaChooser choices={choices} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
+  const splitCounts = splitAt && formDraft ? splitAt.colors.map((_, i) => Number(draftValue(formDraft, String(i)) || '0')) : [];
+  const splitAnswer = splitAt && formDraft && asked ? completeDecision(asked, labels, formDraft, explanation) : null;
+  const overlay = splitAt && formDraft && current ? {
+    overlay: <PlayManaSplit title={explanation?.prompt || `Add ${splitAt.total} mana`} total={Number(splitAt.total)} colors={splitAt.colors}
+      counts={splitCounts} max={splitAt.max.map(Number)} disabled={!ready}
+      onCount={(i, n) => setFormAt({ identity, draft: setDraftValue(formDraft, String(i), String(n)) })}
+      onConfirm={() => { if (splitAnswer) respond(splitAnswer); }} />,
+    overlayPlacement: 'card' as const, overlayAnchor: splitAt.source, onOverlayDismiss: () => { if (asked?.cancel) cancel(); },
+  } : choices.length && ready ? {
+    overlay: <PlayManaChooser choices={choices} amount={manaAmount} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
     onOverlayDismiss: () => { if (follow && asked?.cancel) cancel(); else if (follow || edited?.picks) stage(manual); else setEdit(null); },
   } : splitting && attacking && splitting.identity === identity ? {
     overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'}`} verb="Attack" max={splitting.ids.length}
@@ -1666,7 +1733,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
 /** The library panel's commit: core's empty answer label while nothing is
  * picked ("Find nothing"), else its commit ("Find"), which core always sends
- * for cards off the table. */
+ * for every library pick. */
 function libraryLabel(submit: string, empty: string | null | undefined, none: boolean): { label: string } {
   return { label: none && empty ? empty : submit };
 }

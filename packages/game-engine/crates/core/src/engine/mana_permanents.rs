@@ -14,6 +14,7 @@ mod resolve;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
 use mtg_contracts::CounterMana;
 use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
+pub(super) use resolve::tap_mana_amount;
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
