@@ -193,7 +193,6 @@ impl RulesTxn {
 
     /// CR 709.3a: quote a permitted half at its own locked spell cost.
     #[inline]
-    #[inline]
     pub fn quote_face_cast_cost(
         &self,
         viewer: PlayerId,
@@ -570,17 +569,6 @@ impl RulesTxn {
     }
 }
 
-#[inline]
-fn quote_face_cast_cost(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    card: &ObjectHandle,
-    face: CardFace,
-    x: Option<&Quantity>,
-) -> Result<ManaCost, String> {
-    txn.cast_route_quote(viewer, card, face, x)?.1
-}
-
 fn announcement_mana_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, String> {
     txn.lock_spell_cost()?;
     Ok(Frame::Mana { cast })
@@ -938,6 +926,16 @@ fn quote_cast_cost(
 ) -> Result<ManaCost, String> {
     txn.quote_face_cast_cost(viewer, card, CardFace::Front, x)
 }
+fn quote_face_cast_cost(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    card: &ObjectHandle,
+    face: CardFace,
+    x: Option<&Quantity>,
+) -> Result<ManaCost, String> {
+    txn.cast_route_quote(viewer, card, face, x)?.1
+}
+
 fn cast_route_quote(
     txn: &RulesTxn,
     viewer: PlayerId,

@@ -454,6 +454,7 @@ fn entry_hybrid_symbols<'txn>(
         _ => &[],
     })
 }
+
 /// The cost route of a specific cast proposal (CR 601.2b, 118.9).
 pub(super) enum CastRoute {
     Resolution,
