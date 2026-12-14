@@ -232,13 +232,14 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     pay: PayAnswer::Tap { picks },
                 } => {
                     let mut selected = Vec::with_capacity(picks.len());
-                    for pick in picks {
+                    let symbols = input.decision.shape.assign_taps(picks)?;
+                    for (pick, symbol) in picks.iter().zip(symbols) {
                         let Candidate::Object { object } =
                             input.decision.candidate(pick.candidate)?
                         else {
                             return Err("invalid tap payment candidate".into());
                         };
-                        let color = match pick.symbol {
+                        let color = match symbol {
                             TapSymbol::Generic => None,
                             TapSymbol::Color(color) => Some(color),
                         };

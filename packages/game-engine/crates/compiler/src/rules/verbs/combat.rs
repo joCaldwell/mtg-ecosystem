@@ -9,7 +9,6 @@ pub(super) fn lower(
     action: &ast::CantAction,
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     use ast::CantAction as A;
     let restriction = match action {
         A::Attack => CombatRequirement::CantAttack,
@@ -87,7 +86,6 @@ pub(super) fn detain(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<Vec<Instruction>, Failure> {
-    uncounted(cx)?;
     // "Detain each …" captures a set, not a target (Lavinia of the Tenth).
     let ast::ObjectRef::Target(_) = what else {
         return Err(operand("detain_recipient", variant(what)));
@@ -128,7 +126,6 @@ pub(super) fn lower_rule(
     rule: &ast::CombatRule,
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     use ast::CombatRule as C;
     let reject = || step("combat-rule", &variant(rule));
     let restriction = match rule {

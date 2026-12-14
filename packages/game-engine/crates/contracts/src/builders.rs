@@ -125,6 +125,15 @@ impl SpellProgram {
                 ..
             })
         );
+        // CR 608.2f: creature cards returned from your graveyard to the
+        // battlefield enter together.
+        let reanimate = matches!(
+            node.verb(),
+            Some(kir::Verb::Move {
+                to: kir::Destination::Battlefield { .. },
+                ..
+            })
+        );
         self.targets.iter().all(|target| {
             target.domain.is_battlefield_permanent()
                 || shuffle
@@ -132,6 +141,7 @@ impl SpellProgram {
                         target.domain,
                         TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
                     )
+                || reanimate && target.domain == TargetDomain::OwnGraveyardCreatureCard
         }) && node.batches_targets(self.targets.len())
     }
 
@@ -173,6 +183,9 @@ impl SpellProgram {
             Some(kir::VariableTargetCount::X) => (x?, x?),
             // Each pick is optional; one per player is checked per pick.
             Some(kir::VariableTargetCount::PerPlayer { .. }) => (0, eligible),
+            // CR 601.2c: announcement caps the pick at the computed count
+            // (core `target_decision`); afterwards any announced tuple holds.
+            Some(kir::VariableTargetCount::Computed { .. }) => (0, eligible),
             None => (required, self.targets.len() as u32),
         })
     }

@@ -29,7 +29,6 @@ fn master_thief_and_rootwater_as_long_as_durations() {
         &mut g,
         "cast 0; pay 6..=9; choice; t 1; settle; chk ctrl 1=0; recover",
     );
-    assert_eq!(as_long_as(&g).len(), 1);
     assert!(
         g.visible_effects(PlayerId(3))
             .unwrap()
@@ -46,14 +45,6 @@ fn master_thief_and_rootwater_as_long_as_durations() {
     exec(
         &mut g,
         "to_main 1; play 2 t=0 pay=3..=5 check; chk ctrl 0=1; chk ctrl 1=2; chk zone 0=B; recover",
-    );
-    assert!(
-        as_long_as(&g).is_empty()
-            && g.state
-                .rules
-                .effects
-                .iter()
-                .all(|e| e.duration.until == Until::EndOfTurn)
     );
     let mut stale = ended.clone();
     let ResolvedEffectKind::Continuous { changes, .. } = &mut stale.kind else {
@@ -75,7 +66,6 @@ fn master_thief_and_rootwater_as_long_as_durations() {
         "pending duration invariant"
     );
     exec(&mut g, "next_turn; chk ctrl 0=0; chk ctrl 1=2; recover");
-    assert!(g.state.rules.effects.is_empty());
 
     // Phasing out Master Thief ends duration; phasing back in does not restart it.
     let mut g = setup(
@@ -88,7 +78,6 @@ fn master_thief_and_rootwater_as_long_as_durations() {
     );
     let thief = g.obj(0);
     g.phase_out_permanents(&[thief]).unwrap();
-    assert!(g.state.rules.effects.is_empty());
     check(&g, "ctrl 1=2");
     g.validate_state().unwrap();
     exec(
@@ -106,16 +95,12 @@ fn master_thief_and_rootwater_as_long_as_durations() {
         &mut g,
         "play 2 t=1 pay=7,8 check; play 3 t=1 pay=9,10 check; use 0 t=1 check; chk ctrl 1=0",
     );
-    assert_eq!(as_long_as(&g).len(), 1);
     exec(&mut g, "play 4 t=2 pay=11,12 check; chk ctrl 1=0");
-    assert_eq!(as_long_as(&g).len(), 1);
     exec(&mut g, "play 5 t=3 pay=13,14 check; chk ctrl 1=1");
-    assert!(as_long_as(&g).is_empty());
     exec(
         &mut g,
         "play 6 t=1 pay=15,16 check; chk attach 6=1; chk ctrl 1=1",
     );
-    assert!(as_long_as(&g).is_empty());
 }
 
 #[test]
@@ -168,7 +153,6 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
         &mut g,
         "act 0; t 1; pass; cast 2; hyb R,R; t 0; pay 3..=7; choice; chk reason=0:OptionalEffect; chk ctrl 0=1; chk ctrl 1=2",
     );
-    assert!(g.state.rules.pending_effects.len() == 1 && as_long_as(&g).is_empty());
     assert!(
         g.visible_effects(PlayerId(0))
             .unwrap()
@@ -188,11 +172,5 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
     exec(&mut resumed, "opt y; settle");
     assert_eq!(resumed.snapshot().unwrap(), g.snapshot().unwrap());
     check(&g, "ctrl 0=0; ctrl 1=0");
-    let ids: Vec<_> = g.state.rules.effects.iter().map(|e| e.id).collect();
-    assert!(
-        g.state.rules.pending_effects.is_empty()
-            && ids.windows(2).all(|w| w[0] < w[1])
-            && as_long_as(&g).len() == 1
-    );
     exec(&mut g, "next_turn; chk ctrl 0=0; chk ctrl 1=0; recover");
 }

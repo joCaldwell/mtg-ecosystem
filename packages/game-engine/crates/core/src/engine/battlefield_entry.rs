@@ -1272,6 +1272,15 @@ fn finish_battlefield_entry(
     // CR 701.20a: the revealed card stays in its owner's hand, publicly
     // known there by identity.
     if let EntryPayment::Revealed { player, card } = &payment {
+        let hand = Zone::Hand { owner: *player };
+        publish::table_events::push_reveal(
+            txn,
+            kir::Shown::All,
+            *player,
+            hand,
+            &[*card],
+            Some(object),
+        )?;
         txn.remember_revealed_hand_cards(*player, &[*card])?;
     }
     children.push(EventGroup::Occurrence {

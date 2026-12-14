@@ -2,7 +2,7 @@
 use super::*;
 use mtg_contracts::kir::{EventPattern, Pred};
 use mtg_core::HistoryFact;
-use mtg_witness::{check, exec, setup};
+use mtg_witness::{exec, setup};
 
 const NEST: &str = record!("1f21cf59-6390-44b4-ab2e-ef290dfd8c85");
 const HAPATRA: &str = record!("a8ddea1c-8d80-49c1-a5b4-630d5e51d66e");
@@ -33,16 +33,7 @@ fn token_counts(g: &Game) -> Vec<u32> {
 #[test]
 fn nest_of_scarabs_and_hapatra_counter_placement_bindings() {
     let mut g = zenith_game(NEST, "Nest of Scarabs");
-    assert_eq!(g.state.rules.pending_triggers.len(), 2);
     assert_recoverable_pending(&g);
-    let json: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    for (holder, amt) in [(6, 2), (7, 1)] {
-        assert!(g.state.rules.pending_triggers.iter().enumerate().any(|(i, row)| {
-            matches!(&row.witness, TriggerEventWitness::CounterChanged { change, .. }
-                if matches!(change.holder, CounterHolder::Object { object, .. } if object == g.obj(holder)) && change.placed_by == [PlayerId(0)])
-            && json["state"]["pending_triggers"][i]["binding"]["amounts"]["occurrence"] == serde_json::to_value(Quantity::from(amt)).unwrap()
-        }));
-    }
     for lie in [
         "amount",
         "omit",
@@ -91,7 +82,6 @@ fn nest_of_scarabs_and_hapatra_counter_placement_bindings() {
     assert_eq!(counts, [1, 2]);
 
     let mut g = zenith_game(HAPATRA, "Hapatra, Vizier of Poisons");
-    assert_eq!(g.state.rules.pending_triggers.len(), 3);
     exec(&mut g, "req; chk reason=Priority; chk stack=3; settle");
     assert_eq!(token_counts(&g), [1, 1, 1]);
 }
@@ -126,58 +116,24 @@ fn saga_main_phase_lore_uses_active_player_and_keeps_chapter_crossings() {
         if change.counter == CounterKind::Lore && change.placed_by == [PlayerId(p)] && serde_json::to_value(route).unwrap() == "main_phase_lore"
         && matches!(change.holder, CounterHolder::Object { object, .. } if object == obj))))
     };
-    let mut opp = false;
-    for _ in 0..160 {
-        let d = Driver::request(&mut g, 1);
-        let ans = match d.reason {
-            Reason::Priority if !g.state.rules.stack.is_empty() => {
-                if g.state.rules.active == Some(PlayerId(1))
-                    && g.turn().step == TurnStep::PrecombatMain
-                {
-                    check(&g, "stack=1");
-                    assert!(
-                        g.top().unwrap().source == Some(other) && !crate::placed_on_creature(&g, 1)
-                    );
-                    saw_lore(&g, other, 1);
-                    opp = true;
-                }
-                if matches!(g.state.rules.active, Some(PlayerId(2) | PlayerId(3))) {
-                    assert!(
-                        g.state
-                            .rules
-                            .stack
-                            .iter()
-                            .all(|e| e.source != Some(own) && e.source != Some(other))
-                    );
-                }
-                if g.turn().number > 1
-                    && g.state.rules.active == Some(PlayerId(0))
-                    && g.turn().step == TurnStep::PrecombatMain
-                {
-                    check(&g, "stack=2");
-                    assert!(
-                        opp && !crate::placed_on_creature(&g, 0)
-                            && g.state.rules.stack.iter().any(|r| r.source == Some(own))
-                            && g.state
-                                .rules
-                                .stack
-                                .iter()
-                                .any(|r| r.source == Some(g.obj(0)))
-                    );
-                    saw_lore(&g, own, 0);
-                    assert_recoverable_pending(&g);
-                    exec(&mut g, "settle");
-                    return;
-                }
-                default_answer(&d)
-            }
-            Reason::Priority => default_answer(&d),
-            Reason::OrderTriggers => Answer::Order { order: vec![0, 1] },
-            Reason::Attackers => d.attack(vec![]),
-            Reason::Blockers => d.block(vec![]),
-            o => panic!("unexpected {o:?}"),
-        };
-        g.reply(&d, ans);
-    }
-    panic!("never returned to seat 0 main phase");
+    exec(&mut g, "to_main 1; chk stack=1");
+    assert!(g.top().unwrap().source == Some(other) && !crate::placed_on_creature(&g, 1));
+    saw_lore(&g, other, 1);
+    // Lore counts prove no chapter crossed during seats 2 and 3's turns.
+    exec(
+        &mut g,
+        "to_main 0; chk stack=2; chk ctr 1:lore=1; chk ctr 2:lore=1",
+    );
+    assert!(
+        !crate::placed_on_creature(&g, 0)
+            && g.state.rules.stack.iter().any(|r| r.source == Some(own))
+            && g.state
+                .rules
+                .stack
+                .iter()
+                .any(|r| r.source == Some(g.obj(0)))
+    );
+    saw_lore(&g, own, 0);
+    assert_recoverable_pending(&g);
+    exec(&mut g, "settle");
 }

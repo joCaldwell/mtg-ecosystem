@@ -269,8 +269,15 @@ fn variable_batch(
         _ => return Ok(None),
     };
     // CR 601.2c, 115.6: the slot is optional when the occurrence may be
-    // empty ("any number", "up to X"); "one or more" needs one.
+    // empty ("any number", "up to X"); "one or more" needs one. An X the
+    // sentence binds is not announced: "up to X" reads it once, as the
+    // targets are announced; an exact bound X stays refused.
+    let computed = cx.x.is_some();
     let (variable, optional) = match (&*target.count, target.up_to) {
+        (ast::Amount::X(_), _) if computed && target.up_to != Some(true) => {
+            return Err(unsupported("bindings", "bound X as a target count"));
+        }
+        (ast::Amount::X(_), Some(true)) if computed => (Any, true),
         (ast::Amount::X(_), None) => (X, false),
         (ast::Amount::X(_), Some(true)) => (X, true),
         (ast::Amount::Chosen(count), None) if count.maximum.is_none() && count.minimum <= 1 => {
@@ -283,6 +290,12 @@ fn variable_batch(
     }
     let Some(selection) = target.selection_id else {
         return Ok(None);
+    };
+    let variable = match &*target.count {
+        ast::Amount::X(_) if computed => Computed {
+            count: cx.bound_x().ok_or_else(|| operand("target", "count"))?,
+        },
+        _ => variable,
     };
     member(
         field(&mut step).ok_or_else(|| operand("target", "count"))?,
@@ -415,6 +428,7 @@ fn verb_kind(step: &ast::Effect) -> Option<bool> {
             | ast::Effect::Exile(_)
             | ast::Effect::ReturnToHand(_)
             | ast::Effect::ShuffleIntoLibrary(_)
+            | ast::Effect::MoveZone(_)
     ) || matches!(step, ast::Effect::Variant37(phase)
         if phase.effect == ast::EffectVariant37Effect::PhaseOut);
     let lasting = matches!(
@@ -427,6 +441,15 @@ fn verb_kind(step: &ast::Effect) -> Option<bool> {
             | ast::Effect::Cant(_)
     );
     (simultaneous || lasting).then_some(simultaneous)
+}
+
+/// CR 601.2c: whether `step` is a variable batch over "up to X target"
+/// objects, which reads a sentence's bound X as its computed count.
+pub(super) fn computed_count(step: &ast::Effect) -> bool {
+    let mut step = step.clone();
+    verb_kind(&step).is_some()
+        && matches!(field(&mut step), Some(ast::ObjectRef::Target(target))
+            if matches!(&*target.count, ast::Amount::X(_)) && target.up_to == Some(true))
 }
 
 /// The variable occurrence's one instruction over its legal members. A

@@ -5170,12 +5170,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -5393,6 +5400,13 @@
         "maximum": 2,
         "minimum": 2,
         "type": "integer"
+      },
+      "reason": {
+        "description": "CR 508.1d: why an attack draft that breaks only requirements falls short.",
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "revision": {
         "$ref": "#/definitions/DecimalU64Counter"
@@ -18537,6 +18551,28 @@
               "per_player"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -24089,12 +24125,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -35262,14 +35305,14 @@
                 "type": "string"
               },
               "tap_payers": {
-                "description": "CR 601.2g–h: unreserved payers for the remaining cost.",
+                "description": "CR 601.2g–h: full-cost options including staged candidates at the\nsame indices. A symbol is listed iff this payer can take it while\nall other staged payers can be matched with their symbols open.\nIf dropping a staged payer would free a symbol, clear that payer\nfirst, then request the newly offered symbol explicitly. The live\nclient leaves all picks open so the engine can reassign them together.",
                 "items": {
                   "$ref": "#/definitions/TapPayer"
                 },
                 "type": "array"
               },
               "tapped": {
-                "description": "Reversible reservations in answer order. No tap occurs until payment.",
+                "description": "Reservations in answer order with assigned symbols. No tap occurs until payment.",
                 "items": {
                   "$ref": "#/definitions/TapPick"
                 },
@@ -38751,6 +38794,13 @@
                 "type": "null"
               }
             ]
+          },
+          "requirement": {
+            "description": "CR 508.1d: the attack requirements on this slot's creature.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -40164,12 +40214,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -41150,6 +41207,28 @@
             },
             "required": [
               "per_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
             ],
             "type": "object"
           }
@@ -55871,14 +55950,14 @@
                 "type": "string"
               },
               "tap_payers": {
-                "description": "CR 601.2g–h: unreserved payers for the remaining cost.",
+                "description": "CR 601.2g–h: full-cost options including staged candidates at the\nsame indices. A symbol is listed iff this payer can take it while\nall other staged payers can be matched with their symbols open.\nIf dropping a staged payer would free a symbol, clear that payer\nfirst, then request the newly offered symbol explicitly. The live\nclient leaves all picks open so the engine can reassign them together.",
                 "items": {
                   "$ref": "#/definitions/TapPayer"
                 },
                 "type": "array"
               },
               "tapped": {
-                "description": "Reversible reservations in answer order. No tap occurs until payment.",
+                "description": "Reservations in answer order with assigned symbols. No tap occurs until payment.",
                 "items": {
                   "$ref": "#/definitions/TapPick"
                 },
@@ -59414,6 +59493,13 @@
                 "type": "null"
               }
             ]
+          },
+          "requirement": {
+            "description": "CR 508.1d: the attack requirements on this slot's creature.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -60843,12 +60929,19 @@
             "type": "integer"
           },
           "symbol": {
-            "$ref": "#/definitions/TapSymbol"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TapSymbol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to let the engine assign this pick jointly with the other open picks."
           }
         },
         "required": [
-          "candidate",
-          "symbol"
+          "candidate"
         ],
         "type": "object"
       },
@@ -61829,6 +61922,28 @@
             },
             "required": [
               "per_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
             ],
             "type": "object"
           }
@@ -65671,6 +65786,44 @@
               "player",
               "previous",
               "current"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone. A player's own private looks emit\nnothing. Like every event, it is dropped when the advance publishes a\nfull view (turn start, reconnect), so no reveal is guaranteed here.",
+            "properties": {
+              "cards": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "from": {
+                "$ref": "#/definitions/Zone"
+              },
+              "kind": {
+                "const": "revealed",
+                "type": "string"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "from",
+              "cards"
             ],
             "type": "object"
           }

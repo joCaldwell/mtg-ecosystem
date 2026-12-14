@@ -288,9 +288,14 @@ pub enum PayStep {
     /// restrictions, of which exactly one multiset pays.
     Produce {
         sources: Vec<ManaSource>,
-        /// CR 601.2g–h: unreserved payers for the remaining cost.
+        /// CR 601.2g–h: full-cost options including staged candidates at the
+        /// same indices. A symbol is listed iff this payer can take it while
+        /// all other staged payers can be matched with their symbols open.
+        /// If dropping a staged payer would free a symbol, clear that payer
+        /// first, then request the newly offered symbol explicitly. The live
+        /// client leaves all picks open so the engine can reassign them together.
         tap_payers: Vec<TapPayer>,
-        /// Reversible reservations in answer order. No tap occurs until payment.
+        /// Reservations in answer order with assigned symbols. No tap occurs until payment.
         tapped: Vec<TapPick>,
         equivalent: bool,
     },
@@ -315,7 +320,9 @@ pub struct TapPayer {
 #[serde(deny_unknown_fields)]
 pub struct TapPick {
     pub candidate: u32,
-    pub symbol: TapSymbol,
+    /// Omit to let the engine assign this pick jointly with the other open picks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<TapSymbol>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

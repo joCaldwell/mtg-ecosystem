@@ -36,7 +36,9 @@ pub(super) fn target_group(
         ),
         Ok(ResolvedRef::SpellTarget(target)) if target.plural => {
             let count = match cx.program.variable_target_count() {
-                Some(kir::VariableTargetCount::X) => Some(1),
+                Some(kir::VariableTargetCount::X | kir::VariableTargetCount::Computed { .. }) => {
+                    Some(1)
+                }
                 _ => cx.program.target_group(),
             };
             (Some(target.selection.clone()), count)
@@ -155,10 +157,10 @@ fn unmeasured_board_set(
     let filter = match printed {
         ast::ObjectRef::All(set) => &set.filter,
         ast::ObjectRef::Each(set) => &set.filter,
-        _ => return lower_board_set(what, cx.context),
+        _ => return lower_board_set(what, cx.context, cx.x.is_none()),
     };
     let Some(host) = filter.attached_to.as_deref() else {
-        return lower_board_set(what, cx.context);
+        return lower_board_set(what, cx.context, cx.x.is_none());
     };
     let ast::DamageHistoryPredicateSourceTo::ObjectRef(host) = host else {
         return Err(operand("filter", "attached_to:player"));
@@ -170,7 +172,9 @@ fn unmeasured_board_set(
         ast::ObjectRef::Each(set) => set.filter.attached_to = None,
         _ => unreachable!("checked set shape"),
     }
-    let SetExpr::Matching { zone, mut filter } = lower_board_set(&plain, cx.context)? else {
+    let SetExpr::Matching { zone, mut filter } =
+        lower_board_set(&plain, cx.context, cx.x.is_none())?
+    else {
         unreachable!("board set lowering always matches the battlefield");
     };
     filter.0.push(Atom::AttachedTo { host });

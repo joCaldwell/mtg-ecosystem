@@ -1,0 +1,21 @@
+.panel { gap: .5rem; }
+.cards { display: flex; flex-wrap: wrap; gap: .375rem; }
+.card {
+  box-sizing: border-box;
+  inline-size: 4rem;
+  aspect-ratio: 63 / 88;
+  padding: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--game-raised);
+  color: var(--game-text);
+  border: 1px solid transparent;
+  border-radius: .3rem;
+  font: 600 .625rem/1.2 var(--game-sans);
+  text-align: center;
+  cursor: zoom-in;
+}
+.card img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.card span { padding: .25rem; overflow-wrap: anywhere; }
+.card:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 2px; }
