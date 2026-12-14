@@ -14,6 +14,9 @@ const BRONZE_GUARDIAN: &str = record!("922a030c-857b-4c61-93df-b70ebb32abd3");
 const CYBERMAN_PATROL: &str = record!("1e51fab7-3ca5-4fbb-a1e9-b39c842895e8");
 const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 const RAGING_RAVINE: &str = record!("8d38194e-b607-4ff4-9c19-0e8636d463bf");
+const EXALTED_ANGEL: &str = record!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2");
+const ASHNODS_INTERVENTION: &str = record!("c1a7d108-8073-42a5-ade0-a0643d078268");
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
 fn granted(a: EffectiveTriggerAbility) -> Option<GrantedAbilityId<ObjectId, mtg_core::EffectKey>> {
     match a {
@@ -57,13 +60,23 @@ fn drive_until(
 
 #[test]
 fn granted_triggers_independence_stacking_and_kataki_upkeep() {
-    run_cases(&[(
-        "cyberman patrol grants afflict 3 when blocked",
-        &[CYBERMAN_PATROL],
-        "any; 0B Cyberman Patrol; 1B Grizzly Bears; libs Forest*6",
-        "atk 0->1; blk 1->0; settle",
-        "life 1=37",
-    )]);
+    run_cases(&[
+        (
+            "cyberman patrol grants afflict 3 when blocked",
+            &[CYBERMAN_PATROL],
+            "any; 0B Cyberman Patrol; 1B Grizzly Bears; libs Forest*6",
+            "atk 0->1; blk 1->0; settle",
+            "life 1=37",
+        ),
+        (
+            // CR 708.2, 708.9, 113.7a: a face-down creature's granted trigger runs its grantor's program.
+            "face-down exalted angel returns to hand after murder",
+            &[EXALTED_ANGEL, ASHNODS_INTERVENTION, MURDER],
+            "any; 0H Exalted Angel; 0B Plains*3; 0H Murder; 0H Ashnod's Intervention; 0B Swamp*4; libs Island*8",
+            "cast_down 0; pay 1,2,3; settle; cast 5; t 0; pay 6; settle; cast 4; t 0; pay 7..=9; settle",
+            "zone 0=H0",
+        ),
+    ]);
 
     // CR 613.1f: Raging Ravine's quoted trigger fires once; type and P/T end with the setter.
     // CR 113.7: Ravine granted the trigger to itself, so its stacked line is its own.

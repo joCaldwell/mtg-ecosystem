@@ -557,9 +557,11 @@ fn validate_trigger_witness(
     let definition = txn.effective_trigger(key, ability)?;
     // CR 107.3m: a suspended entry trigger that may read the spell's X
     // keeps the exact entry row it reads; a token's entry has none.
-    if txn
-        .face_definition(key.ok_or("trigger without its values key")?)?
-        .entry_trigger_reads_x(&definition)
+    // A face-down source has no mana cost to announce X (CR 708.2).
+    if key
+        .map(|key| txn.face_definition(key))
+        .transpose()?
+        .is_some_and(|face| face.entry_trigger_reads_x(&definition))
     {
         match evidence.0 {
             TriggerEventWitness::ZoneChange { member, change, .. }
