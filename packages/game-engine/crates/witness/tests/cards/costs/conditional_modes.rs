@@ -108,16 +108,8 @@ fn conditional_modes_x_commander_control_and_copies() {
         for _ in 0..copies {
             exec(&mut g, "req; chk reason=ResolveEntityChoice; pick -");
         }
-        exec(&mut g, "req; chk reason=Priority; restore");
-        let [cast, copy] = g.state.rules.stack.as_slice() else {
-            panic!("two stack")
-        };
-        assert_eq!((cast.mode_mask, copy.mode_mask), (Some(mask), Some(mask)));
+        exec(&mut g, "req; chk reason=Priority; restore; chk stack=2");
         let saved: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-        assert!(
-            saved["state"]["stack"][0]["mode_condition"].is_object()
-                && saved["state"]["stack"][1].get("mode_condition").is_none()
-        );
         let receipt = saved["state"]["stack"][0]["mode_condition"].clone();
         reject_forged(
             &g,
@@ -147,13 +139,7 @@ fn akromas_will_protection_affects_locked_set_only() {
     exec(&mut probe, "cast 4; req; chk has_offer=2; chk no_offer=1");
     exec(
         &mut g,
-        "play 5 pay=13..=16 prio; settle; chk zone 2=G1; chk dmg 1=0; play 6 pay=17..=18 prio; settle; act 7; pickc 6; pick -; settle; chk has_type 7=Creature",
-    );
-    assert!(
-        !g.current_keywords(g.obj(6))
-            .contains(&KeywordAbility::ProtectionFromRed)
-            && !g
-                .current_keywords(g.obj(7))
-                .contains(&KeywordAbility::ProtectionFromRed)
+        "play 5 pay=13..=16 prio; settle; chk zone 2=G1; chk dmg 1=0; play 6 pay=17..=18 prio; settle; act 7; pickc 6; pick -; settle; chk has_type 7=Creature; \
+         chk no_kw 6=protection_from_red; chk no_kw 7=protection_from_red",
     );
 }

@@ -32,7 +32,6 @@ pub(super) fn lower(
         &[ast::Sentence],
     ) -> Result<(), Failure>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::Effect::FlipCoin(flip) = s else {
         return Err(reject("unlowered"));
     };

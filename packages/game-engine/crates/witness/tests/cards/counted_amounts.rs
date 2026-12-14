@@ -16,6 +16,7 @@ const GRUMGULLY: &str = record!("fa4afcf7-9cf7-4f67-95b9-1f7fe66bf332");
 const OATH: &str = record!("ea168acc-22a1-4ba5-affd-fb813b93535a");
 const CUSTODI: &str = record!("c7a8daff-9913-4970-8765-52ba9d9d01db");
 const ZEGANA: &str = record!("311e9368-696a-47e7-aa2f-3ef1b1a92e2b");
+const SPECTRAL_DELUGE: &str = record!("bb9bb65e-504f-4edd-8d47-d0efa03e7d17");
 const GUILDGATE: &str = record!("ad1712d8-809f-410c-8b91-ffe6fb8a69a1");
 
 fn eval_tokens(d: &Definition) -> bool {
@@ -93,6 +94,14 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
             "0H Gatekeeper Gargoyle; 0B Azorius Guildgate*2; 1B Azorius Guildgate; 0B Island*6",
             "play 0 pay=4..=9 check",
             "ctr 0:+1=2",
+        ),
+        (
+            // CR 608.2h: X counts only your Islands as the return is performed.
+            "Spectral Deluge compares toughness with its controller's Islands",
+            &[SPECTRAL_DELUGE],
+            "0H Spectral Deluge; 0B Island*2; 0B Swamp*4; 1B Island*3; 1B Grizzly Bears; 1B Vampire Nighthawk",
+            "cast 0; pay 1..=6; settle",
+            "zone 10=H1; zone 11=B",
         ),
         (
             "Grumgully cannot grant itself a counter",

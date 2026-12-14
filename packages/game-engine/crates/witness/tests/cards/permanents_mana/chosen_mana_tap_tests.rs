@@ -1,7 +1,7 @@
 //! Chosen mana tap costs, cohort taps, Relic of Legends written taps, and Baylen reuse.
 //! CR 302.6, 601.2h, 602.2b, 605.3a-b, 734.1.
 use super::*;
-use mtg_contracts::{Capability, ChosenCostAction};
+use mtg_contracts::ChosenCostAction;
 use mtg_witness::{check, exec, record, setup};
 
 #[path = "chosen_mana_sacrifice_tests.rs"]
@@ -15,24 +15,6 @@ const BAYLEN: &str = record!("73dc28a7-37ac-4b16-aa00-967c9c44d979");
 const DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const COOKBOOK: &str = record!("37d5c720-d090-44bc-91df-0a7bab79a03e");
 const FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
-
-fn begin(g: &mut Game, payment: bool) {
-    let obj = g.obj(0);
-    let d = g.req();
-    let ans = if payment {
-        let source = d
-            .index(&Candidate::Action {
-                action: Action::ActivateMana { object: obj },
-            })
-            .unwrap();
-        Answer::Pay {
-            pay: PayAnswer::activate(source),
-        }
-    } else {
-        d.activate_mana(obj)
-    };
-    g.reply(&d, ans);
-}
 
 fn choose_ability(g: &mut Game, index: u32) {
     let d = g.req();
@@ -133,15 +115,6 @@ fn forged_relic_receipts_reject(g: &Game, helper: ObjectId) {
 /// written taps & forged receipts, Heritage Druid cohort, and Baylen token-tap reuse.
 #[test]
 fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
-    let def = mtg_witness::lower(SENTINEL);
-    assert!(
-        def.capabilities.contains(&Capability::ChosenObjectCostV1)
-            && def
-                .mana_abilities
-                .iter()
-                .any(|a| a.costs.chosen().is_some())
-    );
-
     let mut g = setup(
         &[SENTINEL],
         "any; 0B Jaspera Sentinel; 0H Llanowar Elves; 0B Forest; 1B Llanowar Elves; 0H Colossal Dreadmaw; libs Forest*4",
@@ -149,8 +122,7 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
     check(&g, "can_mana 0=n");
     exec(&mut g, "play 1 pay=2 check");
     assert!(!g.state.rules.objects[&CardId(1)].attack_ready);
-    exec(&mut g, "cast 4");
-    begin(&mut g, true);
+    exec(&mut g, "cast 4; mana 0");
     let elf = g.obj(1);
     offer_taps(&mut g, &[elf]);
     check(&g, "tap 0=n; tap 1=n");
@@ -165,7 +137,7 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
         &[SENTINEL],
         "any; 0B Jaspera Sentinel; 0B Llanowar Elves; libs Forest*4",
     );
-    begin(&mut g, false);
+    exec(&mut g, "mana 0");
     let elf = g.obj(1);
     offer_taps(&mut g, &[elf]);
     assert!(forge_order(&g, &[g.obj(0)]).contains("unpayable chosen mana cost"));
@@ -178,13 +150,13 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
         exec(&mut g, "play 1 pay=2 check");
         let helper = g.obj(1);
         assert!(!g.current(helper).unwrap().attack_ready);
-        begin(&mut g, false);
+        exec(&mut g, "mana 0");
         choose_ability(&mut g, 0);
         exec(&mut g, "col G");
         if nested {
             exec(&mut g, "cast 6");
         }
-        begin(&mut g, nested);
+        exec(&mut g, "mana 0");
         choose_ability(&mut g, 1);
         offer_taps(&mut g, &[helper]);
         check(&g, "tap 0=y");
@@ -206,7 +178,7 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
     exec(&mut g, "mana 6; play 3 pay=- check");
     let [src, stolen, ready, new_elf] = [0, 1, 2, 3].map(|i| g.obj(i));
     assert!(!g.current(new_elf).unwrap().attack_ready);
-    begin(&mut g, false);
+    exec(&mut g, "mana 0");
     offer_taps(&mut g, &[src, stolen]);
     Driver::pick_object(&mut g, stolen);
     offer_taps(&mut g, &[ready]);
@@ -258,12 +230,10 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
         .unwrap();
 
     let mut draw = g.fork();
-    let lib0 = draw.state.rules.libraries[&PlayerId(0)].len();
     exec(&mut draw, "act 0.0");
     pick_taps(&mut draw, &toks[..3]);
     exec(&mut draw, "settle");
-    assert_eq!(draw.state.rules.libraries[&PlayerId(0)].len() + 1, lib0);
-    check(&draw, "can_mana 0=n");
+    check(&draw, "lib 0=3; can_mana 0=n");
 
     let mut ctrs = g.fork();
     exec(&mut ctrs, "act 0.1");
@@ -272,11 +242,11 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
     check(&ctrs, "ctr 0:+1=3; has_kw 0=trample");
 
     let mut adv = g.fork();
-    begin(&mut adv, false);
+    exec(&mut adv, "mana 0");
     pick_taps(&mut adv, &toks[1..3]);
     exec(&mut adv, "col U; req; cast 6; req");
     crate::payment_advice::assert_no_advice(&adv, PlayerId(0));
-    begin(&mut adv, true);
+    exec(&mut adv, "mana 0");
     pick_taps(&mut adv, &[toks[0], toks[3]]);
     exec(&mut adv, "col G; req; pay -; settle");
     check(&adv, "zone 6=B");

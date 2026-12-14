@@ -111,8 +111,8 @@ impl OrderReads {
                     add(program)?;
                 }
             }
-            EffectiveTriggerAbility::Followup { creator } => {
-                add(txn.resolution_trigger_program(creator)?)?
+            EffectiveTriggerAbility::Followup { creator, cursor } => {
+                add(txn.resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?)?
             }
             EffectiveTriggerAbility::Rule { .. } => {}
         }

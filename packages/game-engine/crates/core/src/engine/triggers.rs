@@ -2264,8 +2264,10 @@ pub enum EffectiveTriggerAbility {
     Intrinsic {
         index: u32,
     },
+    /// CR 603.7a: the trigger the creator's instruction at `cursor` made.
     Followup {
         creator: StackId,
+        cursor: u32,
     },
     Rule {
         ability: RuleTriggeredAbility,

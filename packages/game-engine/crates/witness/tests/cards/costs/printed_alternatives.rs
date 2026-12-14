@@ -144,6 +144,28 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
         exec(&mut g, "settle; chk life 1=40");
     }
 
+    let refused = [
+        (MOGG, "0H Mogg Salvage; 1B Sol Ring; 1B Island", ""),
+        (MOGG, "0H Mogg Salvage; 1B Sol Ring; 0B Mountain", ""),
+        (SNUFF_OUT, "0H Snuff Out; 1B Grizzly Bears", ""),
+        (
+            SNUFF_OUT,
+            "life 0=3; 0H Snuff Out; 1B Grizzly Bears; 0B Swamp",
+            "",
+        ),
+        (
+            FLARE,
+            "0H Flare of Cultivation; 0B Isamaru, Hound of Konda",
+            "",
+        ),
+        (ABOLISH, "0H Abolish; 1B Sol Ring; 0H Island", ""),
+        (
+            FORCE,
+            "0H Force of Will; 0H Lightning Bolt; 0B Mountain; 0H Lightning Bolt",
+            "play 1 t=p1 pay=2 prio",
+        ),
+        (GUSH, "0H Gush; 0B Island", ""),
+    ];
     for (raw, board, lead, tgt, offer, pay, ending) in [
         (
             MOGG,
@@ -155,24 +177,6 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "zone 1=G1",
         ),
         (
-            MOGG,
-            "0H Mogg Salvage; 1B Sol Ring; 1B Island",
-            "",
-            "",
-            None,
-            "",
-            "",
-        ),
-        (
-            MOGG,
-            "0H Mogg Salvage; 1B Sol Ring; 0B Mountain",
-            "",
-            "",
-            None,
-            "",
-            "",
-        ),
-        (
             SNUFF_OUT,
             "0H Snuff Out; 1B Grizzly Bears; 0B Swamp",
             "",
@@ -180,24 +184,6 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             Some(0),
             "settle",
             "zone 1=G1; life 0=36",
-        ),
-        (
-            SNUFF_OUT,
-            "0H Snuff Out; 1B Grizzly Bears",
-            "",
-            "",
-            None,
-            "",
-            "",
-        ),
-        (
-            SNUFF_OUT,
-            "life 0=3; 0H Snuff Out; 1B Grizzly Bears; 0B Swamp",
-            "",
-            "",
-            None,
-            "",
-            "",
         ),
         (
             SNUFF_OUT,
@@ -218,15 +204,6 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "zone 1=G0",
         ),
         (
-            FLARE,
-            "0H Flare of Cultivation; 0B Isamaru, Hound of Konda",
-            "",
-            "",
-            None,
-            "",
-            "",
-        ),
-        (
             ABOLISH,
             "0H Abolish; 1B Sol Ring; 0H Plains",
             "",
@@ -234,15 +211,6 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             Some(0),
             "pickc 2; settle",
             "zone 1=G1; zone 2=G0",
-        ),
-        (
-            ABOLISH,
-            "0H Abolish; 1B Sol Ring; 0H Island",
-            "",
-            "",
-            None,
-            "",
-            "",
         ),
         (
             FORCE,
@@ -253,16 +221,6 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "pickc 3; settle",
             "life 0=39; life 1=40; zone 3=E",
         ),
-        (
-            FORCE,
-            "0H Force of Will; 0H Lightning Bolt; 0B Mountain; 0H Lightning Bolt",
-            "play 1 t=p1 pay=2 prio",
-            "",
-            None,
-            "",
-            "",
-        ),
-        (GUSH, "0H Gush; 0B Island", "", "", None, "", ""),
         (
             GUSH,
             "0H Gush; 0B Island*2",
@@ -281,7 +239,10 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "pickc 3; req",
             "zone 3=H1",
         ),
-    ] {
+    ]
+    .into_iter()
+    .chain(refused.map(|(raw, board, lead)| (raw, board, lead, "", None, "", "")))
+    {
         mtg_witness::lower_tiers(raw, Tiers::EXECUTES);
         let mut g = setup(
             &[raw, THORN],

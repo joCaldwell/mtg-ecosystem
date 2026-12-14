@@ -266,28 +266,11 @@ fn uncounterable_outcome_regeneration_forgeries_and_halfling_mana() {
         panic!("pay")
     };
     assert!(pool.restricted.is_empty());
-    Driver::answer(
+    exec(&mut nonleg, "finish_undo; req; recover");
+    assert_eq!(nonleg.state.rules.players[0].restricted_mana, bucket);
+    exec(
         &mut nonleg,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
-    Driver::answer(
-        &mut nonleg,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Spend {
-                unrestricted: BTreeMap::from([(Color::G, 1.into())]),
-            },
-        },
-    );
-    exec(&mut nonleg, "req; recover");
-    assert!(
-        !nonleg.state.rules.stack[0].mana_uncounterable
-            && nonleg.state.rules.players[0].restricted_mana == bucket
+        "pass; cast 4; t s0; pay 5,6; pass 4; req; chk stack=0; chk zone 2=G0",
     );
     exec(&mut g, "cast 1");
     let Shape::Pay { pool, .. } = g.req().shape else {
@@ -313,10 +296,8 @@ fn uncounterable_outcome_regeneration_forgeries_and_halfling_mana() {
             },
         },
     );
-    exec(&mut g, "req");
-    assert!(g.state.rules.stack[0].mana_uncounterable);
     exec(
         &mut g,
-        "pass; cast 4; t s0; pay 5,6; pass 4; req; chk stack=1; recover",
+        "req; pass; cast 4; t s0; pay 5,6; pass 4; req; chk stack=1; recover",
     );
 }

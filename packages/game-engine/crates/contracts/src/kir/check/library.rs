@@ -144,9 +144,16 @@ impl Walk<'_, '_> {
     /// CR 608.2h: the last-known controller of a target, the
     /// chooser Path to Exile-style text calls "its controller".
     pub(super) fn target_controller_chooser(&self, chooser: &PlayerExpr) -> bool {
-        matches!(chooser, PlayerExpr::ControllerOf {
-            object: Ref::Target { slot },
-        } if self.target_records_controller(*slot))
+        match chooser {
+            PlayerExpr::ControllerOf {
+                object: Ref::Target { slot },
+            } => self.target_records_controller(*slot),
+            // CR 603.7c, 608.2h: a departed target's captured controller.
+            PlayerExpr::ControllerOf {
+                object: Ref::Captured,
+            } => self.captured_facts == Some(true),
+            _ => false,
+        }
     }
 
     /// CR 115.1: `slot` targets a player, whose library the player searches
@@ -335,12 +342,15 @@ impl Walk<'_, '_> {
     }
 
     /// CR 701.20e, 701.22a, 701.25a: the controller privately looks at a
-    /// fixed positive number for an audited library procedure.
+    /// fixed positive number, or a number the step measures (CR 608.2h; 0
+    /// is no event, CR 701.22b, 701.25c), for an audited library procedure.
     fn audit_look(&self, player: &PlayerExpr, amount: &Amount) -> Result<(), KirError> {
         if self.library_player(player)? {
             return unaudited("look player");
         }
-        Self::fixed_at_least(amount, 1, "look amount")?;
+        if amount.as_fixed().is_some() {
+            Self::fixed_at_least(amount, 1, "look amount")?;
+        }
         if amount.as_fixed().is_some_and(|n| n.to_u32().is_none()) {
             return kind("look amount exceeds the card bound");
         }

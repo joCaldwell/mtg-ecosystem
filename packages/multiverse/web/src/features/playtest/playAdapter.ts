@@ -56,10 +56,10 @@ export type LateAction = (latest: PlaytestView) => PlaytestAction | null;
 /** Table panels the adapter opens in the host. */
 export interface TableHost {
   tapAttackers: boolean;
-  /** The zone whose viewer is open. */
-  viewing?: Zone | null;
-  /** Opens or closes a zone's viewer; `search` opens the library's. */
-  openViewer(zone: Zone, search?: boolean): void;
+  /** The pile whose viewer is open: a zone, or another seat's `zone:seat`. */
+  viewing?: string | null;
+  /** Opens or closes a pile's viewer; `search` opens the library's. */
+  openViewer(pile: string, search?: boolean): void;
   /** Opens or closes the library panel. */
   openLibrary(): void;
   /** Opens the token search for a seat (0 is you). */
@@ -76,6 +76,10 @@ export interface TableHost {
   tokensOf?(oracleId: string): readonly TokenPrinting[] | undefined;
   /** Opens the dialog that records an effect on these permanents and players. */
   addEffect?(cards: readonly string[], seats: readonly number[]): void;
+  /** The stack object whose targets the player is picking on the table. */
+  targeting?: string | null;
+  /** Starts picking a stack object's targets, or ends picking with null. */
+  target?(id: string | null): void;
 }
 
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
@@ -306,6 +310,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const ability = single?.ability;
     if (single && ability) return [
       { id: "resolve", label: "Resolve", onSelect: () => resolve(ids) },
+      ...targetItems(single.id),
       { id: "copy-ability", label: "Copy", onSelect: () => act({ type: "ability", source: single.id, ...ability }) },
       { id: "remove-ability", label: "Remove from the stack", tone: "cut", separated: true, onSelect: () => moveTo(ids, "graveyard") },
     ];
@@ -330,6 +335,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (zone === "stack") items.push({ id: "resolve", label: kinds.size === 1 && kinds.has("spell") ? "Resolve to graveyard" : kinds.has("spell") ? "Resolve" : "Resolve to battlefield",
       onSelect: () => resolve(ids) });
     if (zone === "stack") items.push({ id: "counter", label: "Counter to graveyard", onSelect: () => moveTo(ids, "graveyard") });
+    if (single && zone === "stack") items.push(...targetItems(single.id));
     if (onField) {
       // One home for counter editing: the table's stepper panel.
       items.push({ id: "counters", label: "Counters…", opens: "counters" });
@@ -455,9 +461,55 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return items;
   }
 
+  /** Picking a stack object's targets happens on the table: the menu starts
+   * it, a click on a permanent, another stack object, a seat or a card in an
+   * open graveyard or exile panel toggles one in, and the list is recorded as
+   * picked, never checked. */
+  const picking = host.targeting && f.zones.stack.includes(host.targeting) ? host.targeting : null;
+  function targetItems(id: string): PlayMenuItem[] {
+    if (!host.target) return [];
+    return [
+      picking === id ? { id: "target-done", label: "Done targeting", onSelect: () => host.target!(null) }
+        : { id: "target", label: "Target…", onSelect: () => host.target!(id) },
+      ...(f.objects[id].targets ? [{ id: "target-clear", label: "Clear targets", onSelect: () => {
+        if (picking === id) host.target!(null);
+        act({ type: "targets", id, targets: [] });
+      } }] : []),
+    ];
+  }
+  type Target = NonNullable<Frame["objects"][string]["targets"]>[number];
+  /** A table handle as a target: a seat in the game, a permanent, another
+   * stack object, or a card in a graveyard or face up in exile (a face-down
+   * exiled card keeps its name to itself, CR 406.3). */
+  const targetOf = (handle: string): Target | null => {
+    const seat = seatOf(handle);
+    if (seat !== null) return inGame(seat) ? { seat } : null;
+    const zone = zoneOf(handle);
+    return handle !== picking && (zone === "battlefield" || zone === "stack" || zone === "graveyard" || (zone === "exile" && !f.objects[handle]!.face_down))
+      ? { id: handle } : null;
+  };
+  const same = (a: Target, b: Target) => "id" in a ? "id" in b && a.id === b.id : "seat" in b && a.seat === b.seat;
+
   const adapter: PlayAdapter = {
+    candidate(handle) {
+      const t = picking ? targetOf(handle) : null;
+      if (!t) return null;
+      const picked = (f.objects[picking!].targets ?? []).some((x) => same(x, t));
+      return { label: picked ? "Untarget" : "Target", picked };
+    },
+    choose(handle) {
+      const t = picking ? targetOf(handle) : null, id = picking;
+      if (!t || !id) return;
+      later((frame) => {
+        const now = frame.objects[id]?.targets ?? [];
+        if (!frame.zones.stack.includes(id)) return null;
+        return { type: "targets", id, targets: now.some((x) => same(x, t)) ? now.filter((x) => !same(x, t)) : [...now, t] };
+      });
+    },
     activate(id, zone, gesture, primary) {
       if (!exists(id)) return true;
+      // A click on the object being targeted ends picking.
+      if (id === picking) { host.target?.(null); return true; }
       // The single/double setting is the battlefield's tap gesture only.
       if (zone === "battlefield") {
         if (primary) { toggleTap([id]); return true; }
@@ -590,7 +642,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       // The library opens its panel (a click or a right-click);
       // its search viewer closes like any other.
       if (id === "library" && host.viewing !== "library") host.openLibrary();
-      else host.openViewer(id as Zone);
+      else host.openViewer(id);
     },
     // The card's own counters first, then the common kinds; the rest are
     // suggested under "Other counter".

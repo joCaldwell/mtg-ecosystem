@@ -65,20 +65,8 @@ fn source_and_host_lki_regeneration_sacrifice_and_combat_restriction() {
         &[LIGHTNING_SPEAR],
         "0B Lightning Spear*2; 1B Grizzly Bears; 0B Mountain*3",
     );
-    let sac = g
-        .definition(CardId(1))
-        .unwrap()
-        .activated
-        .iter()
-        .position(|a| {
-            a.cost
-                .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
-        })
-        .unwrap();
-    exec(
-        &mut g,
-        &format!("use 1.{sac} t=2 pay=3,4,5 prio; recover; settle"),
-    );
+    // Printed ability 0 is "{3}, Sacrifice Lightning Spear".
+    exec(&mut g, "use 1.0 t=2 pay=3,4,5 prio; recover; settle");
     check(&g, "zone 0=B; zone 1=G0; zone 2=G1");
 }
 

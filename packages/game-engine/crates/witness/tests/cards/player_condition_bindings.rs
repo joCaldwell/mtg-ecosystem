@@ -1,7 +1,6 @@
 //! Player bindings in the shared condition/amount reader across zones and turns.
 //! CR 102, 305.1, 402.3, 404.1, 601.2, 603.4, 608.2b/h.
-use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, run_cases, setup};
+use mtg_witness::{record, run_cases};
 
 const GIFT: &str = record!("1bd70be6-752c-4ecb-a3e8-2bacec4b94fc");
 const GLADEMUSE: &str = record!("028f2c1d-9c1d-4ac3-adf4-644b5166502b");
@@ -63,15 +62,12 @@ fn player_condition_and_amount_bindings() {
             "use 0 t=p2 pay=1,2,3,4,5 prio; pass 2; play 6 t=p3 pay=7 prio; settle",
             "gy 2=4",
         ),
+        (
+            "Gift of Estates searches when one opponent controls 3 lands (> 2)",
+            &[GIFT],
+            "any; seed=18; empty; 0H Gift of Estates; 0B Plains*2; 1B Island; 3B Island; 2B Island*3; 0L Plains",
+            "play 0 pay=1,2 prio; choice; chk reason=0:SearchLibrary; pickc 8; settle",
+            "hand 0=1",
+        ),
     ]);
-
-    // Gift of Estates searches when one opponent controls 3 lands (> 2).
-    let mut g = setup(
-        &[GIFT],
-        "any; seed=18; empty; 0H Gift of Estates; 0B Plains*2; 1B Island; 3B Island; 2B Island*3; 0L Plains",
-    );
-    exec(&mut g, "play 0 pay=1,2 prio; choice");
-    assert_eq!(g.req().reason, Reason::SearchLibrary);
-    exec(&mut g, "pickc 8; settle");
-    check(&g, "hand 0=1");
 }

@@ -241,7 +241,7 @@ state_layout! {
         /// spent. Sorted by object, one entry each.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         mana_origin_facts: Vec<ObjectBefore>,
-        resolution_triggers: Shared<BTreeMap<StackId, resolution_triggers::ResolutionTrigger>>,
+        resolution_triggers: Shared<resolution_triggers::ResolutionTriggerRows>,
         #[serde(default, skip_serializing_if = "triggers::is_zero")]
         next_trigger_id: u64,
         libraries: Shared<BTreeMap<PlayerId, Vec<CardId>>>,

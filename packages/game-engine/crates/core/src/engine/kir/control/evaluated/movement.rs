@@ -230,6 +230,10 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
             .source_facts
             .as_ref()
             .is_some_and(|fact| matches!(fact.zone, Zone::Graveyard { .. })),
+        // CR 400.7f: an Aura's successor is found only in its owner's graveyard.
+        SetExpr::One {
+            object: Ref::SourceSuccessor,
+        } => true,
         SetExpr::Targets { slots } => {
             let Some(slot) = slots.first() else {
                 return Ok(false);

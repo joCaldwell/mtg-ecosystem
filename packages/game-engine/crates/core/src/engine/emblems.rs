@@ -24,9 +24,7 @@ impl triggers::EffectiveTriggerAbility {
     pub(super) fn emblem_origin(self, txn: &RulesTxn) -> Option<(Emblem, u32)> {
         match self {
             Self::Emblem { emblem, index } => Some((emblem, index)),
-            Self::Followup { creator } => {
-                txn.state.rules.resolution_triggers.get(&creator)?.emblem()
-            }
+            Self::Followup { .. } => txn.resolution_trigger_row(self.followup()?)?.emblem(),
             _ => None,
         }
     }

@@ -18,7 +18,6 @@ fn reject(detail: &str) -> Failure {
 /// step named, manifest the top fixed positive number of cards of their own
 /// library.
 pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::Effect::Variant27(manifest) = s else {
         return Err(reject("unlowered"));
     };
@@ -98,7 +97,6 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
 /// when nothing was manifested.
 pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     use kir::{ChoiceBy, ChoiceDomain, Domain, Node};
-    uncounted(cx)?;
     let ast::Effect::ManifestDread(dread) = s else {
         return Err(step("manifest-dread", "unlowered"));
     };

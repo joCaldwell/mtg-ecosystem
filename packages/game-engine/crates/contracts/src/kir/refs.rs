@@ -165,6 +165,15 @@ pub enum Ref {
     /// CR 301.5, 303.4: the permanent the source is attached to.
     #[serde(deserialize_with = "no_operands")]
     AttachedTo,
+    /// CR 603.7c, 608.2h: the creator's target a delayed ability captured
+    /// (`Node::Delayed::capture_target`), read only as its controller.
+    #[serde(deserialize_with = "no_operands")]
+    Captured,
+    /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
+    /// owner's graveyard when its host left, read by the Aura's
+    /// host-departure trigger.
+    #[serde(deserialize_with = "no_operands")]
+    SourceSuccessor,
     EventObject {
         role: EventObjectRole,
     },
@@ -185,7 +194,8 @@ pub enum Ref {
     BoundVar {
         id: u32,
     },
-    /// CR 107.3, 601.2b: the value announced for X.
+    /// CR 107.3, 601.2b: the value announced for X. In a cast trigger,
+    /// the X announced for the cast spell (CR 107.3e).
     #[serde(deserialize_with = "no_operands")]
     AnnouncedX,
     /// CR 601.2d, 608.2d: the share of the program's divided amount
