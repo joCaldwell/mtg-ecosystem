@@ -107,6 +107,8 @@ impl RulesTxn {
         spell_cost_payable(self, player, cost)
     }
 
+    /// `receipt`: the payment keeps a receipt (a cost, not a resolution
+    /// payment), which a returned token cannot satisfy.
     #[inline]
     pub(super) fn eligible_cost_objects(
         &self,
@@ -114,8 +116,9 @@ impl RulesTxn {
         source: ObjectId,
         cost: &ChosenObjectCost,
         reserve_source_tap: bool,
+        receipt: bool,
     ) -> Result<Vec<ObjectId>, String> {
-        eligible_cost_objects(self, player, source, cost, reserve_source_tap)
+        eligible_cost_objects(self, player, source, cost, reserve_source_tap, receipt)
     }
 
     #[inline]
@@ -458,6 +461,7 @@ fn eligible_cost_objects(
     source: ObjectId,
     cost: &ChosenObjectCost,
     reserve_source_tap: bool,
+    receipt: bool,
 ) -> Result<Vec<ObjectId>, String> {
     if reserve_source_tap && !txn.source_tap_payable(player, source)? {
         return Ok(vec![]);
@@ -476,7 +480,7 @@ fn eligible_cost_objects(
         .values()
         .filter(|object| {
             !((cost.another || cost.action == Tap && reserve_source_tap) && object.id == source)
-                && cost_candidate(txn, player, cost, object)
+                && cost_candidate(txn, player, cost, object, receipt)
         })
         .map(|object| object.id)
         .collect())
@@ -492,7 +496,7 @@ fn spell_cost_payable(txn: &RulesTxn, player: PlayerId, cost: &ChosenObjectCost)
         .rules
         .objects
         .values()
-        .filter(|object| cost_candidate(txn, player, cost, object))
+        .filter(|object| cost_candidate(txn, player, cost, object, true))
         .nth(
             usize::try_from(cost.count)
                 .unwrap_or(usize::MAX)
@@ -505,6 +509,7 @@ fn cost_candidate(
     player: PlayerId,
     cost: &ChosenObjectCost,
     object: &Object,
+    receipt: bool,
 ) -> bool {
     let matches_zone = match cost.action {
         ChosenCostAction::EXILE_FROM_BATTLEFIELD => false,
@@ -522,10 +527,11 @@ fn cost_candidate(
         }
     };
     // A returned token would cease to exist in the hand (CR 111.8), and
-    // its payment receipt could not be checked; a token cannot pay a
-    // return cost here, so it is not offered.
+    // a cost's payment receipt could not be checked; a token cannot pay a
+    // receipted return cost, so it is not offered there.
     matches_zone
-        && (matches!(cost.action, Tap | Sacrifice)
+        && (!receipt
+            || matches!(cost.action, Tap | Sacrifice)
             || !txn.state.rules.tokens.contains_key(&object.id.card))
         && {
             let facts = txn.object_facts(object);
@@ -591,7 +597,7 @@ fn can_choose_cost(
     cost: &ChosenObjectCost,
     mana: Option<&ManaCost>,
 ) -> Result<bool, String> {
-    let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source())?;
+    let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source(), true)?;
     if let Some(minimum) = cost.minimum_power {
         let (choices, complete) = txn.crew_choices(&eligible, &[], minimum)?;
         return Ok(complete || !choices.is_empty());
@@ -626,7 +632,7 @@ fn next_chosen_objects(
     reserve_source_tap: bool,
     prefix: &[ObjectId],
 ) -> Result<Vec<ObjectId>, String> {
-    let mut eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap)?;
+    let mut eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
     let Ok(count) = usize::try_from(cost.count) else {
         return Ok(vec![]);
     };
@@ -674,6 +680,7 @@ fn chosen_cost_request(
             entry.source_id()?,
             &cost,
             txn.chosen_tap_reservation(entry),
+            true,
         )?;
         let (choices, complete) = txn.crew_choices(&eligible, selected, minimum)?;
         return Ok((complete || !choices.is_empty()).then(|| {
@@ -742,6 +749,7 @@ fn chosen_cost_step(
             entry.source_id()?,
             &cost,
             txn.chosen_tap_reservation(entry),
+            true,
         )?;
         let (choices, complete) = txn.crew_choices(&eligible, &selected, minimum)?;
         if choices.is_empty() && !complete {
@@ -826,7 +834,7 @@ fn chosen_cost_payable(
     reserve_source_tap: bool,
     selected: &[ObjectId],
 ) -> Result<bool, String> {
-    let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap)?;
+    let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
     Ok(if let Some(minimum) = cost.minimum_power {
         txn.crew_choices(&eligible, selected, minimum)?.1
     } else {

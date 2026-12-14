@@ -1,6 +1,11 @@
 //! CR 118.12, 603.3, 608.2c–d, 614.15: optional triggers, unless-pays, pay-if-you-do, and conditional replacements.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
+
+const CORAL_ATOLL: &str = record!("3f347ebf-e0d2-4ae0-ad84-df7a460404e0");
+const TOMB_BLADE: &str = record!("c857de66-f4e0-4e97-ad01-fac623af8225");
+const QUICKLING: &str = record!("109899e1-abd7-4582-8b67-b0852755bf75");
+const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
 
 #[test]
 fn optional_triggers_unless_pays_and_conditional_replacements() {
@@ -82,6 +87,31 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
             exec(&mut g, "settle_stack; recover; chk hand 0=2");
         }
     }
+
+    // CR 118.12a: "unless" pays with one chosen object, of any action.
+    run_cases(&[
+        (
+            "a land returns an untapped Island, not a tapped one",
+            &[CORAL_ATOLL],
+            "empty; 0H Coral Atoll; 0B Island*2; libs Island*4",
+            "mana 2; land 0; to_choice; chk reason=0:OptionalEffect; chk offer_objs=1; pickc 1; settle",
+            "zone 1=H0; zone 0=B; zone 2=B",
+        ),
+        (
+            "the damaged player declines and loses life per creature",
+            &[TOMB_BLADE],
+            "empty; life 1=20; 0B Tomb Blade; 1B Grizzly Bears*2; libs Island*4",
+            "atk 0->1; blk -; to_choice; chk reason=1:OptionalEffect; recover; flag n; settle",
+            "life 1=13; zone 1=B; zone 2=B",
+        ),
+        (
+            "a token pays a return and ceases to exist",
+            &[QUICKLING, RAISE_THE_ALARM],
+            "any; empty; 0H Raise the Alarm; 0H Quickling; 0B Plains*2; 0B Island*2; libs Island*4",
+            "cast 0; pay 2..=3; settle; cast 1; pay 4..=5; to_choice; chk offer_objs=T0,T1; pickc T0; settle",
+            "zone 1=B; tok 0=1",
+        ),
+    ]);
 
     // Dega Sanctuary: upkeep outer if (black) and inner replacement (black + red -> 4 life).
     for (black, red, gain) in [(false, false, 0), (true, false, 2), (true, true, 4)] {

@@ -1219,32 +1219,21 @@ impl Site<'_> {
                             }),
                         )?
                     }
-                    // CR 701.21a: the one chosen-object lowerer, for any
-                    // permanent type (`costs::chosen`).
-                    PaymentStep::Sacrifice(sacrifice) => {
-                        let cost = super::costs::chosen::lower(&ast::Cost::Sacrifice(Box::new(
-                            ast::CostSacrifice {
-                                what: sacrifice.what.clone(),
-                            },
-                        )))
-                        .map_err(|_| unsupported("compose.control", "payment_sacrifice"))?;
-                        if cost.count != 1 {
-                            return reject("payment_sacrifice");
-                        }
-                        ResolutionCost::Object {
-                            cost: mtg_contracts::ObjectCost::Chosen(cost),
-                        }
-                    }
+                    PaymentStep::Sacrifice(sacrifice) => payment(
+                        &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice {
+                            what: sacrifice.what.clone(),
+                        }))],
+                        None,
+                    )?,
                 };
-                // CR 603.12: "when you do" after a discard reads the
-                // discarded card's event, which no frozen consumer
-                // witnesses yet.
+                // CR 603.12: "when you do" reads the paid object's event; only
+                // a sacrifice's event has a frozen consumer yet.
                 if matches!(&*node, Node::Reflexive { .. })
-                    && payment
-                        .chosen_object()
-                        .is_some_and(|cost| cost.action == mtg_contracts::ChosenCostAction::Discard)
+                    && payment.chosen_object().is_some_and(|cost| {
+                        cost.action != mtg_contracts::ChosenCostAction::Sacrifice
+                    })
                 {
-                    return reject("reflexive:discard_payment");
+                    return reject("reflexive:object_payment");
                 }
                 if *unless {
                     Node::UnlessPays {
@@ -1997,29 +1986,6 @@ fn own_library(node: &Node, player: &PlayerExpr) -> bool {
     }
 }
 
-fn single_card(what: &ast::ObjectRef, kind: &str, class: Option<ast::ObjectFilterCls>) -> bool {
-    let ast::ObjectRef::Filter(what) = what else {
-        return false;
-    };
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to: None,
-        group_constraints: None,
-        random: None,
-    } = what.as_ref()
-    else {
-        return false;
-    };
-    matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
-        && matches!(filter.types.as_deref(), Some([name]) if name == kind)
-        && filter.cls == class
-        && matches!(
-            present_fields(filter).as_slice(),
-            ["types"] | ["types", "cls"]
-        )
-}
-
 /// CR 107.3: a mana payment whose first symbol is {X}.
 fn reads_x(costs: &[ast::Cost]) -> bool {
     matches!(costs, [ast::Cost::Mana(mana)] if mana.symbols.first().is_some_and(|symbol| symbol == "X"))
@@ -2080,18 +2046,22 @@ fn payment(costs: &[ast::Cost], x: Option<kir::Amount>) -> Result<ResolutionCost
                 value: fixed_positive_amount(&life.amount)?,
             },
         }),
-        ast::Cost::Discard(discard)
-            if discard.random.is_none()
-                && matches!(discard.what.as_ref(), ast::CostDiscardWhat::ObjectRef(what)
-                    if single_card(what, "artifact", Some(ast::ObjectFilterCls::Card))) =>
+        // CR 118.12a: one chosen object, through the activation-cost
+        // lowerer for every action it knows.
+        ast::Cost::Sacrifice(_)
+        | ast::Cost::Discard(_)
+        | ast::Cost::Return(_)
+        | ast::Cost::TapObjects(_)
+        | ast::Cost::Exile(_)
+        | ast::Cost::Reveal(_)
+            if x.is_none() =>
         {
-            Ok(ResolutionCost::chosen(
-                mtg_contracts::ChosenCostAction::Discard,
-                1,
-                kir::Pred(vec![kir::Atom::Type {
-                    kind: CardKind::Artifact,
-                }]),
-            ))
+            match super::costs::chosen::lower(cost) {
+                Ok(cost) if cost.count == 1 => Ok(ResolutionCost::Object {
+                    cost: mtg_contracts::ObjectCost::Chosen(cost),
+                }),
+                _ => reject("payment_shape"),
+            }
         }
         _ => reject("payment_shape"),
     }
