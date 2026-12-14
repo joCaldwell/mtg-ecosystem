@@ -125,7 +125,7 @@ class Lines {
         const n = group.objects.length;
         const first = group.objects[0]!, alike = group.objects.every((o) => sameCard(o, first));
         parts = group.subject ? [...list(group.objects), n === 1 ? group.verb : group.verb.replace(/^ was /, ' were '), ...group.after]
-          : n === 1 || alike ? [`${group.verb} ${n === 1 ? '' : `${n} `}`, { object: first }, ...group.after]
+          : n === 1 || alike ? [`${group.verb} `, ...list(group.objects), ...group.after]
           : [`${group.verb} ${n}${group.after.join('')}: `, ...list(group.objects)];
         if (group.drawn) extra = { counts: { drawn: n } };
       }
