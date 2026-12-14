@@ -13,6 +13,8 @@
 //! yields [`Tri::Unknown`], never a guess, and nothing here reaches rules
 //! state. Target legality additionally needs hexproof, shroud, protection, a
 //! required filter and per-ability restrictions, which stay with the core.
+pub(crate) mod production;
+
 use crate::{PermittedView, PlayerId, PlayerStatus, VisibleObject, Zone};
 use mtg_contracts::kir::{
     Amount, Atom, AttackDefenderTest, AttackPlayerTest, Cmp, CounterKind, PlayerExpr, Pred, Ref,
