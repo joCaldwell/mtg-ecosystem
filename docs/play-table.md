@@ -80,7 +80,8 @@ format-1 sessions migrate or restart explicitly, never misread).
    Side effects are labelled before commitment. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
    priority after payment. Confirm losing floating mana by default. Scry, surveil,
-   library orders, Brainstorm's put-back and inspected sets under 5 cards, in
+   library orders, Brainstorm's put-back, inspected sets and picks among cards in
+   a library, graveyard or exile under 5 cards, in
    both clients (playtester Look, Scry, Surveil), open `CenterStage` over the
    blurred table: View table or Esc hides the stage with its draft kept, one
    card submits from the bar, more than 3 rows pick from a menu. Core's
