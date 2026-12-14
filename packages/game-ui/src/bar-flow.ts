@@ -125,11 +125,10 @@ function flow(box: HTMLElement, frame: HTMLElement, was: Before) {
     if (!shot) { item.animate([{ opacity: 0, transform: `translateY(${SLIDE}px)` }, { opacity: 1, transform: 'none' }], options); continue; }
     kept.add(item);
     const dx = shot.rect.left - rect.left, dy = shot.rect.bottom - rect.bottom;
-    // New words: the old copy fades out where it stood as the new slides in
-    // from there; a field or a focused control only glides, never swaps.
+    // New words fade in, sliding from where the old stood (no copy of the old,
+    // so the words are never on screen twice); a field or a focused control only glides.
     const swapped = shot.text !== (item.textContent ?? '') && !item.querySelector('input, select, textarea') && !item.contains(doc.activeElement);
     if (swapped) {
-      leave(box, item, shot, now, options);
       item.animate([{ opacity: 0, transform: `translate(${dx}px, ${dy}px)` }, { opacity: 1, transform: 'none' }], options);
     } else if (Math.abs(dx) > .5 || Math.abs(dy) > .5) {
       item.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], options);

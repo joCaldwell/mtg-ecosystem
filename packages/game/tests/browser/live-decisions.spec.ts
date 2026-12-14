@@ -285,7 +285,8 @@ async function glide(page: Page, pick: Locator) {
     const between = frames.some(f => { const part = Math.abs(f[i]! - frames[0]![i]!) / travel; return part > .1 && part < .9; });
     return { name: typeof e === 'string' ? e : e.textContent!.trim().slice(0, 20) || e.tagName, travel, between };
   }));
-  expect(motion.filter(m => m.travel > 4 && !m.between).map(m => `${m.name} jumped ${m.travel.toFixed(1)}`)).toEqual([]);
+  // Past a fading control's 6 px slide in, which a loaded frame may skip.
+  expect(motion.filter(m => m.travel > 8 && !m.between).map(m => `${m.name} jumped ${m.travel.toFixed(1)}`)).toEqual([]);
   return Math.max(...motion.map(m => m.travel));
 }
 
