@@ -162,36 +162,40 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 },
             }));
         }
+        // CR 400.7e, 603.7c: the delayed return of the card a died
+        // permanent became, as its creating trigger captured it, under you
+        // or (one member) under its owner.
+        if cx.captured_event_object == Some(kir::EventObjectRole::ZoneChangeSuccessor)
+            && referent::captured_event_object(cx, what)
+        {
+            if *tapped == Some(true) || attacking.is_some() {
+                return Err(step("move-zone", "battlefield_entry_modifier"));
+            }
+            uncountered()?;
+            if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
+                return Ok(owner_return(cx, false, None));
+            }
+            return Ok(cx.act(Verb::Move {
+                what: SetExpr::Captured {},
+                to: Destination::Battlefield {
+                    face_down: false,
+                    controller: PlayerExpr::you(cx.context),
+                    tapped: false,
+                    counters: vec![],
+                    attacking: None,
+                },
+            }));
+        }
         if let Some(producer) = cx.captured_result {
             if *controller != Some(ast::EffectMoveZoneController::Owner)
                 || !references::moved_result_owner(what)
                 || references::objects_result_instruction(what) != Some(producer as usize)
-                || card_result::movement_mention(what, kir::ResultZone::Exile) != Some(false)
+                || card_result::movement_mention(what, kir::ResultZone::Exile).is_none()
             {
                 return Err(step("move-zone", "captured_entry_operand"));
             }
-            let member = cx.vars.bind();
-            let object = Ref::BoundVar { id: member.id() };
             uncountered()?;
-            return Ok(Instruction::Kernel {
-                node: kir::Node::ForEach {
-                    var: member.id(),
-                    over: kir::Domain::Objects {
-                        set: SetExpr::Captured {},
-                    },
-                    body: Box::new(kir::Node::Do(Verb::Move {
-                        what: SetExpr::One { object },
-                        to: Destination::Battlefield {
-                            face_down: false,
-                            controller: PlayerExpr::OwnerOf { object },
-                            tapped: *tapped == Some(true),
-                            counters: vec![],
-                            attacking,
-                        },
-                    })),
-                },
-                source_block: cx.source_block,
-            });
+            return Ok(owner_return(cx, *tapped == Some(true), attacking));
         }
         if let Some((what, slot)) = card_result::step_result(cx, what)? {
             let controller = match controller {
@@ -409,6 +413,36 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     }
     let what = printed_set(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Move { what, to }))
+}
+
+/// CR 110.2a, 608.2f: each captured member returns under its owner's
+/// control, all in one entry event.
+fn owner_return(
+    cx: &mut StepCx<'_>,
+    tapped: bool,
+    attacking: Option<kir::AttackEntry>,
+) -> Instruction {
+    let member = cx.vars.bind();
+    let object = Ref::BoundVar { id: member.id() };
+    Instruction::Kernel {
+        node: kir::Node::ForEach {
+            var: member.id(),
+            over: kir::Domain::Objects {
+                set: SetExpr::Captured {},
+            },
+            body: Box::new(kir::Node::Do(Verb::Move {
+                what: SetExpr::One { object },
+                to: Destination::Battlefield {
+                    face_down: false,
+                    controller: PlayerExpr::OwnerOf { object },
+                    tapped,
+                    counters: vec![],
+                    attacking,
+                },
+            })),
+        },
+        source_block: cx.source_block,
+    }
 }
 
 /// CR 113.6m, 400.3: where an ability moves its own card: onto the

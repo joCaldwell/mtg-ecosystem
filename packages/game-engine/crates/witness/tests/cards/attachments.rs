@@ -70,8 +70,10 @@ fn equipment_timestamps_targeting_skullclamp_protection_and_control_recheck() {
     let StaticEffect::Continuous { changes, .. } = &mut grants.static_abilities[0].effect else {
         panic!("static")
     };
-    *changes = vec![kir::Change::AddKeywords {
-        keywords: vec![KeywordAbility::ProtectionFromWhite],
+    *changes = vec![kir::Change::ColorProtection {
+        colors: kir::ColorsValue::Listed {
+            colors: vec![Color::W],
+        },
     }];
     grants.capabilities = grants.requirements();
     let mut g = Board::from_catalog(cat, "attachment-witness")

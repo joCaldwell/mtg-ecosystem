@@ -697,32 +697,12 @@ fn visible_damage_effect_candidate(
             .ok_or("missing applicable effect")?
             .kind
         {
-            ResolvedEffectKind::Continuous { .. } => DamageEffectKind::ProtectionFromEachColor,
             ResolvedEffectKind::PreventDamage { .. } => DamageEffectKind::PreventDamage,
 
             _ => return Err("non-damage effect in choice".into()),
         },
     };
-    // The grant supplies the durable effect handle. The creature that
-    // actually has protection is the source of this prevention ability.
-    let origin = if kind == DamageEffectKind::ProtectionFromEachColor {
-        let DamageRecipient::Permanent { object } = d.recipient else {
-            return Err("protection requires a creature recipient".into());
-        };
-        let handle = txn.handle_for(viewer, object)?;
-        VisibleEffectSource {
-            source: VisibleTarget {
-                legal: None,
-                announced: handle.clone(),
-                current: Some(handle),
-            },
-            // CR 708.5: a face-down creature's identity stays hidden.
-            oracle_id: txn.visible_ability_oracle_id(object)?.to_owned(),
-            controller: txn.current(object)?.controller,
-        }
-    } else {
-        txn.effect_origin_view(viewer, &pair.effect)?
-    };
+    let origin = txn.effect_origin_view(viewer, &pair.effect)?;
 
     let label = match pair.effect {
         EffectKey::IntrinsicProtectionFromColor { color, .. } => {

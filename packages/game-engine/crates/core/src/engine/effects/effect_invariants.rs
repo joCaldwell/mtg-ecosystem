@@ -964,6 +964,21 @@ fn valid_resolved_changes(
                 ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
+                // CR 608.2d, 105.4: the saved keywords name the chosen colours.
+                (
+                    Change::ColorProtection {
+                        colors: ColorsValue::Chosen { var },
+                    },
+                    ResolvedChange::AddKeywords { keywords },
+                ) => keywords
+                    .iter()
+                    .map(|k| k.fixed_protection_color())
+                    .collect::<Option<Vec<_>>>()
+                    .is_some_and(|colors| {
+                        color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                            mtg_contracts::kir::colors_within(&colors, minimum, maximum)
+                        })
+                    }),
                 // CR 113.10a, 611.2c: the saved step is this instruction
                 // on the effect's face.
                 (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => txn
@@ -1071,7 +1086,8 @@ fn battlefield_capture(
     };
     path.push(step);
     path.extend(child);
-    if !kir::battlefield_producer(producer, &nodes[..step as usize])
+    let mass_return = kir::mass_return(producer);
+    if !(mass_return || kir::battlefield_producer(producer, &nodes[..step as usize]))
         || root.performed_once_at(&path).is_none()
     {
         return false;
@@ -1090,6 +1106,13 @@ fn battlefield_capture(
             parts,
             targets,
         );
+    }
+    // CR 400.7j, 608.2f: each card a mass return put onto the
+    // battlefield is one confirmed arrival of that one move.
+    if mass_return {
+        return targets
+            .iter()
+            .all(|t| confirmed_arrival(txn, effect, producer, std::slice::from_ref(t)));
     }
     confirmed_arrival(txn, effect, producer, targets)
 }

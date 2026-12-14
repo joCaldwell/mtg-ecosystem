@@ -110,7 +110,6 @@ pub enum DamageEffectKind {
     PreventDamage,
     ModifyDamage,
     RedirectDamage,
-    ProtectionFromEachColor,
     ProtectionFromEverything,
     ProtectionFromColor,
     /// CR 122.1c: a shield counter's prevention effect.
