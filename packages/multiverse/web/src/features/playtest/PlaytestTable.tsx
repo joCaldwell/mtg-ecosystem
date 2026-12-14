@@ -453,7 +453,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     const verb = draft.verb;
     if (verb === "put-back") {
       setBrowse(null);
-      setScry({ verb, count: n, looked: hand, placement: { top: [], hand }, hidden: false });
+      setScry({ verb, count: Math.min(n, hand.length), looked: hand, placement: { top: [], hand }, hidden: false });
     } else if (verb === "look" || verb === "scry" || verb === "surveil") {
       setBrowse(null);
       const looked = library.slice(0, n);

@@ -712,8 +712,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
       const bar = (stageBarRef.current ?? promptRef.current)?.querySelector('section')?.getBoundingClientRect();
       if (!field) return;
-      const over = asideRef.current?.getBoundingClientRect();
-      const end = over && over.left < field.right && over.right > field.left ? Math.max(field.left, over.left) : field.right;
+      // The drawer's resting edge from layout: its slide in is a translate.
+      const over = asideRef.current, parent = over?.offsetParent?.getBoundingClientRect();
+      const edge = over && parent ? parent.left + over.offsetLeft : null;
+      const end = over && edge !== null && edge < field.right && edge + over.offsetWidth > field.left ? Math.max(field.left, edge) : field.right;
       const floor = bar?.height ? bar.top - FIT.rowGap : field.bottom;
       const top = field.top - outer.top, left = field.left - outer.left;
       const pile = origin ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
