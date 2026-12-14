@@ -230,7 +230,8 @@ const isType = (object: VisibleObject, type: string) => object.characteristics?.
 const ZONE_WORDS: Record<ZoneName, string> = {
   battlefield: 'the battlefield', graveyard: 'the graveyard', exile: 'exile', library: 'the library', hand: 'hand', command: 'the command zone', stack: 'the stack',
 };
-type Replaced = NonNullable<Extract<VisibleTableEvent, { kind: 'moved' }>['replaced']>;
+type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
+type Replaced = NonNullable<Moved['replaced']>;
 const REASON_WORDS = { finality: 'finality counter', exile_on_leave: 'exile if it would leave', commander: 'commander' } as const;
 /** CR 614.1a, 616.1: " instead of going to …" and what the host says sent
  * the card elsewhere; an effect's source only when the host named one this
@@ -358,17 +359,16 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   }
 
   const departed = departures(lines, before, events, was, now);
-  // The move that made the arrival, or for a departure seen alone the move it left by.
-  const arrivedBy = new Map<string, Replaced>(), leftBy = new Map<string, Replaced>();
-  for (const e of events) if (e.kind === 'moved' && e.replaced) {
-    if (e.successor) arrivedBy.set(e.successor, e.replaced);
-    if (e.previous) leftBy.set(e.previous, e.replaced);
-  }
+  const replaced = events.filter((e): e is Moved => e.kind === 'moved' && !!e.replaced), shown = new Set(view.objects.map((o) => o.handle));
+  // The move that made the arrival from where it left, or for a departure whose arrival this viewer can't see, the move it left by.
+  const hop = ({ from, to }: Move) => replaced.find((e) => to
+    ? e.successor === to.handle && (!from || e.from.zone === from.zone.zone)
+    : e.previous === from!.handle && !(e.successor && shown.has(e.successor)))?.replaced ?? undefined;
   const tokens: VisibleObject[] = [];
   for (const m of moves) {
     const { from, to } = m, source = m.source;
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
-    const why = instead(to ? arrivedBy.get(to.handle) : leftBy.get(from!.handle), [view, before]);
+    const why = instead(hop(m), [view, before]);
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && source === 'stack' && departed.has(from.handle)) continue;
     if (!to) {
