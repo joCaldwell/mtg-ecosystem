@@ -357,6 +357,14 @@ fn apply_move(
             Zone::Library { .. } => txn.remember_revealed_library_top(successor),
             _ => {}
         }
+    } else if matches!(destination, Zone::Library { .. })
+        && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
+        && o.exiled_face_down.is_none()
+        && !txn.state.rules.tokens.contains_key(&object.card)
+    {
+        // CR 400.2: a card seen in a public zone stays known where it lands;
+        // a token or copy ceases there (CR 704.5d-e) and is never remembered.
+        txn.remember_revealed_library_top(successor);
     }
     Ok(Some(MoveOutcome {
         previous: *object,

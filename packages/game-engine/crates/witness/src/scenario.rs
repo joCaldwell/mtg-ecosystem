@@ -1138,28 +1138,24 @@ fn check_one(g: &Game, raw: &str) {
                 .filter(|o| o.zone == hand && o.names.is_some());
             assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
         }
-        // `known V=N`: seat V knows N searched cards in hands (CR 701.23a).
+        // `known V=N/P,…`: seat V knows N searched cards in hands (CR 701.23a)
+        // and the cards at library positions P (CR 401.5, 701.20e); none is empty.
         "known" => {
-            let known = g.observe_seat(parse_u8(arg)).view.known_searched_hand;
-            assert_eq!(known.len(), parse_u32(rhs) as usize, "{raw}");
+            let view = g.observe_seat(parse_u8(arg)).view;
+            let rows = view.known_library_positions.iter();
+            let pos: Vec<_> = rows.map(|r| r.position.to_string()).collect();
+            let got = format!("{}/{}", view.known_searched_hand.len(), pos.join(","));
+            assert_eq!(got, rhs, "{raw}");
         }
         "hand" => {
-            assert_eq!(
-                g.hand_cards(parse_u8(arg)).len(),
-                parse_u32(rhs) as usize,
-                "{raw}"
-            );
+            let count = g.hand_cards(parse_u8(arg)).len();
+            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
         "gy" => {
-            let want = Zone::Graveyard {
-                owner: PlayerId(parse_u8(arg)),
-            };
-            let count = g
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == want)
+            let owner = PlayerId(parse_u8(arg));
+            let objects = g.state.rules.objects.values();
+            let count = objects
+                .filter(|o| o.zone == Zone::Graveyard { owner })
                 .count();
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }

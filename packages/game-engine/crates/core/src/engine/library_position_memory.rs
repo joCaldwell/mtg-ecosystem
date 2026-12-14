@@ -140,9 +140,13 @@ fn known_library_positions(
 ) -> Result<Vec<KnownLibraryPosition>, String> {
     let seat = &txn.state.knowledge.visibility[viewer.0 as usize];
     // CR 701.20e: what this seat alone looked at joins what every seat saw.
+    // CR 401.5: a live look-at-top grant shows its holder the current top.
+    let tops = txn.visible_tops()?;
+    let looking = tops.iter().filter(|(holder, _)| *holder == viewer);
     let knowledge: BTreeSet<_> = seat
         .public_tucked_cards
         .union(&seat.looked_library)
+        .chain(looking.map(|(_, top)| top))
         .collect();
     let mut rows = Vec::with_capacity(knowledge.len());
     for id in knowledge {
