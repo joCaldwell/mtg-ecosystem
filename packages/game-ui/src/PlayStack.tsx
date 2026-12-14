@@ -60,11 +60,12 @@ function targetText(targets: readonly PlayStackTarget[] | undefined): string | n
   return targets?.length ? `→ ${targets.map((t) => t.share ? `${t.label} (${t.share})` : t.label).join(', ')}` : null;
 }
 
-/** A row's second line: targets, then modes, X and costs; else its type. */
-function subline(card: PlayCard): string {
-  const info = card.onStack;
-  const parts = [targetText(info?.targets), ...(info?.lines ?? [])].filter(Boolean);
-  return parts.length ? parts.join(' · ') : card.face.typeLine ?? '';
+/** A row's second line: targets, then modes, X and costs (their mana as
+ * symbols; a target may be a player's own name, so stays text); else its type. */
+function subline(card: PlayCard): ReactNode {
+  const info = card.onStack, targets = targetText(info?.targets), lines = info?.lines ?? [];
+  if (!targets && !lines.length) return card.face.typeLine ?? '';
+  return <>{targets}{targets && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top
@@ -213,7 +214,7 @@ function RowBody({ card, count }: { card: PlayCard; count: number }) {
       className={`${styles.thumb}${ability ? ` ${styles.round}` : ''}${art ? ` ${styles.crop}` : ''}`} />
     <span className={styles.rowText}>
       <span className={styles.rowName}>{name}</span>
-      <span className={styles.rowSub}><PlayManaText text={subline(card)} /></span>
+      <span className={styles.rowSub}>{subline(card)}</span>
     </span>
   </span>;
 }
