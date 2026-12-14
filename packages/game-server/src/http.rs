@@ -169,7 +169,12 @@ impl Host {
         }
         let principal = match item.credentials.authenticate_seat(value) {
             Some(seat) => Principal::Seat(seat),
-            None if item.credentials.authenticate_operator(value) => Principal::Operator,
+            // Supervision reads seat 0, so a revoked seat 0 revokes it too.
+            None if item.credentials.seats[0].is_some()
+                && item.credentials.authenticate_operator(value) =>
+            {
+                Principal::Operator
+            }
             None => return Err(StatusCode::UNAUTHORIZED),
         };
         Ok((item, principal))
