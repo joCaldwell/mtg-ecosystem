@@ -1257,6 +1257,8 @@ pub const DISTURB_COST: &str = "disturb";
 /// cast this spell without paying its mana cost", "you may [cost] rather
 /// than pay this spell's mana cost") rather than as a keyword.
 pub const PRINTED_ALTERNATIVE_COST: &str = "printed";
+/// CR 702.138b: a cast from a graveyard with an escape ability.
+pub const ESCAPE_COST: &str = "escape";
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your graveyard":
 /// an alternative cost of a cast from its owner's graveyard.
@@ -2614,6 +2616,15 @@ pub struct Definition {
     pub provenance: SourceProvenance,
 }
 impl Definition {
+    /// CR 702.33d, 702.137c, 702.138b: a paid-cost identity this card's own casts can record.
+    pub fn declares_paid_cost(&self, id: &str) -> bool {
+        self.spell
+            .iter()
+            .flat_map(|s| &s.optional_additional_costs)
+            .chain(&self.alternative_cost)
+            .any(|c| c.identity == id)
+            || (id == ESCAPE_COST && self.escape.is_some())
+    }
     /// CR 107.3, 601.2b: casting this card announces X: its mana cost has
     /// at least one `{X}`.
     pub fn announces_x(&self) -> bool {

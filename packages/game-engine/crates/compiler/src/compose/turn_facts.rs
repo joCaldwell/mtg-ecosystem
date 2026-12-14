@@ -1105,7 +1105,7 @@ pub(super) fn reference<'a>(refs: &'a [RefEntry], path: &str) -> Option<&'a Reso
     })
 }
 
-fn names_own_entry(refs: &[RefEntry], path: &str) -> bool {
+pub(super) fn names_own_entry(refs: &[RefEntry], path: &str) -> bool {
     matches!(
         reference(refs, "/trigger/what"),
         Some(ResolvedRef::Source(_))
@@ -1138,13 +1138,36 @@ pub(super) fn trigger_cast(
             )))
         }
         ast::Condition::Kicked(kicked)
-            if (*pattern == kir::EventPattern::self_enters() && names_own_entry(refs, path))
-                || (matches!(pattern, kir::EventPattern::Cast { .. })
-                    && !pattern.casts_source()
-                    && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
-                        if object.role == object_role_label(kir::EventObjectRole::CastSpell))) =>
+            if matches!(pattern, kir::EventPattern::Cast { .. })
+                && !pattern.casts_source()
+                && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
+                    if object.role == object_role_label(kir::EventObjectRole::CastSpell)) =>
         {
             kicked_cost(kicked)
+        }
+        _ if *pattern == kir::EventPattern::self_enters() && names_own_entry(refs, path) => {
+            paid_cost_read(clause).map(|(_, query)| Check::occurred(query))
+        }
+        _ => None,
+    }
+}
+
+/// CR 702.33d, 702.137c, 702.138b: the paid-cost read of a "kicked",
+/// "[keyword] cost was paid" or "escaped" condition, and the object it names.
+pub(crate) fn paid_cost_read(
+    clause: &ast::Condition,
+) -> Option<(Option<&ast::ObjectRef>, HistoryQuery)> {
+    match clause {
+        ast::Condition::Kicked(kicked) => {
+            kicked_cost(kicked).map(|c| (Some(&*kicked.what), c.query))
+        }
+        ast::Condition::KeywordChoice(k) => {
+            let id = match k.keyword {
+                ast::LinkedChoiceKeyword::Escape => mtg_contracts::ESCAPE_COST,
+                ast::LinkedChoiceKeyword::Spectacle => mtg_contracts::SPECTACLE_COST,
+                _ => return None,
+            };
+            Some((k.what.as_deref(), HistoryQuery::paid_cost(id)))
         }
         _ => None,
     }
