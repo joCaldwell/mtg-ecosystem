@@ -1323,11 +1323,18 @@ fn check_one(g: &Game, raw: &str) {
                 "can_exile_hand" => Action::ExileFromHand { card },
                 _ => Action::Cast { card },
             };
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action { action })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
+            let candidate = Candidate::Action { action };
+            if let Some((text, mana)) = rhs.split_once('=') {
+                let mut next = g.fork();
+                let d = next.req();
+                let ctx = next.observe_seat(d.player.0).decision_context.unwrap();
+                let label = &ctx.candidates[d.index(&candidate).unwrap() as usize];
+                assert_eq!(label.text, text, "{raw}");
+                assert_eq!(label.mana, Some(parse_mana_cost(mana)), "{raw}");
+            } else {
+                let offered = g.next_test_decision().index(&candidate).is_some();
+                assert_eq!(offered, parse_bool(rhs), "{raw}");
+            }
         }
         "offer_to" => {
             use {decision_context::PickRoute, mtg_contracts::kir::Destination as D};
