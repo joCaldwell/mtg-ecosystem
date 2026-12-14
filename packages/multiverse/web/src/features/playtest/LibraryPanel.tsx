@@ -2,10 +2,11 @@ import { Icon, Kbd, Segmented } from "../../ui/index.ts";
 import { CountPrompt } from "@multiverse/game-ui";
 import styles from "./LibraryPanel.module.css";
 
-export type LibraryVerb = "look" | "draw" | "mill";
-export const LIBRARY_VERBS: readonly LibraryVerb[] = ["look", "draw", "mill"];
+export type LibraryVerb = "look" | "scry" | "draw" | "mill";
+export const LIBRARY_VERBS: readonly LibraryVerb[] = ["look", "scry", "draw", "mill"];
 const VERBS: { value: LibraryVerb; label: string; title: string }[] = [
   { value: "look", label: "Look", title: "Look at the top (S)" },
+  { value: "scry", label: "Scry", title: "Scry" },
   { value: "draw", label: "Draw", title: "Draw (D, several Shift+D)" },
   { value: "mill", label: "Mill", title: "Mill (M, several Shift+M)" },
 ];
@@ -21,7 +22,7 @@ export interface LibraryAction {
 }
 
 /** The library's one panel, opened by a click or a right-click on the pile:
- * look at, draw or mill a count of cards, then the library's one-click
+ * look at, scry, draw or mill a count of cards, then the library's one-click
  * actions. A press on the pile's card toggles it; any other outside press closes it. */
 export function LibraryPanel({ verb, onVerb, value, onChange, disabled, onSubmit, actions, onClose }: {
   verb: LibraryVerb;
