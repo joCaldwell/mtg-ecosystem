@@ -718,13 +718,10 @@ pub(super) fn describe(
         },
         Mana { .. } => {
             if let Shape::Pay {
-                step:
-                    PayStep::Produce {
-                        tap_payers, tapped, ..
-                    },
+                step: PayStep::Produce { tap_payers, .. },
                 ..
             } = &d.shape
-                && (!tap_payers.is_empty() || !tapped.is_empty())
+                && !tap_payers.is_empty()
             {
                 verb = Some(offers::tap_payment(txn).1);
                 if txn.quote_finish_spell_mana(viewer).unwrap_or(false) {
