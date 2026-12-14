@@ -1052,6 +1052,13 @@ fn replacement_candidates(
         } => mtg_contracts::kir::CreatureType::all()
             .map(|kind| Candidate::CreatureType { kind })
             .collect(),
+        // CR 614.12c: one candidate per printed anchor word, in print order.
+        ReplacementChoice::Entry {
+            spec: EntryChoiceSpec::Anchor { options },
+        } => (0..options.len())
+            .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
+            .collect::<Result<_, _>>()
+            .map_err(|_| "too many anchor words")?,
         ReplacementChoice::Entry {
             spec: EntryChoiceSpec::Player { opponent },
         } => txn
@@ -1237,6 +1244,16 @@ fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAns
             Candidate::Player { player },
         ) if !opponent || *player != request.chooser => ReplacementAnswer::Entry {
             selection: EntrySelection::Player { player: *player },
+        },
+        (
+            ReplacementChoice::Entry {
+                spec: EntryChoiceSpec::Anchor { options },
+            },
+            Candidate::Instruction { index },
+        ) if usize::from(*index) < options.len() => ReplacementAnswer::Entry {
+            selection: EntrySelection::Anchor {
+                word: options[usize::from(*index)].word.clone(),
+            },
         },
         (ReplacementChoice::EntryQuestion { question }, _) => ReplacementAnswer::EntryQuestion {
             given: RulesTxn::entry_question_answer(question, input)?,
@@ -1517,6 +1534,14 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                     selection: EntrySelection::CreatureType { .. },
                 },
             ) => true,
+            (
+                ReplacementChoice::Entry {
+                    spec: EntryChoiceSpec::Anchor { options },
+                },
+                ReplacementAnswer::Entry {
+                    selection: EntrySelection::Anchor { word },
+                },
+            ) => options.iter().any(|option| option.word == *word),
             (
                 ReplacementChoice::Entry {
                     spec: EntryChoiceSpec::Player { opponent },
