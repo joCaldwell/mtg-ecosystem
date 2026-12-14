@@ -22,18 +22,17 @@ function fixture(sink?: GameDiagnosticSink) {
   const state = { session: "session-" + "1".repeat(32), stopping: false, child: { exitCode: null as number | null, signalCode: null as string | null },
     origin: "http://127.0.0.1:18741", live: true, catalog: identity.catalog_sha256 };
   fs.mkdirSync(join(directory, state.session), { mode: 0o700 });
-  const seat = join(directory, state.session, "seat-0.json"), status = join(directory, "status.json");
-  fs.writeFileSync(seat, JSON.stringify({ protocol_version: 2, bootstrap_version: 1, match_id: game.id, viewer: 0,
-    engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, catalog_sha256: identity.catalog_sha256,
-    server_origin: state.origin, capability: "c".repeat(64) }), { mode: 0o600 });
+  const operator = join(directory, "operator.json"), status = join(directory, "status.json");
+  fs.writeFileSync(operator, JSON.stringify({ registry_version: 1, match_id: game.id, purpose: "create",
+    initial: { seats: ["0", "1", "2", "3"].map(d => d.repeat(64)), operator: "c".repeat(64) } }), { mode: 0o600 });
   const setStatus = (human_decision_token: string | null) => fs.writeFileSync(status, JSON.stringify({ version: 1, human_waiting_since: null, human_decision_token, human_clock_expired: false, stalled: false }), { mode: 0o600 });
   setStatus(null);
   const events: GameDiagnosticEvent[] = [];
   const input = { identity, state,
-    bootstrap: (observe?: Parameters<typeof readPrivate>[2]) => readNativeBootstrap(game.identity, identity, () => state, () => directory, observe),
+    operator: (observe?: Parameters<typeof readPrivate>[2]) => readNativeBootstrap(game.identity, identity, () => state, () => directory, observe, "operator"),
     readStatus: (observe?: Parameters<typeof readPrivate>[2]) => readPrivate(status, 65_536, observe),
     diagnostic: nativeDiagnostics(sink ?? (event => { events.push(event); })) };
-  return { directory, seat, status, state, setStatus, events, input, read: (signal = new AbortController().signal) => nativeStatus(game, signal, input) };
+  return { directory, operator, status, state, setStatus, events, input, read: (signal = new AbortController().signal) => nativeStatus(game, signal, input) };
 }
 test("readPrivate and status/bootstrap file guards classify failures without leaking secrets", async t => {
   // Real filesystem size, hardlink, symlink guards
@@ -41,12 +40,12 @@ test("readPrivate and status/bootstrap file guards classify failures without lea
   fs.writeFileSync(f.status, "x".repeat(65_536));
   assert.equal(readPrivate(f.status, undefined, d => { observed.push(d); }).length, 65_536);
   assert.equal(observed.length, 0);
-  fs.writeFileSync(f.seat, "x".repeat(4097));
-  assert.throws(() => readPrivate(f.seat, 4096), { message: "Invalid private file" });
+  fs.writeFileSync(f.operator, "x".repeat(4097));
+  assert.throws(() => readPrivate(f.operator, 4096), { message: "Invalid private file" });
   fs.linkSync(f.status, join(f.directory, "hardlink"));
   assert.throws(() => readPrivate(f.status, undefined, d => { observed.push(d); }), { message: "Invalid private file" });
   assert.deepEqual(observed.pop(), { file_step: "metadata", file_check: "links", file_links: "multiple" });
-  const symlink = join(f.directory, "symlink"); fs.symlinkSync(f.seat, symlink);
+  const symlink = join(f.directory, "symlink"); fs.symlinkSync(f.operator, symlink);
   assert.throws(() => readPrivate(symlink, undefined, d => { observed.push(d); }), { message: "Invalid private file" });
   assert.deepEqual(observed.pop(), { file_step: "metadata", file_check: "type", file_links: "one" });
 
@@ -63,13 +62,13 @@ test("readPrivate and status/bootstrap file guards classify failures without lea
     { change: { mode: 0o100644 }, check: "mode", links: "one" },
     { change: { size: 65_537 }, check: "size", links: "one" },
   ] as const;
-  for (const scope of ["bootstrap_seat", "status"] as const) {
+  for (const scope of ["operator", "status"] as const) {
     for (const scenario of cases) {
-      const fx = fixture(), path = scope === "status" ? fx.status : fx.seat;
+      const fx = fixture(), path = scope === "status" ? fx.status : fx.operator;
       let reads = 0; const before = requests;
       const statMock = t.mock.method(fs, "lstatSync", ((target: fs.PathLike) => {
         const info = lstat(target);
-        return target !== path ? info : Object.assign(Object.create(info), scenario.change, scenario.check === "size" && scope === "bootstrap_seat" ? { size: 4097 } : {});
+        return target !== path ? info : Object.assign(Object.create(info), scenario.change, scenario.check === "size" && scope === "operator" ? { size: 4097 } : {});
       }) as typeof fs.lstatSync);
       const readMock = t.mock.method(fs, "readFileSync", ((target: fs.PathOrFileDescriptor, ...args: unknown[]) => {
         if (target === path) reads++;
@@ -93,8 +92,8 @@ test("readPrivate and status/bootstrap file guards classify failures without lea
     if (guard === "stopping") state.stopping = true;
     if (guard === "exit") state.child.exitCode = 0;
     if (guard === "signal") state.child.signalCode = "SIGKILL";
-    fx.input.bootstrap = observe => readNativeBootstrap(game.identity, guard === "identity" ? { ...identity, profile: "other" } : identity,
-      () => { calls.push("state"); return guard === "missing" ? undefined : state; }, () => { calls.push("root"); throw failure; }, observe);
+    fx.input.operator = observe => readNativeBootstrap(game.identity, guard === "identity" ? { ...identity, profile: "other" } : identity,
+      () => { calls.push("state"); return guard === "missing" ? undefined : state; }, () => { calls.push("root"); throw failure; }, observe, "operator");
     const statMock = t.mock.method(fs, "lstatSync", (() => { assert.fail("guard must precede lstat"); }) as typeof fs.lstatSync);
     syncBuiltinESMExports();
     try {

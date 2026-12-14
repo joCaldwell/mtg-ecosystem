@@ -256,7 +256,8 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
       }
     },
     async status(game, signal) {
-      return nativeStatus(game, signal, { identity: options.identity, state: running.get(game.id), bootstrap: observe => bootstrap(game, observe),
+      return nativeStatus(game, signal, { identity: options.identity, state: running.get(game.id),
+        operator: observe => readNativeBootstrap(game.identity, options.identity, () => running.get(game.id), () => root(game), observe, "operator"),
         readStatus: observe => readPrivate(join(root(game), "status.json"), 65_536, observe), diagnostic });
     },
     async stop(game, reason, signal) {
