@@ -346,7 +346,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => ({
     ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
-    targets: targetsOf(entry), casting: !entry.cast_complete, copy: Boolean(entry.spell_copy),
+    targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.spell_copy),
     source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
   });
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
@@ -681,7 +681,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     ...lines,
     entry.mana_value != null ? `Mana value: ${entry.mana_value}` : null,
     targetNames.length ? `Target${targetNames.length > 1 ? 's' : ''}: ${targetNames.join(', ')}` : null,
-    entry.cast_complete ? null : 'Being cast',
+    announcing(entry) ?? null,
   ].filter((fact): fact is string => fact !== null);
   // Copies and triggers that read alike, with the same targets, fold into one row.
   const run = (face: PlayFace) => entry.spell_copy || entry.triggered
@@ -710,6 +710,13 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
  * names its active face; once it has gone, its printed card by Oracle
  * identity (all names of a several-faced card, with no text, since which
  * face it had is unknown). */
+/** An entry core has not finished announcing, in words for its kind: a
+ * spell is being cast (CR 601.2), an activated ability activated (CR 602.2),
+ * a trigger put on the stack (CR 603.3). */
+function announcing(entry: View['stack'][number]): string | undefined {
+  return entry.cast_complete ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
+}
+
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;

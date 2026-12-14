@@ -47,7 +47,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'scry' ? {...base,reason:{reason:'library_partition',destination:'bottom'},candidates:hand.slice(1,1+(options.looked ?? 1)).map(object=>({candidate:'object' as const,object:object.handle})),
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[...Array(options.looked ?? 1).keys()],min:0,max:options.looked ?? 1}]}}
     : mode === 'type' ? {...base,reason:{reason:'choose_value',kind:'creature_type'},candidates:['Elf','Goblin','Human','Merfolk','Zombie','Angel','Dragon','Faerie','Giant','Knight','Soldier','Wizard'].map(kind=>({candidate:'creature_type' as const,kind})),
-      shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5,6,7,8,9,10,11]}]}}
+      shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5,6,7,8,9,10,11],max:options.looked ?? 1}]}}
     : {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'1',max:'3'}};
   if (mode === 'search' || mode === 'scry') for (const object of hand.slice(1)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
@@ -533,4 +533,13 @@ test('a long list of values finds by name', async ({ page }) => {
   await page.getByRole('searchbox', { name: 'Find: Choose a creature type', exact: true }).fill('gob');
   await page.getByRole('button', { name: 'Goblin', exact: true }).click();
   await expect.poll(() => types.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+});
+
+test('at its max a pick dims its other choices until one is deselected', async ({ page }) => {
+  await host(page, 'type', { looked: 2 });
+  const choice = (name: string) => page.getByRole('button', { name, exact: true });
+  for (const name of ['Elf', 'Goblin']) await choice(name).click();
+  await expect(choice('Human')).toBeDisabled();
+  await choice('Elf').click();
+  await expect(choice('Human')).toBeEnabled();
 });
