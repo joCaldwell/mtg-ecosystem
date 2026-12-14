@@ -126,7 +126,6 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
       <TableBarRule />
       <div className={styles.act}>
         <span className={styles.primary}><TableBarStatus busy={busy}>{status}</TableBarStatus></span>
-        <span className={styles.notes} />
       </div>
     </>}
     end={<>
@@ -259,7 +258,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
             onClick={onCancelFull}>Full control</TableBarChip>
           : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
         <span className={styles.notes}>
-          {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.text}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
+          {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.text} className={styles.notice}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
           {chip}
         </span>
         <TableBarLabel><span className={styles.turn} title={owner}>
