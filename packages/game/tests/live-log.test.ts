@@ -226,7 +226,7 @@ test('deaths, discards, mills and tokens read by where a card came from; one vie
   const b = view({ objects: [card('g1', 'bear', yard(1), 1), card('g4', 'bear', yard(1), 1), card('g2', 'alpha', yard(1), 1), card('g3', 'bravo', yard(1), 1),
     card('t1', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } }), card('t2', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } })],
   players: [seat(0), seat(1, { hand_count: 4, library_count: 39 })] });
-  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] ×2 died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]']);
+  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] ×2 died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created [Gem] ×2']);
 });
 test('a move the host names reads where it went, even a token\'s that ceased to exist (a return reads as any card\'s); a replaced one where it would have gone and why', () => {
   const exile: Zone = { zone: 'exile' };
@@ -326,6 +326,21 @@ test('face-down cards pair by a shared identity, or as a face-down spell resolvi
   const e = view({ turn: 4, active: 1, step: 'upkeep', players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] });
   const f = view({ turn: 4, active: 1, objects: [card('x1', '', field, 1, down)], players: [seat(0), seat(1, { hand_count: 4, library_count: 49 })] });
   assert.deepEqual(lines(readDraws([[1, 1]], e, f)).map((l) => l.replace(/\[.*\]/, '[card]')), ['Seat 2: Drew a card', 'Seat 2: Put [card] onto the battlefield']);
+});
+test('core\'s damage reads per hit before the life it costs; a face-down exile reads the zone core names', () => {
+  const objects = [card('x', 'alpha', field), card('y', 'bravo', field)], down = { face_down: true } as Partial<VisibleObject>, exile: Zone = { zone: 'exile' };
+  const hit = (source: string, amount: number, recipient: { entity: 'player', player: number } | { entity: 'object', object: string }, controller = 0, combat = true) =>
+    ({ kind: 'damage_dealt' as const, source, ...(source === 'z' && { oracle_id: 'bolt' }), controller, recipient, amount: String(amount), combat });
+  const [a, b] = steps(view({ objects }), view({ objects, players: [seat(0), seat(1, { life: '37' })] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [hit('x', 1, { entity: 'player', player: 1 }), hit('y', 2, { entity: 'player', player: 1 }),
+    hit('z', 3, { entity: 'object', object: 'x' }, 1, false), { kind: 'life_changed', player: 1, previous: '40', current: '37' }] }])), [
+    'You: [Alpha] dealt 1 combat damage to Seat 2', 'You: [Bravo] dealt 2 combat damage to Seat 2', 'Seat 2: [Zap] dealt 3 damage to [Alpha]', 'Seat 2: Lost 3 life (37)',
+  ]);
+  for (const owner of [0, 1]) {
+    const [c, d] = steps(view(), view({ objects: [card('e1', '', exile, owner, down)], players: [seat(0, { library_count: 80 - (owner ? 0 : 1) }), seat(1, { library_count: 80 - owner })] }));
+    const event: NonNullable<LogStep['events']>[number] = { kind: 'moved', from: { zone: 'library', owner }, to: exile, successor: 'e1' };
+    assert.deepEqual(lines(observeLog(null, 'match', [c!, { ...d!, events: [event] }])).map((l) => l.replace(/\[.*\]/, '[card]')), [`${owner ? 'Seat 2' : 'You'}: Exiled [card] from the library`]);
+  }
 });
 test('a card that stops showing in another player\'s hand logs nothing', () => {
   const a = view({ objects: [card('r1', 'alpha', hand(1), 1)], players: [seat(0), seat(1, { hand_count: 4 })] });
