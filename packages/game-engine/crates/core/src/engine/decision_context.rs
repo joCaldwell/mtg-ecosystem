@@ -617,7 +617,19 @@ fn trigger_candidate_source(
             (definition.oracle_id.clone(), object, None)
         }
         ability => {
-            if !trigger.source_facts.as_ref().is_some_and(public_permanent) {
+            // CR 603.7d: a spell's followup names that spell, which
+            // resolved face up on the stack.
+            let public_spell = |facts: &ObjectBefore| {
+                matches!(ability, EffectiveTriggerAbility::Followup { .. })
+                    && facts.zone == Zone::Stack
+                    && facts.face_down.is_none()
+                    && facts.exiled_face_down.is_none()
+            };
+            if !trigger
+                .source_facts
+                .as_ref()
+                .is_some_and(|facts| public_permanent(facts) || public_spell(facts))
+            {
                 identified_candidate_object(txn, viewer, source)?;
             }
             let object = trigger.source_handles.get(usize::from(viewer.0))?.into();
@@ -877,7 +889,12 @@ fn candidate_label(
                 })
             {
                 let mut label = txn.trigger_option_label(viewer, row);
-                if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref()) {
+                if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref())
+                    // CR 603.7d: a departed spell's followup keeps the
+                    // block line that created it.
+                    && !(matches!(row.ability, EffectiveTriggerAbility::Followup { .. })
+                        && txn.resolve_handle(viewer, handle).is_err())
+                {
                     label.text = object_candidate_text(txn, viewer, handle, false);
                 }
                 return label;

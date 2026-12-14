@@ -13,6 +13,10 @@ const EXCLUSION_MAGE: &str = record!("fd28fe55-36cd-4242-8dd4-edb58fbb9895");
 const BLINKING_SPIRIT: &str = record!("a26f6958-9bc8-46f8-8ca7-7f55098e1291");
 const SELENIA: &str = record!("3db1ac09-e35a-4f50-97c4-f65dbc28daef");
 const BY_FORCE: &str = record!("7ce950fb-e065-45d3-aeff-f8c475460754");
+const BURGEONING: &str = record!("88cf4c1a-5863-45fc-b76d-7ad33b175b2b");
+const ARCANE_DENIAL: &str = record!("ab1cc360-b9de-48d9-9983-4dfe4a7d2a37");
+const DENIAL_BOARD: &str = "0H Burgeoning; 1H Arcane Denial; 0B Forest; 1B Island*2; libs Island*6";
+const DENIAL_CAST: &str = "cast 0; pay 2; pass; cast 1; t s0; pay 3..=4; settle";
 
 #[test]
 fn controller_qualified_self_commander_and_x_targets() {
@@ -255,13 +259,30 @@ fn departed_targets_and_chosen_counts() {
         ),
         (
             "the countered spell's controller and the caster draw at the next upkeep",
-            &[
-                record!("88cf4c1a-5863-45fc-b76d-7ad33b175b2b"),
-                record!("ab1cc360-b9de-48d9-9983-4dfe4a7d2a37"),
-            ],
-            "0H Burgeoning; 1H Arcane Denial; 0B Forest; 1B Island*2; libs Island*6",
-            "cast 0; pay 2; pass; cast 1; t s0; pay 3..=4; settle; to_choice; recover; num 2; settle",
+            &[BURGEONING, ARCANE_DENIAL],
+            DENIAL_BOARD,
+            &format!("{DENIAL_CAST}; to_choice; recover; num 2; settle"),
             "zone 0=G0; hand 0=2; hand 1=1",
         ),
     ]);
+    // CR 603.7d: each departed spell's followup is ordered under its own
+    // printed block.
+    let mut g = setup(&[BURGEONING, ARCANE_DENIAL], DENIAL_BOARD);
+    exec(
+        &mut g,
+        &format!("{DENIAL_CAST}; to End; choice; chk reason=1:OrderTriggers"),
+    );
+    let d = g.next_test_decision();
+    let labels = crate::checked_decision_labels(&g, &d)
+        .decision_context
+        .unwrap()
+        .candidates;
+    let texts: Vec<_> = labels.iter().map(|label| label.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Counter target spell. Its controller may draw up to two cards at the beginning of the next turn's upkeep.",
+            "You draw a card at the beginning of the next turn's upkeep.",
+        ]
+    );
 }
