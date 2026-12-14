@@ -198,7 +198,13 @@ impl Walk<'_, '_> {
             return unaudited("optional library search");
         }
         let target_controller = self.library_player(player)?;
-        Self::library_card_filter(&search.filter)?;
+        // Only the search's main filter is measured. Separate slots and
+        // other card choices still require printed, fixed comparisons.
+        search
+            .filter
+            .0
+            .iter()
+            .try_for_each(|atom| Self::library_card_atom(atom, true))?;
         if search.maximum.as_fixed().is_some() {
             Self::fixed_at_least(&search.maximum, 1, "search maximum")?;
         } else if search.group.is_some() || search.filter.0.is_empty() {
@@ -363,7 +369,10 @@ impl Walk<'_, '_> {
     /// mana value comparisons, and alternatives of these (CR 205, 208,
     /// 202.3). Status, control, ownership and keyword atoms reject.
     pub(in crate::kir) fn library_card_filter(filter: &Pred) -> Result<(), KirError> {
-        filter.0.iter().try_for_each(Self::library_card_atom)
+        filter
+            .0
+            .iter()
+            .try_for_each(|atom| Self::library_card_atom(atom, false))
     }
 
     /// A graveyard card's printed characteristics (as a library card's),
@@ -373,12 +382,12 @@ impl Walk<'_, '_> {
             if super::candidate_move(atom, CandidateRoute::Departure) {
                 super::candidate_move_check(atom)
             } else {
-                Self::library_card_atom(atom)
+                Self::library_card_atom(atom, false)
             }
         })
     }
 
-    pub(super) fn library_card_atom(atom: &Atom) -> Result<(), KirError> {
+    pub(super) fn library_card_atom(atom: &Atom, search: bool) -> Result<(), KirError> {
         match atom {
             Atom::Type { .. }
             | Atom::NotType { .. }
@@ -400,14 +409,15 @@ impl Walk<'_, '_> {
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => {
-                if value.as_fixed().is_none() {
+                if value.as_fixed().is_none() && !(search && target_bound(value, false)) {
                     return unaudited("computed library comparison");
                 }
             }
             Atom::AnyOf { alternatives } => {
                 alternatives
                     .iter()
-                    .try_for_each(Self::library_card_filter)?;
+                    .flat_map(|pred| &pred.0)
+                    .try_for_each(|atom| Self::library_card_atom(atom, search))?;
             }
             Atom::Designated { .. }
             | Atom::Tapped
