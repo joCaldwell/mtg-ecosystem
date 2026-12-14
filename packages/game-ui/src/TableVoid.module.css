@@ -1,7 +1,7 @@
 /* The event horizon sits behind the slot's bar, never over its controls,
    and never takes the pointer (`.prompt > *` would give it one and cap its
    width). The engine sets its box, opening scale and pulse, and draws the
-   drifting core; it shows only while open, and moves only while it runs. */
+   drifting core and threads; it shows only while open. */
 .void.void {
   position: absolute;
   z-index: -1;
@@ -13,17 +13,3 @@
 .void[data-open] { visibility: visible; }
 .void > canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
 .void > canvas:not(.base, .core) { mix-blend-mode: plus-lighter; }
-/* The threads' shimmer: two phases cross-fade while the rim lines drift a
-   pixel or two; the core keeps its size. */
-.threadsA, .threadsB {
-  transform-origin: inherit;
-  animation: game-void-fade 5.2s ease-in-out var(--game-void-at, 0s) infinite alternate,
-    game-void-drift 3.1s ease-in-out var(--game-void-at, 0s) infinite alternate;
-}
-.threadsB { animation-direction: alternate-reverse; animation-duration: 5.2s, 4.3s; }
-@keyframes game-void-fade { from { opacity: 1; } to { opacity: .12; } }
-@keyframes game-void-drift { to { transform: scale(1.004, 1.05); } }
-.void:not([data-run]) > canvas { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) {
-  .threadsA, .threadsB { animation: none; opacity: .56; }
-}
