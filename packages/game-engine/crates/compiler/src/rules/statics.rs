@@ -740,23 +740,30 @@ pub(crate) fn lower_static(
                 (Some(clause), Some(ast::SentenceConditionKind::If))
                     if x.multiplier.is_none() && matches!(&*x.count, ast::Amount::Fixed(_)) =>
                 {
-                    let (test, negate) = match clause {
-                        ast::Condition::Not(not) => (not.of.as_ref(), true),
-                        _ => (clause, false),
-                    };
-                    if !matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast))
+                    // CR 702.33d, 702.138c: "escapes with" / "if it was kicked, it enters with".
+                    if let Some((what, query)) = crate::compose::turn_facts::paid_cost_read(clause)
+                        && what.is_none_or(crate::references::names_source)
                     {
-                        return Err(gap("enters-with-counters:condition"));
-                    }
-                    let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
-                        .compare(kir::Cmp::AtLeast, 1.into());
-                    Some(if negate {
-                        Cond::Not {
-                            condition: Box::new(cast),
-                        }
+                        Some(query.compare(kir::Cmp::AtLeast, 1.into()))
                     } else {
-                        cast
-                    })
+                        let (test, negate) = match clause {
+                            ast::Condition::Not(not) => (not.of.as_ref(), true),
+                            _ => (clause, false),
+                        };
+                        if !matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast))
+                        {
+                            return Err(gap("enters-with-counters:condition"));
+                        }
+                        let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+                            .compare(kir::Cmp::AtLeast, 1.into());
+                        Some(if negate {
+                            Cond::Not {
+                                condition: Box::new(cast),
+                            }
+                        } else {
+                            cast
+                        })
+                    }
                 }
                 _ => return Err(gap("enters-with-counters:condition")),
             };
@@ -3003,6 +3010,8 @@ fn activation_cost(
         Some(ast::Amount::Fixed(n)) if n.value == 1 => true,
         Some(_) => return Err(gap("cost-modification:qualifier")),
     };
+    // Only a reduction may wait on chosen targets, so a quoted activation
+    // total never understates a target-dependent increase.
     let SpellCostChange::Reduce { mana, .. } = cost_change(&x.change)? else {
         return Err(gap("cost-modification:activation:increase"));
     };

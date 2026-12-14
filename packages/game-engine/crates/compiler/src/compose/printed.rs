@@ -261,9 +261,11 @@ fn printed(text: &str, statics: bool) -> Counts {
     Counts {
         may: words("may"),
         // "if A or if B" is one disjunctive condition (CR 602.5b).
-        condition: (words("if") + static_conditions)
-            .saturating_sub(would)
-            .saturating_sub(phrases(&["or", "if"])),
+        condition: (words("if") + static_conditions
+            // CR 702.138c: "escapes with" means "if this permanent escaped".
+            + phrases(&["escapes", "with"]))
+        .saturating_sub(would)
+        .saturating_sub(phrases(&["or", "if"])),
         would,
         unless: words("unless"),
         limit: phrases(&["up", "to"]),

@@ -15,6 +15,13 @@
       "pass": true
     },
     {
+      "name": "idle passes an opponent's spell while the only cast in hand is short",
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] }],
+      "idle": true,
+      "short_cast": true,
+      "pass": true
+    },
+    {
       "name": "idle keeps the attacked stop after blockers",
       "step": "declare_blockers",
       "combat": [{ "attacker": "o1", "defender": 0, "blocked": false, "blockers": [] }],

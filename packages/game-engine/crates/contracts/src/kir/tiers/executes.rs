@@ -414,11 +414,14 @@ fn validate_program(
     for Instruction::Kernel { node, .. } in &p.instructions {
         cost_conditions(node, &announced, &mut paid)?;
     }
-    if paid.iter().any(|id| {
-        !p.optional_additional_costs
-            .iter()
-            .any(|c| c.identity == **id)
-    }) {
+    // CR 702.33d: a triggered program reads its card's costs; `triggered` checks those.
+    if context != Context::Triggered
+        && paid.iter().any(|id| {
+            !p.optional_additional_costs
+                .iter()
+                .any(|c| c.identity == **id)
+        })
+    {
         return cell("program", "undeclared_cost_condition");
     }
     let bit = match context {
@@ -1631,13 +1634,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         if *pattern == kir::EventPattern::self_enters() {
             let mut paid = Vec::new();
             paid_cost_reads(condition, &mut paid);
-            if paid.iter().any(|id| {
-                !d.spell
-                    .iter()
-                    .flat_map(|spell| &spell.optional_additional_costs)
-                    .chain(&d.alternative_cost)
-                    .any(|cost| cost.identity == *id)
-            }) {
+            if paid.iter().any(|id| !d.declares_paid_cost(id)) {
                 return cell("trigger", "undeclared_cost_condition");
             }
         }
@@ -1691,6 +1688,14 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         modal_shape(&a.program, modal, true)?;
     }
     for p in a.programs() {
+        // CR 702.138b: a step "if"/"unless" reads a cost this card declares.
+        let mut paid = vec![];
+        for Instruction::Kernel { node, .. } in &p.instructions {
+            cost_conditions(node, &BTreeSet::new(), &mut paid).ok();
+        }
+        if paid.iter().any(|id| !d.declares_paid_cost(id)) {
+            return cell("program", "undeclared_cost_condition");
+        }
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             attachment_source(d, p)?;
             validate_program(

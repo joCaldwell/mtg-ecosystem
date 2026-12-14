@@ -323,10 +323,36 @@ fn cycling_flashback_and_concession_during_announcement() {
     // same way (CR 113.6j, 602.2a): Otawara costs {1} less per legendary
     // creature you control and only taps on the battlefield; Twinshot
     // Sniper's "It" is the discarded card (CR 113.7a).
-    let g = run(
+    let mut g = setup(
         &[LAY_WASTE, OTAWARA, TWINSHOT_SNIPER],
         "empty; 0H Lay Waste; 0B Mountain*2; 0L Storm Crow; 1L Island; 0H Otawara, Soaring City; 0H Twinshot Sniper; 0B Otawara, Soaring City; 0B Island*3; 0B Mountain*2; 0B Isamaru, Hound of Konda; 1B Grizzly Bears",
+    );
+    // CR 207.2c, 602.2b: a hand ability shows its ability word and its cost now.
+    let d = g.expect_decision(0, Reason::Priority);
+    let labels = crate::checked_decision_labels(&g, &d)
+        .decision_context
+        .unwrap()
+        .candidates;
+    let shown = |card| {
+        d.candidates.iter().zip(&labels).find_map(|(c, l)| match c {
+            Candidate::Action {
+                action: Action::ActivateAbility { object, .. },
+            } if *object == g.obj(card) => Some((l.text.as_str(), l.mana.clone().unwrap())),
+            _ => None,
+        })
+    };
+    let cost = |generic: i64, colored: &[Color]| ManaCost {
+        generic: Quantity::from(generic),
+        colored: colored.to_vec(),
+    };
+    assert_eq!(shown(0), Some(("Cycling", cost(2, &[]))));
+    assert_eq!(shown(5), Some(("Channel", cost(2, &[Color::U]))));
+    exec(
+        &mut g,
         "use 0 pay=1,2 check; act 5.0; t 14; pay 8..=10; settle; act 6.0; t p1; pay 11,12; settle",
+    );
+    check(
+        &g,
         "zone 0=G0; zone 3=H0; hand 0=1; zone 5=G0; zone 14=H1; zone 6=G0; life 1=38; can_act 7.0=n; can_mana 7=y",
     );
     let crow = oracle_id(FixtureCatalog::Witness.get(), "Storm Crow");

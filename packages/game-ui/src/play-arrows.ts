@@ -10,8 +10,6 @@ export interface Route { readonly path: string; readonly head: string }
 export const HEAD = 7;
 /** The gap route runs this far below the chip band's lowest chip. */
 export const LANE = 14;
-/** A card tag's top hangs this far under the lane. */
-export const TAG_DROP = 11;
 /** A target's ring stands this far out from its box. */
 export const RING = 3;
 
@@ -38,15 +36,14 @@ export function toBox(start: Point, box: Box): Route {
 }
 
 /** A seat chip above the stack, by the gap under the whole chip band
- * (`lane`): along it, then up at `x` into the bottom edge of the chip's ring;
- * with `tag`, down at `x` into the top of a tag hung TAG_DROP under the lane
- * (a card on a board not shown), so the lane stays clear of tags. Null when
+ * (`lane`): along it, then up at `x` to a ring's width under the chip.
+ * Null when
  * the chip lies below the start or not left of it. */
-export function toSeat(start: Point, chip: Box, lane: number, x: number, tag = false): Route | null {
+export function toSeat(start: Point, chip: Box, lane: number, x: number): Route | null {
   const bottom = chip.y + chip.height + RING + 1;
   if (start.y < chip.y || x > start.x - 28) return null;
-  const dir = { x: 0, y: tag ? 1 : -1 };
-  const { base, head: mark } = head({ x, y: tag ? lane + TAG_DROP - 1 : bottom }, dir);
+  const dir = { x: 0, y: -1 };
+  const { base, head: mark } = head({ x, y: bottom }, dir);
   const r = clamp(Math.abs(lane - base.y), 0, 6);
   const rise = Math.abs(start.y - lane), run = clamp(rise * 1.5, 20, Math.min(60, start.x - x - r));
   const bend = rise < 2 ? '' : `C${start.x - run / 2},${start.y} ${start.x - run / 2},${lane} ${start.x - run},${lane} `;

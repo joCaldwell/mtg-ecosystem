@@ -632,6 +632,7 @@ pub(crate) mod tests {
                     cursor: crate::protocol::Counter::new((cursor + 1) as u64),
                     publication: crate::protocol::Publication::ViewReplaced {
                         observation: observation.clone(),
+                        events: Vec::new(),
                     },
                 }],
             };

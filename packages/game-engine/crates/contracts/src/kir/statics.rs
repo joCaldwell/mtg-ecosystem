@@ -2604,9 +2604,10 @@ impl crate::StaticAbility {
                     Scope::Source => condition.as_ref().is_none_or(|c| {
                         fixed
                             && c.entry_cast_test().is_some_and(|(query, _)| {
-                                query
-                                    .paid_identity()
-                                    .is_none_or(|id| costs.iter().any(|cost| cost.identity == id))
+                                query.paid_identity().is_none_or(|id| {
+                                    costs.iter().any(|cost| cost.identity == id)
+                                        || definition.declares_paid_cost(id)
+                                })
                             })
                     }),
                     Scope::Matching {

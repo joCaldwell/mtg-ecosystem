@@ -674,6 +674,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // The open list closes as the stack empties, so a later spell never
   // reopens it over a choice.
   if (listOpen && (!busy || !peeking)) setListOpen(false);
+  // Triggers to order open the list on a narrow table, so their order shows
+  // before it is sent; a list they opened closes once they are stacked.
+  const ordering = peeking && Boolean(stackOrder?.cards.length);
+  const orderOpened = useRef(false);
+  useLayoutEffect(() => {
+    if (ordering && !listOpen) { orderOpened.current = true; setListOpen(true); }
+    else if (!ordering && orderOpened.current) { orderOpened.current = false; setListOpen(false); }
+  }, [ordering]);
   const peekButton = useRef<HTMLButtonElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const listId = useId();
@@ -692,7 +700,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     wasListed.current = Boolean(listed);
   }, [listed]);
-  useOverlayDismiss(asideRef, Boolean(listed), closeList, peekButton);
+  // While triggers are ordered only the peek closes the list: a press on
+  // the bar must not move the bar from under it.
+  useOverlayDismiss(asideRef, Boolean(listed) && !ordering, closeList, peekButton);
   // The list hangs under the peek, over the board's right side; opened from
   // the keyboard, focus moves to its first object.
   const [listTop, setListTop] = useState(0);

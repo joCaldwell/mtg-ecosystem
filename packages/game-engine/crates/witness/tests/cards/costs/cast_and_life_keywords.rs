@@ -112,6 +112,13 @@ fn storm_disturb_chain_of_smog_and_dualcaster_scenarios() {
             "life 1=34; life 2=37",
         ),
         (
+            "CR 702.144a, 707.10c: demonstrate copies for you, then one opponent retargets their own",
+            &[record!("163baf58-b35d-4f2b-aa53-8384b8b5800a")],
+            "any; profile=r4-cost-witness; 0H Replication Technique; 0B Island*5; 0B Grizzly Bears; 0B Sol Ring; 1B Llanowar Elves; libs Island*3",
+            "cast 0; t 6; pay 1..=5; choice; chk reason=0:OptionalEffect; opt y; choice; chk reason=0:ResolveEntityChoice; pickc 7; choice; pickp 1; choice; chk reason=1:ResolveEntityChoice; pickc 8; settle",
+            "tok 0:Grizzly Bears=1; tok 0:Sol Ring=1; tok 0=2; tok 1:Llanowar Elves=1; tok 1=1",
+        ),
+        (
             "dualcaster fizzles when target bolt countered",
             &[DUALCASTER, COUNTER],
             "any; profile=r4-cost-witness; 0H Lightning Bolt; 0H Dualcaster Mage; 0H Counterspell; 0B Mountain*4; 0B Island*2; libs Island*3",
