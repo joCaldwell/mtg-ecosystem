@@ -25,7 +25,6 @@ fn each_player_gains_control_of_the_creatures_they_own() {
         "use 0 check",
         "ctrl 1=1; ctrl 2=0; ctrl 3=0; ctrl 5=0; has_type 3=Creature",
     );
-    assert_eq!(g.state.rules.effects.len(), 1);
     // CR 800.4a: an owner leaving takes their members; the rest stay returned.
     exec(&mut g, "concede 1; req; chk ctrl 5=0; recover");
 

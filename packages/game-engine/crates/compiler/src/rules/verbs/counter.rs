@@ -4,7 +4,6 @@ use super::*;
 use mtg_contracts::StackTargetClass;
 
 pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let what = stack_reference(cx, what)?;
     Ok(cx.act(Verb::Counter { what }))
 }

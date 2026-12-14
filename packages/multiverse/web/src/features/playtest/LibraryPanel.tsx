@@ -1,11 +1,11 @@
-import { Icon, Kbd, Segmented } from "../../ui/index.ts";
-import { CountPrompt } from "@multiverse/game-ui";
+import { CountPrompt, float } from "@multiverse/game-ui";
 import styles from "./LibraryPanel.module.css";
 
-export type LibraryVerb = "look" | "draw" | "mill";
-export const LIBRARY_VERBS: readonly LibraryVerb[] = ["look", "draw", "mill"];
+export type LibraryVerb = "look" | "scry" | "draw" | "mill";
+export const LIBRARY_VERBS: readonly LibraryVerb[] = ["look", "scry", "draw", "mill"];
 const VERBS: { value: LibraryVerb; label: string; title: string }[] = [
   { value: "look", label: "Look", title: "Look at the top (S)" },
+  { value: "scry", label: "Scry", title: "Scry" },
   { value: "draw", label: "Draw", title: "Draw (D, several Shift+D)" },
   { value: "mill", label: "Mill", title: "Mill (M, several Shift+M)" },
 ];
@@ -21,8 +21,8 @@ export interface LibraryAction {
 }
 
 /** The library's one panel, opened by a click or a right-click on the pile:
- * look at, draw or mill a count of cards, then the library's one-click
- * actions. A press on the pile's card toggles it; any other outside press closes it. */
+ * look at, scry, draw or mill a count of cards, then the library's one-click
+ * actions, a setting saying On or Off. A press on the pile's card toggles it; any other outside press closes it. */
 export function LibraryPanel({ verb, onVerb, value, onChange, disabled, onSubmit, actions, onClose }: {
   verb: LibraryVerb;
   onVerb: (verb: LibraryVerb) => void;
@@ -38,16 +38,22 @@ export function LibraryPanel({ verb, onVerb, value, onChange, disabled, onSubmit
   return (
     <CountPrompt stepper title="Library" verb={label} value={value} disabled={disabled} onChange={onChange} onSubmit={onSubmit} onClose={onClose}
       keep='[data-play-pile="library"] > button'
-      head={<Segmented label="Library action" options={VERBS} value={verb} onChange={onVerb} className={styles.verbs} />}
-      foot={<div className={styles.actions}>
-        {actions.map((a) => (
-          <button key={a.id} type="button" className={styles.action} disabled={a.disabled}
-            aria-pressed={a.checked === undefined ? undefined : a.checked} onClick={a.onSelect}>
-            <span className={styles.tick}>{a.checked && <Icon name="check" size={12} />}</span>
-            <span className={styles.label}>{a.label}</span>
-            {a.hint && <Kbd>{a.hint}</Kbd>}
-          </button>
-        ))}
-      </div>} />
+      head={<div className={float.chips} role="group" aria-label="Library action">
+        {VERBS.map((v) => <button key={v.value} type="button" title={v.title} aria-pressed={v.value === verb}
+          onClick={() => onVerb(v.value)}>{v.label}</button>)}
+      </div>}
+      foot={<>
+        <hr className={float.rule} />
+        <div className={styles.actions}>
+          {actions.map((a) => (
+            <button key={a.id} type="button" className={float.row} disabled={a.disabled}
+              aria-pressed={a.checked === undefined ? undefined : a.checked} onClick={a.onSelect}>
+              <span className={float.label}>{a.label}</span>
+              {a.checked !== undefined && <span className={float.detail}>{a.checked ? "On" : "Off"}</span>}
+              {a.hint && <kbd className={float.kbd}>{a.hint}</kbd>}
+            </button>
+          ))}
+        </div>
+      </>} />
   );
 }

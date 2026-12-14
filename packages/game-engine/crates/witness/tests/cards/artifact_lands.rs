@@ -1,6 +1,5 @@
 //! Artifact lands are played and match both artifact and land filters (CR 205.2b, 305.9).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::definition_tiers;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -14,9 +13,6 @@ const CARDS: [&str; 5] = [
 
 #[test]
 fn artifact_lands_are_played_and_match_artifact_and_land_filters() {
-    for raw in CARDS {
-        definition_tiers(&mtg_witness::lower(raw)).unwrap();
-    }
     for (name, ending) in [
         ("Great Furnace", "zone 0=G0"),
         ("Darksteel Citadel", "zone 0=B"),
@@ -35,11 +31,10 @@ fn artifact_lands_are_played_and_match_artifact_and_land_filters() {
             ("cast 2", "t 4; pay 5,6,7; settle"),
             ("cast 1", "t 0; pay 8,9; settle"),
         ] {
-            exec(&mut g, announce);
-            let d = g.req();
-            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-            assert!(d.objects_offered().contains(&g.obj(0)), "{name}: {d:?}");
-            exec(&mut g, payment);
+            exec(
+                &mut g,
+                &format!("{announce}; chk reason=0:Targets; chk has_offer=0; {payment}"),
+            );
         }
         check(&g, ending);
         assert_recoverable_pending(&g);

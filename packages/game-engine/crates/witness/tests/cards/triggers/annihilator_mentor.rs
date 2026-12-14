@@ -14,17 +14,10 @@ fn annihilator_and_mentor_triggers_and_lki_recheck() {
         &[ULAMOGS_CRUSHER],
         "step=BeginCombat; 0B Ulamog's Crusher; 1B Grizzly Bears; 1B Island*2; 2B Grizzly Bears; libs Island*6",
     );
-    exec(&mut g, "atk 0->1; req");
-    assert_eq!(
-        g.state
-            .rules
-            .stack
-            .iter()
-            .filter(|s| s.source == Some(g.obj(0)))
-            .count(),
-        1
+    exec(
+        &mut g,
+        "atk 0->1; req; chk stack=1; chk triggers=1; restore; choice",
     );
-    exec(&mut g, "restore; choice");
     let d = g.expect_decision(1, Reason::Sacrifice);
     assert_eq!(
         (d.required_count(), d.objects_offered()),

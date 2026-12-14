@@ -485,6 +485,7 @@ fn complete_search(
             ProposedEvent::RevealFound {
                 player: chooser,
                 objects: found.clone(),
+                source: txn.entry(txn.kernel_root()?.stack_id)?.source,
             },
             txn.search_cause(&task)?,
         )?;

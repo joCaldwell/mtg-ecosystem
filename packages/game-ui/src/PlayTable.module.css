@@ -388,6 +388,8 @@
   white-space: nowrap;
 }
 .stackLabel { overflow: hidden; text-overflow: ellipsis; }
+/* Room for descenders inside the clip, taken back so the head keeps its height. */
+.stackLabel { padding-block-end: .2em; margin-block-end: -.2em; }
 .stackCount { color: var(--game-text); font-weight: 700; }
 .stack[data-empty] .stackCount { color: var(--game-muted); }
 /* During a drag only the pile under the pointer shows a cue: the hand's dashed
@@ -486,6 +488,24 @@
   box-shadow: 0 1px 4px rgb(0 0 0 / .5);
 }
 .eye svg { inline-size: .75rem; block-size: .75rem; }
+/* A pile holding the host's candidates: the candidate card's ring, and their
+   count on its lower corner, over the card so nothing moves. */
+.pile[data-candidates] .pileCard { box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-good) 30%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); outline: 2px solid var(--game-good); outline-offset: 1px; }
+.pileChoices {
+  position: absolute;
+  inset-block-end: .25rem;
+  inset-inline-end: .25rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: .125rem;
+  padding: .0625rem .3125rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--game-good) 85%, black);
+  color: #fff;
+  font: 700 .6875rem/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
+}
+.pileChoices svg { inline-size: .6875rem; block-size: .6875rem; }
 
 /* The scrim dims the whole table, band included; the rail with the open
    pile stays lit beside its viewer. */
@@ -498,6 +518,54 @@
   pointer-events: none;
 }
 .layout:has(> .scrim) > .rail { position: relative; z-index: 15; }
+/* A stage (CenterStage) centred over the board: everything but the prompt
+   row blurs and darkens under a veil and stops taking the pointer; closed,
+   the table clears again (scry-studies/scry-motion.html). The bar never
+   moves or blurs. Under reduced motion it all changes at once. Veil, stage
+   and bar sit over the roll and reveal notices (z-index 27-29). */
+.layout[data-stage] > .prompt { z-index: 32; }
+.layout[data-stage] > :not(.prompt, .stage, .veil) { transition: filter .36s; }
+.layout[data-stage="open"] > :not(.prompt, .stage, .veil) { filter: blur(2.6px) brightness(.52); pointer-events: none; }
+.veil {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  z-index: 30;
+  margin: -.75rem -.75rem -1rem;
+  background: radial-gradient(ellipse at 50% 37%, rgb(7 7 4 / .27), rgb(3 5 4 / .6));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .38s;
+}
+.layout[data-stage="open"] > .veil { opacity: 1; }
+@starting-style { .layout[data-stage="open"] > .veil { opacity: 0; } }
+.stage {
+  position: absolute;
+  z-index: 31;
+  container-type: size;
+  opacity: 0;
+  transform: translateY(18px) scale(.96);
+  pointer-events: none;
+  transition: opacity .2s, transform .28s;
+}
+.stage[data-open] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition: opacity .3s .08s, transform .4s cubic-bezier(.2, .82, .23, 1);
+}
+@starting-style { .stage[data-open] { opacity: 0; transform: translateY(18px) scale(.96); } }
+/* A stage opened from a pile (the Gallery) grows out of it and goes back
+   into it (gallery-studies/unified-gallery.html). */
+.stage[data-from] { transform: scale(.22); transform-origin: var(--game-stage-from, 100% 40%); transition: transform .34s cubic-bezier(.18, .78, .21, 1), opacity .24s; }
+.stage[data-from][data-open] { transform: none; transition: transform .34s cubic-bezier(.18, .78, .21, 1), opacity .24s; }
+@starting-style { .stage[data-from][data-open] { opacity: 0; transform: scale(.22); } }
+/* A host without a prompt row floats the stage's bar where the row would
+   sit, at the battlefield's foot, so the board keeps its size. The row spans
+   the field, so the bar's leaving void stays put. */
+.stageBar { grid-area: field; justify-content: flex-end; }
+@media (prefers-reduced-motion: reduce) {
+  .layout[data-stage] > *, .stage, .stage[data-open], .stage[data-from] { transition: none; transform: none; }
+}
 .overlay {
   position: absolute;
   z-index: 15;
@@ -582,6 +650,15 @@
 @container (min-width: 80rem) {
   .table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
   .table[data-drawer] > .drawer { box-shadow: none; }
+}
+/* Narrower, the drawer lies over the board's end: it starts under the seat
+   band (its end set inline), so every seat stays in reach, and the prompt
+   keeps to the board left of it, past the rail and the layout's padding the
+   drawer covers. */
+.table:has(> .drawer[data-bare]) { --game-drawer-span: 18.25rem; }
+@container not (min-width: 80rem) {
+  .table > .drawer { inset-block-start: max(.75rem, var(--game-band-end, 0px)); }
+  .table[data-drawer] :is(.prompt, .openingPrompt) { padding-inline-end: calc(var(--game-drawer-span, 18.75rem) + .5rem - 9.375rem - .75rem - .75rem + max(min(3rem, 5%), 1rem)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .lane, .pileCard, .layout, .drawer, .felt, .hand[data-fan] > [data-play-slot] > [data-play-card],

@@ -1,6 +1,5 @@
 //! Pronoun antecedents and a spell's stack mana value (CR 202.3e, 603.10a, 608.2b/h, 509.3d).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, run_cases, setup};
 
@@ -35,21 +34,15 @@ fn predators_rapport_uses_current_stats_of_the_still_legal_target() {
 
 #[test]
 fn arcane_x_and_the_identity_of_the_blocking_creature() {
-    for raw in [KIRIN, PLAGUE, VIGILANTE, LAMPREY, SOWER] {
-        assert!(
-            definition_tiers(&mtg_witness::lower(raw))
-                .unwrap()
-                .admits(ExecutionTier::Executes)
-        );
-    }
-
     let mut g = setup(
         &[KIRIN, PLAGUE],
-        "any; 0B Bounteous Kirin; 0H Swallowing Plague; 0B Swamp*4; 1B Grizzly Bears; libs Swamp*4",
+        "0B Bounteous Kirin; 0H Swallowing Plague; 0B Swamp*4; 1B Grizzly Bears; libs Swamp*4",
     );
     exec(&mut g, "cast 1");
-    assert_eq!(g.req().reason, Reason::AnnounceX);
-    exec(&mut g, "x 2; t 6; pay 2,3,4,5; choice; opt y; settle");
+    exec(
+        &mut g,
+        "chk reason=0:AnnounceX; x 2; t 6; pay 2,3,4,5; choice; opt y; settle",
+    );
     check(&g, "life 0=46; zone 6=G1");
 
     for (raw, name, ending) in [
@@ -71,7 +64,7 @@ fn arcane_x_and_the_identity_of_the_blocking_creature() {
     ] {
         let g = run(
             &[raw],
-            &format!("any; step=BeginCombat; 0B {name}; 1B Grizzly Bears; libs Plains*4"),
+            &format!("step=BeginCombat; 0B {name}; 1B Grizzly Bears; libs Plains*4"),
             "atk 0->1; blk 1->0; settle",
             ending,
         );

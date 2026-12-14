@@ -72,7 +72,7 @@ fn stored_history_preserves_ordered_values_and_persistent_stack() {
 
 fn assert_search_ok(g: &Game, seed: &str, step: u64) -> SearchContext {
     let res = g.search_context(PlayerId(0), seed.into(), Budget::new(step));
-    let QueryValue::SearchContext(ctx) = finish_query(g, res, step) else {
+    let QueryValue::SearchContext(ctx) = complete(g, res) else {
         panic!("ctx")
     };
     let k = &g.state.knowledge.visibility[0];

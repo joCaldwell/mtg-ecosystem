@@ -35,13 +35,10 @@ fn token_controllers_lki_damage_theft_and_batches() {
             &[TRANSMOGRIFYING_WAND],
             "any; seed=11; 0H Transmogrifying Wand; 0H Unsummon; 1B Grizzly Bears; 0B Island*5; libs Island*6",
         );
-        exec(&mut g, "play 0 pay=3,4,5 check; act 0");
-        assert!(
-            g.req()
-                .pick_one(&Candidate::Object { object: g.obj(6) })
-                .is_err()
+        exec(
+            &mut g,
+            "play 0 pay=3,4,5 check; act 0; chk no_offer=6; t 2; pay 6",
         );
-        exec(&mut g, "t 2; pay 6");
         if bounce {
             exec(&mut g, "play 1 t=2 pay=7 prio");
         }

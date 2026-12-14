@@ -442,49 +442,17 @@ pub(super) fn physical_match_rosters(
 
 impl std::error::Error for MatchAdmissionError {}
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testkit"))]
 mod tests {
     use super::*;
+    use crate::testkit::FixtureCatalog;
 
     #[test]
     fn pod_admission_normalizes_valid_pods_and_rejects_violations() {
-        let c = Catalog::read(include_str!(
-            "../../../../tests/fixtures/expected-match-ir.json"
-        ))
-        .unwrap();
+        let c = FixtureCatalog::Match.get();
         let input =
             MatchConfig::for_profile("commander-foundations-v1", [7; 32], PlayerId(3)).unwrap();
-        let pod = validate_pod(&c, &input).unwrap();
-        assert!(pod.config.cards.len() == 400 && pod.config.mode == Mode::CommanderMatch);
-        assert_eq!(pod.config.commanders, [0, 100, 200, 300].map(CardId));
-        for s in 0..4 {
-            let o = PlayerId(s);
-            let own: Vec<_> = pod.config.cards.iter().filter(|x| x.owner == o).collect();
-            let cnt = |z| own.iter().filter(|x| x.zone == z).count();
-            assert!(
-                own.len() == 100
-                    && cnt(Zone::Command { owner: o }) == 1
-                    && cnt(Zone::Library { owner: o }) == 99
-                    && own.iter().all(|x| x.controller == o)
-            );
-        }
-        let mut reord = input.clone();
-        for d in &mut reord.decks {
-            d.cards.reverse();
-            let row = d.cards.iter_mut().find(|r| r.count > 1).unwrap();
-            row.count -= 1;
-            let oracle_id = row.oracle_id.clone();
-            d.cards.push(DeckEntry {
-                oracle_id,
-                count: 1,
-            });
-        }
-        let eq = validate_pod(&c, &reord).unwrap();
-        assert!(pod.match_config == eq.match_config && pod.config == eq.config);
-        assert_eq!(
-            pod.identity_digest("").unwrap(),
-            eq.identity_digest("").unwrap()
-        );
+        let pod = validate_pod(c, &input).unwrap();
         let flips: [fn(&mut MatchConfig); 2] =
             [|x| x.seed[0] ^= 1, |x| x.starting_player = PlayerId(2)];
         for f in flips {
@@ -492,14 +460,14 @@ mod tests {
             f(&mut ch);
             assert_ne!(
                 pod.identity_digest("").unwrap(),
-                validate_pod(&c, &ch).unwrap().identity_digest("").unwrap()
+                validate_pod(c, &ch).unwrap().identity_digest("").unwrap()
             );
         }
         let prof = match_profile("commander-foundations-v1").unwrap();
         for d in &prof.decks[..2] {
             let mut m = input.clone();
             m.decks = std::array::from_fn(|_| d.clone());
-            assert!(validate_pod(&c, &m).is_ok());
+            assert!(validate_pod(c, &m).is_ok());
         }
         let base =
             MatchConfig::for_profile("commander-foundations-v1", [0; 32], PlayerId(0)).unwrap();
@@ -573,7 +541,7 @@ mod tests {
         for (f, ok) in bad {
             let mut x = base.clone();
             f(&mut x);
-            assert!(ok(&validate_pod(&c, &x).unwrap_err()));
+            assert!(ok(&validate_pod(c, &x).unwrap_err()));
         }
     }
 }

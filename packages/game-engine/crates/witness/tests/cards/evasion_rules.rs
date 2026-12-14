@@ -1,6 +1,6 @@
 //! CR 506.4, 508.1b-d, 509.1b-c, 611.2c, 613.11, 702.111b, 802.3a/4b: combat rules & declaration limits.
 use super::evasion::{accepts, attack, checked, game, lowered, offered, refuses, until};
-use mtg_core::testkit::*;
+use mtg_core::{requirement_reason, testkit::*};
 use mtg_witness::{check, exec, record, setup};
 use std::collections::BTreeMap;
 
@@ -470,6 +470,7 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
     ];
     // Seat 0 goads all three. Seat 1's Aura adds a second goad to
     // creature 9. Only seat 3 satisfies both player requirements.
+    let mut reasons = vec![];
     for (limit, legal, illegal) in [
         (
             "3B Jace Beleren",
@@ -486,6 +487,11 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
             "3B Silent Arbiter; 3B Propaganda",
             vec![(9, 1)],
             vec![(10, 1)],
+        ),
+        (
+            "3B Forest",
+            vec![(9, 3), (10, 1), (11, 1)],
+            vec![(10, 1), (11, 1)],
         ),
         (
             "3B Crawlspace",
@@ -512,7 +518,11 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
                     .collect(),
             )
         };
-        assert!(d.shape.check(&answer(illegal)).is_err(), "{limit}");
+        let illegal = answer(illegal);
+        assert!(d.shape.check(&illegal).is_err(), "{limit}");
+        let ctx = g.observe_seat(d.player.0).decision_context.unwrap();
+        let reason = |a| Some(requirement_reason(&ctx, &d.shape.unmet_requirements(a)?));
+        reasons.extend(reason(&illegal));
         if let Shape::Pick { rules, .. } = &d.shape {
             for rule in rules {
                 if let mtg_core::JointRule::Maximize { default_picks, .. } = rule {
@@ -536,6 +546,19 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
                 vec![d.index(&Candidate::Object { object: g.obj(12) }).unwrap()];
             assert!(d.shape.check(&walker).is_err());
         }
+        assert_eq!(reason(&good), None);
         g.reply(&d, good);
     }
+    // CR 701.15b: only a short creature gets a reason; unlimited, idle ones count every requirement.
+    let goaded = "Grizzly Bears attacks each combat if able and attacks a player other than";
+    let nine = format!("{goaded} Player 1 and Player 2 if able");
+    assert_eq!(
+        reasons,
+        [
+            format!("2 more requirements can be obeyed: {nine}."),
+            format!("1 more requirement can be obeyed: {nine}."),
+            format!("4 more requirements can be obeyed: {nine}."),
+            format!("1 more requirement can be obeyed: {nine}; {goaded} Player 1 if able."),
+        ]
+    );
 }

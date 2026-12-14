@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { decodeHandles, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
+import { decodeHandles, departPeek, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
 import type { DecisionRequest } from '../../decisions/controls.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { beatLength, beatPhases, decisionBudget, owedBy, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
@@ -265,7 +265,11 @@ class Effects {
   }
 
   private play(element: Element, frames: Keyframe[], options: KeyframeAnimationOptions, then?: () => void) {
-    const animation = element.animate(frames, options);
+    return this.track(element.animate(frames, options), then);
+  }
+
+  /** An animation a skip finishes. */
+  private track(animation: Animation, then?: () => void) {
     this.animations.add(animation);
     const end = () => { this.animations.delete(animation); then?.(); };
     animation.onfinish = end;
@@ -312,12 +316,14 @@ class Effects {
   /** Every phase waiting ends now. */
   hurry() { for (const run of this.runs) run.hurry(); }
 
-  /** The departing object lifts off the stack and flies to where it went. */
+  /** The departing object lifts off the stack and flies to where it went;
+   * while the stack only peeks, its name leaves the peek as long. */
   depart(root: HTMLElement, beat: StackBeat, viewer: number, ms: number) {
     const leaving = beat.departing!;
     const stack = root.querySelector('[data-play-stack]');
     const element = stack?.querySelector<HTMLElement>(`[data-play-slot][data-play-first="${CSS.escape(leaving.id)}"]`) ?? null;
     const box = visible(element), card = beat.stack.find((c) => c.id === leaving.id);
+    if (!stack) for (const animation of departPeek(root, leaving.id, ms)) this.track(animation);
     if (!element || !box || reducedMotion()) return;
     const controller = playerOf(card?.seat) ?? viewer;
     const to = leaving.to?.zone === 'battlefield' ? leaving.successor ? visible(boardElement(root, leaving.successor)) : null

@@ -200,12 +200,14 @@ fn check_with_capture(
 }
 
 /// CR 107.3, 608.2h: a number `measured_filter` reads as a set is
-/// measured: fixed, X, or a stat of the source, a target or the event's
+/// measured: fixed, X, a count ("where X is the number of ..."; `pred`
+/// audits its set), or a stat of the source, a target or the event's
 /// object, combined by sums and differences.
 fn measured_value(value: &Amount) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         value if value.is_announced_x() => true,
+        Amount::Count { .. } => true,
         Amount::StatOf { object, .. } => matches!(
             object,
             Ref::Source | Ref::Target { .. } | Ref::EventObject { .. }
@@ -423,6 +425,9 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
                 })
         }
         Atom::Token | Atom::NotToken => battlefield,
+        // CR 110.5: a permanent's tapped status, read live as the cost is
+        // paid and kept in its last known information.
+        Atom::Tapped | Atom::Untapped => battlefield,
         // CR 506.4, 509.1h: a permanent's combat status, read live as the
         // cost is paid (CR 702.49a). The paid record reads no defender test.
         Atom::Attacking { defender: None } | Atom::Unblocked => battlefield,
@@ -678,7 +683,7 @@ fn resolution_trigger_body(program: &SpellProgram) -> Result<&Node, KirError> {
     Ok(node)
 }
 
-/// CR 603.12: a paid reflexive trigger is its own ability, whose
+/// CR 603.12: a reflexive trigger is its own ability, whose
 /// instructions each pass the ordinary audit.
 fn resolution_trigger_instructions(program: &SpellProgram) -> Result<Vec<&Node>, KirError> {
     if program.instructions.is_empty() {
@@ -2364,13 +2369,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 zone: ZoneExpr::Graveyard { of },
                 ..
             } if of.is_you() => self.audit_verb_count(set),
+            // CR 608.2b: the core resolves an announced player's or the
+            // event player's permanents before the ordinary predicate.
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.bound_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            ),
+            } => self.resolving_board_filter(filter, false, &self.bound),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
                 filter,
@@ -3343,12 +3347,27 @@ impl<'a, 'e> Walk<'a, 'e> {
                         distributable = false;
                         self.nested(body, true)
                     }
-                    // CR 120.3, 608.2h: every member deals its damage in the
-                    // one simultaneous event.
-                    (Domain::Objects { .. }, body)
+                    // CR 120.3, 608.2f, 608.2h: every member deals its damage,
+                    // or is copied, in the one simultaneous event; a copied
+                    // member is one battlefield permanent (CR 707.2).
+                    (Domain::Objects { set }, body)
                         if !in_control && signatures::distributes_object_actions(*var, body) =>
                     {
-                        self.nested(body, false)
+                        let board = matches!(
+                            set,
+                            SetExpr::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                ..
+                            }
+                        );
+                        if board {
+                            self.permanent_choices.push((*var, set.clone(), true));
+                        }
+                        let result = self.nested(body, false);
+                        if board {
+                            self.permanent_choices.pop();
+                        }
+                        result
                     }
                     (Domain::Objects { .. }, _) => self.nested(body, true),
                 };
@@ -4084,28 +4103,28 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 minimum_power: None,
                                 another,
                             }),
-                    } => match action {
-                        // CR 701.21a: the payer sacrifices a permanent they
-                        // control of any type the cost names, "another"
-                        // excluding the source, as an activation cost does.
-                        ChosenCostAction::Sacrifice
-                            if cost_characteristic_predicate(filter, true) =>
+                    } => {
+                        // CR 118.12a: the payer pays with one object the
+                        // activation cost names. "Another" excludes the
+                        // source of a permanent action only.
+                        let permanents = action.takes_permanents();
+                        if !cost_characteristic_predicate(filter, permanents)
+                            || *another && !permanents
+                            || *action == ChosenCostAction::EXILE_FROM_BATTLEFIELD
                         {
+                            return unaudited("unsupported resolution object payment");
+                        }
+                        // A hand payment by another player is not yet
+                        // witnessed; the payer's own hand is offered only
+                        // to them.
+                        if action.takes_hand_cards() {
+                            if !payer.is_you() {
+                                return unaudited("unsupported resolution object payment");
+                            }
+                        } else {
                             self.decider(payer)?
                         }
-                        _ if *another => return unaudited("unsupported resolution object payment"),
-                        // A hidden hand's eligible cards are offered privately
-                        // only to "you" (CR 402.3).
-                        ChosenCostAction::Discard
-                            if payer.is_you()
-                                && matches!(
-                                    filter.0.as_slice(),
-                                    [Atom::Type {
-                                        kind: CardKind::Artifact
-                                    }]
-                                ) => {}
-                        _ => return unaudited("unsupported resolution object payment"),
-                    },
+                    }
                     _ => return unaudited("unsupported resolution payment"),
                 }
                 match reflexive {
@@ -4459,8 +4478,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                         }
                     }
                 }
-                let child = resolution_trigger_body(program)?;
-                self.resolution_trigger_child(program, child, Captured::Nothing)?;
+                // CR 603.12: like a paid body, each instruction passes the
+                // ordinary audit.
+                let children = resolution_trigger_instructions(program)?;
+                self.resolution_trigger_children(program, &children, Captured::Nothing, None)?;
                 self.resolution_trigger();
                 Ok(())
             }

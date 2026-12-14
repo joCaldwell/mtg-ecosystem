@@ -56,10 +56,10 @@ export type LateAction = (latest: PlaytestView) => PlaytestAction | null;
 /** Table panels the adapter opens in the host. */
 export interface TableHost {
   tapAttackers: boolean;
-  /** The zone whose viewer is open. */
-  viewing?: Zone | null;
-  /** Opens or closes a zone's viewer; `search` opens the library's. */
-  openViewer(zone: Zone, search?: boolean): void;
+  /** The pile browsed in the Gallery: a zone, or another seat's `zone:seat`. */
+  browsing?: string | null;
+  /** Opens a pile's Gallery, or closes it while it shows. */
+  openGallery(pile: string): void;
   /** Opens or closes the library panel. */
   openLibrary(): void;
   /** Opens the token search for a seat (0 is you). */
@@ -462,8 +462,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   }
 
   /** Picking a stack object's targets happens on the table: the menu starts
-   * it, a click on a permanent, another stack object or a seat toggles one
-   * in, and the list is recorded as picked, never checked. */
+   * it, a click on a permanent, another stack object, a seat or a card in an
+   * open graveyard or exile panel toggles one in, and the list is recorded as
+   * picked, never checked. */
   const picking = host.targeting && f.zones.stack.includes(host.targeting) ? host.targeting : null;
   function targetItems(id: string): PlayMenuItem[] {
     if (!host.target) return [];
@@ -477,11 +478,15 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     ];
   }
   type Target = NonNullable<Frame["objects"][string]["targets"]>[number];
-  /** A table handle as a target: a seat in the game, or a permanent or other stack object. */
+  /** A table handle as a target: a seat in the game, a permanent, another
+   * stack object, or a card in a graveyard or face up in exile (a face-down
+   * exiled card keeps its name to itself, CR 406.3). */
   const targetOf = (handle: string): Target | null => {
     const seat = seatOf(handle);
     if (seat !== null) return inGame(seat) ? { seat } : null;
-    return handle !== picking && (onBattlefield(handle) || f.zones.stack.includes(handle)) ? { id: handle } : null;
+    const zone = zoneOf(handle);
+    return handle !== picking && (zone === "battlefield" || zone === "stack" || zone === "graveyard" || (zone === "exile" && !f.objects[handle]!.face_down))
+      ? { id: handle } : null;
   };
   const same = (a: Target, b: Target) => "id" in a ? "id" in b && a.id === b.id : "seat" in b && a.seat === b.seat;
 
@@ -549,9 +554,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const board = place.seat === undefined ? side : seatOf(place.seat);
       if (place.zone === "battlefield" && (board === null || !inGame(board))) return false;
       if (!TABLE_ZONES.includes(place.zone as Zone) || !reachable(place.zone as Zone)) return false;
-      // A pile or zone without an order is no destination for cards already in it.
+      // A pile or zone without an order is no destination for cards already
+      // in it; in the Gallery a drag reorders its zone.
       const zone = place.zone as Zone;
-      return zone === "battlefield" || zone === "hand" || !moving.every((id) => f.zones[zone].includes(id));
+      return zone === "battlefield" || zone === "hand" || !!place.ordered || !moving.every((id) => f.zones[zone].includes(id));
     },
     seatMenu(handle: string): PlayMenuItem[] {
       const seat = seatOf(handle);
@@ -627,7 +633,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       }
       const index = indexBefore(zone, place.before, moving);
       if (index === "same") return;
-      const at = zone === "library" ? 0 : index;
+      // Onto the library pile a card goes on top; in the Gallery it lands where dropped.
+      const at = zone === "library" && !place.ordered ? 0 : index;
       routed(moving, (id) => {
         const intent = dragIntent(id, zone);
         return { zone, ...(row ? { row } : {}), ...(at !== undefined ? { index: at } : {}), ...(intent ? { intent } : {}) };
@@ -635,9 +642,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     },
     openPile(id) {
       // The library opens its panel (a click or a right-click);
-      // its search viewer closes like any other.
-      if (id === "library" && host.viewing !== "library") host.openLibrary();
-      else host.openViewer(id as Zone);
+      // its Gallery closes like any other.
+      if (id === "library" && host.browsing !== "library") host.openLibrary();
+      else host.openGallery(id);
     },
     // The card's own counters first, then the common kinds; the rest are
     // suggested under "Other counter".
@@ -698,7 +705,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const empty = !own("library").length;
     const revealing = (frame: Frame) => !!(side ? frame.opponents?.[side - 1]?.top_revealed : frame.player?.top_revealed);
     return [
-      { id: "search", label: "Search the library", onSelect: () => host.openViewer("library", true) },
+      { id: "search", label: "Search the library", onSelect: () => host.openGallery("library") },
       { id: "shuffle", label: "Shuffle", hint: "Ctrl+S", onSelect: () => act({ type: "shuffle", ...mine }) },
       { id: "draw-bottom", label: "Draw from the bottom", disabled: empty, onSelect: () => act({ type: "draw", count: 1, bottom: true, ...mine }) },
       { id: "reveal", label: "Reveal the top card", disabled: empty, onSelect: () => act({ type: "reveal", ...mine }) },

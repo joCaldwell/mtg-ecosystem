@@ -430,20 +430,26 @@ pub(crate) fn copy_capabilities(
         let domain = match original {
             Ref::Target { slot } => targets.get(*slot as usize).map(OriginalDomain::Target),
             Ref::BoundVar { id } => {
-                // Sibling scopes may reuse a binder id, so every choice that
-                // binds it is classified: the requirement may over-state the
-                // checker's nearest-binder reading, never under-state it.
+                // Sibling scopes may reuse a binder id, so every choice or
+                // object for-each (CR 608.2f) that binds it is classified:
+                // the requirement may over-state the checker's
+                // nearest-binder reading, never under-state it.
                 let mut sets = Vec::new();
                 node.any_node(&mut |node| {
-                    if let Node::Choose {
-                        var,
-                        domain: ChoiceDomain::Objects { set: from, .. },
-                        ..
-                    } = node
-                        && var == id
-                    {
-                        sets.push(from.clone());
-                    }
+                    let from = match node {
+                        Node::Choose {
+                            var,
+                            domain: ChoiceDomain::Objects { set, .. },
+                            ..
+                        }
+                        | Node::ForEach {
+                            var,
+                            over: Domain::Objects { set },
+                            ..
+                        } if var == id => set,
+                        _ => return false,
+                    };
+                    sets.push(from.clone());
                     false
                 });
                 for set in &sets {
