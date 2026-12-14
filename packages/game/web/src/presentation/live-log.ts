@@ -279,7 +279,7 @@ function instead(replaced: Replaced | undefined, views: readonly View[]): LogPar
 }
 /** A card that left `from` and the one that arrived in its place, or either alone. */
 interface Move {
-  readonly from: VisibleObject | null;
+  from: VisibleObject | null;
   readonly to: VisibleObject | null;
   source: ZoneName | null;
   /** The source was read from another player's counts: it picks the verb, never shown as "from". */
@@ -377,7 +377,13 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     // Another player's hand and library are counts. A spell or a land drop
     // left their hand; other arrivals left it while it shrank, else the library.
     let fromHand = 0, fromLibrary = 0;
-    for (const m of arrivals) if (m.to!.zone.zone === 'stack' || landDrop(m.to!)) { m.source = 'hand'; m.guessed = true; fromHand++; }
+    for (const m of arrivals) {
+      if (m.to!.zone.zone !== 'stack' && !landDrop(m.to!)) continue;
+      // Played or cast from face down in exile (hideaway, foretell): it left exile, not the hand.
+      const hidden = departures.find((d) => d.from!.face_down && d.from!.zone.zone === 'exile');
+      if (hidden) { departures.splice(departures.indexOf(hidden), 1); moves.splice(moves.indexOf(hidden), 1); m.from = hidden.from; m.source = 'exile'; }
+      else { m.source = 'hand'; m.guessed = true; fromHand++; }
+    }
     let handLeft = Math.max(0, -handGain) - fromHand;
     // Once draws account for the library's loss, the rest left the hand they were drawn into.
     for (const m of arrivals) {
@@ -448,7 +454,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       case 'battlefield':
         if (source === 'stack') lines.add(to.controller, ['Resolved ', { object: to }]);
         else if (to.token && !from) tokens.push(to);
-        else if (source === 'hand' && landDrop(to)) lines.add(to.controller, ['Played ', { object: to }], { counts: { lands: 1 }, played: to }, lines.now);
+        // A land played from anywhere: hand, or exile through a hideaway land.
+        else if (source && source !== 'battlefield' && landDrop(to)) lines.add(to.controller, ['Played ', { object: to }, source === 'hand' ? '' : words], { counts: { lands: 1 }, played: to }, lines.now);
         else lines.add(to.controller, ['Put ', { object: to }, ` onto the battlefield${words}`, ...why]);
         break;
       case 'graveyard':

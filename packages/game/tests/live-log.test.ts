@@ -264,6 +264,11 @@ test('face-down cards pair by a shared identity, or as a face-down spell resolvi
   const e = view({ turn: 4, active: 1, step: 'upkeep', players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] });
   const f = view({ turn: 4, active: 1, objects: [card('x1', '', field, 1, down)], players: [seat(0), seat(1, { hand_count: 4, library_count: 49 })] });
   assert.deepEqual(lines(readDraws([[1, 1]], e, f)).map((l) => l.replace(/\[.*\]/, '[card]')), ['Seat 2: Drew a card', 'Seat 2: Put [card] onto the battlefield']);
+  // A hideaway land plays its face-down card: from exile, for its owner and for another seat.
+  const g = view({ objects: [card('e2', 'land', exile, 0, down)] }), h = view({ lands: 1, objects: [card('b3', 'land', field)] });
+  assert.deepEqual(lines(read(g, h)), ['You: Played [Plain Land] from exile']);
+  const hidden = { ...g, viewer: 1, objects: [card('e2', '', exile, 0, { ...down, names: [] })] } as View;
+  assert.deepEqual(lines(read(hidden, { ...h, viewer: 1 } as View)), ['Seat 1: Played [Plain Land] from exile']);
 });
 test('a card that stops showing in another player\'s hand logs nothing', () => {
   const a = view({ objects: [card('r1', 'alpha', hand(1), 1)], players: [seat(0), seat(1, { hand_count: 4 })] });
