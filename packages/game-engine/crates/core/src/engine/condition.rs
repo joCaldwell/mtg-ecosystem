@@ -945,7 +945,7 @@ impl Walk<'_, '_, '_> {
         }
         match self.ctx {
             CondCtx::Static { source, types } => self.txn.static_amount(source, amount, *types),
-            CondCtx::Resolution { task } => self.txn.control_amount(task, amount).map(Some),
+            CondCtx::Resolution { task } => self.txn.signed_control_amount(task, amount).map(Some),
             CondCtx::Entry { entrant } => self.txn.entry_amount(entrant, amount).map(Some),
             CondCtx::Trigger(_) | CondCtx::Activation { .. } | CondCtx::Rule { .. } => {
                 self.current_amount(amount)
@@ -1005,8 +1005,8 @@ fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<Object
 }
 
 /// CR 107.1b, 208.3: a bound the checker admits for a measured event
-/// object: fixed, or the source's power or toughness (negative read as zero
-/// unless signed), or their sum. Absent when the source has no such stat.
+/// object: fixed, or the source's signed power or toughness (a comparison
+/// keeps the sign), or their sum. Absent when the source has no such stat.
 fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quantity> {
     let stat = |stat: &Stat| match stat {
         Stat::Power => source?.power.clone(),
@@ -1018,11 +1018,11 @@ fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quan
         Amount::SignedStatOf {
             object: Ref::Source,
             stat: s,
-        } => stat(s),
-        Amount::StatOf {
+        }
+        | Amount::StatOf {
             object: Ref::Source,
             stat: s,
-        } => stat(s).map(|q| if q.is_negative() { Quantity::zero() } else { q }),
+        } => stat(s),
         Amount::Sum { terms } => terms.iter().try_fold(Quantity::zero(), |mut total, term| {
             total.add(&source_bound(source, term)?);
             Some(total)
