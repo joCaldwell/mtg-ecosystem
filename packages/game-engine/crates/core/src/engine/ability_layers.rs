@@ -1077,6 +1077,15 @@ fn ability_rows<'a>(
             Change::AddKeywords { keywords } => {
                 rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
             }
+            // CR 702.16a: a static names its colours (`kir::statics`).
+            Change::ColorProtection { colors } => {
+                for color in colors.listed().ok_or("static chosen colour protection")? {
+                    let keyword = mtg_contracts::fixed_color_protection::keyword_for_color(*color)
+                        .ok_or("protection colour")?;
+                    let grant = AbilityRow::Grant(std::slice::from_ref(keyword));
+                    rows.push(((timestamp, 0, rank | 1), grant));
+                }
+            }
             Change::GrantAbility { ability } => rows.push((
                 (timestamp, 0, rank | 1),
                 AbilityRow::GrantAbility(key.grant(change_index)?, ability),

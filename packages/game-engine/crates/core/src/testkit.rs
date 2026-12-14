@@ -346,7 +346,6 @@ pub trait GameTestkit {
         id: ObjectId,
     ) -> Result<publish::StoredObjectHandle, String>;
     fn handle_for(&self, viewer: PlayerId, id: ObjectId) -> Result<ObjectHandle, String>;
-    fn has_color(source: &Characteristics) -> bool;
     fn has_keyword<'a>(
         &self,
         object: impl Into<KeywordSource<'a>>,
@@ -949,9 +948,6 @@ impl GameTestkit for Game {
     }
     fn handle_for(&self, viewer: PlayerId, id: ObjectId) -> Result<ObjectHandle, String> {
         RulesTxn::handle_for(self, viewer, id)
-    }
-    fn has_color(source: &Characteristics) -> bool {
-        RulesTxn::has_color(source)
     }
     fn has_keyword<'a>(
         &self,

@@ -183,7 +183,7 @@ fn historical_chosen_colors(txn: &RulesTxn, colors: &[mtg_contracts::Color]) -> 
 fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
     // CR 611.2c: a granted keyword can also come from a nested step,
     // including a grant on a player action's creation result.
-    let grants = |change: &Change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&keyword));
+    let grants = |change: &Change| change.grants_keywords() && change.possible_keywords().contains(&keyword);
     txn.static_change_vocabulary().any(grants)
         || catalog_programs(txn).flat_map(|p| &p.instructions).any(
             |Instruction::Kernel { node, .. }| {
@@ -802,9 +802,6 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     .find(|e| e.id == *id)
                     .ok_or("missing applied resolved effect")?;
                 match &e.kind {
-                    kind if RulesTxn::grant_prevents_damage(kind, &d) => {
-                        (Quantity::zero(), a.before.clone())
-                    }
                     ResolvedEffectKind::PreventDamage { to, remaining, .. } => {
                         if to
                             .as_ref()

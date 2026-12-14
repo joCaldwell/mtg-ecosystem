@@ -16,6 +16,12 @@ impl KeywordAbility {
             .iter()
             .find_map(|(color, _, keyword)| (*keyword == self).then_some(*color))
     }
+
+    /// Protection from one colour or each colour: granted only as
+    /// [`crate::kir::Change::ColorProtection`] (CR 702.16a, 702.16g).
+    pub fn is_color_protection(self) -> bool {
+        self == Self::ProtectionFromEachColor || self.fixed_protection_color().is_some()
+    }
 }
 
 pub fn color_name(color: Color) -> Option<&'static str> {
@@ -37,4 +43,12 @@ pub fn keyword_for_name(name: &str) -> Option<KeywordAbility> {
     COLORS
         .iter()
         .find_map(|(_, color_name, keyword)| (*color_name == name).then_some(*keyword))
+}
+
+/// The protection keyword of one colour (CR 702.16g).
+pub fn keyword_for_color(color: Color) -> Option<&'static KeywordAbility> {
+    static GRANTED: [KeywordAbility; 5] = KEYWORDS;
+    GRANTED
+        .iter()
+        .find(|k| k.fixed_protection_color() == Some(color))
 }

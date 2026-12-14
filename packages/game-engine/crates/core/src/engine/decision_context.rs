@@ -1074,7 +1074,6 @@ fn candidate_label(
                     DamageEffectKind::PreventDamage => "Prevent damage",
                     DamageEffectKind::ModifyDamage => "Modify damage",
                     DamageEffectKind::RedirectDamage => "Redirect damage",
-                    DamageEffectKind::ProtectionFromEachColor => "Protection from each color",
                     DamageEffectKind::ProtectionFromEverything => "Protection from everything",
                     DamageEffectKind::ProtectionFromColor => "Protection from a color",
                     DamageEffectKind::ShieldCounter => "Shield counter",

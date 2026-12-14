@@ -1347,7 +1347,8 @@ impl StaticEffect {
                     Change::PowerToughness { power, toughness } => [power, toughness]
                         .iter()
                         .all(|n| n.as_fixed().is_some_and(|n| !n.is_negative())),
-                    Change::AddKeywords { keywords } => keywords
+                    change if change.grants_keywords() => change
+                        .possible_keywords()
                         .iter()
                         .all(|k| *k != KeywordAbility::Indestructible),
                     _ => false,
@@ -2384,8 +2385,8 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                     && changes.iter().all(|change| match change {
                         Change::AddSupertype {
                             supertype: Supertype::Legendary,
-                        }
-                        | Change::AddKeywords { .. } => true,
+                        } => true,
+                        change if change.grants_keywords() => true,
                         Change::PowerToughness { power, toughness } => {
                             power.as_fixed().is_some() && toughness.as_fixed().is_some()
                         }
@@ -2565,13 +2566,13 @@ fn graveyard_grant(affects: &Scope, changes: &[Change], condition: Option<&Cond>
             && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
         && condition.is_none_or(guard)
         && changes.iter().all(|c| {
-            matches!(
-                c,
-                Change::AddKeywords { .. }
-                    | Change::GrantAbility {
+            c.grants_keywords()
+                || matches!(
+                    c,
+                    Change::GrantAbility {
                         ability: GrantedAbility::Mana(_)
                     }
-            )
+                )
         })
 }
 
@@ -2898,10 +2899,18 @@ impl crate::StaticAbility {
                                     .all(|n| n.as_fixed().is_some() || member_read(n))
                         }
                         Change::SetPowerToughness { .. } => false,
+                        // CR 702.16a: listed colours only; a chosen colour
+                                        // needs a resolving choice, and a source's entry
+                                        // choice is not yet read by a static grant.
+                        Change::ColorProtection {
+                            colors: ColorsValue::Listed { colors },
+                        } => colors_within(colors, 1, 5) && creature_type_scope(affects, definition),
+                        Change::ColorProtection { .. } => false,
                         Change::AddKeywords { keywords } => {
                             !keywords.is_empty()
                                 && keywords.iter().all(|k| {
                                     match k {
+                                        _ if k.is_color_protection() => false,
                                         // CR 702.11, 702.12, 702.18: these work on
                                         // noncreature permanents as well.
                                         KeywordAbility::Hexproof
@@ -2931,10 +2940,7 @@ impl crate::StaticAbility {
                         }
                         Change::RemoveAllAbilities { except_own_grants } => {
                             let grants = changes.iter().any(|c| {
-                                matches!(
-                                    c,
-                                    Change::AddKeywords { .. } | Change::GrantAbility { .. }
-                                )
+                                c.grants_keywords() || matches!(c, Change::GrantAbility { .. })
                             });
                             *except_own_grants == grants
                         }

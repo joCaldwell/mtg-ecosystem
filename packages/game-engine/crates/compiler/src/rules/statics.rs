@@ -3419,9 +3419,10 @@ fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
 fn granted_keywords(
     grant: &ast::GainedAbility,
     what: &ast::ObjectRef,
-) -> Result<Option<Vec<KeywordAbility>>, Failure> {
+) -> Result<Option<Change>, Failure> {
+    let one = |k| Change::AddKeywords { keywords: vec![k] };
     let ast::GainedAbility::Keyword(g) = grant else {
-        return keyword(grant).map(|k| Some(vec![k]));
+        return keyword(grant).map(|k| Some(one(k)));
     };
     let ast::GainedAbilityKeyword {
         keyword: k,
@@ -3440,7 +3441,7 @@ fn granted_keywords(
     }
     let k = &**k;
     let (true, Some(from)) = (k.keyword == "protection", k.from.as_deref()) else {
-        return keyword(grant).map(|k| Some(vec![k]));
+        return keyword(grant).map(|k| Some(one(k)));
     };
     let mut bare = k.clone();
     bare.from = None;
@@ -3466,7 +3467,11 @@ fn granted_keywords(
             }
         }
         scopes => crate::compose::keywords::fixed_color_grant(scopes)
-            .map(Some)
+            .map(|colors| {
+                Some(Change::ColorProtection {
+                    colors: kir::ColorsValue::Listed { colors },
+                })
+            })
             .map_err(|reason| gap(&format!("modifier:protection:{reason}"))),
     }
 }
@@ -3484,7 +3489,6 @@ fn own_color_protection(
     condition: Option<Cond>,
     reads_member: bool,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    use mtg_contracts::fixed_color_protection::KEYWORDS;
     let Scope::Matching {
         filter,
         member: None,
@@ -3496,12 +3500,9 @@ fn own_color_protection(
     if !changes.is_empty() || !rules.is_empty() || !every_type.is_empty() || reads_member {
         return Err(gap("modifier:protection:colors-of:mixed"));
     }
-    KEYWORDS
-        .iter()
-        .map(|&keyword| {
-            let color = keyword
-                .fixed_protection_color()
-                .ok_or_else(|| gap("modifier:protection:color"))?;
+    [Color::W, Color::U, Color::B, Color::R, Color::G]
+        .into_iter()
+        .map(|color| {
             let mut filter = filter.clone();
             filter.0.push(kir::Atom::Color { color });
             Ok(ability(
@@ -3512,8 +3513,10 @@ fn own_color_protection(
                         member: None,
                         zone: kir::ZoneExpr::Battlefield,
                     },
-                    changes: vec![Change::AddKeywords {
-                        keywords: vec![keyword],
+                    changes: vec![Change::ColorProtection {
+                        colors: kir::ColorsValue::Listed {
+                            colors: vec![color],
+                        },
                     }],
                     condition: condition.clone(),
                 },
@@ -3938,7 +3941,8 @@ fn modify(
                 plain!(m);
                 // CR 113.10, 613.1f: one layer-6 effect may add keywords and
                 // quoted abilities; each kind is its own change.
-                let (mut keywords, mut quoted) = (Vec::new(), Vec::new());
+                let (mut keywords, mut quoted, mut protection) =
+                    (Vec::new(), Vec::new(), Vec::new());
                 for grant in &m.abilities {
                     match grant {
                         ast::GainedAbility::Quoted(ability) => {
@@ -3961,7 +3965,13 @@ fn modify(
                                 continue;
                             }
                             match granted_keywords(other, &x.what)? {
-                                Some(granted) => keywords.extend(granted),
+                                Some(Change::AddKeywords { keywords: granted }) => {
+                                    keywords.extend(granted)
+                                }
+                                Some(Change::ColorProtection {
+                                    colors: kir::ColorsValue::Listed { colors },
+                                }) => protection.extend(colors),
+                                Some(_) => return Err(gap("modifier:grant")),
                                 None => own_colors = true,
                             }
                         }
@@ -3973,6 +3983,11 @@ fn modify(
                         .into_iter()
                         .map(|ability| Change::GrantAbility { ability }),
                 );
+                if !protection.is_empty() {
+                    changes.push(Change::ColorProtection {
+                        colors: kir::ColorsValue::Listed { colors: protection },
+                    });
+                }
                 if keywords.is_empty() {
                     continue;
                 }
