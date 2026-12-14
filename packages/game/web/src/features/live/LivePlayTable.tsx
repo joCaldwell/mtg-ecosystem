@@ -188,16 +188,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const explanation = useMemo(() => {
     const context = draft?.explanation;
     if (!context?.slots?.some(({ original }) => original?.player != null && !original.name)) return context ?? null;
-    let name = context.name;
+    let prompt = context.prompt;
     const slots = context.slots.map((slot) => {
       const old = slot.original;
       if (old?.player == null || old.name) return slot;
       const seat = chipNames.get(seatHandle(old.player));
       if (!seat) return slot;
-      if (context.slots?.length === 1) name = `${name} · ${seat}`;
+      if (context.slots?.length === 1) prompt = `${prompt} · was ${seat}`;
       return { ...slot, name: `${slot.name} ${seat}` };
     });
-    return { ...context, name, slots };
+    return { ...context, prompt, slots };
   }, [draft?.explanation, chipNames]);
   // A candidate naming a spell's object (an additional cost's source) lights
   // the stack card that shows that spell.
