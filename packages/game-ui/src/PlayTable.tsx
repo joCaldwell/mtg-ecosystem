@@ -113,8 +113,8 @@ export interface PlayStage {
   readonly bar?: ReactNode;
 }
 
-/** How long a stage that went takes to close (CenterStage's exit). */
-const STAGE_CLOSE_MS = 320;
+/** How long a stage that went stays: its exit, and its own bar's void closing. */
+const STAGE_CLOSE_MS = 480;
 
 interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined }
 interface MenuState {

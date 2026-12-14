@@ -555,8 +555,9 @@
 }
 @starting-style { .stage[data-open] { opacity: 0; transform: translateY(18px) scale(.96); } }
 /* A host without a prompt row floats the stage's bar where the row would
-   sit, at the battlefield's foot, so the board keeps its size. */
-.stageBar { grid-area: field; align-self: end; }
+   sit, at the battlefield's foot, so the board keeps its size. The row spans
+   the field, so the bar's leaving void stays put. */
+.stageBar { grid-area: field; justify-content: flex-end; }
 @media (prefers-reduced-motion: reduce) {
   .layout[data-stage] > *, .stage, .stage[data-open] { transition: none; transform: none; }
 }
