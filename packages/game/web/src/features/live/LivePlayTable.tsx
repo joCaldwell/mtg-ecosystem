@@ -890,6 +890,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [found, setFound] = useState({ key: '', text: '' });
   const [keysOpen, setKeysOpen] = useState(false);
   const [alternate, setAlternate] = useState(false);
+  // The open Gallery's tile copies, by member (set below, read by the adapter).
+  const tileCopies = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
   const adapter = useMemo((): PlayAdapter => ({
     canAct: (seat) => seat === own,
     // Live cards move only by core's answers: no manual edit.
@@ -990,6 +992,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const here = offered(id);
       if (!here.length) return null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
+      // One pick from a Gallery tile's copies: the picked copy alone answers, so the tile gives it back.
+      if (pick.single && !picked && (tileCopies.current.get(id) ?? []).some((copy) => copy !== id && offered(copy).some((o) => state.picks[o.slot]?.includes(o.index)))) return null;
       // No slot can take it and it holds no pick: unlit until a pick is removed.
       if (!takes(here)) return null;
       const verbs = [...new Set(here.map((option) => option.verb))];
@@ -1092,6 +1096,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     }
     return new Map([...groups].map(([tile, members]) => [tile, [...members, tile]]));
   }, [asked, explanation, aliases]);
+  const galleryCopies = useMemo(() => new Map([...galleryGroups.values()].flatMap((ids) => ids.map((id) => [id, ids] as const))), [galleryGroups]);
   // A search, or five or more off-table candidates. The candidates' zone when
   // they share one: a searched library shows every card core lets the viewer
   // see in it, those it does not offer dimmed; a public pile in its own
@@ -1111,6 +1116,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };
   }, [galleryIds, galleryGroups, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
+  tileCopies.current = galleryOn ? galleryCopies : new Map();
   const galleryOpen = galleryOn && galleryAway !== requestKey;
   const eligible = useMemo(() => new Set(pick?.options.flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : []) ?? []), [pick, aliases]);
   const toggleGallery = () => setGalleryAway(galleryOpen ? requestKey : null);

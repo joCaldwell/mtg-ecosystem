@@ -191,6 +191,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // The face spends the next copy not yet picked. Each staged pip can undo its own copy.
   const chosen = ids.reduce((last, id, i) => offers[i] && !offers[i]?.output && !offers[i]?.picked ? id : last, card.id);
   const candidate = offers[ids.indexOf(chosen)] ?? offer(chosen);
+  // A stack with a copy picked shows it while it still offers another.
+  const copyPicked = ids.length > 1 && offers.some((o) => o?.picked && !o.quiet && !o.output);
   // A card holding an amount stands alone (candidateSplit).
   const amount = play.adapter.amount?.(card.id) ?? null;
   // The host's suggested mana, over the whole stack.
@@ -377,7 +379,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {children}
     {offerList && <span id={offersId} hidden>{offerList}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked ? 'picked' : candidate && !candidate.quiet ? '' : undefined} data-suggested={suggest.length ? '' : undefined}
+      data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet ? '' : undefined} data-suggested={suggest.length ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={cardRef}
       {...drop.state} {...drop.handlers}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest)}
