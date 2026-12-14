@@ -13,3 +13,12 @@ test('a mixed pool tumbles and lands with the supplied faces up, including perce
   });
   assert.deepEqual(visible, ['5', '14', '70', '3']);
 });
+
+test('dice land in the largest lane clear of cards and drawers, or none when no lane is big enough', async () => {
+  const { freeLane } = await import('../src/free-lane.ts');
+  const area = { x: 0, y: 0, w: 1000, h: 400 };
+  // A card row along the top-left and a drawer on the right leave the bottom-left open.
+  const blocks = [{ x: 0, y: 0, w: 600, h: 150 }, { x: 800, y: 0, w: 200, h: 400 }];
+  assert.deepEqual(freeLane(area, blocks, { w: 144, h: 112 }), { x: 0, y: 150, w: 800, h: 250 });
+  assert.equal(freeLane(area, [{ x: 0, y: 0, w: 1000, h: 350 }], { w: 144, h: 112 }), null);
+});

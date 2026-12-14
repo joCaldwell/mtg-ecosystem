@@ -821,7 +821,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           <div className={styles.piles} data-dim={board && !piles.every((pile) => pile.seat === board.id) ? '' : undefined}>{piles.map((pile) => <PileView key={pile.id} pile={pile}
             open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
-        {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId}
+        {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId} turn={stackTurn}
           onLand={(id) => {
             setLandedDiceId(id);
             if (rollNotice?.outcome.id === id) rollNotice.onLand?.(id);
