@@ -5,8 +5,7 @@ import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } fro
 import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import { PlayManaText } from './PlayMana.tsx';
-import { FIT } from './play-fit.ts';
-import { chipSpan, grow, LANE, riseAt, RING, TAG_DROP, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
+import { chipSpan, grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
 
 /** From this many objects, neighbouring rows with equal `run` keys fold into one. */
@@ -165,7 +164,7 @@ const stackName = (card: PlayCard) => card.onStack?.name ?? card.face.name;
 function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
   const info = card.onStack;
   return <div className={styles.facts}>
-    {banner && card.face.text && <span className={styles.text}>{card.face.text}</span>}
+    {banner && card.face.text && <span className={styles.text}><PlayManaText text={card.face.text} /></span>}
     {info?.targets?.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
       {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
       {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
@@ -362,13 +361,13 @@ function rects(scope: HTMLElement): Map<string, DOMRect> {
 /** Arrows from the top object, and from the one pointed at, to what they
  * target, in the controller's colour over a dark halo, each ending in a head
  * at the centre of the target's facing edge (play-arrows.ts). A card on the
- * shown board, in an open zone panel or in a rail pile gets a ring; a player,
- * a ring round their seat chip; a card on a board not shown, a tag with its
- * name hung under its seat's chip; another
+ * shown board, in an open zone panel or in a rail pile gets a ring; a player
+ * or a card on a board not shown, the arrow alone under the seat's chip
+ * (its divided share on the chip's corner); another
  * stack object, a bracket along the drawer's edge. Chip arrows run in the gap
  * under the chip band, never across chip text; a chip under the drawer gets
  * none. A gone or illegal target's arrow is
- * dashed. A new arrow draws in, then its head and tag settle. */
+ * dashed. A new arrow draws in, then its head and ring settle. */
 export function PlayStackArrows({ table, cards, pointed }: {
   table: RefObject<HTMLElement | null>;
   /** The stack, bottom first, as PlayTableModel.stack. */
@@ -419,8 +418,6 @@ export function PlayStackArrows({ table, cards, pointed }: {
         <path className={`${styles.head} ${styles.settle}`} d={mark.head} />
       </g>)}
     </svg>
-    {marks.flatMap((mark) => mark.tag ? [<span key={mark.key} className={`${styles.cardTag} ${styles.settle}`} style={{ ...seatStyle(mark.tone), left: mark.tag.x, top: mark.tag.y }}
-      data-illegal={mark.tag.illegal || undefined}><span>{mark.tag.label}</span></span>] : [])}
     {marks.flatMap((mark) => mark.share ? [<span key={`${mark.key}:share`} className={`${styles.share} ${styles.onRing} ${styles.settle}`}
       style={{ ...seatStyle(mark.tone), left: mark.share.x, top: mark.share.y }}>{mark.share.text}</span>] : [])}
   </div>;
@@ -433,9 +430,6 @@ interface Mark {
   readonly path: string;
   readonly head: string;
   readonly ring?: Box | undefined;
-  /** A card on a board not shown: its name, right edge at x, centred on y;
-   * dashed when any target it names is illegal. */
-  readonly tag?: { readonly x: number; readonly y: number; readonly label: string; readonly illegal: boolean } | undefined;
   /** A divided amount's share, on the ring's corner. */
   readonly share?: { readonly x: number; readonly y: number; readonly text: string } | undefined;
   readonly gone?: boolean | undefined;
@@ -458,8 +452,8 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
   // The chip band's boxes; chip routes run under its lowest chip.
   const chips = [...root.querySelectorAll<HTMLElement>('[data-play-seat]')].map((c) => local(c.getBoundingClientRect())).filter((c) => c.width > 0);
   const lane = Math.max(...chips.map((c) => c.y + c.height)) + LANE;
-  // Off-board cards on one seat share one tag.
-  const tags = new Map<string, { drop: number; x: number; y: number; label: string; illegal: boolean }>();
+  // Shares already on each seat chip: the next one sits left of them.
+  const onChip = new Map<string, number>();
   const rail = root.querySelector('[data-play-rail]')?.getBoundingClientRect(), drawer = stack.closest('aside')?.getBoundingClientRect();
   for (const card of cards) {
     const from = find(stack, card.id);
@@ -468,14 +462,14 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
     const tone = card.onStack?.tone ?? 0;
     for (const [i, target] of (card.onStack?.targets ?? []).entries()) {
       const base = { key: `${card.id}>${i}`, tone, gone: target.gone, illegal: target.legal === false };
-      const share = (ring: Box) => target.share ? { share: { x: ring.x + ring.width, y: ring.y, text: target.share } } : {};
+      const share = (ring: Box, left = 0) => target.share ? { share: { x: ring.x + ring.width - left, y: ring.y, text: target.share } } : {};
       const onStack = target.stack ? find(stack, target.stack) : null;
       if (onStack) {
         marks.push({ ...base, ...toStackObject(start, local(onStack)) });
         continue;
       }
       // A card in a closed pile of the rail: the arrow ends on the pile,
-      // unless a narrow window's stack drawer lies over it (then its tag).
+      // unless a narrow window's stack drawer lies over it (then its seat chip).
       let onBoard = target.card ? boardBox(layout, target.card)
         ?? (target.pile ? root.querySelector(`[data-play-pile="${CSS.escape(target.pile)}"] > button`)?.getBoundingClientRect() ?? null : null) : null;
       if (onBoard && rail && drawer && onBoard.left >= rail.left - 1 && onBoard.right > drawer.left && onBoard.left < drawer.right
@@ -489,27 +483,13 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       const box = element?.getBoundingClientRect();
       const chip = box && box.width > 0 ? chipSpan(start, local(box)) : null;
       if (!chip) continue;
-      // Chips of lower rows, when the band wraps: the route threads a gap between them.
-      const below = chips.filter((c) => c.y >= chip.y + chip.height);
-      if (!target.card) {
-        const route = toSeat(start, chip, lane, riseAt(chip, below));
-        if (route) marks.push({ ...base, ...route, ring: target.gone ? undefined : grow(chip, RING), ...share(grow(chip, RING)) });
-        continue;
-      }
-      // A card on a board not shown: a tag with its name hung under the lane,
-      // its right end under the end of the chip's head (a lone seat in a
-      // wrapped row spans the band). Under a lower row it also names the seat.
-      const shared = tags.get(target.seat!);
-      const x = shared?.drop ?? chip.x + Math.min(chip.width, 1.25 * FIT.seatFloor) - 22;
-      const route = toSeat(start, chip, lane, x, true);
+      // A player, or a card on a board not shown: up into the seat's chip,
+      // threading a gap between the chips of a lower row when the band wraps.
+      const route = toSeat(start, chip, lane, riseAt(chip, chips.filter((c) => c.y >= chip.y + chip.height)));
       if (!route) continue;
-      const named = target.share ? `${target.label} (${target.share})` : target.label;
-      const label = below.length ? `${element!.getAttribute('aria-label')} · ${named}` : named;
-      if (shared) {
-        if (!shared.label.split(', ').includes(label)) shared.label += `, ${label}`;
-        shared.illegal ||= base.illegal;
-      } else tags.set(target.seat!, { drop: x, x: x + 12, y: lane + TAG_DROP + 9, label, illegal: base.illegal });
-      marks.push({ ...base, ...route, ...(shared ? {} : { tag: tags.get(target.seat!) }) });
+      const ring = grow(chip, RING), n = target.share ? onChip.get(target.seat!) ?? 0 : 0;
+      if (target.share) onChip.set(target.seat!, n + 1);
+      marks.push({ ...base, ...route, ...share(ring, n * 28) });
     }
   }
   return marks;
@@ -548,7 +528,7 @@ export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle 
   const drop = useDrop({ zone: zone.id }, false);
   const play = usePlay();
   const top = zone.cards.at(-1) ?? order?.cards[0];
-  const name = top ? top.onStack?.name ?? top.face.name : null;
+  const name = top ? `${stackName(top)}${top.onStack?.copy ? ' · copy' : ''}` : null;
   const count = zone.cards.length + (order?.cards.length ?? 0);
   const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
   return <div ref={drop.ref} className={styles.peek} {...drop.state} {...drop.handlers} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>

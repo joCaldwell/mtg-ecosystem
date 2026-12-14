@@ -1,9 +1,11 @@
 /* The centred cards over the blurred table (scry-studies/scry-motion.html):
    a title, then one row of cards with no boxes, each with its place above
    and a pick of row below. PlayTable's stage box is a size container; the
-   cards take the room it leaves, at most 14rem wide. */
+   cards (--game-stage-n of them) share the room it leaves, at most 14rem
+   wide each, and wrap below 4.5rem. */
 .stage {
-  --game-stage-card: clamp(6rem, min(17cqw, (100cqh - 8.5rem) / 1.396), 14rem);
+  --game-stage-gap: clamp(11px, 2.5cqw, 40px);
+  --game-stage-card: clamp(4.5rem, min(17cqw, (94cqw - (var(--game-stage-n) - 1) * var(--game-stage-gap)) / var(--game-stage-n), (100cqh - 8.5rem) / 1.396), 14rem);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -16,17 +18,18 @@
 }
 .stage[data-single] { --game-stage-card: clamp(7rem, min(19.4cqw, (100cqh - 5rem) / 1.396), 16rem); }
 .stage[aria-busy] .row { opacity: .6; pointer-events: none; }
-.title { display: flex; align-items: center; justify-content: center; gap: 1em; margin: 0; font: inherit; white-space: nowrap; }
+.title { display: flex; align-items: center; justify-content: center; gap: 1em; max-inline-size: 94cqw; margin: 0; font: inherit; text-align: center; text-wrap: balance; }
+.title span { flex: none; }
 .title b { font-size: 1.6em; font-weight: 700; letter-spacing: -.04em; }
 .title span { padding-inline-start: 1em; border-inline-start: 1px solid rgb(255 255 255 / .2); color: #ccc; }
-.row { display: flex; align-items: center; gap: clamp(11px, 2.5cqw, 40px); }
+.row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--game-stage-gap); max-inline-size: 94cqw; }
 .item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1em; }
 /* A hairline between the first row and the next. */
 .item[data-split]::before {
   content: '';
   position: absolute;
   inset-block: 0;
-  inset-inline-start: calc(clamp(11px, 2.5cqw, 40px) / -2);
+  inset-inline-start: calc(var(--game-stage-gap) / -2);
   inline-size: 1px;
   background: linear-gradient(transparent, rgb(255 255 255 / .2), transparent);
 }
@@ -48,10 +51,12 @@
   transition: transform .18s;
   --game-face-edge: transparent;
 }
-.stage:not([data-single]) .card { cursor: grab; }
+.card[aria-roledescription] { cursor: grab; }
 .card:hover { transform: translateY(-4px); }
 .card:focus-visible { outline: 2px solid #ffd883; outline-offset: 3px; }
 .item[data-dragging] .card { opacity: .18; }
+/* A chosen card: lifted, in a gold ring. */
+.card[data-chosen] { transform: translateY(-6px); box-shadow: 0 0 0 2px #e8b34f, 0 12px 24px rgb(0 0 0 / .7); }
 .item[data-dragging] .pick { opacity: .5; }
 .ghost {
   position: fixed;
@@ -78,9 +83,13 @@
 .pick button:focus-visible { outline: 2px solid #ffd883; outline-offset: 2px; }
 .pick button:disabled:not([aria-pressed="true"]) { opacity: .45; cursor: default; }
 .pick button[aria-pressed="true"] { background: #454843; color: #fff; font-weight: 700; }
+.pick .menu { display: inline-flex; align-items: center; justify-content: center; gap: .35em; }
+.chevron { inline-size: 11px; block-size: 11px; transition: rotate .16s; }
+.menu[aria-expanded="true"] .chevron { rotate: 180deg; }
 .item[data-lower] .pick button[aria-pressed="true"] { background: #654928; color: #ffe4bc; }
 .said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .card { transition: none; }
   .card:hover { transform: none; }
+  .chevron { transition: none; }
 }

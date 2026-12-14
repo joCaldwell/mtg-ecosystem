@@ -736,6 +736,7 @@ fn activated_ability(
     program.targets = targets;
     ActivatedAbility {
         keyword: None,
+        name: None,
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,

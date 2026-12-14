@@ -940,6 +940,43 @@ pub enum Instruction {
     Kernel { node: kir::Node, source_block: u32 },
 }
 impl Instruction {
+    /// CR 702.84a: the source form of a move with entry effects.
+    pub fn is_entry_effect_move(&self) -> bool {
+        matches!(
+            self.verb(),
+            Some(kir::Verb::Move {
+                what: kir::SetExpr::One {
+                    object: kir::Ref::Source
+                },
+                to: kir::Destination::BattlefieldWithEffects { .. },
+            })
+        )
+    }
+
+    /// CR 400.7j, 603.7c: the delayed body follows one battlefield
+    /// move and any continuous effects on the way, joined or separate.
+    pub fn captures_battlefield_move(range: &[Self], block: u32) -> bool {
+        use kir::{Node, Verb};
+        let Some((Self::Kernel { node, source_block }, later)) = range.split_first() else {
+            return false;
+        };
+        let nodes = match node {
+            Node::Seq(nodes) => nodes.as_slice(),
+            _ => std::slice::from_ref(node),
+        };
+        let Some((Node::Do(verb @ Verb::Move { .. }), rest)) = nodes.split_first() else {
+            return false;
+        };
+        *source_block == block
+            && kir::battlefield_producer(verb, &[])
+            && rest
+                .iter()
+                .all(|node| matches!(node, Node::Do(Verb::Continuous { .. })))
+            && later.iter().all(|i| {
+                i.source_block() == block && matches!(i.verb(), Some(Verb::Continuous { .. }))
+            })
+    }
+
     /// CR 111.1, 707.2: the recipes at the token's recorded node.
     /// Copies also carry the chosen original, so they may be nested
     /// under an object choice such as populate (CR 701.36a).
@@ -1895,6 +1932,11 @@ pub struct ActivatedAbility {
     /// abilities", "cycling abilities"); none for any other ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword: Option<ActivationKeyword>,
+    /// CR 207.2c: the printed keyword or ability word ("Cycling", "Channel")
+    /// a player sees for an ability that functions from hand or graveyard;
+    /// none otherwise. No rules code reads `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among
