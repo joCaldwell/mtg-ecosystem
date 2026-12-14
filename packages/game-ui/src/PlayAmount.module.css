@@ -1,11 +1,13 @@
-/* On a card: centred over its lower half, clear of the name line, the
-   badge column (lower-left, from 45% up) and the power/toughness corner. */
+/* On a card: centred in the band PlayCard.module.css keeps for it
+   (--amount-at, --amount-h), above the power/toughness corner and below the
+   badge column and name line. */
 .amount {
-  --amount-pad: .125rem;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: .0625rem;
-  padding: var(--amount-pad);
+  block-size: var(--amount-h);
+  padding: .125rem;
   border-radius: 999px;
   background: rgb(10 10 10 / .92);
   box-shadow: 0 0 0 1.5px var(--game-good), 0 .25rem .75rem rgb(0 0 0 / .5);
@@ -14,18 +16,19 @@
   font-variant-numeric: tabular-nums;
   position: absolute;
   z-index: 4;
-  inset-block-end: calc(var(--game-h) * .2);
+  inset-block-end: var(--amount-at);
   inset-inline: 0;
   inline-size: max-content;
   margin-inline: auto;
   font-size: clamp(.6875rem, calc(var(--game-w) * .13), .9375rem);
 }
-[data-tapped] > .amount { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .3); }
 .amount > button {
   display: grid;
   place-items: center;
-  inline-size: 1.5em;
-  block-size: 1.5em;
+  inline-size: calc(var(--amount-h) - .25rem);
+  block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
   padding: 0;
   border: 0;
   border-radius: 50%;

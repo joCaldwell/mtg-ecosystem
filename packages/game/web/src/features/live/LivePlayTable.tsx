@@ -412,6 +412,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const at = splitStep(id);
     if (at && (delta > 0 ? at.up : at.down)) setFormAt({ identity, draft: at.step.to(String(at.value + BigInt(delta))) });
   };
+  // When every card amount lives on one board, that board shows once per
+  // decision; the viewer may look elsewhere after. Mixed boards keep the chips.
+  const splitBoards = splitOn && current ? new Set([...splitOn.at.keys()].map((id) => opponentCards.get(id) ?? null)) : null;
+  const splitBoard = splitBoards?.size === 1 ? [...splitBoards][0]! : undefined;
+  const splitShown = useRef('');
+  useEffect(() => {
+    if (splitBoard === undefined || splitShown.current === identity) return;
+    splitShown.current = identity;
+    setFocus(splitBoard);
+  }, [identity, splitBoard]);
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
