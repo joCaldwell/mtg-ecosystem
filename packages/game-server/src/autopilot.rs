@@ -671,8 +671,9 @@ fn abilities(observation: &Observation) -> Vec<PilotAbility> {
         .collect()
 }
 
-/// An activation's ability key, read from the seat's view: none when its
-/// card, grantor or installer is not visible.
+/// An activation's ability key, read from the seat's view: a copy keys as
+/// the card it copies (CR 707.2); none when the card, grantor or installer
+/// has no card id shown (a token, a hidden object).
 fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<AbilityKey> {
     let Candidate::Action {
         action: Action::ActivateAbility { object, ability },
@@ -681,9 +682,12 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
         return None;
     };
     let find = |handle: &ObjectHandle| view.objects.iter().find(|o| o.handle == *handle);
-    Some(match ability {
+    let card = |handle: &ObjectHandle| {
+        find(handle).map(|o| (o.copied_oracle_id.clone()).unwrap_or_else(|| o.oracle_id.clone()))
+    };
+    let key = match ability {
         ActivatedAbilityIdentity::Printed { index } => AbilityKey::Printed {
-            oracle: find(object)?.oracle_id.clone(),
+            oracle: card(object)?,
             index: *index,
         },
         ActivatedAbilityIdentity::Gained { index } => {
@@ -701,7 +705,7 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                     change,
                 },
         } => AbilityKey::Granted {
-            oracle: find(grantor)?.oracle_id.clone(),
+            oracle: card(grantor)?,
             static_ability: *static_ability,
             change: *change,
         },
@@ -722,7 +726,11 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
             step: *step,
             change: *change,
         },
-    })
+    };
+    let (AbilityKey::Printed { oracle, .. }
+    | AbilityKey::Granted { oracle, .. }
+    | AbilityKey::Effect { oracle, .. }) = &key;
+    (!oracle.is_empty()).then_some(key)
 }
 
 /// CR 601.2b: outside Full control, announce the one cost outcome core
