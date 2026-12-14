@@ -81,6 +81,7 @@ interface Draft {
   parts: LogPart[];
   readonly extra: Omit<LogEntry, 'key' | 'turn' | 'player' | 'parts'>;
   readonly group?: { readonly verb: string; readonly after: string; readonly objects: VisibleObject[]; readonly drawn?: true };
+  readonly at: number | undefined;
 }
 class Lines {
   readonly drafts: Draft[] = [];
@@ -92,16 +93,18 @@ class Lines {
    * the earlier turn: the views carry no time for it. */
   readonly now: number;
   readonly earlier: number;
+  /** The index of core's event the next lines report, if one does. */
+  at: number | undefined;
   constructor(now: number, earlier: number) { this.now = now; this.earlier = earlier; }
   add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.earlier): void {
-    this.drafts.push({ player, turn, parts, extra });
+    this.drafts.push({ player, turn, parts, extra, at: this.at });
   }
   /** "Milled A", then "Milled 3: A, B, C" as more arrive in the same view. */
   group(player: number, verb: string, object: VisibleObject, { after = '', drawn = false, turn = this.earlier } = {}): void {
     const key = `${player}|${verb}|${after}|${turn}`;
     const found = this.#groups.get(key);
     if (found) { found.group!.objects.push(object); return; }
-    const draft: Draft = { player, turn, parts: [], extra: {}, group: { verb, after, objects: [object], ...(drawn ? { drawn: true as const } : {}) } };
+    const draft: Draft = { player, turn, parts: [], extra: {}, group: { verb, after, objects: [object], ...(drawn ? { drawn: true as const } : {}) }, at: this.at };
     this.#groups.set(key, draft);
     this.drafts.push(draft);
   }
@@ -120,8 +123,11 @@ class Lines {
       const opening = extra.mulligan || extra.kept !== undefined;
       return { key: `${cursor}.${i}`, turn: opening ? 0 : draft.turn, player: draft.player, parts, ...extra };
     });
-    // Earlier turns first, each in the order its lines were found.
-    return entries.map((entry, i) => [entry, i] as const).sort(([a, i], [b, j]) => a.turn - b.turn || i - j).map(([entry]) => entry).reduce(alike, []);
+    // Earlier turns first, then in core's event order; a line no event
+    // reports keeps its place after the line found before it.
+    let rank = -1;
+    return entries.map((entry, i) => [entry, i, rank = this.drafts[i]!.at ?? rank] as const)
+      .sort(([a, i, r], [b, j, q]) => a.turn - b.turn || r - q || i - j).map(([entry]) => entry).reduce(alike, []);
   }
 }
 /** Adjacent lines of one view that say the same of another copy of the same
@@ -328,6 +334,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const moves: Move[] = [...free].map((g) => ({ from: g, to: null, source: g.zone.zone }));
   for (const o of arrived) { const from = source.get(o) ?? null; moves.push({ from, to: o, source: from?.zone.zone ?? null }); }
 
+  // An outcome takes no event's rank, so it heads the lines of what it did.
+  const departed = departures(lines, before, events, was, now);
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;
@@ -383,7 +391,6 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     if (put) lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], {}, lines.now);
   }
 
-  const departed = departures(lines, before, events, was, now);
   const replaced = events.filter((e): e is Moved => e.kind === 'moved' && !!e.replaced), shown = new Set(view.objects.map((o) => o.handle));
   const movedFrom = new Map(events.flatMap((e) => (e.kind === 'moved' ? [[e.previous, e] as const] : [])));
   // The move that made the arrival from where it left, or for a departure whose arrival this viewer can't see, the move it left by.
@@ -399,6 +406,9 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const tokens: VisibleObject[] = [];
   for (const m of moves) {
     const { from, to } = m, source = m.source;
+    const pushed = to?.zone.zone === 'stack' ? spellEntry(view, to.handle)?.handle : undefined;
+    lines.at = eventAt(events, (e) => e.kind === 'moved' ? (!!to && e.successor === to.handle) || (!!from && e.previous === from.handle)
+      : e.kind === 'pushed' && !!pushed && e.handle === pushed);
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
     const why = instead(hop(m), [view, before]);
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
@@ -452,23 +462,34 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       case 'library': break;
     }
   }
-  for (const token of tokens) lines.group(token.controller, 'Created', token);
+  for (const token of tokens) {
+    lines.at = eventAt(events, (e) => e.kind === 'token_created' && e.object === token.handle);
+    lines.group(token.controller, 'Created', token);
+  }
 
   // A spell whose casting finished in this view.
   for (const entry of view.stack) {
     if (!entry.spell || entry.spell_copy || !entry.cast_complete || !(entry.spell in casting)) continue;
     const object = now.get(entry.spell);
+    lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle);
     if (object) cast(lines, entry.controller, object, casting[entry.spell] ?? null);
     delete casting[entry.spell];
   }
-  abilities(lines, before, view, was, now);
+  abilities(lines, before, view, was, now, events);
+  lines.at = undefined;
   revealed(lines, before, view, events);
   combat(lines, before, view, was, now);
-  players(lines, before, view);
+  players(lines, before, view, events);
+  lines.at = undefined;
   return casting;
 }
 
 type Departed = Extract<VisibleTableEvent, { kind: 'departed' }>;
+/** The index of the first of core's events that matches, if any. */
+const eventAt = (events: readonly VisibleTableEvent[], match: (e: VisibleTableEvent) => boolean) => {
+  const i = events.findIndex(match);
+  return i < 0 ? undefined : i;
+};
 const OUTCOME_WORDS: Record<Departed['outcome']['result'], string> = { resolved: 'resolved', countered: 'countered', fizzled: 'fizzled', removed: 'left the stack' };
 /** A line for each object the host says left the stack, its outcome in its
  * controller's colour (CR 608.2a-b, 701.6a). Returns the spells it named,
@@ -504,11 +525,12 @@ function cast(lines: Lines, player: number, object: VisibleObject, source: ZoneN
 }
 
 /** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */
-function abilities(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): void {
+function abilities(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   const prior = new Map(before.stack.flatMap((entry) => entry.handle ? [[entry.handle, entry] as const] : []));
   const source = (handle: string | null | undefined) => (handle ? now.get(handle) ?? was.get(handle) : undefined);
   for (const entry of view.stack) {
     if (!entry.handle || entry.spell || !entry.cast_complete || prior.get(entry.handle)?.cast_complete) continue;
+    lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle);
     // A source that has left (a delayed trigger's, say) is named by its
     // printed card.
     if (entry.ability) {
@@ -554,14 +576,17 @@ function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string,
 
 const amount = (value: string | undefined) => { const n = Number(value ?? 0); return Number.isFinite(n) ? n : 0; };
 /** Life, poison, the monarch, shuffles and leaving the game, by player. */
-function players(lines: Lines, before: View, view: View): void {
+function players(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
   for (const player of view.players) {
     const prior = before.players.find((p) => p.player === player.player);
     if (!prior) continue;
     const id = player.player;
+    lines.at = undefined;
     if ((player.library_shuffles ?? 0) > (prior.library_shuffles ?? 0)) lines.add(id, ['Shuffled the library']);
     const life = amount(player.life) - amount(prior.life);
+    lines.at = eventAt(events, (e) => e.kind === 'life_changed' && e.player === id);
     if (life) lines.add(id, [`${life > 0 ? 'Gained' : 'Lost'} ${Math.abs(life)} life (${player.life})`]);
+    lines.at = undefined;
     const poison = amount(player.poison_counters) - amount(prior.poison_counters);
     if (poison) lines.add(id, [`${poison > 0 ? 'Got' : 'Lost'} ${Math.abs(poison)} poison counter${Math.abs(poison) === 1 ? '' : 's'}`]);
     if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
