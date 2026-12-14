@@ -729,11 +729,12 @@ fn delayed_trigger_row(
     let Node::Delayed { event, .. } = txn.resolution_trigger_node(row)? else {
         return Err("expected a delayed trigger".into());
     };
-    // CR 400.7: a watched permanent is acted on as its next object, which
-    // does not exist while the trigger waits; it shows none.
+    // A death-watched permanent (CR 400.7) is acted on as its next object,
+    // which does not exist while the trigger waits; it shows none.
     let members = match &row.capture {
-        Some(Capture::Watched { .. }) | None => vec![],
+        Some(Capture::Watched { .. }) if event.watched_target().is_some() => vec![],
         Some(capture) => capture_members(txn, capture),
+        None => vec![],
     };
     Ok((row.controller, row.source(), event, row.turn, members))
 }
