@@ -85,9 +85,13 @@ test("launcher preserves argument boundaries and explicit environment, and defau
   delete env.CARGO_TARGET_DIR;
   delete env.RUST_MIN_STACK;
   const pinned = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "node", "-e",
-    'console.log(JSON.stringify({target:process.env.CARGO_TARGET_DIR, stack:process.env.RUST_MIN_STACK}))'], { encoding: "utf8", env });
+    'console.log(JSON.stringify({target:process.env.CARGO_TARGET_DIR, stack:process.env.RUST_MIN_STACK, pyo3:process.env.PYO3_PYTHON}))'], { encoding: "utf8", env });
   assert.equal(pinned.status, 0, pinned.stderr);
-  assert.deepEqual(JSON.parse(pinned.stdout), { target: path.join(root, "target/engine") });
+  assert.deepEqual(JSON.parse(pinned.stdout), { target: path.join(root, "target/engine"), pyo3: fs.existsSync("/usr/bin/python3") ? "/usr/bin/python3" : undefined });
+  // Nested engine-env.sh (e.g. `sh scripts/engine-env.sh npm run check:engine:gate`) keeps engine-bin/cargo first in PATH.
+  const nested = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "sh", path.join(root, "scripts/engine-env.sh"), "sh", "-c", "command -v cargo"], { encoding: "utf8", env });
+  assert.equal(nested.status, 0, nested.stderr);
+  assert.equal(nested.stdout.trim(), path.join(root, "scripts/engine-bin/cargo"));
 });
 
 test("launcher shares one jobserver pool that refills tokens leaked by killed clients", t => {
@@ -113,6 +117,34 @@ test("launcher shares one jobserver pool that refills tokens leaked by killed cl
   assert.equal(leak.status, 0, leak.stderr);
   const count = "import os,sys,time; time.sleep(0.5); fd=os.open(sys.argv[1], os.O_RDWR | os.O_NONBLOCK); n=len(os.read(fd, 64)); os.write(fd, b'+' * n); print(n)";
   assert.equal(spawnSync("python3", ["-c", count, fifo], { encoding: "utf8" }).stdout.trim(), "3");
+  // Per-invocation leased FIFOs reclaim 100% of tokens from a killed build while another stays active.
+  const leaseTest = `
+import fcntl, os, subprocess, sys, time
+from pathlib import Path
+base = Path(sys.argv[1])
+js = Path(sys.argv[2])
+leases = base / "leases"
+leases.mkdir(exist_ok=True)
+def open_lease(name):
+    lp, fp = leases / f"{name}.lock", leases / f"{name}.fifo"
+    lfd = os.open(lp, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(lfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.mkfifo(fp, 0o600)
+    return lfd, os.open(fp, os.O_RDWR | os.O_NONBLOCK)
+l1, f1 = open_lease("001-a")
+l2, f2 = open_lease("002-b")
+time.sleep(0.5)
+# Lease 1 drains its tokens and dies (lock closed) without returning them.
+try: os.read(f1, 64)
+except BlockingIOError: pass
+os.close(l1); os.close(f1)
+time.sleep(0.6)
+got = os.read(f2, 64)
+os.write(f2, got)
+os.close(l2); os.close(f2)
+print(len(got))
+`;
+  assert.equal(spawnSync("python3", ["-c", leaseTest, directory, path.join(root, "scripts/engine-jobserver.py")], { encoding: "utf8" }).stdout.trim(), "3");
   assert.deepEqual(JSON.parse(tool("stop").stdout), { stopped: true });
   assert.equal(JSON.parse(tool("status").stdout).running, false);
   // CARGO_MAKEFLAGS is whitespace-split, so such a pool path falls back to per-build jobs.

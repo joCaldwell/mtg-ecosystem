@@ -108,6 +108,13 @@ class MergeBaseTests(unittest.TestCase):
                 rd.merge_base(repo)
             run('update-ref', 'refs/remotes/origin/main', 'work')
             self.assertRegex(rd.merge_base(repo), r'^[0-9a-f]{40}$')
+            schema_dir = repo / 'packages/game-server/sdk/schema'
+            schema_dir.mkdir(parents=True)
+            (schema_dir / 'protocol.schema.json').write_text('{"protocol_version":2}\n')
+            (schema_dir / 'bootstrap.schema.json').write_text('{"properties":{}}\n')
+            run('add', '.')
+            run('commit', '-q', '-m', 'schemas')
+            self.assertEqual(rd.tracked_export('HEAD', cwd=repo), {'schema': {'protocol_version': 2}, 'bootstrap': {'properties': {}}})
 
 
 if __name__ == '__main__':
