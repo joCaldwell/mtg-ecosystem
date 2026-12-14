@@ -102,10 +102,12 @@ function delayedTrigger(effect: Delayed, names: EffectNames): PlayEffect {
 function delayedEvent(effect: Delayed, names: EffectNames): string {
   const { pattern, next_turn_only: nextTurn, this_turn: thisTurn } = effect.event;
   if (pattern.event === 'step_begins') {
-    const mine = controllerOf(pattern.active, effect);
-    const whose = thisTurn ? 'this turn’s' : nextTurn ? 'the next turn’s'
-      : pattern.active.player === 'each_player' ? 'the next' : mine === null ? null : `${possessive(mine, names)} next`;
-    if (whose) return `At the beginning of ${whose} ${stepName(pattern.step)}`;
+    const anyone = pattern.active.player === 'each_player', mine = controllerOf(pattern.active, effect);
+    const whose = anyone ? (thisTurn ? 'this turn’s' : nextTurn ? 'the next turn’s' : 'the next')
+      : mine === null || thisTurn || nextTurn ? null : `${possessive(mine, names)} next`;
+    // CR 507.1, 511.1: "at the beginning of the next combat", "at end of combat".
+    if (whose && pattern.step === 'end_of_combat') return `At ${whose} end of combat`;
+    if (whose) return `At the beginning of ${whose} ${pattern.step === 'beginning_of_combat' ? 'combat' : stepName(pattern.step)}`;
   }
   return `Delayed trigger: ${pattern.event.replaceAll('_', ' ')}`;
 }
@@ -305,13 +307,17 @@ function effectDuration(effect: Resolved, names: EffectNames, source: string): {
   }
 }
 
-/** The step a bound names: upkeep and end step as cards print them, any
- * other step in plain words. */
+/** A step or phase as cards print it (CR 500.1). */
 function stepName(step: Extract<Duration, { duration: 'until_step_of' }>['step']): string {
   switch (step) {
     case 'upkeep': return 'upkeep';
+    case 'draw': return 'draw step';
     case 'end': return 'end step';
-    default: return step.replaceAll('_', ' ');
+    case 'beginning_of_combat': return 'beginning of combat';
+    case 'end_of_combat': return 'end of combat';
+    case 'precombat_main': return 'precombat main phase';
+    case 'postcombat_main': return 'postcombat main phase';
+    case 'second_main': return 'second main phase';
   }
 }
 
