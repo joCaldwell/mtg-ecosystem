@@ -1713,6 +1713,7 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
             ..
         }
         | Amount::Greatest { .. }
+        | Amount::Least { .. }
         | Amount::LifeOf { .. }
         | Amount::PlayerCounters { .. }
         | Amount::BlockersOf { .. }
