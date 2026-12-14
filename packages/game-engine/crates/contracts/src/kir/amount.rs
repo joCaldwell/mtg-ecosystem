@@ -87,6 +87,8 @@ pub enum Amount {
     },
     /// CR 122.1, 608.2h: how many counters of the named kind (or of all
     /// kinds) are on one object, using last known information if it has left.
+    /// CR 701.10e: only in AddExistingCounters, Recipient with no named
+    /// kind reads the balance of the current kind instead of the total.
     CountersOn {
         object: Ref,
         counter: Option<CounterKind>,
@@ -353,6 +355,16 @@ impl Amount {
     /// changes ("double its power").
     pub fn is_recipient_signed_stat(&self, axis: Stat) -> bool {
         matches!(self, Self::SignedStatOf { object: Ref::Recipient, stat } if *stat == axis)
+    }
+    /// CR 701.10e: the per-kind amount inside AddExistingCounters.
+    pub fn reads_held_kind(&self) -> bool {
+        matches!(
+            self,
+            Self::CountersOn {
+                object: Ref::Recipient,
+                counter: None
+            }
+        )
     }
     /// CR 701.10e: number of these counters already on each placement recipient.
     pub fn reads_recipient_balance(&self, kind: &CounterKind) -> bool {

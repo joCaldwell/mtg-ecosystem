@@ -128,12 +128,12 @@ impl RulesTxn {
         counter_recipient(self, object)
     }
 
-    /// CR 701.34a: one more counter of each kind the permanent has.
+    /// CR 701.34a, 701.10e: add a fixed amount or each kind's own count.
     #[inline]
-    fn existing_object_counters(
+    pub(super) fn existing_object_counters(
         &self,
         object: ObjectId,
-        amount: &Quantity,
+        amount: Option<&Quantity>,
     ) -> Result<Vec<CounterPlacementMember>, String> {
         existing_object_counters(self, object, amount)
     }
@@ -168,19 +168,18 @@ impl RulesTxn {
         existing_player_counters(self, player, amount)
     }
 
-    /// CR 701.34a: `amount` more of each kind of counter each holder
-    /// already has, placed at once; the evaluated step `kernel` resumes.
+    /// CR 701.34a, 701.10e: place the frozen amounts on all holders at once.
     #[inline]
     pub(super) fn begin_kernel_existing_counters(
         &mut self,
         frame: Resolving,
-        objects: &[ObjectId],
+        members: Vec<CounterPlacementMember>,
         players: &[PlayerId],
-        amount: &Quantity,
+        amount: Option<&Quantity>,
         cause: BatchCause,
         kernel: FrameLink,
     ) -> Result<(), String> {
-        begin_kernel_existing_counters(self, frame, objects, players, amount, cause, kernel)
+        begin_kernel_existing_counters(self, frame, members, players, amount, cause, kernel)
     }
 
     /// The existing-counter allocation `tx` froze for `objects` and
@@ -192,7 +191,7 @@ impl RulesTxn {
         tx: &CounterPlacementTransaction,
         objects: &[ObjectId],
         players: &[PlayerId],
-        amount: &Quantity,
+        amount: Option<&Quantity>,
     ) -> Result<(), String> {
         validate_existing_allocation(self, tx, objects, players, amount)
     }
@@ -511,20 +510,23 @@ fn counter_recipient(txn: &RulesTxn, object: ObjectId) -> bool {
 fn existing_object_counters(
     txn: &RulesTxn,
     object: ObjectId,
-    amount: &Quantity,
+    amount: Option<&Quantity>,
 ) -> Result<Vec<CounterPlacementMember>, String> {
-    if !txn.has_object_counters(object) {
-        return Err("counter addition selected a permanent without counters".into());
-    }
-    Ok(txn
-        .current(object)?
+    let holder = txn.current(object)?;
+    let members: Vec<_> = holder
         .counter_kinds()
         .map(|counter| CounterPlacementMember {
             object,
+            amount: amount
+                .cloned()
+                .unwrap_or_else(|| holder.counter_count(&counter)),
             counter,
-            amount: amount.clone(),
         })
-        .collect())
+        .collect();
+    if !holder.present_on_battlefield() || members.is_empty() {
+        return Err("counter addition selected a permanent without counters".into());
+    }
+    Ok(members)
 }
 fn annihilation(o: &Object) -> Option<ProposedEvent> {
     let amount = std::cmp::min(
@@ -659,23 +661,23 @@ fn existing_player_counters(
 fn begin_kernel_existing_counters(
     txn: &mut RulesTxn,
     frame: Resolving,
-    objects: &[ObjectId],
+    members: Vec<CounterPlacementMember>,
     players: &[PlayerId],
-    amount: &Quantity,
+    amount: Option<&Quantity>,
     cause: BatchCause,
     kernel: FrameLink,
 ) -> Result<(), String> {
-    let mut members = vec![];
-    for object in objects {
-        members.extend(txn.existing_object_counters(*object, amount)?);
-    }
-    let players = players
-        .iter()
-        .map(|player| {
-            txn.existing_player_counters(*player, amount)
-                .ok_or("counter addition selected a player without counters")
-        })
-        .collect::<Result<_, _>>()?;
+    let players = match amount {
+        Some(amount) => players
+            .iter()
+            .map(|player| {
+                txn.existing_player_counters(*player, amount)
+                    .ok_or("counter addition selected a player without counters")
+            })
+            .collect::<Result<_, _>>()?,
+        None if players.is_empty() => vec![],
+        None => return Err("counter doubling cannot name players".into()),
+    };
     txn.begin_counter_transaction(frame, members, players, cause, Some(kernel))
 }
 fn validate_existing_allocation(
@@ -683,30 +685,34 @@ fn validate_existing_allocation(
     tx: &CounterPlacementTransaction,
     objects: &[ObjectId],
     players: &[PlayerId],
-    amount: &Quantity,
+    amount: Option<&Quantity>,
 ) -> Result<(), String> {
-    let mut held = vec![];
-    for member in &tx.members {
-        if held.last() != Some(&member.object) {
-            held.push(member.object);
+    // CR 701.10e, 701.34a: one contiguous run per holder in recipient
+    // order, with exactly the kinds and counts present before placement.
+    let mut runs = tx.members.chunk_by(|a, b| a.object == b.object);
+    for (i, &object) in objects.iter().enumerate() {
+        let Some(run) = runs.next() else {
+            return Err("missing existing counter holder".into());
+        };
+        if run[0].object != object
+            || objects[..i].contains(&object)
+            || (txn.is_battlefield_object(object)
+                && txn.existing_object_counters(object, amount)? != run)
+            || amount.is_some_and(|n| run.iter().any(|m| m.amount != *n))
+        {
+            return Err("invalid existing counter selection".into());
         }
     }
-    let objects_match = held == objects
-        && tx.members.iter().all(|m| m.amount == *amount)
-        && objects.iter().all(|object| {
-            !txn.has_object_counters(*object)
-                || txn
-                    .existing_object_counters(*object, amount)
-                    .ok()
-                    .as_deref()
-                    == Some(
-                        &tx.members
-                            .iter()
-                            .filter(|m| m.object == *object)
-                            .cloned()
-                            .collect::<Vec<_>>()[..],
-                    )
-        });
+    if runs.next().is_some() {
+        return Err("unexpected existing counter holder".into());
+    }
+    let Some(amount) = amount else {
+        return if players.is_empty() && !tx.has_players() {
+            Ok(())
+        } else {
+            Err("counter doubling cannot name players".into())
+        };
+    };
     let players_match = tx.players.len() == players.len()
         && tx.players.iter().zip(players).all(|(row, player)| {
             row.player == *player
@@ -721,7 +727,7 @@ fn validate_existing_allocation(
                     }
                 }
         });
-    if !objects_match || !players_match {
+    if !players_match {
         return Err("invalid existing counter selection".into());
     }
     Ok(())

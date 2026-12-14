@@ -6,10 +6,6 @@ pub(super) fn double(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectDoubleCounters,
 ) -> Result<Instruction, Failure> {
-    let ast::EffectDoubleCountersCounter::CounterSpec(kind) = effect.counter.as_ref() else {
-        return Err(step("double-counters", "each_kind"));
-    };
-    let counter = object_counter_kind(&kind.r#type)?;
     let on = if is_set(&effect.on) {
         pilot_board_set(cx, &effect.on, None)?
     } else {
@@ -17,11 +13,24 @@ pub(super) fn double(
             object: pilot_object(cx, &effect.on)?,
         }
     };
+    let counter = match effect.counter.as_ref() {
+        ast::EffectDoubleCountersCounter::CounterSpec(kind) => {
+            Some(object_counter_kind(&kind.r#type)?)
+        }
+        ast::EffectDoubleCountersCounter::EachKind => None,
+    };
     let amount = Amount::CountersOn {
         object: Ref::Recipient,
-        counter: Some(counter.clone()),
+        counter: counter.clone(),
     };
-    Ok(cx.act(Verb::put_counters(on, counter, amount)))
+    Ok(cx.act(match counter {
+        Some(kind) => Verb::put_counters(on, kind, amount),
+        None => Verb::AddExistingCounters {
+            on,
+            players: None,
+            amount,
+        },
+    }))
 }
 
 /// CR 122.1, 122.6: a positive fixed number of +1/+1 counters, or a fixed

@@ -1501,7 +1501,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.",
+            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
                 "const": "counters_on",
@@ -6259,7 +6259,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.",
+            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
                 "const": "counters_on",
@@ -19519,7 +19519,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 122.1: players have counters as permanents do.",
+            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 701.10e: omit players only for doubling. Here alone,\nCountersOn { Recipient, None } reads each kind's own balance\non the recipient. Elsewhere an unnamed kind counts all kinds.",
             "properties": {
               "amount": {
                 "$ref": "#/definitions/Amount"
@@ -19528,7 +19528,14 @@
                 "$ref": "#/definitions/SetExpr"
               },
               "players": {
-                "$ref": "#/definitions/PlayerExpr"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "verb": {
                 "const": "add_existing_counters",
@@ -19538,7 +19545,6 @@
             "required": [
               "verb",
               "on",
-              "players",
               "amount"
             ],
             "type": "object"
@@ -20671,7 +20677,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.",
+            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
                 "const": "counters_on",
@@ -25881,7 +25887,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.",
+            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
                 "const": "counters_on",
@@ -42707,7 +42713,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 122.1: players have counters as permanents do.",
+            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 701.10e: omit players only for doubling. Here alone,\nCountersOn { Recipient, None } reads each kind's own balance\non the recipient. Elsewhere an unnamed kind counts all kinds.",
             "properties": {
               "amount": {
                 "$ref": "#/definitions/Amount"
@@ -42716,7 +42722,14 @@
                 "$ref": "#/definitions/SetExpr"
               },
               "players": {
-                "$ref": "#/definitions/PlayerExpr"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "verb": {
                 "const": "add_existing_counters",
@@ -42726,7 +42739,6 @@
             "required": [
               "verb",
               "on",
-              "players",
               "amount"
             ],
             "type": "object"
@@ -47126,7 +47138,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.",
+            "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
                 "const": "counters_on",
@@ -64029,7 +64041,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 122.1: players have counters as permanents do.",
+            "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 701.10e: omit players only for doubling. Here alone,\nCountersOn { Recipient, None } reads each kind's own balance\non the recipient. Elsewhere an unnamed kind counts all kinds.",
             "properties": {
               "amount": {
                 "$ref": "#/definitions/Amount"
@@ -64038,7 +64050,14 @@
                 "$ref": "#/definitions/SetExpr"
               },
               "players": {
-                "$ref": "#/definitions/PlayerExpr"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "verb": {
                 "const": "add_existing_counters",
@@ -64048,7 +64067,6 @@
             "required": [
               "verb",
               "on",
-              "players",
               "amount"
             ],
             "type": "object"
