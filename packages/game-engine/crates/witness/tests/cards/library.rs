@@ -9,6 +9,7 @@ mod hand_choices;
 mod prefix_choices;
 mod revealed_prefix;
 
+const UGINS_INSIGHT: &str = record!("ad7b9db0-e061-4360-9b81-0408d18d971d");
 const CAVALIER: &str = record!("08e2fead-53e9-445b-8fd1-c108bb09d81c");
 const ELIXIR: &str = record!("204b71fc-4d5f-40dd-903d-56c733171d84");
 const WAND: &str = record!("dbf7d799-98c9-4dc6-a58c-258bd9c19425");
@@ -191,6 +192,14 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "profile=r4-library-witness; empty; 0H Preordain; 0B Island; 0L Grizzly Bears; 0L Lightning Bolt; 0L Swamp; 1L Forest",
             "cast 0; pay 1; choice; chk reason=0:LibraryPartitionBottom; pickc 2; settle",
             "zone 3=H0; lib_order 0=4,2",
+        ),
+        (
+            // CR 608.2h, 701.22a: X is measured as the scry is performed.
+            "Ugin's Insight scries the greatest mana value it controls",
+            &[UGINS_INSIGHT],
+            "profile=r4-library-witness; empty; 0H Ugin's Insight; 0B Island*5; 0B Grizzly Bears; 0L Lightning Bolt; 0L Swamp; 0L Forest; 0L Mountain; 0L Plains; 1L Forest",
+            "cast 0; pay 1..=5; choice; chk reason=0:LibraryPartitionBottom; chk offer_count=2; pickc 7; settle",
+            "zone 8=H0; zone 9=H0; zone 10=H0; lib_order 0=11,7",
         ),
         (
             "consider surveil to graveyard then draw",

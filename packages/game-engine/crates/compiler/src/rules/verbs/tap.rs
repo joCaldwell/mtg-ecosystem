@@ -3,7 +3,6 @@ use super::*;
 
 /// Tap the named or selected permanents (CR 701.26a).
 pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     if is_set(what) {
         let what = referent::board_set(cx, what)?;
         return Ok(cx.act(Verb::Tap { what }));
@@ -43,7 +42,6 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
 
 /// Untap the named or selected permanents (CR 701.26b).
 pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     if is_set(what) {
         let what = referent::board_set(cx, what)?;
         return Ok(cx.act(Verb::Untap { what }));
@@ -89,7 +87,6 @@ pub(super) fn attacking_opponent_untap(
     cx: &mut StepCx<'_>,
     step: &ast::EffectVariant105,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let role = kir::EventPlayerRole::AttackingOpponent;
     let reject = || operand("untap_player", "attacking_opponent_nonland_set");
     let who = step.who.as_deref().ok_or_else(reject)?;

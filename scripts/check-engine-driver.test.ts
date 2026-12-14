@@ -335,7 +335,8 @@ test("gate selection: guards always run; Rust and other phases run only when the
   assert.equal(gateSelection(["packages/game-server/sdk/schema/protocol.schema.json"]).rust, true);
   assert.equal(gateSelection(["packages/game-server/sdk/src/index.ts"]).rust, false);
   assert.ok(gateSelection(["packages/game-server/sdk/src/index.ts"]).run.has("client-typecheck"));
-  assert.equal(rustGateCacheKey(process.cwd(), { ...process.env, MTG_ENGINE_GATE_NO_CACHE: "1" }), null);
+  // A forced uncached gate stores its pass under the same key a later cached rerun looks up.
+  assert.equal(rustGateCacheKey(process.cwd(), { ...process.env, MTG_ENGINE_GATE_NO_CACHE: "1" }), rustGateCacheKey(process.cwd(), process.env));
 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-selection-"));
   const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: directory }).status, 0);
