@@ -573,9 +573,21 @@ impl RulesTxn {
         proposed: ObjectId,
         caster: PlayerId,
         targets: u32,
+        chosen: &[ObjectId],
         x: Option<&Quantity>,
     ) -> Result<(Vec<SpellCostChange>, bool), String> {
-        static_cost_changes(self, proposed, caster, targets, x)
+        static_cost_changes(self, proposed, caster, targets, chosen, x)
+    }
+
+    /// CR 115.1, 601.2c: some chosen object target is a permanent in `scope`.
+    #[inline]
+    pub(in crate::engine) fn chosen_target_in(
+        &self,
+        scope: &Scope,
+        source: &Object,
+        chosen: &[ObjectId],
+    ) -> Result<bool, String> {
+        chosen_target_in(self, scope, source, chosen)
     }
 
     /// CR 601.2f, 602.2b, 605.1a: the changes battlefield statics make to
@@ -1017,6 +1029,22 @@ fn declaration_scope(
     target: ObjectId,
 ) -> Result<bool, String> {
     holder_scope(txn, scope, Holder::of(source), target)
+}
+
+/// A missing or off-battlefield target never matches ([`holder_matches`]);
+/// a matching one is read on its final values (CR 613.1, 708.2a).
+fn chosen_target_in(
+    txn: &RulesTxn,
+    scope: &Scope,
+    source: &Object,
+    chosen: &[ObjectId],
+) -> Result<bool, String> {
+    for id in chosen {
+        if declaration_scope(txn, scope, source, *id)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn holder_scope(
@@ -2144,6 +2172,7 @@ fn static_cost_changes(
     proposed: ObjectId,
     caster: PlayerId,
     targets: u32,
+    chosen: &[ObjectId],
     x: Option<&Quantity>,
 ) -> Result<(Vec<SpellCostChange>, bool), String> {
     let object = txn
@@ -2178,6 +2207,7 @@ fn static_cost_changes(
             caster: who,
             change,
             multiplier,
+            targets: wanted,
         } = rule
         else {
             continue;
@@ -2185,6 +2215,14 @@ fn static_cost_changes(
         if txn.static_player(who, source.controller, caster)
             && txn.action_scope_matches(affects, source, &object, &characteristics, &[], x)?
         {
+            // CR 601.2c, 601.2f: "if it targets [a permanent]" reads the
+            // targets announced; before them the quote is a bound.
+            if let Some(wanted) = wanted {
+                reduced_by_targets |= matches!(change, SpellCostChange::Reduce { .. });
+                if !txn.chosen_target_in(wanted, source, chosen)? {
+                    continue;
+                }
+            }
             let mut change = change.clone();
             if let Some(amount) = multiplier {
                 let multiplier = match amount {
@@ -2261,16 +2299,7 @@ fn static_activation_changes(
             // CR 115.1, 601.2c: "that target [this]": some chosen target is
             // in the scope.
             reduced_by_targets |= matches!(change, SpellCostChange::Reduce { .. });
-            let mut hit = false;
-            for id in targets {
-                let object = txn.current(*id)?;
-                let facts = txn.color_layer(object.id)?;
-                if txn.static_matches(chosen, static_source, object, &facts, object.controller)? {
-                    hit = true;
-                    break;
-                }
-            }
-            if !hit {
+            if !txn.chosen_target_in(chosen, static_source, targets)? {
                 continue;
             }
         }

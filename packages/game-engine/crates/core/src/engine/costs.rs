@@ -185,9 +185,10 @@ impl RulesTxn {
         caster: PlayerId,
         from: Zone,
         targets: u32,
+        chosen: &[ObjectId],
         x: Option<&Quantity>,
     ) -> Result<CostLock, String> {
-        cost_lock_inputs(self, source, caster, from, targets, x)
+        cost_lock_inputs(self, source, caster, from, targets, chosen, x)
     }
 
     /// CR 601.2c, 601.2f: whether a static reduction to `source`'s cost
@@ -340,7 +341,7 @@ fn cost_reduced_by_targets(
     source: ObjectId,
     caster: PlayerId,
 ) -> Result<bool, String> {
-    Ok(txn.static_cost_changes(source, caster, 0, None)?.1)
+    Ok(txn.static_cost_changes(source, caster, 0, &[], None)?.1)
 }
 #[inline]
 fn cast_cost_reduced_by_targets(
@@ -377,6 +378,7 @@ fn cost_lock_inputs(
     caster: PlayerId,
     from: Zone,
     targets: u32,
+    chosen: &[ObjectId],
     x: Option<&Quantity>,
 ) -> Result<CostLock, String> {
     let increases = if matches!(from, Zone::Command { .. }) {
@@ -387,7 +389,7 @@ fn cost_lock_inputs(
     } else {
         Quantity::zero()
     };
-    let (static_changes, _) = txn.static_cost_changes(source, caster, targets, x)?;
+    let (static_changes, _) = txn.static_cost_changes(source, caster, targets, chosen, x)?;
     Ok(CostLock {
         increases,
         static_changes,
@@ -413,9 +415,18 @@ fn activation_cost_lock(
     }
     let object = txn.current(source)?;
     let mut locked = Vec::new();
+    let mut reduced_by_targets = reduced_by_targets;
     for change in changes {
         if !txn.condition_holds(object, change.condition.as_ref())? {
             continue;
+        }
+        // CR 601.2c, 602.2b: "if it targets [a permanent]" reads the
+        // targets this activation chose; before them the quote is a bound.
+        if let Some(wanted) = &change.targets {
+            reduced_by_targets |= matches!(change.change, SpellCostChange::Reduce { .. });
+            if !txn.chosen_target_in(wanted, object, targets)? {
+                continue;
+            }
         }
         let mut applied = change.change.clone();
         if let Some(amount) = &change.multiplier {
@@ -747,6 +758,9 @@ fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
     entry.cost_lock = Some(lock);
     Ok(())
 }
+/// CR 601.2f: it reads only the targets already bound and sets no reducible
+/// flag, so an "if it targets" reduction waiting on an unbound target is
+/// left out and the quote overstates; overstating is safe.
 fn quote_announced_targets_cost(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -775,11 +789,13 @@ fn spell_lock_at(
     entry: &StackInstance,
     targets: u32,
 ) -> Result<(CostLock, ManaCost), String> {
+    let chosen = entry_object_targets(entry);
     let lock = txn.cost_lock_inputs(
         entry.source_id()?,
         entry.controller,
         entry.cast_from,
         targets,
+        &chosen,
         entry.x.as_ref(),
     )?;
     let total = txn.construct_spell_cost(
@@ -796,6 +812,23 @@ fn spell_lock_at(
         &lock,
     )?;
     Ok((lock, total))
+}
+/// CR 115.1, 601.2c: the objects `entry` announced as targets so far.
+pub(super) fn entry_object_targets(entry: &StackInstance) -> Vec<ObjectId> {
+    entry
+        .targets
+        .iter()
+        .copied()
+        .chain(
+            entry
+                .entity_targets
+                .iter()
+                .filter_map(|target| match target {
+                    TargetEntity::Object { object } => Some(*object),
+                    TargetEntity::Player { .. } => None,
+                }),
+        )
+        .collect()
 }
 fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     if txn.is_spell_copy(entry) {

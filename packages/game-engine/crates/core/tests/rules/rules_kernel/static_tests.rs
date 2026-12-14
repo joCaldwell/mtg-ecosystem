@@ -103,6 +103,7 @@ fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
             caster: sc(),
             change,
             multiplier: None,
+            targets: None,
         };
         StaticEffect::rule(rule)
     };

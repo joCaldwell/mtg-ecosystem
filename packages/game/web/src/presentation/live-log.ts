@@ -102,8 +102,10 @@ class Lines {
     this.now = now; this.earlier = earlier;
     this.#departures = events.flatMap((e, i) => (e.kind === 'departed' ? [i] : []));
   }
-  add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.earlier): void {
-    this.drafts.push({ player, turn, parts, extra, at: this.at });
+  add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.earlier): Draft {
+    const draft = { player, turn, parts, extra, at: this.at };
+    this.drafts.push(draft);
+    return draft;
   }
   /** "Milled A", then "Milled 3: A, B, C" as more arrive in the same view;
    * with `subject`, "A was exiled", then "A, B were exiled". */
@@ -140,21 +142,24 @@ class Lines {
       .sort(([a, i, r], [b, j, q]) => a.turn - b.turn || r - q || i - j).map(([entry]) => entry).reduce(alike, []);
   }
 }
-/** Adjacent lines of one view that say the same of another copy of the same
- * card read as one with a count ("Spike Feeder ×2 died"); one card twice
- * stays two lines. Only a line naming one card and
- * carrying nothing but lights merges, so no tally is lost; damage reads per
- * card ("Grizzly Bears ×2 dealt 2 combat damage each to Seat 2", "Dealt 2
- * damage each to Grizzly Bears ×2"). */
+/** In a run of one view's lines by one player that say the same of one card
+ * each, copies of a card read as one line with a count whatever their order
+ * ("Grizzly Bears ×3 died"); one card twice stays two lines. Only a line
+ * naming one card and carrying nothing but lights merges, so no tally is
+ * lost; damage reads per card ("Grizzly Bears ×2 dealt 2 combat damage each
+ * to Seat 2", "Dealt 2 damage each to Grizzly Bears ×2"). */
 function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
-  const prev = entries.at(-1), was = prev && soleCard(prev), now = soleCard(entry);
-  if (!prev || !was || !now || prev.player !== entry.player || prev.turn !== entry.turn
-    || now.object.handle === was.object.handle || !sameCard(was.object, now.object) || shape(prev) !== shape(entry)) return [...entries, entry];
+  const now = soleCard(entry);
+  const run = (e: LogEntry | undefined) => e && e.player === entry.player && e.turn === entry.turn && shape(e) === shape(entry) ? soleCard(e) : null;
+  let j = entries.length - 1;
+  for (let at = run(entries[j]); now && at && at.object.handle !== now.object.handle && !sameCard(at.object, now.object); at = run(entries[--j]));
+  const prev = entries[j], was = run(prev);
+  if (!prev || !was || !now || now.object.handle === was.object.handle || !sameCard(was.object, now.object)) return [...entries, entry];
   const count = (e: LogEntry, at: number) => Number(COUNT.exec(String(e.parts[at + 1]))?.[1] ?? 0);
   const n = (count(prev, was.at) || 1) + (count(entry, now.at) || 1);
   const lights = [...prev.lights ?? [], ...entry.lights ?? []];
   const parts = [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + (count(entry, now.at) ? 2 : 1)).map((p, i) => (i || typeof p !== 'string' ? p : p.replace(/^ was /, ' were ')))];
-  return [...entries.slice(0, -1), { ...prev, parts: parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+ (?:combat )?damage) to $/, '$1 each to ') : p)), ...(lights.length ? { lights } : {}) }];
+  return entries.with(j, { ...prev, parts: parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+ (?:combat )?damage) to $/, '$1 each to ') : p)), ...(lights.length ? { lights } : {}) });
 }
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights']);
@@ -617,29 +622,47 @@ function abilities(lines: Lines, prior: PreviousStack, view: View, was: Readonly
 }
 
 /** Counters put on or taken off a permanent, at core's event for them
- * (CR 122.1); a player's poison reads from the view (players). */
+ * (CR 122.1); a player's poison reads from the view (players). Like counters
+ * on copies of one card in one resolution read as one line at the first
+ * ("Spike Feeder ×2 got 2 +1/+1 counters each"). */
 function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const said: { readonly key: string; readonly words: string; readonly objects: VisibleObject[]; readonly draft: Draft }[] = [];
+  let resolution = 0;
   for (const [i, e] of events.entries()) {
+    if (e.kind === 'departed') resolution++;
     if (e.kind !== 'counters_changed' || e.holder.entity !== 'object') continue;
     const object = now.get(e.holder.object) ?? was.get(e.holder.object), delta = amount(e.current) - amount(e.previous);
     if (!object || !delta) continue;
+    const words = ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${counterName(e.counter)} counter`)}`;
+    const key = JSON.stringify([object.controller, words, resolution]);
+    const like = said.find((s) => s.key === key && sameCard(s.objects[0]!, object) && !s.objects.some((o) => o.handle === object.handle));
+    if (like) { like.objects.push(object); like.draft.parts = [...list(like.objects), `${like.words} each`]; continue; }
     lines.at = i;
-    lines.add(object.controller, [{ object }, ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${counterName(e.counter)} counter`)}`]);
+    said.push({ key, words, objects: [object], draft: lines.add(object.controller, [{ object }, words]) });
   }
 }
 
-/** Each hit of damage dealt (CR 120.4b), at its event: before the life it costs. */
+/** Each hit of damage dealt (CR 120.4b), at its event: before the life it
+ * costs. One source's like hits to copies of one card in one resolution
+ * read as one line at the first ("dealt 2 damage each to Thopter Token ×6"). */
 function damaged(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   const object = (h: string) => now.get(h) ?? was.get(h);
+  const hits: { readonly key: string; readonly by: LogPart[]; readonly objects: VisibleObject[]; readonly draft: Draft }[] = [];
+  let resolution = 0;
   for (const [i, e] of events.entries()) {
+    if (e.kind === 'departed') resolution++;
     if (e.kind !== 'damage_dealt') continue;
     const r = e.recipient, hit = r.entity === 'object' ? object(r.object) : undefined;
     const to: LogPart | undefined = r.entity === 'player' ? seatWords(view, r.player) : hit && { object: hit };
     if (!to) continue;
     const source = e.source ? object(e.source) : undefined;
     const by: LogPart[] = source ? [{ object: source }, ' dealt'] : e.oracle_id ? [{ oracle_id: e.oracle_id }, ' dealt'] : ['Dealt'];
+    const key = JSON.stringify([e.controller, e.source ?? e.oracle_id ?? null, e.amount, e.combat, resolution]);
+    const like = hit && hits.find((h) => h.key === key && sameCard(h.objects[0]!, hit) && !h.objects.some((o) => o.handle === hit.handle));
+    if (like) { like.objects.push(hit); like.draft.parts = [...like.by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage each to `, ...list(like.objects)]; continue; }
     lines.at = i;
-    lines.add(e.controller, [...by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage to `, to]);
+    const draft = lines.add(e.controller, [...by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage to `, to]);
+    if (hit) hits.push({ key, by, objects: [hit], draft });
   }
 }
 
@@ -716,9 +739,13 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
     const id = player.player;
     lines.at = undefined;
     if ((player.library_shuffles ?? 0) > (prior.library_shuffles ?? 0)) lines.add(id, ['Shuffled the library']);
-    const life = amount(player.life) - amount(prior.life);
-    lines.at = eventAt(events, (e) => e.kind === 'life_changed' && e.player === id);
-    if (life) lines.add(id, [`${life > 0 ? 'Gained' : 'Lost'} ${Math.abs(life)} life (${player.life})`]);
+    // A line for each of core's life changes, at its event; a view no event
+    // explains (a resume, a reload, a gap) says the net change once.
+    const said = (change: number, total: string) => change && lines.add(id, [`${change > 0 ? 'Gained' : 'Lost'} ${Math.abs(change)} life (${total})`]);
+    const changes = events.flatMap((e, i) => (e.kind === 'life_changed' && e.player === id ? [{ i, change: amount(e.current) - amount(e.previous), total: e.current }] : []));
+    for (const { i, change, total } of changes) { lines.at = i; said(change, total); }
+    lines.at = undefined;
+    if (!changes.length) said(amount(player.life) - amount(prior.life), player.life);
     const poison = amount(player.poison_counters) - amount(prior.poison_counters);
     lines.at = eventAt(events, (e) => e.kind === 'counters_changed' && e.holder.entity === 'player' && e.holder.player === id && e.counter.counter === 'named' && e.counter.name === 'poison');
     if (poison) lines.add(id, [`${poison > 0 ? 'Got' : 'Lost'} ${Math.abs(poison)} poison counter${Math.abs(poison) === 1 ? '' : 's'}`]);
@@ -776,7 +803,8 @@ export function oracleCard(printed: ReturnType<typeof printedCards>, images: Car
   return { key: oracle_id, name: face.name, image: face.image ?? null, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };
 }
 
-export function liveLogPanel(log: LiveLog | null, view: View, metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, tokens?: TokenPrintings): LiveLogPanel {
+/** `winner`: the player core's published outcome names, whose line ends the log. */
+export function liveLogPanel(log: LiveLog | null, view: View, metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, tokens?: TokenPrintings, winner?: number): LiveLogPanel {
   const printed = printedCards(metadata, tokens);
   const tones = seatTones(view);
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
@@ -789,7 +817,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   };
   const named = (oracle_id: string) => oracleCard(printed, images, oracle_id);
   const part = (p: LogPart): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object) : 'word' in p ? { word: p.word, seat: seat(p.player) } : named(p.oracle_id));
-  const entries = log?.entries ?? [];
+  const entries = winner === undefined ? log?.entries ?? [] : [...log?.entries ?? [], { key: 'won', turn: turnOf(view), player: winner, parts: ['Won the game'] }];
   const groups: { turn: number; entries: LogEntry[] }[] = [];
   for (const entry of entries) {
     const last = groups.at(-1);

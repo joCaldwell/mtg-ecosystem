@@ -424,20 +424,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
     // for "abilities that target [this]" reads them. A copy pays nothing.
     if entry.copy_of.is_none() {
         let activated = txn.entry_activated(entry)?;
-        let targets: Vec<ObjectId> = entry
-            .targets
-            .iter()
-            .copied()
-            .chain(
-                entry
-                    .entity_targets
-                    .iter()
-                    .filter_map(|target| match target {
-                        TargetEntity::Object { object } => Some(*object),
-                        TargetEntity::Player { .. } => None,
-                    }),
-            )
-            .collect();
+        let targets = super::costs::entry_object_targets(entry);
         let lock = txn
             .activation_cost_lock(
                 entry.source_id()?,

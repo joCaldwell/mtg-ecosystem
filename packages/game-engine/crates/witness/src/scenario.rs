@@ -487,25 +487,55 @@ fn resolve_card_list(g: &Game, s: &str) -> Vec<u32> {
     out
 }
 
+/// A script can reach the end of the game before its requested stopping point.
+#[track_caller]
+fn next_decision(boundary: Advance) -> Option<Decision<Rules>> {
+    match boundary {
+        Advance::AwaitingDecision(d) => Some(d),
+        Advance::Finished { .. } | Advance::Draw => None,
+        other => panic!("unexpected advance {other:?}"),
+    }
+}
+
+/// Answer only decisions the command allows, stopping at its goal or game end.
+#[track_caller]
+fn advance_until(
+    g: &mut Game,
+    quantum: u64,
+    limit: usize,
+    stop: impl Fn(&Game, &Decision<Rules>) -> bool,
+) -> Option<Decision<Rules>> {
+    for _ in 0..limit {
+        let d = next_decision(Driver::settle(g, quantum))?;
+        if stop(g, &d) {
+            return Some(d);
+        }
+        g.reply(&d, default_answer(&d));
+    }
+    panic!("stop condition not reached within {limit} decisions")
+}
+
 #[track_caller]
 fn advance_auto(
     g: &mut Game,
-    mut stop: impl FnMut(&Game, &Decision<Rules>) -> bool,
-) -> Decision<Rules> {
-    for _ in 0..256 {
-        let d = g.req();
-        if stop(g, &d) {
-            return d;
+    stop: impl Fn(&Game, &Decision<Rules>) -> bool,
+) -> Option<Decision<Rules>> {
+    advance_until(g, u64::MAX, 256, stop)
+}
+
+/// Pass until the stack is idle, optionally accepting trigger order decisions.
+#[track_caller]
+fn settle_stack(g: &mut Game, quantum: u64, order: bool) {
+    advance_until(g, quantum, 64, |g, d| match d.reason {
+        Reason::Priority => {
+            g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty()
         }
-        let ans = match &d.reason {
-            Reason::OrderTriggers => Answer::Order {
-                order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
-            },
-            _ => default_answer(&d),
-        };
-        g.reply(&d, ans);
-    }
-    panic!("advance_auto did not reach stop condition within 256 decisions")
+        Reason::OrderTriggers if order => {
+            assert_restorable(g);
+            false
+        }
+        _ => panic!("unexpected decision settling stack: {d:?}"),
+    });
 }
 
 #[track_caller]
@@ -573,10 +603,12 @@ fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
     if let Some(l) = lands_ref {
         driver = driver.pay(l);
     }
-    match mode {
-        "prio" => driver.to_priority(),
-        "check" => driver.resolve_checked(),
-        _ => driver.resolve(),
+    driver.to_priority();
+    if mode != "prio" {
+        settle_stack(g, u64::MAX, false);
+        if mode == "check" {
+            g.checked_recoverable();
+        }
     }
 }
 
@@ -897,22 +929,31 @@ fn run_cmd(g: &mut Game, raw: &str) {
             }
             g.reply(&d, Answer::Pick { picks });
         }
-        "pass" => (0..rest.parse().unwrap_or(1)).for_each(|_| Driver::pass(g)),
+        "pass" => {
+            for _ in 0..rest.parse().unwrap_or(1) {
+                let Some(d) = next_decision(Driver::settle(g, u64::MAX)) else {
+                    return;
+                };
+                g.reply(&d, d.pass());
+            }
+        }
         "req" => _ = g.req(),
-        "choice" => _ = g.next_choice(),
+        "choice" => _ = advance_until(g, 1, 64, |_, d| d.reason != Reason::Priority),
         // Stop before trigger placement, even mid-instruction.
         "to_pending" => {
             for _ in 0..128 {
                 if !g.state.rules.pending_triggers.is_empty() {
                     return;
                 }
-                match g.advance(Budget::new(1)) {
-                    Advance::Suspended { .. } => {}
-                    Advance::AwaitingDecision(d) if d.reason == Reason::Priority => {
-                        g.reply(&d, d.pass())
-                    }
-                    other => panic!("unexpected advance {other:?}"),
+                let boundary = g.advance(Budget::new(1));
+                if matches!(boundary, Advance::Suspended { .. }) {
+                    continue;
                 }
+                let Some(d) = next_decision(boundary) else {
+                    return;
+                };
+                assert_eq!(d.reason, Reason::Priority);
+                g.reply(&d, d.pass());
             }
             panic!("missing pending triggers");
         }
@@ -955,39 +996,28 @@ fn run_cmd(g: &mut Game, raw: &str) {
                     && game.state.rules.stack.is_empty()
             });
         }
-        "atk" => {
-            let d = advance_auto(g, |_, d| d.reason == Reason::Attackers);
-            assert_restorable(g);
-            let pairs = if rest == "-" {
-                Vec::new()
+        "atk" | "blk" => {
+            let reason = if cmd == "atk" {
+                Reason::Attackers
             } else {
-                items(rest)
-                    .map(|pair| {
-                        let (c, s) = pair
-                            .split_once("->")
-                            .unwrap_or_else(|| panic!("bad atk pair {pair:?}"));
-                        (resolve_obj(g, c), PlayerId(parse_u8(s)))
-                    })
-                    .collect()
+                Reason::Blockers
             };
-            g.reply(&d, d.attack(pairs));
-        }
-        "blk" => {
-            let d = advance_auto(g, |_, d| d.reason == Reason::Blockers);
+            let Some(d) = advance_auto(g, |_, d| d.reason == reason) else {
+                return;
+            };
             assert_restorable(g);
-            let pairs = if rest == "-" {
-                Vec::new()
+            let pairs = items(if rest == "-" { "" } else { rest }).map(|pair| {
+                let (card, to) = pair
+                    .split_once("->")
+                    .unwrap_or_else(|| panic!("bad {cmd} pair {pair:?}"));
+                (resolve_obj(g, card), to)
+            });
+            let answer = if cmd == "atk" {
+                d.attack(pairs.map(|(a, s)| (a, PlayerId(parse_u8(s)))).collect())
             } else {
-                items(rest)
-                    .map(|pair| {
-                        let (b, a) = pair
-                            .split_once("->")
-                            .unwrap_or_else(|| panic!("bad blk pair {pair:?}"));
-                        (resolve_obj(g, b), resolve_obj(g, a))
-                    })
-                    .collect()
+                d.block(pairs.map(|(b, a)| (b, resolve_obj(g, a))).collect())
             };
-            g.reply(&d, d.block(pairs));
+            g.reply(&d, answer);
         }
         "dmg_dist" => {
             let d = next_checked(g);
@@ -1000,44 +1030,27 @@ fn run_cmd(g: &mut Game, raw: &str) {
             g.reply(&d, d.damage_to(dist));
         }
         "chk" => check_one(g, rest),
-        "settle" => g.settle_and_recover(),
-        "settle_stack" => {
-            for _ in 0..64 {
-                let d = Driver::request(g, 1);
-                let idle =
-                    g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty();
-                if d.reason == Reason::Priority && idle {
-                    return assert_restorable(g);
-                }
-                assert_eq!(d.reason, Reason::Priority, "expected Priority, got {d:?}");
-                g.reply(&d, d.pass());
+        "settle" | "settle_stack" | "settle_order" => {
+            let order = cmd == "settle_order";
+            settle_stack(g, if order { u64::MAX } else { 1 }, order);
+            if cmd == "settle_stack" {
+                assert_restorable(g);
+            } else {
+                g.checked_recoverable();
             }
-            panic!("stack did not resolve within 64 decisions");
-        }
-        "settle_order" => {
-            g.resolve_with(|_, d| match d.reason {
-                Reason::OrderTriggers => Answer::Order {
-                    order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
-                },
-                _ => panic!("unexpected decision in settle_order: {d:?}"),
-            });
-            g.checked_recoverable();
         }
         "next_turn" => {
             let turn = g.state.rules.turn.number;
-            for _ in 0..100 {
-                let d = g.req();
+            advance_until(g, u64::MAX, 100, |g, d| {
                 if g.state.rules.turn.number > turn {
-                    break;
+                    return true;
                 }
-                let answer = match d.reason {
-                    Reason::Priority => d.pass(),
-                    Reason::Attackers => d.attack(vec![]),
-                    ref reason => panic!("unexpected turn boundary {reason:?}"),
-                };
-                g.reply(&d, answer);
-            }
-            assert!(g.state.rules.turn.number > turn, "next_turn stuck");
+                assert!(
+                    matches!(d.reason, Reason::Priority | Reason::Attackers),
+                    "unexpected turn boundary {d:?}"
+                );
+                false
+            });
         }
         "concede" => {
             g.concede(PlayerId(parse_u8(rest))).unwrap();
