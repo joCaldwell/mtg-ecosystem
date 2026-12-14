@@ -36648,6 +36648,14 @@
         ],
         "type": "object"
       },
+      "PickFate": {
+        "description": "CR 101.4c, 400.2: what the effect that follows does to an announced pick\namong public objects, named by the stage that collects it. `Kept` is\nexcluded from that effect, which is not always sacrifice. A new public\nstage (exile, return, tap, counters) adds its own variant.",
+        "enum": [
+          "kept",
+          "sacrificed"
+        ],
+        "type": "string"
+      },
       "PlayAction": {
         "description": "CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.",
         "oneOf": [
@@ -43665,13 +43673,23 @@
       },
       "VisibleChoosing": {
         "additionalProperties": false,
-        "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for. A decision whose existence is hidden (CR 702.94a) is absent.",
+        "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for, and `fate`, what the effect that follows does to them\n(CR 101.4c, 400.2), present only with picks. A decision whose existence\nis hidden (CR 702.94a) is absent.",
         "properties": {
           "chooser": {
             "format": "uint8",
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
+          },
+          "fate": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/PickFate"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "member": {
             "format": "uint8",
@@ -57875,6 +57893,14 @@
         ],
         "type": "object"
       },
+      "PickFate": {
+        "description": "CR 101.4c, 400.2: what the effect that follows does to an announced pick\namong public objects, named by the stage that collects it. `Kept` is\nexcluded from that effect, which is not always sacrifice. A new public\nstage (exile, return, tap, counters) adds its own variant.",
+        "enum": [
+          "kept",
+          "sacrificed"
+        ],
+        "type": "string"
+      },
       "PlayAction": {
         "description": "CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.",
         "oneOf": [
@@ -65274,13 +65300,23 @@
       },
       "VisibleChoosing": {
         "additionalProperties": false,
-        "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for. A decision whose existence is hidden (CR 702.94a) is absent.",
+        "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for, and `fate`, what the effect that follows does to them\n(CR 101.4c, 400.2), present only with picks. A decision whose existence\nis hidden (CR 702.94a) is absent.",
         "properties": {
           "chooser": {
             "format": "uint8",
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
+          },
+          "fate": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/PickFate"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "member": {
             "format": "uint8",
@@ -67584,6 +67620,48 @@
               "recipient",
               "amount",
               "combat"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.26b, 702.26g: permanents that phased out together in place,\nattachments included. Handles only: a face-down one stays unnamed.",
+            "properties": {
+              "kind": {
+                "const": "phased_out",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "objects"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.26c, 502.1: permanents that phased in together, in their\ncontroller's untap step.",
+            "properties": {
+              "kind": {
+                "const": "phased_in",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "objects"
             ],
             "type": "object"
           },

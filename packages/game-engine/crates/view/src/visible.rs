@@ -780,7 +780,9 @@ impl<O> VisibleAttacker<O> {
 /// existence is public, and the player it is made for (itself unless an
 /// APNAP choice among public objects is made for another). `picks` are the
 /// choices of that APNAP choice already announced, each with the player it
-/// was made for. A decision whose existence is hidden (CR 702.94a) is absent.
+/// was made for, and `fate`, what the effect that follows does to them
+/// (CR 101.4c, 400.2), present only with picks. A decision whose existence
+/// is hidden (CR 702.94a) is absent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleChoosing")]
@@ -790,6 +792,8 @@ pub struct VisibleChoosing<O = ObjectHandle> {
     pub member: PlayerId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub picks: Vec<(PlayerId, O)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fate: Option<PickFate>,
 }
 impl<O> VisibleChoosing<O> {
     pub fn convert<T: for<'a> From<&'a O>>(&self) -> VisibleChoosing<T> {
@@ -797,6 +801,7 @@ impl<O> VisibleChoosing<O> {
             chooser: self.chooser,
             member: self.member,
             picks: self.picks.iter().map(|(p, o)| (*p, T::from(o))).collect(),
+            fate: self.fate,
         }
     }
 }
@@ -1837,6 +1842,16 @@ pub enum VisibleTableEvent {
         recipient: PlayerTargetEntity,
         amount: Quantity,
         combat: bool,
+    },
+    /// CR 702.26b, 702.26g: permanents that phased out together in place,
+    /// attachments included. Handles only: a face-down one stays unnamed.
+    PhasedOut {
+        objects: Vec<ObjectHandle>,
+    },
+    /// CR 702.26c, 502.1: permanents that phased in together, in their
+    /// controller's untap step.
+    PhasedIn {
+        objects: Vec<ObjectHandle>,
     },
     Drawn {
         player: PlayerId,

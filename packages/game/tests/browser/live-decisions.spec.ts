@@ -74,7 +74,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'keep') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
-  if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]] };
+  if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]], fate: 'kept' };
   if (mode === 'aim') read.state.observation.view.stack = hand.slice(1, 3).map(object => (object.zone = { zone: 'stack' } as never, { handle: object.handle, spell: object.handle, controller: 1, cast_complete: true, targets: [] })) as never;
   // Another seat's triggered ability on top of the stack, from a hand object's card.
   // `aimed`: it targets the viewer, so the safety valve stops for it.
@@ -96,9 +96,9 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     })),
   };
   read.state.observation.decision = request;
-  // Seat 2 keeps for the viewer, who only watches.
+  // Seat 2 chooses for the viewer, who only watches; core names the fate.
   if (options.watching) hand[0]!.zone = { zone: 'battlefield' } as never;
-  if (options.watching) Object.assign(read.state.observation, { decision: null, view: { ...read.state.observation.view, priority: null, choosing: { chooser: 1, member: 0, picks: [[0, hand[0]!.handle]] } } });
+  if (options.watching) Object.assign(read.state.observation, { decision: null, view: { ...read.state.observation.view, priority: null, choosing: { chooser: 1, member: 0, picks: [[0, hand[0]!.handle]], fate: 'sacrificed' } } });
   if (options.floating) Object.assign(read.state.observation.view.players[0]!, { mana: { U: '1' }, emptying_mana: { U: '1' } });
   if (mode === 'board') {
     const [dual, talisman] = [hand[5]!, hand[6]!];
@@ -621,9 +621,9 @@ test('a set kept for another seat opens its board, the earlier keep marked', asy
   await expect(page.getByRole('button', { name: /Kept for Seat 2/ })).toHaveCount(1);
 });
 
-test('a seat that watches another keep sees its announced pick marked', async ({ page }) => {
+test('a seat that watches another choice sees its announced pick and fate', async ({ page }) => {
   await host(page, 'keep', { watching: true });
-  await expect(page.getByRole('button', { name: /Chosen for you/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /Sacrificed for you/ })).toHaveCount(1);
 });
 
 test('a target only on the stack opens the narrow stack peek until it is picked', async ({ page }) => {

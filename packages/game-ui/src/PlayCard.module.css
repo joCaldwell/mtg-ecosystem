@@ -181,7 +181,12 @@
   /* Mana symbols in the cost and rules scale with the card's text. */
   --game-mana-size: 1em;
 }
-.slot[data-size='mini'] .text { font-size: .5625rem; }
+/* At pile size a face shows its name, cost and stats: the card is as wide as
+   its longest word (PlayTable's rail), so no word breaks inside it, and a
+   type line or rules too long for the card are left to the preview. */
+.slot[data-size='mini'] .text { font-size: .5625rem; overflow-wrap: normal; }
+.slot[data-size='mini'] :is(.textType, .textRules) { display: none; }
+.slot[data-size='mini'] .textStats { margin-block-start: auto; }
 /* The cost drops below a name that does not fit beside it whole, so the
    name never narrows to a sliver (it breaks mid-word only when wider than the card). */
 .textName { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .4em; font-weight: 650; }
@@ -245,7 +250,7 @@
 /* The column ends under the card's top: what does not fit folds into "⋯N"
    (PlayCardView), the count and power/toughness never. */
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - .25rem); }
-.slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .5rem); }
+.slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .5rem - var(--game-token-room, 0px)); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
    there. Tapped, that foot is the rotated face's right edge. */
@@ -492,6 +497,17 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   pointer-events: none;
 }
 .slot[data-tapped] > .token { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2); }
+/* Tapped, the card's top-left (its name's start) turns to the upper right, so
+   the mark takes the upper left (its foot) instead, the art's badge column
+   ending below it. A split's edge shows only its right, where its words are hidden. */
+.slot[data-tapped]:not([data-edge]):has(> .token) { --game-token-room: max(.625rem, var(--game-w) * .14); }
+.slot[data-tapped]:not([data-edge]) > .token {
+  inset-inline: 0 auto;
+  border-start-end-radius: 0;
+  border-start-start-radius: var(--game-card-radius);
+  background: linear-gradient(135deg, #e9e4d8 50%, transparent 50%);
+  filter: drop-shadow(1px 1px 1px rgb(0 0 0 / .6));
+}
 .slot[data-size='tucked'] > .attack, .slot[data-size='tucked'] > .token { display: none; }
 .mark { font-size: .6875rem; min-block-size: 1.125rem; }
 .mark:not(.badge) {
@@ -568,7 +584,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   max-block-size: calc(min(var(--game-h) * .55, var(--game-h) - var(--game-amount-at) - var(--game-amount-h) - .1875rem) - .25rem);
 }
 .slot[data-tapped]:not([data-edge], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
-  max-block-size: calc((var(--game-h) + var(--game-w)) / 2 - var(--game-amount-at) - var(--game-amount-h) - .4375rem);
+  max-block-size: calc((var(--game-h) + var(--game-w)) / 2 - var(--game-amount-at) - var(--game-amount-h) - .4375rem - var(--game-token-room, 0px));
 }
 /* On a text face the amount takes the badge row while it is chosen, the
    badges folding into it, so the words keep the reserve they had. */
