@@ -85,8 +85,9 @@ function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
   return <PlayImg src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} {...props} fallback={<span className={styles.thumb} {...props} />} />;
 }
 
-/** Brackets and punctuation that read with the chip or seat word beside them:
- * an opener before it, closers and stops after it. The two sets share no
+/** Brackets and punctuation that read with the chip beside them: an opener
+ * before it, closers and stops after it. A chip is one box the line may break
+ * around; plain text never breaks inside "(name)". The two sets share no
  * character, so one string's glued head and tail never overlap. */
 const OPENS = /[([{]+$/u, CLOSES = /^[)\]},.;:!?]+/u;
 const glued = (part: PlayLogPart | undefined, by: RegExp) => (typeof part === 'string' ? part.match(by)?.[0] ?? '' : '');
@@ -97,16 +98,17 @@ const glued = (part: PlayLogPart | undefined, by: RegExp) => (typeof part === 's
 function Line({ line, before, names, light }: { line: PlayLogLine; before: PlayLogLine | undefined; names: PlayPanelNames | null; light: Light }) {
   const shown = new Set(before?.parts.flatMap((part) => (typeof part === 'string' || 'word' in part ? [] : [part.key])));
   const lit = light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(null) } : {};
-  const { parts } = line, held = (at: number) => typeof parts[at] === 'object';
+  const { parts } = line;
+  const chip = (at: number) => { const part = parts[at]; return typeof part === 'object' && !('word' in part) && !(shown.has(part.key) && !/^ ×\d/.test(String(parts[at + 1]))); };
   return <li {...lit}>{parts.map((part, i) => {
     if (typeof part === 'string') {
-      const text = part.slice(held(i - 1) ? glued(part, CLOSES).length : 0, part.length - (held(i + 1) ? glued(part, OPENS).length : 0));
+      const text = part.slice(chip(i - 1) ? glued(part, CLOSES).length : 0, part.length - (chip(i + 1) ? glued(part, OPENS).length : 0));
       return text && <PlayPanelWords key={i} text={text} names={names} />;
     }
-    const node = 'word' in part ? <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>
-      : <Card key={i} card={part} bare={shown.has(part.key) && !/^ ×\d/.test(String(parts[i + 1]))} />;
+    if ('word' in part) return <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>;
+    if (!chip(i)) return <Card key={i} card={part} bare />;
     const open = glued(parts[i - 1], OPENS), close = glued(parts[i + 1], CLOSES);
-    return open || close ? <span key={i} className={styles.keep}>{open}{node}{close}</span> : node;
+    return open || close ? <span key={i} className={styles.keep}>{open}<Card card={part} bare={false} />{close}</span> : <Card key={i} card={part} bare={false} />;
   })}</li>;
 }
 
