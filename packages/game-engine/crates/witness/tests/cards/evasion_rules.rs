@@ -458,14 +458,6 @@ fn combat_rule_reads_and_declaration_limits() {
     }
 }
 
-/// The draft-check reason the observed decision gives this draft.
-fn draft_reason(g: &Game, d: &Decision<Rules>, draft: &Answer) -> Option<String> {
-    let seen = crate::checked_decision_labels(g, d);
-    let unmet = seen.decision?.shape.unmet_requirements(draft)?;
-    let context = seen.decision_context?;
-    Some(mtg_core::requirement_reason(&context, &unmet))
-}
-
 #[test]
 fn goad_weighs_defenders_and_only_elected_attack_costs() {
     let records = &[
@@ -479,6 +471,12 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
     // Seat 0 goads all three. Seat 1's Aura adds a second goad to
     // creature 9. Only seat 3 satisfies both player requirements.
     let mut reasons = vec![];
+    let draft_reason = |g: &Game, d: &Decision<Rules>, draft: &Answer| {
+        let seen = crate::checked_decision_labels(g, d);
+        let unmet = seen.decision?.shape.unmet_requirements(draft)?;
+        let context = seen.decision_context?;
+        Some(mtg_core::requirement_reason(&context, &unmet))
+    };
     for (limit, legal, illegal) in [
         (
             "3B Jace Beleren",
@@ -526,9 +524,8 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
                     .collect(),
             )
         };
-        let illegal = answer(illegal);
-        assert!(d.shape.check(&illegal).is_err(), "{limit}");
-        reasons.extend(draft_reason(&g, &d, &illegal));
+        assert!(d.shape.check(&answer(illegal.clone())).is_err(), "{limit}");
+        reasons.extend(draft_reason(&g, &d, &answer(illegal)));
         if let Shape::Pick { rules, .. } = &d.shape {
             for rule in rules {
                 if let mtg_core::JointRule::Maximize { default_picks, .. } = rule {
