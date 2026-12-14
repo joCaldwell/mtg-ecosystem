@@ -297,7 +297,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
       </span> : null;
   // A text-only face holds its badges in one row in its foot: the ones that
-  // do not fit, from the end, fold into a "+N" chip that opens the preview.
+  // do not fit, from the end, fold into a "⋯N" chip that opens the preview.
   const badgesRef = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(0);
   // The sizes whose badges sit beside the card (not in it, not hidden).
@@ -361,7 +361,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       </span>}
       {oneRow && folded > 0 && <button type="button" className={`${styles.mark} ${styles.fold}`} data-fold="" tabIndex={-1}
         aria-label={`${folded} more on ${card.face.name}`} title={`${folded} more`}
-        onClick={(e) => { e.stopPropagation(); if (cardRef.current) play.inspect(card, cardRef.current); }}>+{folded}</button>}
+        onClick={(e) => { e.stopPropagation(); if (cardRef.current) play.inspect(card, cardRef.current); }}>
+        <PlayIcon name="more" />{folded}
+      </button>}
     </div>}
     {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
   </>;
