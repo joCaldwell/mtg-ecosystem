@@ -2,6 +2,7 @@
 //! Descriptions grant no legality, numeric bound, payment plan or rules permission.
 use super::*;
 mod wording;
+pub use wording::PickRoute;
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.

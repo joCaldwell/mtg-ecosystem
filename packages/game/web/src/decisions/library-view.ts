@@ -27,6 +27,8 @@ export type LibraryLayout = ({
   readonly max: number;
   readonly draft: (chosen: readonly string[]) => TableDraft;
   readonly progress: (chosen: readonly string[]) => string;
+  /** Core's words for where the picks go (its `detail`), shown as given. */
+  readonly caption?: string | undefined;
 }) & { readonly label: string };
 
 /** The rows a partition left, each in the player's order: top first, and
@@ -39,7 +41,7 @@ const GRAVEYARD: LibraryRow = { id: 'graveyard', label: 'Graveyard', short: 'Gra
 
 /** The panel layout for a library decision, or null when the decision is
  * not one or a candidate is not a card the client can show. */
-export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean): LibraryLayout | null {
+export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, detail?: string | null): LibraryLayout | null {
   const handles = request.candidates.map((c) => c.candidate === 'object' && shown(c.object) ? c.object : null);
   if (!handles.length || handles.some((h) => h === null)) return null;
   const ids = handles as string[];
@@ -72,7 +74,7 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     const slot = shape.slots[0]!;
     const draft = (chosen: readonly string[]): TableDraft => [chosen.map(index)];
     const label = reason === 'search_library' ? 'Your library' : reason === 'choose_inspected' ? 'Cards you looked at' : 'Cards you found';
-    return { mode: 'choose', label, ids: slot.allowed.map((i) => ids[i]!), max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
+    return { mode: 'choose', label, ids: slot.allowed.map((i) => ids[i]!), max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)), caption: detail ?? undefined };
   }
   return null;
 }

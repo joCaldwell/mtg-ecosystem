@@ -31,7 +31,9 @@ const TYPES = ['Creature', 'Land', 'Instant', 'Sorcery', 'Artifact', 'Enchantmen
 const DRAG_TYPE = 'application/x-library-card';
 
 type Arrange = { readonly rows: readonly LibraryRow[]; readonly placement: LibraryPlacement; readonly onChange: (next: LibraryPlacement) => void };
-type Choose = { readonly ids: readonly string[]; readonly chosen: readonly string[]; readonly max: number; readonly onChoose: (next: readonly string[]) => void };
+type Choose = { readonly ids: readonly string[]; readonly chosen: readonly string[]; readonly max: number; readonly onChoose: (next: readonly string[]) => void;
+  /** Where the picks go, as the host words it. */
+  readonly caption?: string | undefined };
 
 /** Library cards over the table, for scry, surveil, ordering, searching and
  * looking at the top: in labelled rows a click moves a card between (more
@@ -237,6 +239,7 @@ export function LibraryView(props: {
     style={{ '--game-library-h': `${height}px` } as CSSProperties}>
     <header className={styles.head}>
       <h2 className={styles.title}>{label}{choose && <span className={styles.count}>{all.length}</span>}</h2>
+      {choose?.caption && <p className={styles.caption}>{choose.caption}</p>}
       {many && <>
         <label className={styles.find}><PlayIcon name="search" />
           <input type="search" value={query} placeholder="Find by name or type" aria-label="Find by name or type" onChange={(e) => setQuery(e.target.value)} /></label>

@@ -196,7 +196,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Library decisions (scry, surveil, ordering, searching, looking at the
   // top) are answered in the library panel, never by table clicks.
   const handKey = handIds.join(' ');
-  const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h)) : null, [asked, cards, aliases, handKey]);
+  const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h), explanation?.detail) : null, [asked, cards, aliases, handKey, explanation?.detail]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
     return found && onTableHandles(found, aliases);
@@ -1502,7 +1502,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onHide={() => setShelf({ ...shelved, hidden: true })} onEscape={() => { if (asked?.cancel) cancel(); }}
       {...library.mode === 'arrange'
         ? { rows: library.rows, placement: shelved.placement, onChange: (placement: LibraryPlacement) => setShelf({ ...shelved, placement }) }
-        : { ids: library.ids, max: library.max, chosen: shelved.chosen, onChoose: (chosen: readonly string[]) => setShelf({ ...shelved, chosen }) }} />,
+        : { ids: library.ids, max: library.max, caption: library.caption, chosen: shelved.chosen, onChoose: (chosen: readonly string[]) => setShelf({ ...shelved, chosen }) }} />,
     overlayAnchor: null, overlayPlacement: 'dock' as const, dockHeight: libraryHeight,
   } : gridOpen ? {
     overlay: <PlayZoneView key={requestKey} label={explanation!.prompt} cards={gridCards} zone="pick" search
