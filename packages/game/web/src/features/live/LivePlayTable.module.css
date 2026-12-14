@@ -83,20 +83,12 @@
 }
 .warning::backdrop { background: rgb(0 0 0 / .45); }
 .warning p { margin: .5rem 0 1rem; color: var(--game-soft); }
-/* A convoke tap's paid symbols before the prompt; the room after them stays blank. */
-.taps { display: inline-flex; gap: 2px; margin-inline-end: 6px; vertical-align: -3px; }
-.room { display: contents; }
 /* A cost every choice adds, such as escalate's, above the choices in their tray. */
 .choiceNote { --game-mana-size: 1.125rem; flex-basis: 100%; padding: 4px 6px 2px; color: var(--game-soft); font: 500 .8125rem/1.3 var(--game-sans); }
-.room > * { visibility: hidden; }
 /* A commit whose label switches: both share one cell, so it keeps the wider's room. */
 .labels { display: inline-grid; justify-items: center; }
 .labels > * { grid-area: 1 / 1; }
 .labels > [aria-hidden] { visibility: hidden; }
-/* The stage's bar keeps one size for every count, a lone card's two moves
-   or several cards' Confirm alike, so its rim holds still from open to exit. */
-.stageBar [data-zone="l"] { min-inline-size: 15rem; }
-.stageBar [data-zone="r"] { min-inline-size: 20rem; justify-content: flex-end; }
 /* The decision's Gallery, held hidden in place under a browsed pile. */
 .held { block-size: 100%; }
 .held[data-held] { position: absolute; inset: 0; visibility: hidden; }

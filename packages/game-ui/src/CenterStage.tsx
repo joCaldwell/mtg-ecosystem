@@ -1,9 +1,30 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
-import type { LibraryPlacement, LibraryRow } from './LibraryView.tsx';
 import { PlayFaceView } from './PlayCard.tsx';
 import { usePlay } from './play-context.ts';
 import type { PlayCard } from './play-model.ts';
+import { TableBarIcon } from './TableBar.tsx';
+import { TableMenu, useTableMenu } from './TableMenu.tsx';
 import styles from './CenterStage.module.css';
+
+/** A labelled destination on the stage. Ordered rows number their cards
+ * and name their first ("Next draw"); `max` caps how many cards it takes:
+ * the decision's own count, never a rule. */
+export interface LibraryRow {
+  readonly id: string;
+  readonly label: string;
+  /** The pick's word: "Bottom", "Top". */
+  readonly short: string;
+  /** Its move key, lower case. */
+  readonly key: string;
+  readonly ordered: boolean;
+  readonly first?: string | undefined;
+  readonly last?: string | undefined;
+  readonly max?: number | undefined;
+  /** A lone card's move into this row, as a bar action: "Put on bottom". */
+  readonly put?: string | undefined;
+}
+/** Each row's cards, in order. */
+export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;
 
 /** Px a press travels before it drags rather than inspects. */
 const DRAG_FROM = 5;
@@ -21,27 +42,47 @@ interface Drag {
   readonly moved?: { readonly slots: readonly number[]; readonly dx: number; readonly dy: number };
 }
 
+/** Cards to choose among, up to `max`; at most one swaps the choice. */
+export interface StageChoose {
+  readonly ids: readonly string[];
+  readonly max: number;
+  readonly chosen: readonly string[];
+  readonly onChoose: (chosen: readonly string[]) => void;
+}
+
+const NO_ROWS: readonly LibraryRow[] = [];
+const NOWHERE: LibraryPlacement = {};
+/** Rows past this many pick from a menu, not a row of buttons. */
+const PICK_BUTTONS = 3;
+
 /** A decision's cards centred over the table (PlayTable's `stage`), in
  * the rows the host gives (the decision's own destinations, counts and
- * order). One card shows large with its source; several show each with
- * its place ("Next draw", "Bottom 2") and a pick of row. A card in an
- * ordered row reorders within it by drag or, focused, by ←/→, and a
- * row's key moves it there; each move is announced. A click inspects the
- * card in the table's preview. It holds no rules and sends nothing: the
- * host answers from the placement. */
-export function CenterStage({ title, source, card, rows, placement, onChange, busy }: {
+ * order), or, with `choose`, each with a Choose toggle. One card shows
+ * large with its source, moved from the bar when every row has a `put`;
+ * otherwise each card shows its place ("Next draw", "Bottom 2") and a
+ * pick of row. A card in an ordered row reorders within
+ * it by drag or, focused, by ←/→, and a row's key moves it there; each
+ * move is announced. A click inspects the card in the table's preview.
+ * It holds no rules and sends nothing: the host answers from the
+ * placement or the chosen cards. */
+export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy }: {
   readonly title: string;
   /** What is asking, such as the trigger's card. */
   readonly source?: string | null | undefined;
   readonly card: (id: string) => PlayCard;
+  readonly busy?: boolean | undefined;
+} & ({
   readonly rows: readonly LibraryRow[];
   readonly placement: LibraryPlacement;
   readonly onChange: (next: LibraryPlacement) => void;
-  readonly busy?: boolean | undefined;
-}) {
+  readonly choose?: undefined;
+} | { readonly choose: StageChoose; readonly rows?: undefined; readonly placement?: undefined; readonly onChange?: undefined })) {
   const play = usePlay();
   const listed = rows.map((row) => [row, placement[row.id] ?? []] as const);
-  const single = listed.reduce((n, [, ids]) => n + ids.length, 0) === 1;
+  const count = choose ? choose.ids.length : listed.reduce((n, [, ids]) => n + ids.length, 0);
+  const single = count === 1;
+  // One card whose every row is a move on the bar: the stage only shows it.
+  const fixed = single && rows.every((row) => !!row.put);
   const box = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef(drag);
@@ -87,8 +128,17 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
     announce(next, id);
   }
 
+  function toggle(id: string) {
+    if (!choose || busy) return;
+    const on = choose.chosen.includes(id);
+    const next = on ? choose.chosen.filter((x) => x !== id) : choose.max === 1 ? [id] : choose.chosen.length < choose.max ? [...choose.chosen, id] : null;
+    if (!next) return;
+    choose.onChoose(next);
+    setSaid(`${card(id).face.name}, ${on ? 'not chosen' : 'chosen'}`);
+  }
+
   function key(e: KeyEvent<HTMLElement>, id: string) {
-    if (single || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (fixed || choose || e.ctrlKey || e.metaKey || e.altKey) return;
     const row = rowOf(id), list = placement[row.id]!, at = list.indexOf(id);
     const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     const to = rows.find((r) => r.key === e.key.toLowerCase());
@@ -103,7 +153,7 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
   const dragged = useRef(false);
   function down(e: PointerEvent<HTMLElement>, id: string) {
     const row = rowOf(id);
-    if (e.button !== 0 || single || busy || drag || !row.ordered || (placement[row.id]?.length ?? 0) < 2) return;
+    if (e.button !== 0 || single || choose || busy || drag || !row.ordered || (placement[row.id]?.length ?? 0) < 2) return;
     dragged.current = false;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     setDrag({ id, row: row.id, pointer: e.pointerId, x: e.clientX, y: e.clientY, box: e.currentTarget.getBoundingClientRect(), start: placement });
@@ -151,31 +201,40 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
     return () => removeEventListener('keydown', esc, true);
   }, [moving]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const item = (id: string, row: LibraryRow, index: number, lower: boolean, split: boolean) => {
-    const shown = card(id), ordered = row.ordered && !single;
+  const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
+    const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && rows.length > 1;
+    const chosen = !!choose?.chosen.includes(id);
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined}>
-      {!single && <span className={styles.place}>{place(row, index)}</span>}
-      <button type="button" className={styles.card} data-face="" aria-label={single ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
+      {row && !fixed && <span className={styles.place}>{place(row, index)}</span>}
+      <button type="button" className={styles.card} data-face="" data-chosen={chosen || undefined}
+        aria-label={!row || fixed ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
-        aria-keyshortcuts={single ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.map((r) => r.key.toUpperCase())].join(' ')}
+        aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
         onPointerEnter={(e) => { if (!drag) play.hover(shown, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
         onPointerDown={(e) => down(e, id)} onPointerMove={travel} onPointerUp={up} onPointerCancel={cancel}
         onClick={(e) => { if (!dragged.current && !drag?.moved) play.inspect(shown, e.currentTarget); dragged.current = false; }} onKeyDown={(e) => key(e, id)}>
         <PlayFaceView face={shown.face} textOnly={play.settings.textCards || !shown.face.image} priority="high" />
       </button>
-      {!single && <span className={styles.pick} role="group" aria-label={`${shown.face.name}: put on`}>
+      {picks && rows.length > PICK_BUTTONS && <RowMenu name={shown.face.name} row={row} rows={rows.filter((to) => room(to, id))} busy={busy}
+        onPick={(to) => { if (to !== row) put(id, to); }} />}
+      {picks && rows.length <= PICK_BUTTONS && <span className={styles.pick} role="group" aria-label={`${shown.face.name}: put on`}>
         {rows.map((to) => <button key={to.id} type="button" aria-pressed={to === row} disabled={busy || !room(to, id)}
           onClick={() => { if (to !== row) put(id, to); }}>{to.short}</button>)}
+      </span>}
+      {choose && <span className={styles.pick}>
+        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`}
+          disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}>Choose</button>
       </span>}
     </div>;
   };
 
   const ghost = drag?.moved ? { face: card(drag.id).face, at: drag.moved } : null;
-  return <div ref={box} className={styles.stage} data-single={single || undefined} aria-busy={busy || undefined}>
+  return <div ref={box} className={styles.stage} data-single={single || undefined} aria-busy={busy || undefined}
+    style={{ '--game-stage-n': count } as CSSProperties}>
     <h2 className={styles.title}><b>{title}</b>{source && <span>{source}</span>}</h2>
     <div className={styles.row} role="group" aria-label={title}>
-      {listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0, r > 0 && i === 0 && listed.slice(0, r).some(([, before]) => before.length > 0))))}
+      {choose ? choose.ids.map((id) => item(id, null, 0, false, false)) : listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0, r > 0 && i === 0 && listed.slice(0, r).some(([, before]) => before.length > 0))))}
     </div>
     <span className={styles.said} role="status" aria-live="polite">{said}</span>
     {ghost && drag && <span className={`${styles.card} ${styles.ghost}`} aria-hidden="true"
@@ -183,4 +242,23 @@ export function CenterStage({ title, source, card, rows, placement, onChange, bu
       <PlayFaceView face={ghost.face} textOnly={play.settings.textCards || !ghost.face.image} />
     </span>}
   </div>;
+}
+
+/** A card's pick of row as one button showing its row, opening a menu of
+ * the rows, for stages with more rows than fit under a card. */
+function RowMenu({ name, row, rows, busy, onPick }: {
+  readonly name: string;
+  readonly row: LibraryRow;
+  readonly rows: readonly LibraryRow[];
+  readonly busy?: boolean | undefined;
+  readonly onPick: (to: LibraryRow) => void;
+}) {
+  const { trigger, menu } = useTableMenu();
+  return <span className={styles.pick}>
+    <button type="button" className={styles.menu} {...trigger} disabled={busy} aria-label={`${name}: put on, ${row.short}`}>
+      {row.short}<TableBarIcon name="down" className={styles.chevron} />
+    </button>
+    <TableMenu label={`${name}: put on`} narrow align="start" {...menu}
+      items={rows.map((to) => ({ kind: 'choice' as const, id: to.id, label: to.short, checked: to === row, onSelect: () => onPick(to) }))} />
+  </span>;
 }

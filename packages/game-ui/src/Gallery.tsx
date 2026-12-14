@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
+import { FloatSelect } from './FloatSelect.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayContext, usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
@@ -15,6 +16,7 @@ const typesOf = (card: PlayCard) => {
   return TYPES.filter((type) => line.includes(type));
 };
 type Sort = 'order' | 'name' | 'type';
+const SORTS = [{ value: 'order', label: 'Zone order' }, { value: 'name', label: 'A–Z' }, { value: 'type', label: 'Type' }] as const;
 
 /** A zone's cards over the blurred table (PlayTable's `stage`), from the
  * pile it opened from: a library search, a graveyard or exile, a large pick
@@ -77,7 +79,7 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
     const key = (e: KeyboardEvent) => {
       const target = e.target as Element | null;
       if (e.key !== '/' || e.defaultPrevented || root.current?.closest('[inert]')
-        || target?.closest?.('input, textarea, select, [role="menu"], [role="dialog"]')) return;
+        || target?.closest?.('input, textarea, [role="menu"], [role="dialog"]')) return;
       e.preventDefault();
       find.current?.focus();
     };
@@ -145,15 +147,9 @@ export function Gallery({ title, detail, cards, zone, eligible, ordered = false,
             else root.current?.focus({ preventScroll: true });
           }} />
       </label>
-      <select aria-label="Card type" value={type} onChange={(e) => setType(e.target.value)}>
-        <option value="">All types</option>
-        {types.map((t) => <option key={t}>{t}</option>)}
-      </select>
-      <select aria-label="Sort cards" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-        <option value="order">Zone order</option>
-        <option value="name">A–Z</option>
-        <option value="type">Type</option>
-      </select>
+      <FloatSelect label="Card type" className={styles.pick} value={type} onChange={setType}
+        options={[{ value: '', label: 'All types' }, ...types.map((t) => ({ value: t, label: t }))]} />
+      <FloatSelect<Sort> label="Sort cards" className={styles.pick} value={sort} onChange={setSort} options={SORTS} />
       <label className={styles.size} title="Card size" hidden={list_}>
         <input aria-label="Card size" type="range" min={3} max={8} step={1} value={display.size}
           onChange={(e) => onDisplay({ ...display, size: Number(e.target.value) })} />
