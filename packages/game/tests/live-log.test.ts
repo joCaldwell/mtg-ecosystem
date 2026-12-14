@@ -311,11 +311,11 @@ test('face-down cards pair by a shared identity, or as a face-down spell resolvi
 });
 test('core\'s damage reads per hit before the life it costs; a face-down exile reads the zone core names', () => {
   const objects = [card('x', 'alpha', field), card('y', 'bravo', field)], down = { face_down: true } as Partial<VisibleObject>, exile: Zone = { zone: 'exile' };
-  const hit = (source: string | undefined, amount: number, recipient: { entity: 'player', player: number } | { entity: 'object', object: string }, controller = 0, combat = true) =>
-    ({ kind: 'damage_dealt' as const, ...(source ? { source } : { oracle_id: 'bolt' }), controller, recipient, amount: String(amount), combat });
+  const hit = (source: string, amount: number, recipient: { entity: 'player', player: number } | { entity: 'object', object: string }, controller = 0, combat = true) =>
+    ({ kind: 'damage_dealt' as const, source, ...(source === 'z' && { oracle_id: 'bolt' }), controller, recipient, amount: String(amount), combat });
   const [a, b] = steps(view({ objects }), view({ objects, players: [seat(0), seat(1, { life: '37' })] }));
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [hit('x', 1, { entity: 'player', player: 1 }), hit('y', 2, { entity: 'player', player: 1 }),
-    hit(undefined, 3, { entity: 'object', object: 'x' }, 1, false), { kind: 'life_changed', player: 1, previous: '40', current: '37' }] }])), [
+    hit('z', 3, { entity: 'object', object: 'x' }, 1, false), { kind: 'life_changed', player: 1, previous: '40', current: '37' }] }])), [
     'You: [Alpha] dealt 1 combat damage to Seat 2', 'You: [Bravo] dealt 2 combat damage to Seat 2', 'Seat 2: [Zap] dealt 3 damage to [Alpha]', 'Seat 2: Lost 3 life (37)',
   ]);
   for (const owner of [0, 1]) {
