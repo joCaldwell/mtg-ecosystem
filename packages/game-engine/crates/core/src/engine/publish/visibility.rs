@@ -1125,11 +1125,8 @@ fn visible_trigger_ability<
                 _ => return Err("missing announced installer".into()),
             },
         },
-        EffectiveTriggerAbility::Followup { creator } => match txn
-            .state
-            .rules
-            .resolution_triggers
-            .get(&creator)
+        EffectiveTriggerAbility::Followup { creator, cursor } => match txn
+            .resolution_trigger_row(ResolutionTriggerKey { creator, cursor })
             .and_then(|row| row.emblem())
         {
             Some((grant, index)) => VisibleTriggerAbility::Emblem {
@@ -2166,7 +2163,7 @@ fn project_stack_entry<
             .map(|modes| modes.iter().fold(0, |mask, &index| mask | (1 << index))),
         chosen_modes,
         chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
-        selected_additional_costs: instance.selected_additional_costs.clone(),
+        selected_additional_costs: decision_context::announced_costs(txn, instance)?,
         x: instance.x.clone(),
         divided: instance.divided.clone(),
         hybrid_colors: instance.hybrid_colors.clone(),

@@ -62,7 +62,8 @@ export function overlayDismisses(event: DismissEvent, panel: unknown, keep: (nod
 
 /** Calls `onDismiss` while `open` on what `overlayDismisses` accepts. Escape
  * is left to a modal dialog or an open popover (a card menu) first. */
-export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: boolean, onDismiss: (() => void) | undefined) {
+export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: boolean, onDismiss: (() => void) | undefined,
+  toggle?: RefObject<HTMLElement | null>) {
   const latest = useRef(onDismiss);
   latest.current = onDismiss;
   const enabled = open && !!onDismiss;
@@ -70,7 +71,8 @@ export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: bo
     const element = panel.current;
     if (!enabled || !element) return;
     const doc = element.ownerDocument;
-    const keep = (node: unknown) => (node as Element | null)?.matches?.(OVERLAY_KEEP) ?? false;
+    // A `toggle` that opens and closes the panel itself keeps it too.
+    const keep = (node: unknown) => (toggle && node === toggle.current) || ((node as Element | null)?.matches?.(OVERLAY_KEEP) ?? false);
     const listen = (event: Event) => {
       if (!overlayDismisses(event, element, keep)) return;
       if (event.type === 'keydown' && doc.querySelector('dialog:modal, [aria-modal="true"], [popover]:popover-open')) return;
@@ -84,7 +86,7 @@ export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: bo
       doc.removeEventListener('pointerdown', listen, true);
       doc.removeEventListener('keydown', listen);
     };
-  }, [panel, enabled]);
+  }, [panel, enabled, toggle]);
 }
 
 // The table's one open menu: opening another closes it.

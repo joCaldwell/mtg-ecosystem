@@ -143,15 +143,18 @@ fn trigger_source_label(
         EffectiveTriggerAbility::Granted { grant, key } => {
             return txn.granted_line(grant, Some(key)).map(Cow::Owned);
         }
-        EffectiveTriggerAbility::Followup { creator } => {
+        EffectiveTriggerAbility::Followup { creator, cursor } => {
             let block = txn
-                .resolution_trigger_program(creator)
+                .resolution_trigger_program(ResolutionTriggerKey { creator, cursor })
                 .ok()?
                 .instructions
                 .first()?
                 .source_block();
             return txn
-                .face_definition(txn.resolution_trigger_key(creator).ok()?)
+                .face_definition(
+                    txn.resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
+                        .ok()?,
+                )
                 .ok()?
                 .source_labels
                 .as_ref()?
@@ -630,7 +633,19 @@ fn trigger_candidate_source(
             (definition.oracle_id.clone(), object, None)
         }
         ability => {
-            if !trigger.source_facts.as_ref().is_some_and(public_permanent) {
+            // CR 603.7d: a spell's followup names that spell, which
+            // resolved face up on the stack.
+            let public_spell = |facts: &ObjectBefore| {
+                matches!(ability, EffectiveTriggerAbility::Followup { .. })
+                    && facts.zone == Zone::Stack
+                    && facts.face_down.is_none()
+                    && facts.exiled_face_down.is_none()
+            };
+            if !trigger
+                .source_facts
+                .as_ref()
+                .is_some_and(|facts| public_permanent(facts) || public_spell(facts))
+            {
                 identified_candidate_object(txn, viewer, source)?;
             }
             let object = trigger.source_handles.get(usize::from(viewer.0))?.into();
@@ -711,6 +726,57 @@ fn stack_candidate_label(
     }
 }
 
+fn cost_label(cost: &OptionalCostDeclaration) -> Option<VisibleChosenCost> {
+    Some(VisibleChosenCost {
+        id: cost.identity.clone(),
+        text: wording::cost_name(cost)?,
+        mana: cost.mana_term().cloned(),
+    })
+}
+
+/// CR 601.2b, 707.10: retain announcement order and repetitions, including on copies.
+pub(super) fn announced_costs(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<Vec<VisibleChosenCost>>, String> {
+    let Some(selected) = &entry.selected_additional_costs else {
+        return Ok(None);
+    };
+    if txn.is_face_down(entry.source_id()?) {
+        return Ok(None);
+    }
+    if selected.is_empty() {
+        return Ok(Some(vec![]));
+    }
+    let declarations = txn.optional_cost_declarations(entry)?;
+    // The offer reads the base program; choosing an alternative can switch programs.
+    #[cfg(debug_assertions)]
+    {
+        let definition = txn.stack_definition(entry)?;
+        if let (Some(base), Some(alternative)) = (&definition.spell, &definition.alternative_spell)
+        {
+            debug_assert!(
+                base.optional_additional_costs
+                    .iter()
+                    .map(cost_label)
+                    .eq(alternative.optional_additional_costs.iter().map(cost_label))
+            );
+        }
+    }
+    selected
+        .iter()
+        .map(|id| {
+            declarations
+                .iter()
+                .copied()
+                .find(|cost| cost.identity == *id)
+                .and_then(cost_label)
+                .ok_or_else(|| "missing announced cost label".to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
 fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<CandidateLabel> {
     let Frame::AdditionalCosts { cast } = &txn.state.rules.frame else {
         return None;
@@ -723,9 +789,10 @@ fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<C
         .ok()?
         .into_iter()
         .find(|cost| cost.identity == id)?;
+    let label = cost_label(cost)?;
     Some(CandidateLabel {
-        text: wording::cost_name(cost),
-        mana: cost.mana_term().cloned(),
+        text: label.text,
+        mana: label.mana,
         ..Default::default()
     })
 }
@@ -890,7 +957,11 @@ fn candidate_label(
                 })
             {
                 let mut label = txn.trigger_option_label(viewer, row);
-                if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref()) {
+                if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref())
+                    // CR 603.7d, 603.10: a trigger whose source has departed
+                    // keeps its block line.
+                    && txn.resolve_handle(viewer, handle).is_ok()
+                {
                     label.text = object_candidate_text(txn, viewer, handle, false);
                 }
                 return label;
@@ -1017,7 +1088,7 @@ fn candidate_label(
         },
         Candidate::AdditionalCost { id, .. } => {
             return additional_cost_label(txn, viewer, id).unwrap_or_else(|| CandidateLabel {
-                text: "Pay".into(),
+                text: "Cast cost".into(),
                 ..Default::default()
             });
         }

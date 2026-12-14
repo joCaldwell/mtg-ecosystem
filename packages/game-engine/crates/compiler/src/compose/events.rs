@@ -1853,7 +1853,7 @@ pub(super) fn intervening(
         resolved: None,
         event_pattern: Some(pattern),
         set: &set,
-        amount: &|_| Err(reject("amount")),
+        amount: &|_, _| Err(reject("amount")),
         reject: &reject,
         object: Some(&object),
         at: condition::ReadAt::Source,

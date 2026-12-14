@@ -127,8 +127,9 @@ use crate::resolution::{
     RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
     ResolvedRefAnnouncedX, ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController,
     ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource,
-    ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate, SpanFields,
-    SpanSegment, SpanSegmentFields, SpanSegmentTrivia, StepResultRole, entry_path,
+    ResolvedRefSourceSuccessor, ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget,
+    SpanCertificate, SpanFields, SpanSegment, SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
+    entry_path,
 };
 use crate::rules::{each_other_player, listed_player_group};
 
@@ -262,7 +263,9 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             &tree,
             &line.node_starts,
             permanent,
+            aura(&source.type_line),
             x_cost,
+            true,
             &linked,
             &earlier,
             cost_object.as_ref(),
@@ -538,6 +541,14 @@ fn permanent(type_line: &str) -> bool {
     }) && !words().any(|word| matches!(word, "Instant" | "Sorcery"))
 }
 
+/// CR 303.4, 205.3h: the face is an Aura.
+fn aura(type_line: &str) -> bool {
+    type_line
+        .split('—')
+        .nth(1)
+        .is_some_and(|subtypes| subtypes.split_whitespace().any(|word| word == "Aura"))
+}
+
 /// Why the account names no proof for a block: the located shape it declines.
 #[derive(Debug)]
 struct Decline(String);
@@ -557,6 +568,37 @@ fn restates_types(sentence: &str) -> bool {
         .or_else(|| body.strip_prefix("It's still an "))
         .or_else(|| body.strip_prefix("They're still ")?.strip_suffix('s'));
     card_type.is_some_and(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
+/// "Round up/down each time.": sentence `i` has a half amount and every
+/// half amount in it rounds that way.
+fn rounds_each_time(ability: &ast::Ability, i: usize, sentence: &str) -> bool {
+    let round = match sentence {
+        "Round up each time." => "up",
+        "Round down each time." => "down",
+        _ => return false,
+    };
+    let within = format!("/effects/{i}/");
+    let mut halves = BTreeSet::new();
+    let mut rounds = BTreeMap::new();
+    ability.visit_scalars(|path, value, place| {
+        let Some((parent, key)) = path.rsplit_once('/') else {
+            return;
+        };
+        if !matches!(place, ast::ScalarPlace::Member) || !path.starts_with(&within) {
+            return;
+        }
+        match key {
+            "amount" if value == "half" => {
+                halves.insert(parent.to_owned());
+            }
+            "round" => {
+                rounds.insert(parent.to_owned(), value);
+            }
+            _ => {}
+        }
+    });
+    !halves.is_empty() && halves.iter().all(|half| rounds.get(half) == Some(&round))
 }
 
 /// "It has flying.", "They have "…"", "Its power is …": the restated
@@ -1690,6 +1732,8 @@ struct Walker<'a> {
     instruction_moved: bool,
     /// The trigger is the source leaving the battlefield.
     left: bool,
+    /// The trigger is an Aura's host leaving the battlefield (CR 603.6e).
+    host_left: bool,
     named: Vec<(Named, String)>,
     event_objects: Vec<(String, EventObjectRole)>,
     /// The selections the block's sacrifices and single-object costs
@@ -1724,6 +1768,8 @@ struct Walker<'a> {
     subjects: Vec<(String, &'a ast::PlayerRef)>,
     /// Target slots whose description names permanents (CR 109.2).
     permanent_targets: Vec<i64>,
+    /// Pronouns whose proved antecedent is a target: (pronoun, target path).
+    target_pronouns: Vec<(String, String)>,
     /// The object of a "kicked" condition.
     kicked: Option<String>,
     /// The accounted references of quoted abilities the block grants.
@@ -2114,7 +2160,9 @@ fn refs(
     tree: &Tree<'_>,
     starts: &BTreeMap<String, Option<usize>>,
     permanent: bool,
+    aura: bool,
     x_cost: bool,
+    printed: bool,
     linked: &[Choice],
     earlier: &[SpellMention<'_>],
     cost_object: Option<&CostObject>,
@@ -2154,7 +2202,10 @@ fn refs(
     // CR 107.3m: an entering permanent's replacement effect or
     // enters-the-battlefield trigger that refers to X uses the X of the spell
     // that became it.
-    // CR 107.3i: the spell's own cast trigger shares its announced X.
+    // CR 107.3a, 107.3e: a cast trigger reads the X announced for the cast
+    // spell, its own or one whose printed mana cost contains {X}; CR 608.2h
+    // freezes it if the spell has left the stack. CR 107.3j: an ability
+    // granted to another object announces no X of its own.
     let self_event = matches!(
         object_evidence::reference(paths, "/trigger/what"),
         Some(object_evidence::Reference::Source)
@@ -2175,9 +2226,14 @@ fn refs(
                 .is_some_and(|cost| cost.parse::<usize>().is_ok())
         }),
         "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
-        "triggered" if self_event && x_cost => match trigger {
-            Some(ast::Trigger::Enters(_)) => permanent,
-            Some(ast::Trigger::Cast(_)) => !permanent,
+        "triggered" => match trigger {
+            Some(ast::Trigger::Enters(_)) => self_event && x_cost && permanent,
+            Some(ast::Trigger::Cast(cast)) => {
+                (self_event && x_cost)
+                    || (printed
+                        && matches!(&*cast.what, ast::TriggerCastWhat::ObjectFilter(filter)
+                            if filter.mana_cost_contains.as_deref() == Some(&["X".to_owned()][..])))
+            }
             _ => false,
         },
         _ => false,
@@ -2251,6 +2307,7 @@ fn refs(
         moved: object_evidence::moves_source(paths, true),
         instruction_moved: object_evidence::moves_source(paths, false),
         left: trigger.is_some_and(object_evidence::departure),
+        host_left: aura && trigger.is_some_and(object_evidence::host_departure),
         named,
         event_objects,
         selections: vec![],
@@ -2273,6 +2330,7 @@ fn refs(
         unordered: 0,
         subjects: vec![],
         permanent_targets: vec![],
+        target_pronouns: vec![],
         kicked: None,
         granted: vec![],
         slots: vec![],
@@ -2593,7 +2651,18 @@ impl<'a> Walker<'a> {
             })
             .collect();
         let inner = AbilityPaths::new(typed);
-        let rows = refs(&inner, &tree, &starts, true, false, &[], &[], None)?;
+        let rows = refs(
+            &inner,
+            &tree,
+            &starts,
+            true,
+            false,
+            false,
+            false,
+            &[],
+            &[],
+            None,
+        )?;
         // CR 201.5a: inside the quotation the card's name is the object that
         // grants the ability, and "this <noun>" the object that has it
         // (CR 113.7). A pronoun for the source is bound to those mentions,
@@ -2699,6 +2768,63 @@ impl<'a> Walker<'a> {
         i64::try_from(slot).map_err(|_| no("target:slot"))
     }
 
+    /// CR 603.12, 608.2c: a reflexive body's pronoun at `pronoun` names
+    /// target `slot` only when its proved antecedent is that target's
+    /// announcement in an earlier step of the body (`inner`), and a noun it
+    /// prints is one the target's own description states. Any other case
+    /// is unproved.
+    fn names_body_target(&self, pronoun: &str, slot: i64, inner: &str) -> bool {
+        let Some((_, at)) = self
+            .target_pronouns
+            .iter()
+            .rev()
+            .find(|(p, _)| p == pronoun)
+        else {
+            return false;
+        };
+        let local = |p: &str| p.strip_prefix(inner).map(|rest| format!("/effects/{rest}"));
+        let (Some(at_local), Some(pronoun_local)) = (local(at), local(pronoun)) else {
+            return false;
+        };
+        let (Some(announced), Some(read)) = (step_of(&at_local), step_of(&pronoun_local)) else {
+            return false;
+        };
+        let Some(ast::ObjectRef::Target(target)) = self.paths.object(at) else {
+            return false;
+        };
+        if announced == read
+            || !after(announced, &pronoun_local)
+            || !self.announces(at, slot, inner)
+        {
+            return false;
+        }
+        match self.paths.object(pronoun) {
+            Some(ast::ObjectRef::It(_) | ast::ObjectRef::Them(_)) => true,
+            Some(ast::ObjectRef::That(that)) => {
+                let (noun, stated) = (&*that.filter, &target.filter);
+                let stated_types = stated.types.as_deref().unwrap_or_default();
+                crate::operands::present_fields(noun)
+                    .iter()
+                    .all(|field| matches!(*field, "cls" | "types"))
+                    && noun.cls.is_none_or(|cls| stated.cls == Some(cls))
+                    && noun
+                        .types
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .all(|t| stated_types.contains(t))
+            }
+            _ => false,
+        }
+    }
+
+    /// Target `slot` is announced at `at`, a selection inside `inner`.
+    fn announces(&self, at: &str, slot: i64, inner: &str) -> bool {
+        at.starts_with(inner)
+            && self.paths.selection_id(at).is_some()
+            && self.named.contains(&(Named::Target(slot), at.to_owned()))
+    }
+
     fn walk(&mut self, index: usize, you: You) -> Proof<()> {
         let tree = self.tree;
         let object = &tree.objects[index];
@@ -2763,7 +2889,23 @@ impl<'a> Walker<'a> {
             body.object(index, you)?;
             body.resolve_players()?;
             let inner = format!("{path}/effects/");
-            for mut entry in body.out.drain(before..) {
+            let entries: Vec<RefEntry> = body.out.drain(before..).collect();
+            // CR 603.12, 608.2c: what the body itself announced or made.
+            let own = |path: &str, r: &ResolvedRef| match r {
+                ResolvedRef::Target(target) => body.names_body_target(path, target.slot, &inner),
+                ResolvedRef::StepResult(result) => result.step.starts_with(&inner),
+                ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
+                _ => false,
+            };
+            // CR 400.3, 110.2a: "its owner's hand" relates the object its
+            // own instruction announced.
+            let moved = |path: &str, r: &ResolvedRef| {
+                matches!(r, ResolvedRef::Target(target)
+                if path.rsplit_once('/').is_some_and(|(step, _)| {
+                    body.announces(&format!("{step}/what"), target.slot, &inner)
+                }))
+            };
+            for mut entry in entries {
                 if entry_path(&entry).starts_with(&inner) {
                     match &mut entry {
                         RefEntry::Ref(row) => match row.r#ref.as_ref() {
@@ -2779,12 +2921,17 @@ impl<'a> Walker<'a> {
                             | ResolvedRef::Source(_) => {}
                             ResolvedRef::Target(_)
                                 if self.paths.selection_id(&row.path).is_some() => {}
+                            r if own(&row.path, r) => {}
                             _ => return Err(no("scope:nested-ability")),
                         },
                         // CR 603.7d, 603.12: its controller is the creating
                         // ability's, so a relation of that player holds.
                         RefEntry::Derived(row)
                             if matches!(row.derived.of.as_ref(), ResolvedRef::Controller(_)) => {}
+                        // A relation of the body's own target or result.
+                        RefEntry::Derived(row)
+                            if own(&row.path, &row.derived.of)
+                                || moved(&row.path, &row.derived.of) => {}
                         // CR 608.2c: a set the body itself evaluates as it
                         // resolves.
                         RefEntry::Evaluated(_) => {}
@@ -3498,6 +3645,14 @@ impl<'a> Walker<'a> {
                         && let Some(role) = self.source_event_role()
                     {
                         self.refer(path.to_owned(), event_object(role));
+                    } else if self.host_left && !in_trigger && acts_on(path) {
+                        // CR 400.7f, 603.6e, 704.5m: an Aura whose host left
+                        // is put into its owner's graveyard; its trigger acts
+                        // on the card it became there.
+                        self.refer(
+                            path.to_owned(),
+                            ResolvedRef::SourceSuccessor(Box::new(ResolvedRefSourceSuccessor {})),
+                        );
                     } else {
                         self.refer(path.to_owned(), source());
                     }
@@ -3551,7 +3706,7 @@ impl<'a> Walker<'a> {
                 // last-known host (CR 113.7a, 608.2h); one an instruction
                 // moves is unproved.
                 Reference::Object(ObjectRef::Variant29(_) | ObjectRef::Fortified(_)) => {
-                    if self.instruction_moved {
+                    if self.instruction_moved && !in_trigger {
                         return Err(no("attached:source-moved"));
                     }
                     self.refer(
@@ -3621,7 +3776,8 @@ impl<'a> Walker<'a> {
                         .unwrap_or_default();
                     let named = match self.cast_spell(path) {
                         Some(cast) => step_result(cast, StepResultRole::Objects),
-                        None => self.antecedent(&Anaphor {
+                        None => {
+                            let (named, at) = self.antecedent_at(&Anaphor {
                             path,
                             it,
                             one,
@@ -3639,7 +3795,12 @@ impl<'a> Walker<'a> {
                                         .as_ref()
                                         .is_some_and(|group| !group.is_empty())
                             }),
-                        })?,
+                        })?;
+                            if let (ResolvedRef::Target(_), Some(at)) = (&named, at) {
+                                self.target_pronouns.push((path.to_owned(), at));
+                            }
+                            named
+                        }
                     };
                     // CR 608.2c: "reveal a card from among them" ("put one
                     // of them") selects one of the instruction's objects,
@@ -4765,6 +4926,13 @@ fn spans(
                     // CR 205.1b: "It's still a land" restates that the
                     // sentence before it adds types to the object's own.
                     last.1 = b;
+                } else if let Some(last) = kept
+                    .last_mut()
+                    .filter(|_| rounds_each_time(ability, kept_len - 1, sentence))
+                {
+                    // CR 107.1a: "Round down each time." prints the rounding
+                    // every half amount of the sentence before it carries.
+                    last.1 = b;
                 } else if let Some((i, j)) = kept_len
                     .checked_sub(1)
                     .filter(|_| restates_token(sentence))
@@ -5301,6 +5469,8 @@ mod tests {
             &starts(&t),
             perm,
             false,
+            false,
+            true,
             &[],
             &[],
             None,
@@ -5395,6 +5565,8 @@ mod tests {
                 &starts(&tree),
                 true,
                 false,
+                false,
+                true,
                 &[],
                 &[],
                 None,

@@ -630,6 +630,16 @@ pub struct VisiblePaidCosts<O = ObjectHandle> {
     pub sacrificed: Vec<VisiblePaidObject<O>>,
 }
 
+/// CR 601.2b: one announced choice, with the same label and mana as the offer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleChosenCost {
+    pub id: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana: Option<ManaCost>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleStackEntry")]
@@ -649,7 +659,7 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen_mode_labels: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_additional_costs: Option<Vec<String>>,
+    pub selected_additional_costs: Option<Vec<VisibleChosenCost>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
     /// CR 601.2d: the announced share of each target, in target order.
