@@ -48,7 +48,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
 }) {
-  const { adapter: host, marks: effectMarks, tip } = usePlay();
+  const { adapter: host, marks: effectMarks, tip, hover } = usePlay();
   const effects = effectMarks?.seat(seat.id) ?? [];
   // Drops (attacks) are the viewer's own act; edits are the seat's.
   const drop = useDrop({ zone: seat.id }, false, true);
@@ -113,6 +113,20 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name}: ${delta < 0 ? 'lose' : 'gain'} one life`}
     onClick={() => setLife(Number(seat.life) + delta, handle)}><PlayIcon name={delta < 0 ? 'minus' : 'plus'} /></button>;
   const marks = shown.length > 0 || active.length > 0 || poolHeld(seat.pool);
+  const revealed = seat.revealed ?? [];
+  const held = seat.counters.find((badge) => badge.key === 'hand')?.value;
+  const revealedLabel = `${seat.name}: ${revealed.length} of ${held} in hand revealed: ${revealed.map((card) => card.face.name).join(', ')}`;
+  const peek = (element: HTMLElement) => hover(revealed[0]!, element);
+  // Laid over the hand count, in its box, so a reveal starting or ending
+  // moves nothing on the chip. Pointing at it previews the first card; the
+  // card's id keeps that preview through table updates, and a click's dropped
+  // focus (TableActions) leaves it while the pointer still rests here.
+  const revealedMark = revealed.length > 0 && <button type="button" className={styles.revealed} aria-label={revealedLabel} title={revealedLabel}
+    data-play-revealed="" data-play-id={revealed[0]!.id} onPointerEnter={(e) => { if (e.pointerType !== 'touch') peek(e.currentTarget); }}
+    onPointerLeave={() => hover(null, null)} onFocus={(e) => peek(e.currentTarget)}
+    onBlur={(e) => { if (!e.currentTarget.matches(':hover')) hover(null, null); }} onClick={(e) => peek(e.currentTarget)}>
+    <PlayIcon name="eye" /><span>{revealed.length}<span className={styles.revealedOf}>/{held}</span></span>
+  </button>;
   // The commander follows the name, quieter; the line ellipsizes as one.
   const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander="">{seat.commander}</span>}</>;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
@@ -169,8 +183,11 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
         {/* The viewer's own step on hover and toggle off with a click; every
             counter and designation is also in the panel, by keyboard too. */}
         {/* An icon stands for its counter's name, which stays its label. */}
-        {shown.map((badge) => <PlayBadgeView key={badge.key} badge={badge.icon ? { ...badge, short: '' } : badge} className={styles.counter} hover={self}
-          onAdjust={self && adapter.adjustPlayer ? (delta) => adapter.adjustPlayer!(badge.key, delta, handle) : undefined} />)}
+        {shown.map((badge) => {
+          const view = <PlayBadgeView key={badge.key} badge={badge.icon ? { ...badge, short: '' } : badge} className={styles.counter} hover={self}
+            onAdjust={self && adapter.adjustPlayer ? (delta) => adapter.adjustPlayer!(badge.key, delta, handle) : undefined} />;
+          return badge.key === 'hand' && revealed.length ? <span key={badge.key} className={styles.revealing}>{view}{revealedMark}</span> : view;
+        })}
         <PlayManaChips pool={seat.pool} owner={seat.name} />
         {active.map((d) => self ? <button key={d.key} type="button" className={styles.designation} aria-pressed="true"
           title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key, handle)}>

@@ -2251,11 +2251,16 @@ fn project_stack_entry<
         controller: instance.controller,
         cast_complete: txn.stack_entry_complete(instance),
         spell_copy: txn.is_spell_copy(instance),
-        flashback: instance.kind.is_spell()
-            && matches!(instance.cast_from, Zone::Graveyard { .. })
-            && txn
-                .stack_definition(instance)
-                .is_ok_and(|d| d.flashback.is_some()),
+        flashback: casting::cast_with_flashback(txn, instance),
+        permission_oracle_id: if instance.kind.is_spell() && !txn.is_spell_copy(instance) {
+            casting::permission_oracle_id(
+                txn,
+                instance.play_permission.as_ref(),
+                Some(instance.source_id()?.card),
+            )
+        } else {
+            None
+        },
         cant_be_countered: txn.spell_cannot_be_countered(instance)?,
         targets,
     })
