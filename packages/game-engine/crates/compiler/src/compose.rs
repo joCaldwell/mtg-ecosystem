@@ -625,7 +625,7 @@ fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
                     crate::rules::reveal::tests_revealed(&effects[previous], sentence)
                 });
             if paired {
-                check_steps(&sentence.steps)
+                Ok(())
             } else {
                 direct_sentence(sentence)
             }
@@ -638,12 +638,11 @@ fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
         condition: _,
         condition_kind: _,
         condition_position,
-        steps,
+        steps: _,
         otherwise,
         bindings: _,
         after_conditional,
     } = sentence;
-    check_steps(steps)?;
     let field = if after_conditional.is_some() {
         "afterConditional"
     } else if condition_position.is_some() {
@@ -661,24 +660,10 @@ fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
     ))
 }
 
-fn check_steps(steps: &[ast::Effect]) -> Result<(), Failure> {
-    if steps.iter().any(|step| {
-        matches!(step, ast::Effect::ChooseObject(choice)
-        if choice.per_permanent_type.as_ref().is_some_and(|each| each.types.is_some()))
-    }) {
-        return Err(unsupported(
-            "compose.step",
-            "per-player choice for listed permanent types needs APNAP selection and complement",
-        ));
-    }
-    Ok(())
-}
-
 fn core_sentence(
     steps: Vec<ast::Effect>,
     bindings: Option<Vec<ast::SentenceBindingsItem>>,
 ) -> Result<ast::Sentence, Failure> {
-    check_steps(&steps)?;
     Ok(ast::Sentence {
         condition: None,
         condition_kind: None,

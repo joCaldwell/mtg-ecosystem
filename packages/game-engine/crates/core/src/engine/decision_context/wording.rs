@@ -578,7 +578,11 @@ pub(super) fn describe(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionC
             let prompt = match slot {
                 Some(kind) => {
                     let name = kind.name().to_lowercase();
-                    let article = if name.starts_with(['a', 'e']) { "an" } else { "a" };
+                    let article = if name.starts_with(['a', 'e']) {
+                        "an"
+                    } else {
+                        "a"
+                    };
                     format!("Choose {article} {name} to keep")
                 }
                 None => "Choose permanents to keep".into(),

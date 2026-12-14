@@ -587,6 +587,17 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 };
                 scope.insert(*var, kind);
             }
+            // CR 101.4: the kept set of a per-type choice for each player.
+            Node::Choose {
+                var,
+                domain: ChoiceDomain::PerType { .. },
+                ..
+            } => {
+                if !matches!(task.bindings.get(var), Some(Binding::Objects(_))) {
+                    return Err("missing kept set binding".into());
+                }
+                scope.insert(*var, kir::RefKind::Pool);
+            }
             Node::Choose {
                 var,
                 domain: ChoiceDomain::Players { .. },

@@ -410,7 +410,12 @@ fn bound_set(
         });
         cards
     } else {
-        txn.kernel_set(frame, zone, &rest)?.0
+        // CR 101.4: a member bound by a choice for each player names the
+        // controller its slot reads.
+        match crate::engine::kir::resolved_kernel_set(txn, frame, Some(task), zone, &rest)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => Vec::new(),
+        }
     };
     objects.retain(|object| !excluded.contains(object));
     for id in owners {

@@ -8328,6 +8328,40 @@
               "starting"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 101.4, 101.4b: one choice from `domain` for each live player of\n`players`, made in APNAP order (the active player first, then turn\norder). While a member's choice is made, `BoundVar { id: member }` is\nthat player; it is decided by `decider`, or else by that player, who sees\nevery earlier member's choice. The choices are bound together as\n`var` (CR 101.4: the actions after them happen simultaneously). With\none `decider` for every member the order is still APNAP: each member's\nchoice is independent and known to the one chooser, so no order a\nchooser could take (CR 101.4c) reaches another outcome.",
+            "properties": {
+              "by": {
+                "const": "each",
+                "type": "string"
+              },
+              "decider": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "member": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "by",
+              "member",
+              "players"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -8422,6 +8456,31 @@
             "required": [
               "domain",
               "options"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One member of `set` with each of `types`, picked in that order\n(CR 101.4c); a type no member has is skipped, and a member already\npicked may be picked again for a later type (Tragic Arrogance and\nCataclysmic Gearhulk rulings). The picked members are bound as one\nset.",
+            "properties": {
+              "domain": {
+                "const": "per_type",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "types": {
+                "items": {
+                  "$ref": "#/definitions/CardTypeName"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "domain",
+              "set",
+              "types"
             ],
             "type": "object"
           },
@@ -27419,6 +27478,41 @@
               "starting"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 101.4, 101.4b: one choice from `domain` for each live player of\n`players`, made in APNAP order (the active player first, then turn\norder). While a member's choice is made, `BoundVar { id: member }` is\nthat player; it is decided by `decider`, or else by that player, who sees\nevery earlier member's choice. The choices are bound together as\n`var` (CR 101.4: the actions after them happen simultaneously). With\none `decider` for every member the order is still APNAP: each member's\nchoice is independent and known to the one chooser, so no order a\nchooser could take (CR 101.4c) reaches another outcome.",
+            "properties": {
+              "by": {
+                "const": "each",
+                "type": "string"
+              },
+              "decider": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "member": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "by",
+              "member",
+              "players"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -27513,6 +27607,31 @@
             "required": [
               "domain",
               "options"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One member of `set` with each of `types`, picked in that order\n(CR 101.4c); a type no member has is skipped, and a member already\npicked may be picked again for a later type (Tragic Arrogance and\nCataclysmic Gearhulk rulings). The picked members are bound as one\nset.",
+            "properties": {
+              "domain": {
+                "const": "per_type",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "types": {
+                "items": {
+                  "$ref": "#/definitions/CardTypeName"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "domain",
+              "set",
+              "types"
             ],
             "type": "object"
           },
@@ -36821,6 +36940,58 @@
             },
             "required": [
               "reason",
+              "previous"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. `previous` are the choices already made, each\nwith the player it was made for.",
+            "properties": {
+              "member": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "previous": {
+                "items": {
+                  "items": [
+                    {
+                      "format": "uint8",
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "reason": {
+                "const": "choose_for_each",
+                "type": "string"
+              },
+              "slot": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CardTypeName"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "reason",
+              "member",
+              "slot",
               "previous"
             ],
             "type": "object"
@@ -47973,6 +48144,41 @@
               "starting"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 101.4, 101.4b: one choice from `domain` for each live player of\n`players`, made in APNAP order (the active player first, then turn\norder). While a member's choice is made, `BoundVar { id: member }` is\nthat player; it is decided by `decider`, or else by that player, who sees\nevery earlier member's choice. The choices are bound together as\n`var` (CR 101.4: the actions after them happen simultaneously). With\none `decider` for every member the order is still APNAP: each member's\nchoice is independent and known to the one chooser, so no order a\nchooser could take (CR 101.4c) reaches another outcome.",
+            "properties": {
+              "by": {
+                "const": "each",
+                "type": "string"
+              },
+              "decider": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "member": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "by",
+              "member",
+              "players"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -48067,6 +48273,31 @@
             "required": [
               "domain",
               "options"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One member of `set` with each of `types`, picked in that order\n(CR 101.4c); a type no member has is skipped, and a member already\npicked may be picked again for a later type (Tragic Arrogance and\nCataclysmic Gearhulk rulings). The picked members are bound as one\nset.",
+            "properties": {
+              "domain": {
+                "const": "per_type",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "types": {
+                "items": {
+                  "$ref": "#/definitions/CardTypeName"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "domain",
+              "set",
+              "types"
             ],
             "type": "object"
           },
@@ -57463,6 +57694,58 @@
             },
             "required": [
               "reason",
+              "previous"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. `previous` are the choices already made, each\nwith the player it was made for.",
+            "properties": {
+              "member": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "previous": {
+                "items": {
+                  "items": [
+                    {
+                      "format": "uint8",
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "reason": {
+                "const": "choose_for_each",
+                "type": "string"
+              },
+              "slot": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CardTypeName"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "reason",
+              "member",
+              "slot",
               "previous"
             ],
             "type": "object"

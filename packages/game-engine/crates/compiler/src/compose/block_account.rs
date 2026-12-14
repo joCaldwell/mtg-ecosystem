@@ -895,7 +895,10 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
         N::Effect(effect) => {
             instruction_position(tree, path)?;
-            if !admitted_effect(effect) && !hand_choice(tree, path, effect) {
+            if !admitted_effect(effect)
+                && !hand_choice(tree, path, effect)
+                && !kept_choice(tree, path, effect)
+            {
                 return Err(match effect {
                     // A secret choice is hidden until revealed; the public
                     // choice never stands in for it.
@@ -1131,6 +1134,66 @@ fn hand_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
                 .iter()
                 .any(|node| matches!(node, ast::AbilityNode::Effect(effect) if object_evidence::inspects_hand(effect)))
     })
+}
+
+/// CR 101.4, 608.2c: a public choice of a kept set for each player (or by
+/// you, `for` each player) that the next step, or the first step of the
+/// next sentence, reads as "sacrifice the rest" (`rules::verbs::choose_object::keep`).
+fn kept_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
+    let ast::Effect::ChooseObject(choice) = effect else {
+        return false;
+    };
+    if choice.secret.is_some()
+        || (matches!(choice.who.as_ref(), ast::PlayerRef::You(_)) && choice.r#for.is_none())
+    {
+        return false;
+    }
+    let Some((sentence, step)) = path.rsplit_once("/steps/") else {
+        return false;
+    };
+    let Ok(step) = step.parse::<usize>() else {
+        return false;
+    };
+    let next_sentence = sentence.rsplit_once('/').and_then(|(list, index)| {
+        Some(format!(
+            "{list}/{}/steps/0",
+            index.parse::<usize>().ok()? + 1
+        ))
+    });
+    let next_step = format!("{sentence}/steps/{}", step + 1);
+    let reader = if tree.nodes.contains_key(&next_step) {
+        next_step
+    } else {
+        let Some(next_sentence) = next_sentence else {
+            return false;
+        };
+        next_sentence
+    };
+    tree.nodes.get(&reader).is_some_and(|nodes| {
+        nodes.iter().any(|node| {
+            matches!(node, ast::AbilityNode::Effect(ast::Effect::Sacrifice(sacrifice))
+                if matches!(sacrifice.what.as_ref(), ast::ObjectRef::Rest(_)))
+        })
+    })
+}
+
+/// The kept-set choice ([`kept_choice`]) whose "rest" the step `step`
+/// sacrifices: the step before it, or the last step of the sentence before.
+fn kept_choice_of(paths: &AbilityPaths<'_>, step: &str) -> Option<String> {
+    let choice = match previous_step(step) {
+        Some(previous) => previous,
+        None => {
+            let (sentence, _) = step.rsplit_once("/steps/")?;
+            let prior = prior_sentence(sentence)?;
+            if paths.effect(&format!("{prior}/steps/1")).is_some() {
+                return None;
+            }
+            format!("{prior}/steps/0")
+        }
+    };
+    matches!(paths.effect(&choice), Some(ast::Effect::ChooseObject(c))
+        if !matches!(c.who.as_ref(), ast::PlayerRef::You(_)) || c.r#for.is_some())
+    .then_some(choice)
 }
 
 /// The instruction list and (sentence, step) position of a step path.
@@ -3664,6 +3727,13 @@ impl<'a> Walker<'a> {
                         || matches!(&named, ResolvedRef::EventObject(event) if self.is_event_source(event));
                     self.refer(path.to_owned(), named);
                 }
+                // CR 101.4, 608.2c: "the rest" ("all other [pool]") of a
+                // kept set chosen for each player.
+                Reference::Object(ObjectRef::Rest(_))
+                    if let Some(choice) = step_of(path).and_then(|step| kept_choice_of(self.paths, step)) =>
+                {
+                    self.refer(path.to_owned(), step_result(choice, StepResultRole::Remainder));
+                }
                 // CR 608.2c: "the rest" are the objects of the one group a
                 // selection was drawn from that the selection left, as the
                 // remainder of the instruction that moves them.
@@ -3956,6 +4026,15 @@ impl<'a> Walker<'a> {
                 }
                 // CR 608.2c: resolved once every mention is recorded.
                 P::They(_) => self.player_anaphor(path, Pronoun::Personal),
+                // CR 608.2c: "that player" in the pool of a choice `for`
+                // each player is the member it is made for.
+                P::ThatPlayer(_)
+                    if let Some(step) = step_of(path)
+                        && matches!(self.paths.effect(step),
+                            Some(ast::Effect::ChooseObject(choice)) if choice.r#for.is_some()) =>
+                {
+                    self.refer(path.to_owned(), bound_var(&format!("{step}/for")));
+                }
                 P::ThatPlayer(_) | P::ThePlayer(_) => {
                     self.player_anaphor(path, Pronoun::Demonstrative);
                 }

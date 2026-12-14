@@ -3593,7 +3593,12 @@ impl<'a, 'e> Walk<'a, 'e> {
             // `member`; the body never does.
             Node::Choose {
                 var,
-                chooser: ChoiceBy::Each { member, players, decider },
+                chooser:
+                    ChoiceBy::Each {
+                        member,
+                        players,
+                        decider,
+                    },
                 domain,
                 body,
             } => {
@@ -3601,13 +3606,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if let Some(decider) = decider {
                     self.control_player(decider, true)?;
                 }
-                if !self.scan {
-                    if !matches!(players, PlayerExpr::EachPlayer) && !players.is_opponents_of_you() {
-                        return unaudited("a choice for each player needs a stable domain");
-                    }
-                    if decider.as_ref().is_some_and(|decider| !decider.is_you()) {
-                        return unaudited("one chooser for each player needs its controller");
-                    }
+                if !self.scan && decider.as_ref().is_some_and(|decider| !decider.is_you()) {
+                    return unaudited("one chooser for each player needs its controller");
                 }
                 self.bind(*member, RefKind::Player)?;
                 let set = match domain {
@@ -4896,6 +4896,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotToken
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. } => {}
+                // CR 101.4: the player a choice for each player binds.
+                Atom::ControlledBy {
+                    player: PlayerExpr::Is { who: Ref::BoundVar { id } },
+                } if bound_player(bound, *id) => {}
                 Atom::ControlledBy { player } => {
                     if !player.is_you() && !player.is_opponents_of_you() {
                         return unaudited("set controller");

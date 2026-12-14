@@ -101,7 +101,10 @@ fn slot(
             if min.is_negative() || max < min {
                 return Err("invalid kernel choice bounds".into());
             }
-            let (min, max) = (capped(&min, candidates.len()), capped(&max, candidates.len()));
+            let (min, max) = (
+                capped(&min, candidates.len()),
+                capped(&max, candidates.len()),
+            );
             (None, candidates, min, max)
         }
         _ => return Err("invalid choice for each player".into()),
@@ -114,7 +117,16 @@ fn slot(
     })
 }
 
-fn progress(task: &mut Task) -> Result<(&mut Vec<PlayerId>, &mut usize, &mut Vec<(PlayerId, ObjectId)>), String> {
+fn progress(
+    task: &mut Task,
+) -> Result<
+    (
+        &mut Vec<PlayerId>,
+        &mut usize,
+        &mut Vec<(PlayerId, ObjectId)>,
+    ),
+    String,
+> {
     let Stage::Ask(AskKind::Each {
         remaining,
         slot,
@@ -213,7 +225,14 @@ impl RulesTxn {
         }
         let member = *remaining.first().ok_or("missing member")?;
         if self.is_live(member) {
-            let open = slot(self, &task, &each_node(node)?, member, at, decider.unwrap_or(member))?;
+            let open = slot(
+                self,
+                &task,
+                &each_node(node)?,
+                member,
+                at,
+                decider.unwrap_or(member),
+            )?;
             if !open.candidates.is_empty() {
                 let objects = input.ok_or("missing choice for each player")?.objects()?;
                 if !(open.minimum..=open.maximum).contains(&objects.len())
@@ -222,7 +241,9 @@ impl RulesTxn {
                 {
                     return Err("invalid choice for each player".into());
                 }
-                progress(&mut task)?.2.extend(objects.into_iter().map(|o| (member, o)));
+                progress(&mut task)?
+                    .2
+                    .extend(objects.into_iter().map(|o| (member, o)));
             }
         }
         *progress(&mut task)?.1 += 1;
@@ -245,25 +266,34 @@ impl RulesTxn {
             return Err("missing choice for each player".into());
         };
         let member = *remaining.first().ok_or("missing member")?;
-        let open = slot(self, task, &each_node(self.node_at(task)?.0)?, member, *at, player)?;
+        let open = slot(
+            self,
+            task,
+            &each_node(self.node_at(task)?.0)?,
+            member,
+            *at,
+            player,
+        )?;
         if open.candidates.is_empty() {
             return Ok(None);
         }
         let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
-        Ok(Some(self.pick(
-            player,
-            Reason::ChooseForEach {
-                member,
-                slot: open.kind,
-                previous: picks.clone(),
-            },
-            open.candidates
-                .into_iter()
-                .map(|object| Candidate::Object { object })
-                .collect(),
-            bound(open.minimum)?,
-            bound(open.maximum)?,
-        )))
+        Ok(Some(
+            self.pick(
+                player,
+                Reason::ChooseForEach {
+                    member,
+                    slot: open.kind,
+                    previous: picks.clone(),
+                },
+                open.candidates
+                    .into_iter()
+                    .map(|object| Candidate::Object { object })
+                    .collect(),
+                bound(open.minimum)?,
+                bound(open.maximum)?,
+            ),
+        ))
     }
 
     /// The saved progress names the node's decider, its members left in
@@ -298,7 +328,10 @@ impl RulesTxn {
                 _ => return Err("invalid choice-for-each progress".into()),
             }
         }
-        let current = remaining.first().and_then(position).ok_or("invalid choice-for-each progress")?;
+        let current = remaining
+            .first()
+            .and_then(position)
+            .ok_or("invalid choice-for-each progress")?;
         let mut earlier = None;
         for (player, _) in picks {
             match position(player) {
