@@ -18,6 +18,7 @@ use vars::VarIds;
 
 mod activation_restrictions;
 mod alternate_spell;
+mod anchor_words;
 #[cfg(test)]
 mod antecedent_tests;
 pub(crate) mod attached_player;
@@ -647,7 +648,7 @@ fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
                     crate::rules::reveal::tests_revealed(&effects[previous], sentence)
                 });
             if paired {
-                check_steps(&sentence.steps)
+                Ok(())
             } else {
                 direct_sentence(sentence)
             }
@@ -660,12 +661,11 @@ fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
         condition: _,
         condition_kind: _,
         condition_position,
-        steps,
+        steps: _,
         otherwise,
         bindings: _,
         after_conditional,
     } = sentence;
-    check_steps(steps)?;
     let field = if after_conditional.is_some() {
         "afterConditional"
     } else if condition_position.is_some() {
@@ -683,24 +683,10 @@ fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
     ))
 }
 
-fn check_steps(steps: &[ast::Effect]) -> Result<(), Failure> {
-    if steps.iter().any(|step| {
-        matches!(step, ast::Effect::ChooseObject(choice)
-        if choice.per_permanent_type.as_ref().is_some_and(|each| each.types.is_some()))
-    }) {
-        return Err(unsupported(
-            "compose.step",
-            "per-player choice for listed permanent types needs APNAP selection and complement",
-        ));
-    }
-    Ok(())
-}
-
 fn core_sentence(
     steps: Vec<ast::Effect>,
     bindings: Option<Vec<ast::SentenceBindingsItem>>,
 ) -> Result<ast::Sentence, Failure> {
-    check_steps(&steps)?;
     Ok(ast::Sentence {
         condition: None,
         condition_kind: None,
@@ -1185,14 +1171,18 @@ fn compose_card(
     }
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.
-    let (mut resolution, typed_faces) = block_account::account(&card)?;
+    let (mut resolution, typed_faces) = block_account::account(&mut card)?;
     if resolution.face_count() != card.faces.len() || typed_faces.len() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
-    if typed_faces.iter().flatten().any(|ability| {
-        matches!(ability, ast::Ability::Triggered(triggered)
+    if typed_faces
+        .iter()
+        .flat_map(|(typed, _)| typed)
+        .any(|ability| {
+            matches!(ability, ast::Ability::Triggered(triggered)
             if matches!(*triggered.trigger, ast::Trigger::FinalChapterAbility(_)))
-    }) {
+        })
+    {
         return Err(unsupported(
             "compose.block",
             "trigger:final-chapter-ability",
@@ -1339,8 +1329,9 @@ fn compose_face(
     card_source: &CardSource,
     part: usize,
     (source, result): (SourceFace, ParseResult),
-    // The face's complete typed AST, decoded once by the block account.
-    typed_blocks: Vec<ast::Ability>,
+    // The face's complete typed AST, decoded and split once by the block
+    // account, and what an anchor-word split made of each block.
+    (typed_blocks, anchors): block_account::SplitBlocks,
     resolution: &resolution::Resolution,
     mut deferred: Option<&mut Blockers>,
 ) -> Result<Definition, Failure> {
@@ -1402,10 +1393,15 @@ fn compose_face(
     // CR 115.3: each printed block announces its own target occurrences.
     let mut slots = BTreeMap::new();
     let mut has_mode_cost = false;
+    // CR 614.12c: each anchor-word choice block's static ability index.
+    let mut anchor_choices = BTreeMap::new();
     for (block, ability) in canonical.into_iter().enumerate() {
         let refs = resolution.block_refs(block)?;
         // The block is one ability: one id space for its bound variables.
         let vars = VarIds::default();
+        // CR 614.12c: an anchor option may only add its triggered abilities.
+        let before = matches!(anchors[block], Some(anchor_words::Anchor::Option { .. }))
+            .then(|| definition.clone());
         // `lower` stops at the first failing block; `blockers` records the
         // first failure of each block and goes on to the next.
         let lowered = (|| -> Result<(), Failure> {
@@ -2672,6 +2668,28 @@ fn compose_face(
                     labels.triggered.push(label);
                     definition.triggered.push(ability);
                 }
+                // CR 614.12c: the choice block of an anchor-word split.
+                ast::Ability::AnchorWords(_) => {
+                    let Some(anchor_words::Anchor::Choice(words)) = &anchors[block] else {
+                        return Err(unsupported("compose.kind", "anchor-words"));
+                    };
+                    anchor_choices.insert(block, definition.static_abilities.len());
+                    definition.static_abilities.push(StaticAbility {
+                        functioning_zone: FunctioningZone::Battlefield,
+                        effect: StaticEffect::ChooseOnEntry {
+                            choice: kir::EntryChoiceSpec::Anchor {
+                                options: words
+                                    .iter()
+                                    .map(|word| kir::AnchorOption {
+                                        word: word.clone(),
+                                        triggered: vec![],
+                                    })
+                                    .collect(),
+                            },
+                        },
+                    });
+                    labels.statics.push(label);
+                }
                 _ => {
                     return Err(unsupported(
                         "compose.kind",
@@ -2734,6 +2752,16 @@ fn compose_face(
             }
             Ok(())
         })();
+        let lowered = lowered.and_then(|()| match (&anchors[block], before) {
+            (Some(anchor_words::Anchor::Option { choice, word }), Some(before)) => {
+                let choice = anchor_choices
+                    .get(choice)
+                    .copied()
+                    .ok_or_else(|| unsupported("compose.kind", "anchor-words:unlinked"))?;
+                anchor_words::link_option(&mut definition, &before, choice, *word)
+            }
+            _ => Ok(()),
+        });
         if let Err(failure) = lowered {
             match deferred.as_deref_mut() {
                 Some(found) => found.blocks.push((block_offset + block, failure)),

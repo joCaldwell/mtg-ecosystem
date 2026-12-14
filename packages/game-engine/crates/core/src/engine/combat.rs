@@ -564,14 +564,14 @@ fn block_rules_permit(
                 affects,
                 restriction: BlockRestriction::Blockers { only, filter },
             } => {
-                !txn.holder_scope(affects, holder, attacker)?
+                !txn.holder_scope(affects, holder.clone(), attacker)?
                     || txn.holder_matches(filter, holder.affecting(attacker), blocker)? == *only
             }
             StaticRule::Block {
                 affects,
                 restriction: BlockRestriction::Attackers { only, filter },
             } => {
-                !txn.holder_scope(affects, holder, blocker)?
+                !txn.holder_scope(affects, holder.clone(), blocker)?
                     || txn.holder_matches(filter, holder.affecting(blocker), attacker)? == *only
             }
             _ => true,

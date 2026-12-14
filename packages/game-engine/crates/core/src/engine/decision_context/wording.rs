@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
 };
 mod events;
 mod offers;
-pub(super) use offers::{activation, cast_route, cost_name, mode};
+pub(super) use offers::{activation, anchor_word, cast_route, cost_name, mode};
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
 /// instructed to go, never the result after replacements (CR 903.9b's
@@ -773,6 +773,24 @@ pub(super) fn describe(
                 }
                 .into(),
             )
+        }
+        // CR 101.4: the chosen permanents stay; the rest are sacrificed.
+        ChooseForEach { slot, .. } => {
+            commit = Some("Keep");
+            empty = Some("Keep none");
+            let prompt = match slot {
+                Some(kind) => {
+                    let name = kind.name().to_lowercase();
+                    let article = if name.starts_with(['a', 'e']) {
+                        "an"
+                    } else {
+                        "a"
+                    };
+                    format!("Choose {article} {name} to keep")
+                }
+                None => "Choose permanents to keep".into(),
+            };
+            ("Selection", prompt)
         }
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected => {
             let (prompt, action, none) =

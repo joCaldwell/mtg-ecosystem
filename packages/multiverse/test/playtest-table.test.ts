@@ -171,7 +171,8 @@ test("any hand card can be exiled face down with or without a Foretell mark", ()
     { hand: ["i"], exile: ["x"] });
   const { play, sent } = recorder(view);
   const menu = play.adapter.menu({ id: "i", ids: ["i"], group: ["i"], zone: "hand" });
-  for (const id of ["foretell", "exile-down"]) menu.find((item) => item.id === id)!.onSelect!();
+  // Without printed foretell, Foretell waits under More.
+  for (const id of ["foretell", "exile-down"]) [...menu, ...menu.find((item) => item.id === "more")!.items!].find((item) => item.id === id)!.onSelect!();
   const move = { type: "move", ids: ["i"], zone: "exile", row: undefined, index: undefined };
   assert.deepEqual(sent, [{ ...move, intent: "foretell" }, { ...move, face_down: true }]);
   const x = cardMaker(view, options)("x");
@@ -549,6 +550,8 @@ test("a permanent that entered this turn says so, and a roll reads as the live l
   assert.equal(cardMaker(view, options)("c").facts![0], "Entered this turn");
   const roll = { step: 1, turn: 1, seat: 1, kind: "roll", roll: { kind: "coin", coins: [{ heads: true, won: true }] } } as LogEntry;
   assert.equal(lineText(describe(view.session, roll)), "Opponent 1 flipped a coin: heads (won)");
+  const made = { step: 1, turn: 1, seat: 0, kind: "token", cards: ["creature"], count: 3, to: "battlefield" } as LogEntry;
+  assert.equal(lineText(describe(view.session, made)), "Created Test Creature ×3");
 });
 test("a drop on an attacker blocks it, the blocker names it, and marked damage steps on the counter panel", () => {
   const view = table([object("x", "creature", { owner: 1, controller: 1, attacking: 0 }), object("b", "walker"), object("c", "walker", { blocking: ["x"], damage: 2 })],
@@ -559,13 +562,15 @@ test("a drop on an attacker blocks it, the blocker names it, and marked damage s
   assert.deepEqual(sent, [{ type: "block", ids: ["b"], attackers: ["x"] }, { type: "damage", ids: ["b"], delta: 1 }]);
   assert.deepEqual(cardMaker(view, options)("c").marks!.map((m) => m.label), ["Damage marked", "Blocking Test Creature"]);
 });
-test("a permanent can attack any other permanent with tapping switched off", () => {
+test("a permanent can attack any other permanent with tapping switched off: its own side's under Your permanents, a land's Ring-bearer under More", () => {
   const view = table([object("bear", "creature"), object("land", "land", { row: "lands" }), object("down", "instant", { controller: 1, face_down: true })],
     { battlefield: ["bear", "land", "down"] }, [opponent(1)]);
   const { play, sent } = recorder(view, 0, 0, { tapAttackers: false });
   const menu = play.adapter.menu({ id: "land", ids: ["land"], group: ["land"], zone: "battlefield" });
-  menu.find((item) => item.id === "ring-bearer")!.onSelect!();
-  menu.find((item) => item.id === "attack")!.items!.find((item) => item.id === "attack-bear")!.onSelect!();
+  const sub = (id: string, list = menu) => list.find((item) => item.id === id)!.items!;
+  sub("more").find((item) => item.id === "ring-bearer")!.onSelect!();
+  assert.deepEqual(sub("attack").map((item) => item.id), ["attack-1", "attack-down", "attack-own"]);
+  sub("attack-own", sub("attack")).find((item) => item.id === "attack-bear")!.onSelect!();
   play.adapter.move(["land"], { zone: "battlefield", card: "down" });
   assert.deepEqual(sent, [{ type: "ring-bearer", seat: 0, id: "land" },
     { type: "attack", ids: ["land"], defender: 0, permanent: "bear" },

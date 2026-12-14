@@ -334,6 +334,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const single = ids.length === 1 ? objs[0] : null;
     const card = single ? s.cards[single.oracle_id] : null;
     const items: PlayMenuItem[] = [];
+    // Relevance, not rules: a row the card's printed data makes unlikely
+    // (Foretell without foretell, Ring-bearer on a noncreature, mana from a
+    // nonland without a mana ability) waits under More.
+    const more: PlayMenuItem[] = [];
+    const printedText = (id: string) => { const c = s.cards[f.objects[id].oracle_id]; return [c?.oracle_text, ...(c?.faces ?? []).map((x) => x.oracle_text)].join("\n"); };
     const flipItem = (): PlayMenuItem | null => single && card && card.faces.length > 1 && !(single.face_down && zone === "battlefield")
       ? { id: "flip", label: `Turn to ${faceOf(card, (single.face + 1) % card.faces.length).name}`, hint: "F", onSelect: () => flip([single.id]) }
       : null;
@@ -356,7 +361,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (onField) {
       const tapped = objs.every((o) => o.tapped);
       items.push({ id: "tap", label: tapped ? "Untap" : "Tap", hint: "T", onSelect: () => toggleTap(ids) });
-      if (single && host.addMana) items.push({ id: "mana", label: "Add mana", onSelect: () => host.addMana!(single.id) });
+      if (single && host.addMana) (single.face_down || kindOf(single.id) === "land" || (card && printedMana(faceOf(card, single.face).oracle_text).length) ? items : more)
+        .push({ id: "mana", label: "Add mana", onSelect: () => host.addMana!(single.id) });
     }
     const kinds = new Set(ids.map(kindOf));
     const castLabel = kinds.size === 1 && kinds.has("land") ? (zone === "hand" ? "Play land" : "Put onto battlefield")
@@ -369,7 +375,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (zone === "hand") items.push({ id: "put-down", label: "Put onto battlefield face down", onSelect: () => moveTo(ids, "battlefield", undefined, undefined, undefined, true) });
       if (zone === "hand" && host.putBack) items.push({ id: "put-back", label: "Put back on library", onSelect: () => host.putBack!(inTableOrder(ids)) });
       if (zone === "hand") items.push({ id: "reveal", label: "Reveal", onSelect: () => act({ type: "reveal", ids: inTableOrder(ids), ...mine }) });
-      if (zone === "hand") items.push({ id: "foretell", label: "Foretell",
+      if (zone === "hand") (ids.every((id) => /\bForetell\b/.test(printedText(id))) ? items : more).push({ id: "foretell", label: "Foretell",
         onSelect: () => moveTo(ids, "exile", undefined, undefined, "foretell") });
     }
     if (zone === "stack") items.push({ id: "resolve", label: kinds.size === 1 && kinds.has("spell") ? "Resolve to graveyard" : kinds.has("spell") ? "Resolve" : "Resolve to battlefield",
@@ -384,7 +390,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         onSelect: () => act({ type: "proliferate", ids: ids.filter((id) => Object.keys(f.objects[id].counters).length), player: false }) });
       if (single) {
         const bearer = players.find(({ seat }) => playerState(view, seat).ring_bearer === single.id);
-        items.push({ id: "ring-bearer", label: bearer ? "Clear Ring-bearer" : "Ring-bearer",
+        (bearer || looksCreature(single.id) ? items : more).push({ id: "ring-bearer", label: bearer ? "Clear Ring-bearer" : "Ring-bearer",
           onSelect: () => act({ type: "ring-bearer", seat: bearer?.seat ?? shown, id: bearer ? null : single.id }) });
         const manual = single.power != null || single.toughness != null;
         items.push({ id: "pt", label: "Set power/toughness", input: {
@@ -409,17 +415,23 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (onField) {
       const attacking = objs.some((o) => o.attacking !== null);
       const targets = players.filter(({ seat }) => objs.every((o) => o.controller !== seat));
+      // Ordering only, no restriction: players, each opponent's permanents
+      // in seat order, then the attackers' own side's under one submenu.
       const permanents = f.zones.battlefield.filter((id) => !ids.includes(id));
+      const own = (id: string) => objs.some((o) => o.controller === f.objects[id].controller);
+      const at = (id: string, i: number, own: boolean): PlayMenuItem => {
+        const seat = f.objects[id].controller;
+        const marked = ids.every((a) => attacksAt(a, seat, id));
+        return { id: `attack-${id}`, separated: i === 0, label: own ? name(id) : `${name(id)} (${seatName(view, seat)})`,
+          detail: marked ? "Attacking" : undefined, disabled: marked, onSelect: () => attack(ids, seat, id) };
+      };
+      const mine = permanents.filter(own);
       if (targets.length || permanents.length || attacking) items.push({ id: "attack", label: "Attack", items: [
         ...targets.map(({ seat, name: who }): PlayMenuItem => ({ id: `attack-${seat}`, label: who,
           detail: ids.every((id) => attacksAt(id, seat)) ? "Attacking" : undefined,
           disabled: ids.every((id) => attacksAt(id, seat)), onSelect: () => attack(ids, seat) })),
-        ...permanents.map((id, i): PlayMenuItem => {
-          const seat = f.objects[id].controller;
-          const marked = ids.every((a) => attacksAt(a, seat, id));
-          return { id: `attack-${id}`, separated: i === 0, label: `${name(id)} (${seatName(view, seat)})`,
-            detail: marked ? "Attacking" : undefined, disabled: marked, onSelect: () => attack(ids, seat, id) };
-        }),
+        ...players.flatMap(({ seat }) => permanents.filter((id) => !own(id) && f.objects[id].controller === seat).map((id, i) => at(id, i, false))),
+        ...(mine.length ? [{ id: "attack-own", label: "Your permanents", separated: true, items: mine.map((id) => at(id, 1, true)) }] : []),
         ...(attacking ? [{ id: "attack-none", label: "Remove from combat", separated: true, onSelect: () => attack(ids, null) }] : []),
       ] });
       // Blocks are marked per attacker: each toggles in or out of the first card's blocks.
@@ -486,6 +498,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
           ? `${t.name} (${t.keywords.join(", ")})` : t.name,
         detail: t.power != null && t.toughness != null ? `${t.power}/${t.toughness}` : undefined,
         onSelect: () => act({ type: "token", oracle_id: t.oracle_id, ...(maker ? { for: maker } : {}) }) })) });
+    if (more.length) items.push({ id: "more", label: "More", separated: true, items: more });
     if (objs.every((o) => o.token)) items.push({ id: "remove-token", label: "Remove token", tone: "cut", separated: !(single && onField) && !made.length,
       onSelect: () => act({ type: "remove-token", ids }) });
     return items;

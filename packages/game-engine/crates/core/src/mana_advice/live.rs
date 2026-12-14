@@ -316,6 +316,7 @@ fn mana_only_cast(
             | CostTerm::RemovePlayerCounters { .. }
             | CostTerm::RemoveSourceCounters { .. }
             | CostTerm::PlaceCounters { .. }
+            | CostTerm::RemoveChosenCounters { .. }
             | CostTerm::Loyalty { .. } => true,
         }) {
             return Some(false);

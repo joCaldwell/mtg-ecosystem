@@ -42,9 +42,35 @@ pub enum EntryChoiceSpec {
     Player {
         opponent: bool,
     },
+    /// CR 614.12c, 607.2m: one of the printed anchor words. Each word's
+    /// linked triggered abilities (indices into the definition's
+    /// `triggered`) exist only while it is the permanent's entry choice.
+    Anchor {
+        options: Vec<AnchorOption>,
+    },
+}
+
+/// CR 614.12c: one anchor word and the triggered abilities it marks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnchorOption {
+    pub word: String,
+    pub triggered: Vec<u32>,
 }
 
 impl EntryChoiceSpec {
+    /// CR 614.12c: the word whose choice keeps triggered ability `index`,
+    /// if an anchor word marks it.
+    pub fn linked_word(&self, index: u32) -> Option<&str> {
+        let Self::Anchor { options } = self else {
+            return None;
+        };
+        options
+            .iter()
+            .find(|option| option.triggered.contains(&index))
+            .map(|option| option.word.as_str())
+    }
+
     /// Whether the entering controller chooses a color (CR 105.1).
     pub fn is_color(&self) -> bool {
         matches!(self, Self::Color { .. })
@@ -252,6 +278,9 @@ pub enum StaticRule {
         action: PlayAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         use_limit: Option<TurnUseLimit>,
+        /// CR 118.9, 601.2f-h: what a graveyard cast under it pays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost: Option<PermissionCost>,
     },
     CastAsThoughFlash {
         affects: Scope,
@@ -2568,6 +2597,27 @@ impl crate::StaticAbility {
             {
                 invalid("entry-choice:excluding")
             }
+            // CR 614.12c: two distinct words, each marking triggered
+            // abilities of this definition that no other word marks.
+            StaticEffect::ChooseOnEntry {
+                choice: EntryChoiceSpec::Anchor { options },
+            } if !on_battlefield
+                || options.len() != 2
+                || options[0].word == options[1].word
+                || options.iter().any(|o| {
+                    o.word.trim().is_empty()
+                        || o.triggered.is_empty()
+                        || o.triggered
+                            .iter()
+                            .any(|&i| i as usize >= definition.triggered.len())
+                })
+                || options[0]
+                    .triggered
+                    .iter()
+                    .any(|i| options[1].triggered.contains(i)) =>
+            {
+                invalid("entry-choice:anchor")
+            }
             StaticEffect::ChooseOnEntry { .. } if on_battlefield => Ok(()),
             StaticEffect::ChooseOnEntry { .. } => invalid("entry-choice"),
             StaticEffect::EnterAsCopy {
@@ -3229,16 +3279,22 @@ impl crate::StaticAbility {
                         affects: affects @ Scope::Matching { .. },
                         action: PlayAction::Cast | PlayAction::Play,
                         use_limit: None,
+                        cost: None,
                     } => on_battlefield && condition.is_none() && spell_scope(affects),
+                    // CR 118.9, 702.34a: a card's own permission may carry an
+                    // alternative or added cost; a granted one only the
+                    // flashback "equal to that card's mana cost".
                     StaticRule::PlayPermission {
                         zone,
                         affects,
                         action,
                         use_limit,
+                        cost,
                     } => {
                         *zone == PlayZone::OwnGraveyard
                             && *action == PlayAction::Cast
                             && use_limit.is_none_or(|limit| limit.maximum > 0)
+                            && cost.as_ref().is_none_or(PermissionCost::valid)
                             && match affects {
                                 Scope::Source => {
                                     self.functioning_zone == crate::FunctioningZone::Graveyard
@@ -3248,6 +3304,9 @@ impl crate::StaticAbility {
                                     on_battlefield
                                         && definition.layout == crate::FaceLayout::Single
                                         && spell_scope(affects)
+                                        && cost.as_ref().is_none_or(|cost| {
+                                            use_limit.is_none() && cost.own_mana_flashback()
+                                        })
                                 }
                             }
                     }

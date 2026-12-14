@@ -141,17 +141,19 @@ mod object_evidence;
 use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
 
 /// The account Rust proves for `card` with each face's typed abilities,
-/// decoded once, or the located shape it declines, which rejects the card.
+/// decoded and split once (each face's lines become its split lines), or
+/// the located shape it declines, which rejects the card.
 pub(super) fn account(
-    card: &CardSource,
-) -> Result<(resolution::Resolution, Vec<Vec<ast::Ability>>), Failure> {
+    card: &mut CardSource,
+) -> Result<(resolution::Resolution, Vec<SplitBlocks>), Failure> {
     let mut faces = Vec::with_capacity(card.faces.len());
     let mut abilities = Vec::with_capacity(card.faces.len());
-    for (index, (source, face)) in card.faces.iter().enumerate() {
+    for (index, (source, face)) in card.faces.iter_mut().enumerate() {
         super::probe::at_face(index);
-        let blocks = match face_account(source, face)? {
+        let split = super::anchor_words::split(face)?;
+        let blocks = match face_account(source, face, split.typed)? {
             Ok((blocks, typed)) => {
-                abilities.push(typed);
+                abilities.push((typed, split.anchors));
                 blocks
             }
             Err(Decline(reason)) => {
@@ -178,6 +180,9 @@ pub(super) fn account(
 
 type FaceAccount = (Vec<resolution::BlockResolution>, Vec<ast::Ability>);
 
+/// A face's typed blocks and what an anchor-word split made of each.
+pub(super) type SplitBlocks = (Vec<ast::Ability>, Vec<Option<super::anchor_words::Anchor>>);
+
 /// CR 106.4, 106.6: mana kept until end of turn is unrestricted; a spend
 /// restriction or rider on it is refused before any sentence or operand
 /// is read.
@@ -199,11 +204,15 @@ fn kept_unit_rule(abilities: &[ast::Ability]) -> Result<(), Failure> {
     Ok(())
 }
 
-fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAccount>, Failure> {
+fn face_account(
+    source: &SourceFace,
+    face: &ParseResult,
+    typed: Option<Vec<ast::Ability>>,
+) -> Result<Proof<FaceAccount>, Failure> {
     if !face.ok || face.lines.iter().any(|line| !line.ok) {
         return Ok(Err(no("face:unparsed")));
     }
-    let Ok(mut typed) = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities") else {
+    let Some(mut typed) = typed else {
         return Ok(Err(no("face:abilities")));
     };
     copy_retarget::join_copy_retargets(&mut typed);
@@ -960,7 +969,10 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
         N::Effect(effect) => {
             instruction_position(tree, path)?;
-            if !admitted_effect(effect) && !hand_choice(tree, path, effect) {
+            if !admitted_effect(effect)
+                && !hand_choice(tree, path, effect)
+                && !kept_choice(tree, path, effect)
+            {
                 return Err(match effect {
                     // A secret choice is hidden until revealed; the public
                     // choice never stands in for it.
@@ -1059,6 +1071,9 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
             | A::Static(_)
             | A::Triggered(_)
     )
+        // CR 614.12c: an anchor-word choice is admitted once split from
+        // its options; an unsplit one is refused.
+        || matches!(ability, A::AnchorWords(anchor) if anchor.options.is_empty())
 }
 
 fn admitted_effect(effect: &ast::Effect) -> bool {
@@ -1198,6 +1213,66 @@ fn hand_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
                 .iter()
                 .any(|node| matches!(node, ast::AbilityNode::Effect(effect) if object_evidence::inspects_hand(effect)))
     })
+}
+
+/// CR 101.4, 608.2c: a public choice of a kept set for each player (or by
+/// you, `for` each player) that the next step, or the first step of the
+/// next sentence, reads as "sacrifice the rest" (`rules::verbs::choose_object::keep`).
+fn kept_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
+    let ast::Effect::ChooseObject(choice) = effect else {
+        return false;
+    };
+    if choice.secret.is_some()
+        || (matches!(choice.who.as_ref(), ast::PlayerRef::You(_)) && choice.r#for.is_none())
+    {
+        return false;
+    }
+    let Some((sentence, step)) = path.rsplit_once("/steps/") else {
+        return false;
+    };
+    let Ok(step) = step.parse::<usize>() else {
+        return false;
+    };
+    let next_sentence = sentence.rsplit_once('/').and_then(|(list, index)| {
+        Some(format!(
+            "{list}/{}/steps/0",
+            index.parse::<usize>().ok()? + 1
+        ))
+    });
+    let next_step = format!("{sentence}/steps/{}", step + 1);
+    let reader = if tree.nodes.contains_key(&next_step) {
+        next_step
+    } else {
+        let Some(next_sentence) = next_sentence else {
+            return false;
+        };
+        next_sentence
+    };
+    tree.nodes.get(&reader).is_some_and(|nodes| {
+        nodes.iter().any(|node| {
+            matches!(node, ast::AbilityNode::Effect(ast::Effect::Sacrifice(sacrifice))
+                if matches!(sacrifice.what.as_ref(), ast::ObjectRef::Rest(_)))
+        })
+    })
+}
+
+/// The kept-set choice ([`kept_choice`]) whose "rest" the step `step`
+/// sacrifices: the step before it, or the last step of the sentence before.
+fn kept_choice_of(paths: &AbilityPaths<'_>, step: &str) -> Option<String> {
+    let choice = match previous_step(step) {
+        Some(previous) => previous,
+        None => {
+            let (sentence, _) = step.rsplit_once("/steps/")?;
+            let prior = prior_sentence(sentence)?;
+            if paths.effect(&format!("{prior}/steps/1")).is_some() {
+                return None;
+            }
+            format!("{prior}/steps/0")
+        }
+    };
+    matches!(paths.effect(&choice), Some(ast::Effect::ChooseObject(c))
+        if !matches!(c.who.as_ref(), ast::PlayerRef::You(_)) || c.r#for.is_some())
+    .then_some(choice)
 }
 
 /// The instruction list and (sentence, step) position of a step path.
@@ -2218,6 +2293,8 @@ fn refs(
             ControllerRole::CardOwner
         }
         "static" => ControllerRole::StaticController,
+        // CR 614.12a: the permanent's controller-to-be chooses the word.
+        "anchor-words" => ControllerRole::StaticController,
         // CR 601.2b, 601.2f-h: the player casting the spell announces and
         // pays its additional costs.
         "additional-cost" => ControllerRole::ProspectiveCaster,
@@ -3877,6 +3954,13 @@ impl<'a> Walker<'a> {
                         || matches!(&named, ResolvedRef::EventObject(event) if self.is_event_source(event));
                     self.refer(path.to_owned(), named);
                 }
+                // CR 101.4, 608.2c: "the rest" ("all other [pool]") of a
+                // kept set chosen for each player.
+                Reference::Object(ObjectRef::Rest(_))
+                    if let Some(choice) = step_of(path).and_then(|step| kept_choice_of(self.paths, step)) =>
+                {
+                    self.refer(path.to_owned(), step_result(choice, StepResultRole::Remainder));
+                }
                 // CR 608.2c: "the rest" are the objects of the one group a
                 // selection was drawn from that the selection left, as the
                 // remainder of the instruction that moves them.
@@ -4179,6 +4263,15 @@ impl<'a> Walker<'a> {
                 }
                 // CR 608.2c: resolved once every mention is recorded.
                 P::They(_) => self.player_anaphor(path, Pronoun::Personal),
+                // CR 608.2c: "that player" in the pool of a choice `for`
+                // each player is the member it is made for.
+                P::ThatPlayer(_)
+                    if let Some(step) = step_of(path)
+                        && matches!(self.paths.effect(step),
+                            Some(ast::Effect::ChooseObject(choice)) if choice.r#for.is_some()) =>
+                {
+                    self.refer(path.to_owned(), bound_var(&format!("{step}/for")));
+                }
                 P::ThatPlayer(_) | P::ThePlayer(_) => {
                     self.player_anaphor(path, Pronoun::Demonstrative);
                 }

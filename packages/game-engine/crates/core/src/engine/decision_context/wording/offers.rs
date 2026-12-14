@@ -141,7 +141,15 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             "Take",
             "Take none",
         ),
-        Some(OwnerHand) => ("Return cards to hand", "Return", "Return none"),
+        Some(OwnerHand) => (
+            if max == 1 {
+                "Put a card into hand"
+            } else {
+                "Put cards into hand"
+            },
+            "Put",
+            "Put none",
+        ),
         Some(Battlefield { .. } | BattlefieldWithEffects { .. }) => {
             let land = max == 1
                 && matches!(effect.and_then(Node::verb),Some(Verb::Search {search,..}) if search.filter.0.contains(&Atom::Type{kind:CardKind::Land}));
@@ -269,6 +277,20 @@ pub(super) fn chosen(
                 "Place none",
             );
         }
+        RemoveCounters { counter, amount } => {
+            let kind = counter
+                .as_ref()
+                .map_or(String::new(), |c| format!("{} ", counter_name(c)));
+            return (
+                if *amount == Quantity::from(1) {
+                    format!("Remove {} {kind}counter", article(&kind))
+                } else {
+                    format!("Remove {amount} {kind}counters")
+                },
+                "Remove counters",
+                "Remove none",
+            );
+        }
     };
     (prompt.into(), action, "Use mana")
 }
@@ -278,6 +300,19 @@ fn request(frame: &Frame) -> Option<&ReplacementChoice> {
         return None;
     };
     Some(&order.request.as_ref()?.choice)
+}
+
+/// CR 614.12c: an anchor-word option is labelled with its printed word.
+pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8) -> Option<String> {
+    let Some(ReplacementChoice::Entry {
+        spec: EntryChoiceSpec::Anchor { options },
+    }) = request(frame)
+    else {
+        return None;
+    };
+    options
+        .get(usize::from(index))
+        .map(|option| option.word.clone())
 }
 
 pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
@@ -290,6 +325,7 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
                 EntryChoiceSpec::CreatureType => "Choose a creature type",
                 EntryChoiceSpec::Player { opponent: true } => "Choose an opponent",
                 EntryChoiceSpec::Player { .. } => "Choose a player",
+                EntryChoiceSpec::Anchor { .. } => "Choose one",
             },
             "Choose",
         ),

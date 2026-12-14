@@ -2,7 +2,7 @@ import type { Observation, SeatResume, VisiblePaidObject } from '@multiverse/gam
 import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { liveEffects, type EffectNames } from './live-effects.ts';
+import { byOther, liveEffects, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
@@ -414,6 +414,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const statics: PlayEffect[] = view.objects.flatMap((object) => (object.statics ?? []).map((line) => {
     const face = faceOf(object, printed, images);
     return { id: `${object.handle}:static:${line.index}`, text: line.text, ends: 'ongoing' as const, endsLabel: 'Static abilities', duration: 'printed',
+      by: byOther(object.controller, names),
       source: { name: face.name, image: face.image ?? null, id: aliases.get(object.handle) ?? object.handle } };
   }));
   const effects = [...liveEffects(view.effects ?? [], names), ...statics];
@@ -477,7 +478,8 @@ function objectState(object: VisibleObject, name: (player: number) => string): s
     object.activation_ban === 'all' ? "Its activated abilities can't be activated"
       : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
     !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
-      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}` : `Chosen player: ${name(choice.player)}`,
+      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}`
+      : choice.chosen === 'anchor' ? `Chosen: ${choice.word}` : `Chosen player: ${name(choice.player)}`,
   ].filter((fact): fact is string => fact !== null);
 }
 

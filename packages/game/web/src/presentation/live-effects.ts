@@ -65,6 +65,7 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
     id: effect.handle,
     text: said.text,
     source,
+    by: byOther(effect.origin.controller, names),
     affects: said.affects ?? null,
     ends: ends.ends,
     endsLabel: ends.label,
@@ -77,6 +78,9 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
   };
 }
 
+/** Another seat's effect names its controller: its oracle "you" is theirs. */
+export const byOther = (controller: number, names: EffectNames) => controller === names.viewer ? null : names.player(controller);
+
 /** CR 603.7, 603.7d-e: a delayed trigger waits for its event; it applies
  * nothing until then. Its text is the creating line, else its event as core
  * states it; never a guessed firing time. */
@@ -87,6 +91,7 @@ function delayedTrigger(effect: Delayed, names: EffectNames): PlayEffect {
     id: effect.handle,
     text: effect.text ?? delayedEvent(effect, names),
     source,
+    by: byOther(effect.controller, names),
     affects: null,
     ends: 'until',
     endsLabel: label,
@@ -209,11 +214,13 @@ function effectBody(effect: Resolved, names: EffectNames, source: string): Said 
     }
     case 'combat_prohibition': {
       const scope = effect.affects;
-      if (scope.scope === 'target') return { text: capital(requirement(effect.restriction, false, names)), ...one(scope.target) };
+      // A row that ends this turn or combat already says when: "attack this turn if able" (Bident of Thassa).
+      const once = ['turn', 'combat'].includes(effectDuration(effect, names, source).ends);
+      if (scope.scope === 'target') return { text: capital(requirement(effect.restriction, false, names, once)), ...one(scope.target) };
       // CR 611.2c: a class is read at each declaration, so it lights no cards.
       const noun = nounPhrase(scope.filter, 'creatures', names, effect.origin.controller);
       if (noun === null) return { text: fallback('Combat restriction', source), affects: null, table: true };
-      return { text: `${capital(noun)} ${requirement(effect.restriction, true, names)}`, affects: noun, table: true };
+      return { text: `${capital(noun)} ${requirement(effect.restriction, true, names, once)}`, affects: noun, table: true };
     }
     case 'continuous': {
       const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
@@ -419,8 +426,9 @@ function destination(to: Destination, source: string): string | null {
   }
 }
 
-/** CR 506.4, 508.1, 509.1: a combat rule, for one creature or (plural) a class. */
-export function requirement(rule: Requirement, plural: boolean, names: EffectNames): string {
+/** CR 506.4, 508.1, 509.1: a combat rule, for one creature or (plural) a class;
+ * `once` when its row ends this turn or combat, so the duration says when. */
+export function requirement(rule: Requirement, plural: boolean, names: EffectNames, once = false): string {
   if (typeof rule === 'object') {
     if ('designated' in rule) return plural ? 'are goaded' : 'is goaded';
     if ('attack_player' in rule) return `${plural ? 'attack' : 'attacks'} ${names.player(rule.attack_player.player)} if able`;
@@ -433,7 +441,7 @@ export function requirement(rule: Requirement, plural: boolean, names: EffectNam
     case 'cant_block': return 'can’t block';
     case 'cant_attack_or_block': return 'can’t attack or block';
     case 'cant_be_blocked': return 'can’t be blocked';
-    case 'attack_each_combat': return plural ? 'attack each combat if able' : 'attacks each combat if able';
+    case 'attack_each_combat': return `${plural ? 'attack' : 'attacks'}${once ? '' : ' each combat'} if able`;
     case 'assign_combat_damage_with_toughness': return plural
       ? 'assign combat damage equal to their toughness rather than their power'
       : 'assigns combat damage equal to its toughness rather than its power';

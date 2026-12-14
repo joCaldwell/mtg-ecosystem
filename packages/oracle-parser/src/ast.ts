@@ -913,6 +913,10 @@ export type Effect = EffectBase &
         /** "Secretly choose an opponent": the choice stays hidden from the
          * other players until it is revealed (CR 101.1, 701.20a). */
         secret?: true;
+        /** "For each player, you choose from among the permanents that player
+         * controls": `who` makes a separate choice from each of these
+         * players' own permanents ("that player" in `what`). */
+        for?: PlayerRef;
         /** CR 110.4, 205.2b, 608.2d: at most one from the pool per permanent
          * type, with the same multitype permanent eligible for multiple types. */
         perPermanentType?: { skipMissing: true; sameObjectForMultipleTypes: true; types?: string[] } }
@@ -3386,7 +3390,9 @@ export type ObjectRef =
   /** CR 702.95b: both members of a soulbond pair — `of` and the creature
    * it is paired with. Denotes nothing while `of` is unpaired. */
   | { ref: "soulbond-pair"; of: ObjectRef }
-  /** Complement of the selected objects in the contextual or stated pool. */
+  /** Complement of the selected objects in the contextual or stated pool.
+   * `own-preceding-choices`: the objects chosen from this player's own
+   * permanents by the preceding choice, whoever chose them. */
   | { ref: "rest"; of?: ObjectRef; exclude?: "own-preceding-choices" }
   /** All cards in the named player's personal zone, not the zone itself. */
   | { ref: "zone-cards"; zone: "graveyard" | "hand" | "library"; owner: PlayerRef }

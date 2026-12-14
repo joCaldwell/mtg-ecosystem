@@ -143,7 +143,7 @@
 .step[data-passed] { color: var(--game-muted); }
 .step[data-skipped]:not([aria-current]) { text-decoration: line-through rgb(255 255 255 / .3); }
 .step:hover:not([aria-current]) { background: rgb(255 255 255 / .05); color: var(--game-soft); }
-.step[aria-current] {
+.step[aria-current], .stepNow {
   background: var(--game-step-tile);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08);
   color: var(--game-text);
@@ -193,6 +193,8 @@
 /* A step's menu: a small chevron after its label, or a ▾ after its parts. */
 .stepChevron { width: 11px; height: 11px; margin-inline-start: -3px; }
 .stepMore { padding-inline: 5px; }
+/* The collapsed track's current step as its menu's trigger (≤80rem only). */
+.stepNow { display: none; }
 .stepMore .stepChevron { margin: 0; }
 /* A note on what the table did, such as what it passed for the viewer. */
 .chip {
@@ -262,7 +264,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 }
 
 /* Another seat's turn: its colour marks the step and the primary button. */
-.bar[data-seat] .step[aria-current] {
+.bar[data-seat] :is(.step[aria-current], .stepNow) {
   background: color-mix(in srgb, var(--game-bar-seat) 22%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-bar-seat) 40%, transparent);
 }
@@ -511,4 +513,6 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .substeps > .step[aria-current] { flex: 1; justify-content: center; }
   .substeps > .stepMore { display: inline-flex; }
   .substeps:not(:has([aria-current])) { display: none; }
+  .track:has(> .stepNow) > .trackRow > .step[aria-current] { display: none; }
+  .track > .stepNow { display: inline-flex; cursor: pointer; }
 }

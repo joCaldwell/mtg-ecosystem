@@ -18,6 +18,8 @@ export interface FitLane {
   readonly attached: number;
   /** Slots holding a stack of identical permanents: their edges raise the slot FIT.stackEdge. */
   readonly stacked?: number;
+  /** Stacks partly tapped: each is a tapped card wide, plus splitShift. */
+  readonly split?: number;
 }
 
 /** A player's chip in the band above the battlefield, the viewer's among
@@ -144,10 +146,18 @@ function bandWidth(width: number): number {
   return width - FIT.pad * 2;
 }
 
+/** How far a partly tapped stack's tapped part sits past a tapped card's
+ * place, so its edge behind the untapped part holds a badge 2.6em wide
+ * (the badges' font is clamp(10px, card * .085, 12px)): at most about 11px,
+ * at FIT.min; none from about 96px cards. Mirrors .split in PlayTable.module.css. */
+export function splitShift(card: number): number {
+  return Math.max(0, 2.6 * Math.min(12, Math.max(10, card * .085)) + 13 - card * (RATIO - 1));
+}
+
 /** A lane's width; an empty lane still renders, its padding and border. */
 function laneWidth(lane: FitLane, card: number): number {
   if (!lane.slots) return FIT.laneInline;
-  const slots = (lane.slots - lane.tapped) * card + lane.tapped * card * RATIO;
+  const slots = (lane.slots - lane.tapped) * card + lane.tapped * card * RATIO + (lane.split ?? 0) * splitShift(card);
   return FIT.laneInline + slots + FIT.slotGap * (lane.slots - 1) + lane.attached * FIT.tuck;
 }
 

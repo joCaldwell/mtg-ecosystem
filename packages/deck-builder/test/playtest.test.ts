@@ -149,6 +149,10 @@ test("counters stop at zero, and a mixed batch is one undo step", () => {
   assert.equal(t.view.session.frame.zones.battlefield.length, 2);
   assert.deepEqual({ ...t.view.session.frame.objects[a].counters }, {});
   assert.equal(t.view.session.future.length, 1);
+  // A counted token is one step and one counted line.
+  t.act({ type: "token", copy_id: a, count: 3 });
+  assert.equal(t.view.session.frame.zones.battlefield.length, 5);
+  assert.deepEqual(t.view.session.log.filter((e) => e.kind === "token").map((e) => [e.step, e.count]), [[t.view.session.frame.step, 3]]);
 });
 
 test("commander tax counts casts, not resolution or putting onto the battlefield", () => {

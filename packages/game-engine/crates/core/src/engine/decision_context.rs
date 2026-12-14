@@ -1107,7 +1107,7 @@ fn candidate_label(
         } => match (destination, grants_play) {
             (Zone::Exile, true) => "Exile and play".into(),
             (Zone::Exile, false) => "Exile".into(),
-            (Zone::Hand { .. }, _) => "Return to hand".into(),
+            (Zone::Hand { .. }, _) => "Put into hand".into(),
             (Zone::Command { .. }, _) => "Put in the command zone".into(),
             (Zone::Library { .. }, _) => "Put in the library".into(),
             (Zone::Graveyard { .. }, _) => "Put in the graveyard".into(),
@@ -1126,8 +1126,8 @@ fn candidate_label(
             }
         }
         Candidate::CardType { kind } => kind.name().into(),
-        Candidate::Instruction { index } => txn
-            .instruction_option_label(*index)
+        Candidate::Instruction { index } => wording::anchor_word(&txn.state.rules.frame, *index)
+            .or_else(|| txn.instruction_option_label(*index))
             .unwrap_or_else(|| format!("Option {}", u32::from(*index) + 1)),
         Candidate::Color { color } => wording::colour(color).into(),
         Candidate::ManaBundle { symbols } => symbols
