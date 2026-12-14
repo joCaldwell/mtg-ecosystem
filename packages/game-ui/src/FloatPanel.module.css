@@ -30,18 +30,13 @@
 }
 .panel:focus { outline: none; }
 
-/* Back, the title and ×, held at the top while the body scrolls. */
+/* Back, the title and ×. No fill of its own, so no band along the top. */
 .head {
-  position: sticky;
-  inset-block-start: calc(-1 * var(--game-float-inset));
-  z-index: 1;
   display: flex;
   align-items: center;
   gap: .5rem;
   margin: calc(-1 * var(--game-float-inset)) calc(-1 * var(--game-float-inset)) 0;
   padding: .625rem .625rem .375rem .875rem;
-  border-radius: var(--game-float-radius) var(--game-float-radius) 0 0;
-  background: inherit;
   font-size: .875rem;
 }
 .title { flex: 1; min-inline-size: 0; overflow: hidden; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; }

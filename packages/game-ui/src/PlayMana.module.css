@@ -144,3 +144,4 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
   scrollbar-width: thin;
 }
 .chooserMana { display: inline-flex; gap: .125rem; flex: none; }
+.chooser .chooserLabel { white-space: normal; overflow-wrap: anywhere; }

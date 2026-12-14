@@ -45,8 +45,10 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
     if (!element || entry) return;
     const back = refocus.current && list.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(refocus.current)}"]`);
     refocus.current = null;
+    if (!back) element.scrollTop = 0;
     // With nothing enabled, the menu itself takes focus, so its keys (Escape, Tab) still close it.
     (back || focusables(list.current)[0] || element).focus({ preventScroll: true });
+    if (back) back.scrollIntoView({ block: 'nearest' });
   }, [path, entry]);
   function close(how: 'outside' | 'inside') {
     if (closed.current) return;

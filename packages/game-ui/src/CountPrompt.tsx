@@ -78,7 +78,7 @@ export function CountPrompt(props: CountPromptProps) {
       <span className={float.stepper}>
         <button type="button" aria-label="One fewer" title="One fewer" disabled={!ok || n <= 1} onClick={() => step(-1)}><PlayIcon name="minus" /></button>
         <input ref={input} type="number" min={1} max={max} inputMode="numeric"
-          aria-label={stepper ? props.field ?? `Number of cards to ${verb.toLowerCase()}` : title}
+          aria-label={stepper ? props.field ?? `Number of cards to ${verb.toLowerCase()}` : `${title}: how many`}
           value={value} onChange={(e) => onChange(e.target.value)} onFocus={(e) => e.currentTarget.select()} />
         <button type="button" aria-label="One more" title="One more" disabled={ok && n >= max} onClick={() => step(1)}><PlayIcon name="plus" /></button>
       </span>

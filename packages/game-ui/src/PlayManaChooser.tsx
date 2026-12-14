@@ -40,7 +40,7 @@ export function PlayManaChooser({ choices }: { choices: readonly PlayManaChoice[
         return <button type="button" key={i} className={float.row} autoFocus={!i} aria-keyshortcuts={key}
           aria-label={[...choice.mana, choice.label].filter(Boolean).join(' ')} onClick={choice.choose}>
           {choice.mana.length > 0 && <span className={styles.chooserMana}>{choice.mana.map((color, j) => <PlayManaSymbol key={j} symbol={color} />)}</span>}
-          <span className={float.label}>{choice.label}</span>{key && <kbd className={float.kbd}>{key}</kbd>}
+          <span className={`${float.label} ${styles.chooserLabel}`}>{choice.label}</span>{key && <kbd className={float.kbd}>{key}</kbd>}
         </button>;
       })}
   </div>;
