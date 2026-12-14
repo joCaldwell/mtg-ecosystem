@@ -131,10 +131,13 @@ impl Shape {
 }
 
 /// A draft's shortfall from the most attack requirements it could obey.
+/// `joint` when the listed slots can all be added together, else they are
+/// alternatives.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unmet {
     pub shortfall: u32,
     pub slots: Vec<u32>,
+    pub joint: bool,
 }
 
 fn check_combat_allocation(
@@ -265,6 +268,9 @@ impl Shape {
         };
         let fits = |p: &[Vec<u32>]| check_picks(&relaxed, &others, p).is_ok();
         let mut unmet = Unmet::default();
+        // Each rule's slots are joint on their own; the union is joint only
+        // when every rule's is (a per-slot `min` always is).
+        let mut joint = true;
         // A `Filled` over attack slots counts their requirements (weights).
         let weighed: BTreeSet<u32> = rules
             .iter()
@@ -292,11 +298,18 @@ impl Shape {
                     slots: listed, min, ..
                 } if listed.iter().all(|s| attack(*s)) => {
                     let filled = listed.iter().filter(|s| !picks[**s as usize].is_empty());
-                    unmet.shortfall += min.saturating_sub(filled.count() as u32);
-                    unmet.slots.extend(listed.iter().filter(|&&s| {
-                        picks[s as usize].is_empty()
-                            && slots[s as usize].allowed.iter().any(|c| fits(&with(s, *c)))
-                    }));
+                    let deficit = min.saturating_sub(filled.count() as u32);
+                    unmet.shortfall += deficit;
+                    let open: Vec<u32> = listed
+                        .iter()
+                        .copied()
+                        .filter(|&s| {
+                            picks[s as usize].is_empty()
+                                && slots[s as usize].allowed.iter().any(|c| fits(&with(s, *c)))
+                        })
+                        .collect();
+                    joint &= open.len() <= deficit as usize;
+                    unmet.slots.extend(open);
                 }
                 // One joint optimum under the other rules; a paid edge
                 // counts only if the draft elected it, and is never proposed.
@@ -313,16 +326,26 @@ impl Shape {
                     let open = || edges.iter().filter(|e| e.free || chosen(e));
                     let best = crate::maximum_weight(open(), &others, &vec![vec![]; slots.len()]);
                     unmet.shortfall += u32::try_from(best - drafted).unwrap_or(0);
-                    let single: Vec<u32> = edges
+                    let single: Vec<&WeightedPick> = edges
                         .iter()
                         .filter(|e| e.free && !chosen(e))
                         .filter(|e| {
                             let p = with(e.slot, e.candidate);
                             weight(&p) > drafted && fits(&p)
                         })
-                        .map(|e| e.slot)
                         .collect();
-                    if single.is_empty() {
+                    // Single edges are listed only when they apply together.
+                    let mut seen = BTreeSet::new();
+                    let distinct = single.iter().all(|e| seen.insert(e.slot));
+                    let mut together = picks.to_vec();
+                    for e in &single {
+                        together[e.slot as usize] = vec![e.candidate];
+                    }
+                    if single.is_empty()
+                        || !distinct
+                        || !fits(&together)
+                        || weight(&together) != best
+                    {
                         // The optimum keeping the most draft picks.
                         let n = slots.len() as u32 + 1;
                         let kept: Vec<WeightedPick> = open()
@@ -338,7 +361,7 @@ impl Shape {
                             gained.then_some(i as u32)
                         }));
                     } else {
-                        unmet.slots.extend(single);
+                        unmet.slots.extend(single.iter().map(|e| e.slot));
                     }
                 }
                 _ => {}
@@ -346,6 +369,7 @@ impl Shape {
         }
         unmet.slots.sort_unstable();
         unmet.slots.dedup();
+        unmet.joint = joint;
         (unmet.shortfall > 0).then_some(unmet)
     }
 
