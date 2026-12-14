@@ -1883,7 +1883,7 @@ fn compose_face(
                                 cost: ObjectCost::Chosen(ChosenObjectCost {
                                     action: ChosenCostAction::Discard,
                                     filter: Pred::default(),
-                                    count: 1,
+                                    count: CostQuantity::fixed(1),
                                     minimum_power: None,
                                     another: false,
                                 }),

@@ -214,11 +214,14 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&typed);
     let cost_object = cost_object(&typed);
-    // CR 107.3a: X is announced for the mana cost or a required "pay X life".
+    // CR 107.3a: X is announced for the mana cost, a required "pay X
+    // life" or a required "X [objects]" term.
     let x_cost = source.mana_cost.contains("{X}")
         || typed.iter().any(|ability| {
             matches!(ability, ast::Ability::AdditionalCost(cost)
-                if cost.optional.is_none() && cost.costs.iter().any(crate::rules::pays_x_life))
+            if cost.optional.is_none() && cost.costs.iter().any(|cost| {
+                crate::rules::pays_x_life(cost) || super::costs::counts_x(cost)
+            }))
         });
     let linked_reads: Vec<_> = (0..typed.len())
         .map(|block| linked_exile::read_operands(&typed, block))
@@ -2246,11 +2249,14 @@ fn refs(
     };
     let x_announced = match kind {
         "spell" | "additional-cost" => x_cost,
-        "activated" => evidence.x_symbols.iter().any(|carrier| {
-            carrier
-                .strip_prefix("/costs/")
-                .is_some_and(|cost| cost.parse::<usize>().is_ok())
-        }),
+        "activated" => {
+            evidence.x_symbols.iter().any(|carrier| {
+                carrier
+                    .strip_prefix("/costs/")
+                    .is_some_and(|cost| cost.parse::<usize>().is_ok())
+            }) || matches!(typed, ast::Ability::Activated(block)
+                if block.costs.iter().any(super::costs::counts_x))
+        }
         "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
         "triggered" => match trigger {
             Some(ast::Trigger::Enters(_)) => self_event && x_cost && permanent,

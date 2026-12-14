@@ -158,7 +158,7 @@ fn modal_spells_triggers_activations_conditional_and_validation() {
     let ch = CostTerm::Object {
         cost: ObjectCost::Chosen(ChosenObjectCost {
             action: ChosenCostAction::Sacrifice,
-            count: 1,
+            count: CostQuantity::fixed(1),
             filter: Pred::default(),
             another: true,
             minimum_power: None,

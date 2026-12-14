@@ -739,7 +739,7 @@ fn priority_spell_with_grant(
                 }
                 ChosenCostAction::Sacrifice
                     if txn.sacrifice_candidates(player, &cost.filter).len()
-                        < cost.count as usize =>
+                        < cost.least_count() =>
                 {
                     return Err(RuleError::illegal(
                         "graveyard cast requires permanents to sacrifice",

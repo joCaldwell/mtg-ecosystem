@@ -369,10 +369,18 @@ fn object_cost_name(cost: &ChosenObjectCost) -> String {
         _ => None,
     });
     let noun = color.map_or_else(|| item.to_owned(), |color| format!("{color} {item}"));
-    if cost.count == 1 {
+    if cost.fixed_count() == Some(1) {
         format!("{verb} {} {noun}", article(&noun))
     } else {
-        counted(verb, cost.count, &noun)
+        object_count(verb, cost, &noun)
+    }
+}
+
+/// CR 107.3a: an X count reads "X" until it is announced.
+fn object_count(verb: &str, cost: &ChosenObjectCost, noun: &str) -> String {
+    match cost.fixed_count() {
+        Some(n) => counted(verb, n, noun),
+        None => format!("{verb} X {noun}s"),
     }
 }
 
@@ -400,7 +408,7 @@ pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) 
             [CostTerm::Mana { cost }] => row.mana = Some(cost.clone()),
             [term] if let Some(cost) = term.chosen_object() => {
                 let (verb, _, item) = object_terms(cost);
-                row.text = format!("Entwine — {}", counted(verb, cost.count, item));
+                row.text = format!("Entwine — {}", object_count(verb, cost, item));
             }
             _ => {}
         }
@@ -434,7 +442,7 @@ pub(super) fn escalate(txn: &RulesTxn) -> Option<String> {
         [term] => {
             let cost = term.chosen_object()?;
             let (verb, _, item) = object_terms(cost);
-            counted(verb, cost.count, item)
+            object_count(verb, cost, item)
         }
         _ => return None,
     };

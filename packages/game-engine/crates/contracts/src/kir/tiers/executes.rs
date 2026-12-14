@@ -152,7 +152,10 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                     CostQuantity::Fixed(n) => *n > Quantity::zero(),
                     CostQuantity::X => true,
                 }) || term.chosen_object().is_some_and(|cost| {
-                    cost.count == 1 && !cost.another && cost.minimum_power.is_none() && cost.valid()
+                    (cost.fixed_count() == Some(1) || cost.announces_x())
+                        && !cost.another
+                        && cost.minimum_power.is_none()
+                        && cost.valid_counting_x()
                 })
             })
             && p.optional_additional_costs
@@ -1190,7 +1193,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     if !a.cost.validate_terms(a.functioning_zone, false)
         || a.cost
             .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
-            && (a.x_mana != 0
+            && (a.announces_x()
                 || !a.hybrid_mana.is_empty()
                 || !a.cost_changes.is_empty()
                 || a.modal.is_some()
@@ -1234,11 +1237,15 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     }
     // CR 107.3a, 107.4e-f, 602.2b: a battlefield ability's X and hybrid or
     // Phyrexian symbols are announced before its targets and paid in its
-    // mana window; a modal ability or another zone has no announcement.
+    // mana window; a modal ability or another zone has no announcement. An
+    // X of chosen objects is announced the same way (CR 601.2b).
+    if (a.announces_x() || !a.hybrid_mana.is_empty())
+        && (a.functioning_zone != FunctioningZone::Battlefield || a.modal.is_some())
+    {
+        return cell("activated", "announced_mana");
+    }
     if (a.x_mana > 0 || !a.hybrid_mana.is_empty())
-        && (a.functioning_zone != FunctioningZone::Battlefield
-            || a.modal.is_some()
-            || a.cost.energy().is_some()
+        && (a.cost.energy().is_some()
             || a.cost.mana().is_none()
             || !a.hybrid_mana.iter().all(hybrid_symbol)
             // CR 119.4, 601.2h: a Phyrexian life payment beside a printed
@@ -1415,7 +1422,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.x_mana > 0,
+                a.announces_x(),
                 false,
                 super::activation_cost_object(a),
                 false,
@@ -2488,7 +2495,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     && match cost.action {
                         ChosenCostAction::Sacrifice => d.flashback.is_some(),
                         ChosenCostAction::Discard => {
-                            d.has_graveyard_discard() && cost.count == 1 && cost.filter.is_empty()
+                            d.has_graveyard_discard()
+                                && cost.fixed_count() == Some(1)
+                                && cost.filter.is_empty()
                         }
                         _ => false,
                     }

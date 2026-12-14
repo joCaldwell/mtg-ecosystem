@@ -372,7 +372,7 @@ fn life_x_limit(txn: &RulesTxn, stack: &StackInstance) -> Result<Option<Quantity
         || !program
             .additional_costs
             .iter()
-            .any(SpellCostTerm::announces_x)
+            .any(|term| matches!(term.life(), Some(CostQuantity::X)))
     {
         return Ok(None);
     }
@@ -668,7 +668,7 @@ fn finish_mana_frame(txn: &RulesTxn, mut cast: Casting) -> Result<Frame, String>
     Ok(
         if txn
             .mode_payment_objects(stack)?
-            .is_none_or(|(cost, eligible)| eligible.len() >= cost.count as usize)
+            .is_none_or(|(cost, eligible)| eligible.len() >= cost.least_count())
             && txn.can_pay_life(stack.controller, &phyrexian_life(&stack.hybrid_colors))?
             && (txn.delve_decision(&cast)?.is_some()
                 || txn.can_pay_announced(stack, &txn.mana_due(stack, &cast)?)?)
@@ -798,7 +798,7 @@ fn finish_announcement_payment(
                 "activation costs no longer payable"
             } else if txn
                 .mode_payment_objects(txn.top()?)?
-                .is_some_and(|(cost, eligible)| eligible.len() < cost.count as usize)
+                .is_some_and(|(cost, eligible)| eligible.len() < cost.least_count())
             {
                 "mode-cost objects no longer payable"
             } else if txn.can_pay_life(
@@ -837,7 +837,7 @@ fn stack_spell_payment(
         || !txn.can_pay_announced(stack, &cost)?
         || txn
             .mode_payment_objects(stack)?
-            .is_some_and(|(cost, eligible)| eligible.len() < cost.count as usize)
+            .is_some_and(|(cost, eligible)| eligible.len() < cost.least_count())
     {
         return Ok(None);
     }

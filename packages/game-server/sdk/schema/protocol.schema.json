@@ -14518,9 +14518,12 @@
                 "type": "boolean"
               },
               "count": {
-                "format": "uint32",
-                "minimum": 1,
-                "type": "integer"
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/CostQuantity"
+                  }
+                ],
+                "description": "CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with\nthe cost."
               },
               "filter": {
                 "$ref": "#/definitions/Pred"
@@ -34921,10 +34924,12 @@
                 "type": "boolean"
               },
               "count": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/CostQuantity"
+                  }
+                ],
+                "description": "CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with\nthe cost."
               },
               "filter": {
                 "$ref": "#/definitions/Pred"
@@ -55662,10 +55667,12 @@
                 "type": "boolean"
               },
               "count": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/CostQuantity"
+                  }
+                ],
+                "description": "CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with\nthe cost."
               },
               "filter": {
                 "$ref": "#/definitions/Pred"

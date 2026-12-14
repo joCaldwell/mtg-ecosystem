@@ -347,7 +347,7 @@ fn cost_terms_and_timing_restrictions() {
     let an = r#"{"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["creature"]},"count":{"amount":"fixed","value":1}}}"#;
     for row in [
         r#"[{"cost":"mana","symbols":["2"]},{"cost":"tap-self"},{"cost":"sacrifice","what":{"ref":"this","noun":"artifact"}}];Mana|TapSource|Source { action: Sacrifice }"#,
-        r#"[{"cost":"tap-self"},{"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["artifact"],"other":true},"count":{"amount":"fixed","value":2}}}];count: 2|another: true"#,
+        r#"[{"cost":"tap-self"},{"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["artifact"],"other":true},"count":{"amount":"fixed","value":2}}}];count: Fixed(Quantity(2))|another: true"#,
         r#"[{"cost":"mana","symbols":["B"]},{"cost":"pay-life","amount":{"amount":"fixed","value":1}},{"cost":"remove-counters","counter":{"type":"+1/+1"},"count":{"amount":"fixed","value":1},"from":{"ref":"this","noun":"creature"}}];PayLife|RemoveSourceCounters"#,
         r#"[{"cost":"sacrifice","what":{"ref":"this","noun":"artifact"}},$A];Source|Chosen"#,
     ] {

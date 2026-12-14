@@ -853,7 +853,7 @@ pub(super) fn crew(
             cost: ObjectCost::Chosen(ChosenObjectCost {
                 action: ChosenCostAction::Tap,
                 filter: Pred::creatures(),
-                count: 1,
+                count: CostQuantity::fixed(1),
                 minimum_power: Some(amount),
                 another: true,
             }),
@@ -1318,7 +1318,7 @@ pub(super) fn ninjutsu(
                         Atom::Attacking { defender: None },
                         Atom::Unblocked,
                     ]),
-                    count: 1,
+                    count: CostQuantity::fixed(1),
                     minimum_power: None,
                     another: false,
                 }),
@@ -1628,7 +1628,7 @@ pub(super) fn flashback(
                                 )
                                 .collect(),
                         ),
-                        count,
+                        count: CostQuantity::fixed(count),
                         minimum_power: None,
                         another: false,
                     }),

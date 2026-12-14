@@ -2079,7 +2079,7 @@ fn payment(costs: &[ast::Cost], x: Option<kir::Amount>) -> Result<ResolutionCost
             if x.is_none() =>
         {
             match super::costs::chosen::lower(cost) {
-                Ok(cost) if cost.count == 1 => Ok(ResolutionCost::Object {
+                Ok(cost) if cost.fixed_count() == Some(1) => Ok(ResolutionCost::Object {
                     cost: mtg_contracts::ObjectCost::Chosen(cost),
                 }),
                 _ => reject("payment_shape"),

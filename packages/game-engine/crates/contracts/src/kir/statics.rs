@@ -2230,7 +2230,7 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && a.functioning_zone == crate::FunctioningZone::Battlefield
         && a.restriction.is_none()
         && a.cost_changes.is_empty()
-        && a.x_mana == 0
+        && !a.announces_x()
         && a.hybrid_mana.is_empty()
         && a.modal.is_none()
         && a.cost.chosen().is_none_or(|c| {
