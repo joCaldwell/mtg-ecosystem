@@ -82,10 +82,10 @@ export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self =
   const candidate = host.candidate?.(seat.id) ?? null;
   // Candidates on a board the field does not show: the chip shows it.
   const choices = onShow && !showing ? candidateCount(seat.cards, host) : 0;
-  // A narrow seat gives its life steps' room to choices and keywords.
-  // The total still edits on click.
+  // A narrow seat gives its life steps' room to its name, choices and
+  // keywords. The total still edits on click.
   const keywordRoom = keywords.length > 1 ? FIT.seatTwoKeywords : FIT.seatOneKeyword;
-  const tight = width !== undefined && ((width < FIT.seatSteps && (candidate !== null || choices > 0))
+  const tight = width !== undefined && (width < FIT.seatNamed || (width < FIT.seatSteps && (candidate !== null || choices > 0))
     || (keywords.length > 0 && width < keywordRoom));
   const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
@@ -142,9 +142,9 @@ export function PlaySeatView({ seat, width, cells, rowStart, lit = false, self =
       <div className={styles.top}>
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
-          title={[seat.commander && `${seat.name} (${seat.commander})`, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
+          title={[seat.commander ? `${seat.name} (${seat.commander})` : seat.name, seat.hint ? `Show board (${seat.hint})` : 'Show board'].join('\n')}
           onClick={onShow}>{named}</button>
-          : <span className={styles.name} title={seat.commander && `${seat.name} (${seat.commander})`}>{named}</span>}
+          : <span className={styles.name} title={seat.commander ? `${seat.name} (${seat.commander})` : seat.name}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {candidate && <button type="button" className={styles.choose} title={candidate.label} aria-pressed={candidate.picked ?? false}
           aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}
