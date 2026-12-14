@@ -371,12 +371,8 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
     exec(&mut g, "to_turn 0; chk can_cast 0=y");
     // CR 400.2, 702.143a: the cast makes the foretold card public; every seat links it.
     let moves = g.capture_moves(|g| exec(g, "cast 0; t 4; req; chk cost=0+R; pay 1"));
-    assert!(
-        moves[..2]
-            .iter()
-            .all(|m| m == &[(Zone::Exile, Zone::Stack, true, true)]),
-        "{moves:?}"
-    );
+    let want = [(Zone::Exile, Zone::Stack, true, true)];
+    assert!(moves[..2].iter().all(|m| m == &want), "{moves:?}");
     exec(&mut g, "settle_stack; chk zone 4=G1; chk zone 0=G0");
 }
 
@@ -619,11 +615,7 @@ fn hideaway_play_reads_this_turns_attackers_and_per_opponent_damage() {
         );
         // CR 400.2, 702.75a: the played hidden card is public; every seat links it.
         let moves = g.capture_moves(|g| exec(g, outcome));
-        let want: &[_] = if outcome == plays {
-            &[(Zone::Exile, Zone::Battlefield, true, true)]
-        } else {
-            &[]
-        };
+        let want = &[(Zone::Exile, Zone::Battlefield, true, true)][..usize::from(outcome == plays)];
         assert!(moves[..2].iter().all(|m| m == want), "{moves:?}");
     }
 }
