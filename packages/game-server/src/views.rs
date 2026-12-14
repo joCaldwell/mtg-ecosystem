@@ -223,28 +223,18 @@ pub(crate) fn apply(base: &mut Value, changes: &ViewChanges) {
 
 #[cfg(test)]
 mod tests {
-    use mtg_core::{PlayerId, VisibleTableEvent, Zone};
     use serde_json::{Value, json};
 
     #[test]
     fn a_live_full_view_carries_the_advance_events_and_its_resume_form_none() {
         let at = |turn: u32| json!({"view": {"viewer": 0, "turn": {"number": turn}}});
-        let next = at(2);
-        let look = VisibleTableEvent::Revealed {
-            player: PlayerId(1),
-            from: Zone::Hand { owner: PlayerId(1) },
-            cards: vec!["oracle".into()],
-            source: None,
-            looked: true,
-        };
-        let encoded =
-            super::Encoded::view(Some(&at(1)), &next, &next.to_string(), "", vec![look]).unwrap();
+        let look = json!({"kind": "revealed", "player": 1, "from": {"zone": "hand", "owner": 1},
+            "cards": ["oracle"], "looked": true});
+        let events = vec![serde_json::from_value(look.clone()).unwrap()];
         let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
-        let (wire, latest) = (read(&encoded.wire), read(&encoded.latest));
-        assert_eq!(
-            (&wire["kind"], &wire["events"][0]["looked"]),
-            (&json!("view_replaced"), &json!(true))
-        );
+        let e = super::Encoded::view(Some(&at(1)), &at(2), &at(2).to_string(), "", events);
+        let (wire, latest) = e.map(|e| (read(&e.wire), read(&e.latest))).unwrap();
+        assert!(wire["kind"] == "view_replaced" && wire["events"] == json!([look]));
         assert!(latest.get("events").is_none() && latest["observation"] == wire["observation"]);
     }
 }
