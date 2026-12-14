@@ -8,7 +8,7 @@ import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTabl
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
-import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey } from '../web/src/session/effects/priority-stops.ts';
+import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey, type AbilityMute } from '../web/src/session/effects/priority-stops.ts';
 
 const labels = [{ handle: 'h-a', name: 'Card A' }, { handle: 'h-b', name: 'Card B' }, { handle: 'b-c', name: 'Card C' }];
 const click = (request: Decision, pick: NonNullable<ReturnType<typeof tablePick>>, draft: TableDraft, handle: string) =>
@@ -317,13 +317,14 @@ test('one-shot auto-pass, strict stop parsing, v1 migration and per-account pers
   assert.equal(loadStops('3', storage), FULL);
 
   const r: PassRule = { key: { origin: 'rule', label: 'Monarch' }, name: 'Monarch', whose: 'anyone', stopIfTargeted: true };
-  saveRules('1', 'g1', { every: [], game: [r] }, false, storage);
-  assert.deepEqual(loadRules('1', 'g1', storage), { every: [], game: [r] });
-  assert.deepEqual(loadRules('1', 'g2', storage), { every: [], game: [] });
-  for (let i = 0; i < 10; i++) saveRules('1', `x${i}`, { every: [r], game: [r] }, false, storage);
+  const m: AbilityMute = { key: { origin: 'printed', oracle: 'o-vitu', index: 0 }, name: 'Vitu-Ghazi' };
+  saveRules('1', 'g1', { every: [], game: [r], mutes: [m] }, false, storage);
+  assert.deepEqual(loadRules('1', 'g1', storage), { every: [], game: [r], mutes: [m] });
+  assert.deepEqual(loadRules('1', 'g2', storage), { every: [], game: [], mutes: [] });
+  for (let i = 0; i < 10; i++) saveRules('1', `x${i}`, { every: [r], game: [r], mutes: [m] }, false, storage);
   assert.equal(Object.keys(JSON.parse(store.get(rulesKey('1'))!).games).length, 8, 'old games\' rules are dropped');
-  saveRules('1', 'x9', { every: [r], game: [r] }, true, storage);
-  assert.deepEqual(loadRules('1', 'x9', storage), { every: [r], game: [] }, 'a game that ended drops its rules');
+  saveRules('1', 'x9', { every: [r], game: [r], mutes: [m] }, true, storage);
+  assert.deepEqual(loadRules('1', 'x9', storage), { every: [r], game: [], mutes: [] }, 'a game that ended drops its rules and mutes');
 });
 
 test('the main button names the top of the stack; the hidden tab title marks a move', () => {

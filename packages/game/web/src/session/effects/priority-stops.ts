@@ -1,6 +1,6 @@
-import { DEFAULT_STOPS, STOP_PRESETS, migrateStops, parseRules, parseStops, type PassRule, type PriorityStops } from '../../decisions/priority-stops.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, migrateStops, parseMutes, parseRules, parseStops, type AbilityMute, type PassRule, type PriorityStops } from '../../decisions/priority-stops.ts';
 
-export type { PassRule, PriorityStops };
+export type { AbilityMute, PassRule, PriorityStops };
 
 /** Stops and trigger rules are one account's preference in this browser
  * only: never journaled or sent to the host, and keyed by the product
@@ -11,7 +11,7 @@ type StopStorage = Pick<Storage, 'getItem' | 'setItem'>;
 const STOPS_KEY = 'multiverse.game.stops.v2';
 const OLD_STOPS_KEY = 'multiverse.game.stops.v1';
 const RULES_KEY = 'multiverse.game.pass-rules.v1';
-/** This-game rules are kept for this many recent games at most. */
+/** This-game rules and mutes are kept for this many recent games at most. */
 const KEPT_GAMES = 8;
 export function stopsKey(account: string): string {
   return `${STOPS_KEY}:${account}`;
@@ -44,12 +44,14 @@ export function saveStops(account: string | undefined, stops: PriorityStops, sto
   try { storage.setItem(stopsKey(account), JSON.stringify(stops)); } catch { /* kept for this page only */ }
 }
 
-/** Trigger rules: every game's, and this game's by game id. */
+/** Trigger rules, every game's and this game's, and this game's ability
+ * mutes, by game id. */
 export interface PassRules {
   readonly every: readonly PassRule[];
   readonly game: readonly PassRule[];
+  readonly mutes: readonly AbilityMute[];
 }
-export const NO_RULES: PassRules = { every: [], game: [] };
+export const NO_RULES: PassRules = { every: [], game: [], mutes: [] };
 interface SavedRules { every: unknown; games: Record<string, unknown> }
 function readRules(account: string, storage: StopStorage): SavedRules {
   const saved = read(storage, rulesKey(account)).value;
@@ -61,18 +63,19 @@ export function loadRules(account: string | undefined, game: string | null, stor
   if (!account || !storage) return NO_RULES;
   try {
     const saved = readRules(account, storage);
-    return { every: parseRules(saved.every), game: game ? parseRules(saved.games[game]) : [] };
+    const here = game ? saved.games[game] as { rules?: unknown; mutes?: unknown } | undefined : undefined;
+    return { every: parseRules(saved.every), game: parseRules(here?.rules), mutes: parseMutes(here?.mutes) };
   } catch { return NO_RULES; }
 }
-/** Saves the rules; `ended` drops this game's rules (the game is over).
- * Older games' rules beyond the last few are dropped. */
+/** Saves the rules; `ended` drops this game's rules and mutes (the game is
+ * over). Older games' beyond the last few are dropped. */
 export function saveRules(account: string | undefined, game: string | null, rules: PassRules, ended = false,
   storage: StopStorage | undefined = browserStorage()): void {
   if (!account || !storage) return;
   try {
     const saved = readRules(account, storage);
     const games = Object.entries(saved.games).filter(([id]) => id !== game);
-    if (game && !ended && rules.game.length) games.push([game, rules.game]);
+    if (game && !ended && (rules.game.length || rules.mutes.length)) games.push([game, { rules: rules.game, mutes: rules.mutes }]);
     storage.setItem(rulesKey(account), JSON.stringify({ every: rules.every, games: Object.fromEntries(games.slice(-KEPT_GAMES)) }));
   } catch { /* kept for this page only */ }
 }
