@@ -1251,7 +1251,16 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
     if producer.role != StepResultRole::Quantity {
         return Err(unproved());
     }
-    if producer.step == "/trigger" {
+    // CR 113.10, 603.2c: a granted ability reads its own occurrence.
+    // The innermost quote excludes both the granting trigger and outer quotes.
+    let quoted = references::in_quoted();
+    if quoted || producer.step == "/trigger" {
+        if quoted {
+            let (grant, _) = row.path.rsplit_once("/ability/").ok_or_else(unproved)?;
+            if producer.step.strip_suffix("/ability/trigger") != Some(grant) {
+                return Err(unproved());
+            }
+        }
         return if cx.event.supplies_amount(kir::EventAmountRole::Occurrence) {
             Ok(Amount::Var {
                 of: Ref::EventAmount,
