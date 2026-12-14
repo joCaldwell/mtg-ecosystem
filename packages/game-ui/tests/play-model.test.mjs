@@ -37,8 +37,8 @@ test("a stack with some cards tapped stays one slot, its tapped and untapped par
   assert.deepEqual([up.ids, up.card.id, down.ids, down.card.id], [["b", "d"], "d", ["a", "c"], "c"]);
   assert.equal(tappedParts(bear), null);
   assert.equal(tappedParts(groupCards([forest("f", true), forest("g", true)])[0]), null);
-  // The slot is a tapped card wide, with a stack's edges.
-  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1 });
+  // The slot is a tapped card wide, with a stack's edges and room for the tapped part's badges.
+  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1, split: 1 });
 });
 
 const zone = (id, cards = []) => ({ id, label: id, cards });
