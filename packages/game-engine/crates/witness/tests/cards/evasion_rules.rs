@@ -485,11 +485,7 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
             vec![(9, 1)],
             vec![(10, 1)],
         ),
-        (
-            "3B Forest",
-            vec![(9, 3), (10, 1), (11, 1)],
-            vec![(10, 1), (11, 1)],
-        ),
+        ("3B Forest", vec![(9, 3), (10, 1), (11, 1)], vec![(9, 3)]),
         (
             "3B Crawlspace",
             vec![(9, 3), (10, 1), (11, 3)],
@@ -546,16 +542,17 @@ fn goad_weighs_defenders_and_only_elected_attack_costs() {
         assert_eq!(reason(&good), None);
         g.reply(&d, good);
     }
-    // CR 701.15b: only a short creature gets a reason; unlimited, idle ones count every requirement.
-    let goaded = "Grizzly Bears attacks each combat if able and attacks a player other than";
-    let nine = format!("{goaded} Seat 1 and Seat 2 if able");
+    // CR 701.15b: only a short creature gets a reason; idle creatures sharing
+    // a requirement read as one group.
+    let nine = "Grizzly Bears must attack, a player other than Seat 1 and Seat 2 if able";
+    let goaded = "Grizzly Bears must attack, a player other than Seat 1 if able";
     assert_eq!(
         reasons,
         [
-            format!("2 more requirements can be obeyed: {nine}."),
-            format!("1 more requirement can be obeyed: {nine}."),
-            format!("4 more requirements can be obeyed: {nine}."),
-            format!("1 more requirement can be obeyed: {nine}; {goaded} Seat 1 if able."),
+            format!("{nine}."),
+            format!("{nine}."),
+            "Grizzly Bears ×2 must attack, a player other than Seat 1 if able.".to_owned(),
+            format!("{nine}; {goaded}."),
         ]
     );
 }
