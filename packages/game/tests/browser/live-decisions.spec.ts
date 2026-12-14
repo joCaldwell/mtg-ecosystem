@@ -53,6 +53,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
+  // The first attacker stands on the battlefield, where its attack requirement's mark shows.
+  if (mode === 'attack') hand[0]!.zone = { zone: 'battlefield' } as never;
   // Another seat's triggered ability on top of the stack, from a hand object's card.
   // `aimed`: it targets the viewer, so the safety valve stops for it.
   if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
@@ -64,6 +66,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
     ...(request.cancel ? { cancel: 'Cancel cast' } : {}),
     ...(mode === 'discard' ? { empty: 'Discard none' } : mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
+    ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 attacks each combat if able' }, { name: 'Card 2' }] } : {}),
     candidates: request.candidates.map((c, i) => ({
       text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
       verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Choose',
@@ -146,7 +149,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       if (options.unchecked) return;
       const { expected_revision: revision, token, draft } = incoming.postDataJSON();
       const admissible = mode !== 'attack' || JSON.stringify(draft.picks) !== '[[3],[]]';
-      await route.fulfill({ json: { protocol_version: 2, revision, token, admissible, gates_met: [] } }); return;
+      const reason = admissible ? {} : { reason: '1 more requirement can be obeyed: Card 1 attacks each combat if able.' };
+      await route.fulfill({ json: { protocol_version: 2, revision, token, admissible, gates_met: [], ...reason } }); return;
     }
     if (path.endsWith('/payment-advice') && incoming.method() === 'POST') {
       const asked = JSON.parse(incoming.postData()!); advised.push(asked);
@@ -423,13 +427,19 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   // Two choices: the first click arms the creature, a seat click pairs it.
   await attackers.first().click();
   await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
-  // A refused draft stays editable. Only confirmation waits for the next verdict.
-  await expect(page.getByRole('button', { name: 'Attack', exact: true })).toBeDisabled();
+  // A refused draft stays editable: core's reason shows only once Attack is
+  // pressed, sends nothing, and goes with the next pick.
+  const reason = page.getByRole('alert').filter({ hasText: '1 more requirement can be obeyed' });
+  await expect(page.getByTitle('Card 1 attacks each combat if able')).toBeVisible();
+  await expect(reason).toHaveCount(0);
+  await page.getByRole('button', { name: 'Attack', exact: true }).click();
+  await expect(reason).toBeVisible();
   // The second creature pairs at once even if the shared read slots are busy.
   await page.route('**/draft-check', route => route.fulfill({ status: 429 }), { times: 1 });
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
   await expect(page.getByRole('button', { name: /^Chosen: Attack\b/ })).toHaveCount(2);
   await expect(page.getByText('2 attackers', { exact: true })).toBeVisible();
+  await expect(reason).toHaveCount(0);
   await page.getByRole('button', { name: 'Attack', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[3],[3]]});

@@ -2351,12 +2351,15 @@ pub(crate) fn lower_token_recipe(
             return Err(unsupported("effects.token.keywords", "repeated changeling"));
         }
     };
-    // CR 702.16a: a token's fixed-colour protection lowers through the
-    // printed creature's mapping (each colour an independent ability).
+    // CR 702.16a, 702.14c: a token's fixed-colour protection and basic
+    // landwalk lower through the printed creature's mappings.
     let keywords = keywords
         .iter()
         .filter(|k| !changeling(k))
         .map(|k| {
+            if k.keyword == "landwalk" {
+                return crate::compose::keywords::landwalk(kind, k).map(|w| vec![w]);
+            }
             if k.keyword == "protection" && crate::compose::keywords::parameters(k) == ["from"] {
                 return crate::compose::keywords::fixed_color_protection(
                     CardKind::Creature,
