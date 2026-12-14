@@ -3806,10 +3806,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 // CR 608.2c: an earlier step's live result is read as the
                 // choice is offered (core `live_result`); a spell's own
-                // steps have no source permanent to act for.
+                // steps have no source permanent to act for. CR 701.17c: a
+                // mill's public cards need none, in a spell too.
                 if let SetExpr::LiveResult { zone, .. } = from {
                     self.set(from)?;
                     if !self.scan
+                        && *zone != ResultZone::MillDestination
                         && (*zone != ResultZone::Battlefield || self.env.context == Context::Spell)
                     {
                         return unaudited("live result choice");
@@ -4566,6 +4568,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             SetExpr::Revealed { .. }
                 | SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
+                    ..
+                }
+                | SetExpr::LiveResult {
+                    zone: ResultZone::MillDestination,
                     ..
                 }
         ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())

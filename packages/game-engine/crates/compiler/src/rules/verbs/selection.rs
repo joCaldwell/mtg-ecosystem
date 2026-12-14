@@ -355,3 +355,91 @@ pub(super) fn rest(
         _ => Err(reject("remainder_choice")),
     }
 }
+
+/// CR 701.17c, 400.7, 608.2c-d: "put a [filter] card from among the milled
+/// cards into your hand" chooses among the cards your earlier mill moved,
+/// each still in the public zone it reached, and moves the choice.
+pub(super) fn milled(
+    cx: &mut StepCx<'_>,
+    movement: &ast::EffectMoveZone,
+) -> Result<Option<Instruction>, Failure> {
+    let ast::ObjectRef::Filter(selected) = movement.what.as_ref() else {
+        return Ok(None);
+    };
+    let Some(ast::ObjectRef::Related(related)) = selected.filter.from_among.as_deref() else {
+        return Ok(None);
+    };
+    if !matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
+        if event.event == ast::ObjectRelationEventResultEvent::Mill
+            && event.period.is_none() && event.who.is_none())
+    {
+        return Ok(None);
+    }
+    let ast::EffectMoveZone {
+        // CR 608.2d: compose `optional` folds a printed "may".
+        optional: _,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        to,
+        from: None,
+        tapped: None,
+        controller: None,
+        order: None,
+        who: None,
+        entry: None,
+        ..
+    } = movement
+    else {
+        return Err(step("move-zone", "milled_modifier"));
+    };
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to,
+        group_constraints: None,
+        random: None,
+    } = selected.as_ref()
+    else {
+        return Err(reject("selection"));
+    };
+    let you = PlayerExpr::you(cx.context);
+    let to = inspected_destination(to, None, &you, false)?;
+    if to != Destination::OwnerHand {
+        return Err(step("move-zone", "milled_destination"));
+    }
+    let mut filter = (**filter).clone();
+    filter.from_among = None;
+    let mut pred = crate::operands::lower_card_filter(&filter)?;
+    pred.0
+        .extend(crate::operands::lower_card_filter(&related.filter)?.0);
+    let maximum = super::look::count(count)?;
+    let minimum = if *up_to == Some(true) { 0 } else { maximum };
+    super::card_result::milled(cx)?;
+    let var = cx.vars.bind().hold();
+    Ok(Some(Instruction::Kernel {
+        node: kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::decision(you),
+            domain: kir::ChoiceDomain::Objects {
+                set: SetExpr::LiveResult {
+                    step: 0,
+                    zone: kir::ResultZone::MillDestination,
+                    filter: pred,
+                },
+                minimum: kir::Amount::fixed(i64::from(minimum)),
+                maximum: kir::Amount::fixed(i64::from(maximum)),
+            },
+            body: Box::new(kir::Node::Do(Verb::Move {
+                what: SetExpr::Pool {
+                    pool: Ref::BoundVar { id: var },
+                },
+                to,
+            })),
+        },
+        source_block: cx.source_block,
+    }))
+}

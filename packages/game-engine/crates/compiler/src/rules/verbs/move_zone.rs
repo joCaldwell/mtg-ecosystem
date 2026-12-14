@@ -8,6 +8,9 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
 ) -> Result<Instruction, Failure> {
+    if let Some(instruction) = super::selection::milled(cx, movement)? {
+        return Ok(instruction);
+    }
     // CR 608.2d, 402.3: a printed "may" the sentence control doesn't peel
     // (a mode, a for-each body) applies the shared rule to the move lowered
     // without it: your choice of hand or graveyard cards. Every other move

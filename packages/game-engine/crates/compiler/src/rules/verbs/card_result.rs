@@ -1274,6 +1274,17 @@ pub(super) fn member_quantity_sequence(
     sequence
 }
 
+/// CR 701.17c: link the block's one mill as this step's result. Only
+/// the chooser's own mill is read: the pick moves cards to the chooser's
+/// hand, and another player's milled cards are not that player's to take.
+pub(super) fn milled(cx: &mut StepCx<'_>) -> Result<(), Failure> {
+    let index = link(cx, ResultFamily::Mill)?;
+    match cx.program.instructions[index].verb() {
+        Some(Verb::Mill { player, .. }) if player.is_you() => Ok(()),
+        _ => Err(step("move-zone", "milled_player")),
+    }
+}
+
 fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<usize, Failure> {
     // CR 700.2: a chosen mode reads only its own instructions, never an
     // earlier chosen mode's in the shared program.
