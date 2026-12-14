@@ -801,22 +801,22 @@ export function bandSeats(model: PlayTableModel, shown: string | undefined, open
 }
 
 /** How many choices the host offers among these cards, attachments
- * included (a card holding several counts each), quiet ones aside: a chip
- * whose board is not shown counts its own. */
+ * included (a card holding several counts each), quiet and chosen ones
+ * aside: a chip whose board is not shown counts its own. */
 export function candidateCount(cards: readonly PlayCard[], adapter: Pick<PlayAdapter, 'candidate'>): number {
   const offer = adapter.candidate?.bind(adapter);
   if (!offer) return 0;
   return cards.reduce((sum, card) => sum + [card, ...attachmentTree(card)].reduce((n, { id }) => {
     const candidate = offer(id);
-    return n + (candidate && !candidate.quiet ? Math.max(1, candidate.count ?? 1) : 0);
+    return n + (candidate && !candidate.quiet && !candidate.picked ? Math.max(1, candidate.count ?? 1) : 0);
   }, 0), 0);
 }
 
-/** How many choices the host offers among these piles' cards, quiet ones aside. */
+/** How many choices the host still offers among these piles' cards, quiet and chosen ones aside. */
 export function pileCandidates(piles: readonly PlayPile[] | undefined, adapter: Pick<PlayAdapter, 'candidate'>): number {
   const offer = adapter.candidate?.bind(adapter);
   if (!offer || !piles) return 0;
-  return piles.reduce((sum, pile) => sum + (pile.ids ?? []).filter((id) => { const c = offer(id); return c && !c.quiet; }).length, 0);
+  return piles.reduce((sum, pile) => sum + (pile.ids ?? []).filter((id) => { const c = offer(id); return c && !c.quiet && !c.picked; }).length, 0);
 }
 
 /** A lane's cards as the fit counts them. */
