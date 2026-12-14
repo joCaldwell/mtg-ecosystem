@@ -26,6 +26,17 @@ export interface GameSessionProps {
 /** Real session through the host-selected authenticated game endpoint. Requires
  * the coordinator's human-only bootstrap; authorization stays in memory. */
 export declare function GameSession(props: GameSessionProps): ReactElement;
+/** A finished game's final table as this tab kept it; opaque to hosts. */
+export interface FinalGame { readonly read: unknown; readonly metadata: unknown }
+/** `gameId`'s final table if this tab kept one (a session that reads an
+ * outcome keeps it); read it once, as the page opens. */
+export declare function loadFinalGame(gameId: string): FinalGame | null;
+/** Drops the kept final table of `gameId`, as the tab leaves that game. */
+export declare function forgetFinalGame(gameId: string): void;
+/** Keeps `gameId`'s final table for this tab; full or unavailable storage keeps none. */
+export declare function keepFinal(gameId: string, final: FinalGame): void;
+/** A kept final table, read-only: input is off and the bar names the winner. */
+export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 'bootstrapFile' | 'opening' | 'headingLevel'> & { readonly final: FinalGame }): ReactElement;
 /** Fixed-layout top bar and felt surface shown immediately while starting or opening a game. */
 export declare function LiveTableShell(props: {
   readonly account?: string | undefined;

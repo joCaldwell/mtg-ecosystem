@@ -180,7 +180,7 @@ fn core_cost_mechanics_table() {
             ],
             "empty; 0H Ghave, Guru of Spores; 0B Power Conduit; 0B Plains; 0B Swamp; 0B Forest*4; 0B Grizzly Bears; 0B Power Conduit; 0H Protection Magic; 0B Plains*2",
             "cast 0; pay 2..=6; settle; act 0; pay 7; req; chk offer_objs=0; pickc 0; settle; act 1; mode 1; t 8; req; chk offer_objs=0; pickc 0; settle; \
-             play 10 t=0 pay=11,12; chk ctr 0:+1=3; chk ctr 0:shield=1; act 9; mode 1; t 8; req; pickc 0; req; chk reason=ChooseValue; recover; pick 1; settle",
+             play 10 t=0 pay=11,12; chk ctr 0:+1=3; chk ctr 0:shield=1; act 9; mode 1; t 8; req; pickc 0; req; chk reason=ChooseValue; chk title 0=Power Conduit; recover; pick 1; settle",
             "ctr 0:+1=3; ctr 0:shield=0; tok 0=1; ctr 8:+1=2",
         ),
         (
@@ -413,7 +413,11 @@ fn cycling_flashback_and_concession_during_announcement() {
     let mut abandoned = g.fork();
     exec(&mut abandoned, "cast 0; pay -; restore");
     check(&abandoned, "stack=0; zone 0=G0");
-    exec(&mut g, "play 0 pay=3,4,5 check");
+    // CR 400.2, 702.34a: a cast from the graveyard publishes its move to every seat.
+    let moves = g.capture_moves(|g| exec(g, "play 0 pay=3,4,5 check"));
+    let yard = Zone::Graveyard { owner: PlayerId(0) };
+    let want = [(yard, Zone::Stack, true, true)];
+    assert!(moves[..2].iter().all(|m| m == &want), "{moves:?}");
     check(&g, "zone 0=E; hand 0=1; life 1=38; can_cast 0=n");
 
     // Corrosive Gale: concession during X or hybrid finishes validly; forged hybrid-before-X rejected.
@@ -487,30 +491,13 @@ fn delve_convoke_and_improvise_payments() {
             let ans = strat.choose_with_game(&view, &g).unwrap();
             g.reply(&d, ans);
             g.req();
-            assert_eq!(
-                g.state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|o| o.zone == Zone::Exile)
-                    .count(),
-                6
-            );
-            assert_eq!(
-                g.state.rules.stack.last().unwrap().total_cost.generic,
-                7.into()
-            );
+            check(&g, "exile=6; cost=7+U");
             assert_restorable(&g);
             break;
         }
-        if matches!(
-            d.reason,
-            Reason::ChosenObjectCost {
-                action: CostChoiceAction::Exile {
-                    from: mtg_contracts::CostCardZone::Graveyard
-                }
-            }
-        ) {
+        let from = mtg_contracts::CostCardZone::Graveyard;
+        let action = CostChoiceAction::Exile { from };
+        if d.reason == (Reason::ChosenObjectCost { action }) {
             assert_eq!(d.candidates.len(), 6);
             saw = true;
         }
@@ -530,6 +517,34 @@ fn delve_convoke_and_improvise_payments() {
     let unfunded = short.observe_seat(0).decision.unwrap();
     assert_eq!(unfunded.mana_hint, Some(ManaHint::Insufficient));
     assert!(unfunded.cancel);
+
+    use super::payment_advice::{DRUDGE_SKELETONS, GLORIOUS_ANTHEM};
+    let keep = record!("79638767-fbc7-451a-b29f-d93f2ac6f102");
+    let refuge = record!("07462467-e4a3-409e-bcef-9cc92ca4c299");
+    // Mana-only offers stay. A chosen discard needs a fundable assignment.
+    let discard = "Pegasus Refuge; 0H Island";
+    for (card, source, land, short) in [
+        (DRUDGE_SKELETONS, "Drudge Skeletons", "Forest", Some(true)),
+        (DRUDGE_SKELETONS, "Drudge Skeletons", "Swamp", Some(false)),
+        (keep, "Kher Keep", "Mountain", Some(true)),
+        (keep, "Kher Keep", "Mountain*2", Some(false)),
+        (refuge, discard, "Forest", None),
+        (refuge, discard, "Forest*2", Some(false)),
+    ] {
+        let board = format!("any; empty; 0B {source}; 0B {land}; 1B Glorious Anthem");
+        let mut g = setup(&[card, GLORIOUS_ANTHEM], &board);
+        g.req();
+        let d = g.observe_seat(0).decision.unwrap();
+        let object = g.handle_for(PlayerId(0), g.obj(0)).unwrap();
+        let ability = ActivatedAbilityIdentity::Printed { index: 0 };
+        let action = Action::ActivateAbility { object, ability };
+        let index = d.index(&Candidate::Action { action });
+        assert_eq!(index.is_some(), short.is_some(), "{board}");
+        let candidates = index.into_iter().collect();
+        let hint = ManaHint::ShortCasts { candidates };
+        let expected = short.unwrap_or(false).then_some(hint);
+        assert_eq!(d.mana_hint, expected, "{board}");
+    }
 
     // CR 601.2g–h, 702.51a: the Insect and both other creatures are
     // reserved, so the Drum cannot tap one. Emmara triggers only at payment.

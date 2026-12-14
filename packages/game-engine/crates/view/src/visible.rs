@@ -1712,6 +1712,24 @@ pub enum VisibleMoveReason {
     },
 }
 
+/// One declared attacker and what it attacks (CR 508.1b).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleAttack {
+    pub attacker: ObjectHandle,
+    pub defender: PlayerId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planeswalker: Option<ObjectHandle>,
+}
+
+/// One declared blocker and one attacker it blocks (CR 509.1a).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleBlock {
+    pub blocker: ObjectHandle,
+    pub attacker: ObjectHandle,
+}
+
 /// Cosmetic events local to one viewer's delta, in rules order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -1758,6 +1776,19 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         previous: Quantity,
         current: Quantity,
+    },
+    /// CR 508.1: the attack declaration, in declaration order, before any
+    /// trigger it causes. Creatures put onto the battlefield attacking never
+    /// "attacked" (CR 508.4) and appear in none. `combat` in the view stays
+    /// the authority; this event only places and attributes log lines.
+    AttackersDeclared {
+        attacks: Vec<VisibleAttack>,
+    },
+    /// CR 509.1: one block declaration, one row per blocker and attacker it
+    /// blocks. Blocks by effect are not declared (CR 509.4) and appear in
+    /// none. `combat` in the view stays the authority.
+    BlockersDeclared {
+        blocks: Vec<VisibleBlock>,
     },
     /// CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from
     /// `from`, named only by oracle id, once per reveal action, again on a

@@ -1125,6 +1125,8 @@ fn check_one(g: &Game, raw: &str) {
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
         // `progress S=J`: seat S's cost step counts as wire JSON J (`null`: none).
         "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
+        // `title S=T`: seat S's pending decision is titled T.
+        "title" => assert_eq!(context().name, rhs, "{raw}"),
         // `seen V,O=N`: seat V identifies N cards in seat O's hand.
         "seen" => {
             let (viewer, owner) = arg.split_once(',').expect("seen V,O=N");

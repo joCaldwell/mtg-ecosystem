@@ -88,9 +88,9 @@ pub(crate) struct StepCx<'a> {
     pub captured_event_object: Option<kir::EventObjectRole>,
     /// CR 603.7c: the account slot of the creator's captured target.
     pub captured_target: Option<i64>,
-    /// CR 113.6m: the ability functions from its card's graveyard, so its
-    /// own move "from your graveyard" lowers.
-    pub graveyard_source: bool,
+    /// CR 113.6m: the ability functions from its card's graveyard or hand,
+    /// so its own move "from your graveyard" or "from your hand" lowers.
+    pub own_zone_source: bool,
     /// The ability's bound-variable ids.
     pub vars: &'a VarIds,
     /// CR 601.2c: the member variable a per-player target's "that player"
@@ -101,6 +101,14 @@ pub(crate) struct StepCx<'a> {
 }
 
 impl StepCx<'_> {
+    fn bind_optional_target_group(
+        &mut self,
+        what: &ast::ObjectRef,
+    ) -> Result<Option<u32>, Failure> {
+        let announced = self.x.is_none();
+        bind_optional_target_group(self.program, self.slots, what, announced)
+    }
+
     pub(crate) fn act(&self, verb: Verb) -> Instruction {
         Instruction::act(verb, self.source_block)
     }
@@ -229,7 +237,15 @@ fn printed_target(
         }),
         other => other,
     };
-    bind_printed_target(cx.program, cx.slots, what, requirement, controller.as_ref())
+    let announced = cx.x.is_none();
+    bind_printed_target(
+        cx.program,
+        cx.slots,
+        what,
+        requirement,
+        controller.as_ref(),
+        announced,
+    )
 }
 
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
@@ -1059,7 +1075,14 @@ pub(crate) fn append_spell_effects(
         if target_group::counted(object) {
             declared = Some(object);
         } else {
-            bind_printed_target(program, slots, object, TargetRequirement::Permanent, None)?;
+            bind_printed_target(
+                program,
+                slots,
+                object,
+                TargetRequirement::Permanent,
+                None,
+                true,
+            )?;
         }
         if program.has_optional_targets() {
             return Err(reject());
@@ -1137,7 +1160,7 @@ pub(crate) fn append_spell_effects(
                 captured_result: scope.captured_result,
                 captured_event_object: scope.captured_event_object,
                 captured_target: scope.captured_target,
-                graveyard_source: scope.graveyard_source,
+                own_zone_source: scope.own_zone_source,
                 vars,
                 pick_player: None,
                 choice: None,
@@ -1215,7 +1238,7 @@ pub(crate) fn append_spell_effects(
                 captured_result: scope.captured_result,
                 captured_event_object: scope.captured_event_object,
                 captured_target: scope.captured_target,
-                graveyard_source: scope.graveyard_source,
+                own_zone_source: scope.own_zone_source,
                 vars,
                 pick_player: None,
                 choice: None,
@@ -2387,7 +2410,7 @@ mod tests {
             captured_result: None,
             captured_event_object: None,
             captured_target: None,
-            graveyard_source: false,
+            own_zone_source: false,
             vars: &crate::compose::vars::VarIds::default(),
             pick_player: None,
             choice: None,

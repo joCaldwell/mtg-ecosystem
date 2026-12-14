@@ -132,7 +132,8 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
 .symbol[data-state='no'] { opacity: .28; filter: grayscale(1); }
 /* Inline, so its spaces stay and a long prompt wraps as one run of text. */
 .text { display: inline; }
-.text > .symbol { vertical-align: middle; margin-inline: .0625rem; }
+.run { white-space: nowrap; }
+.run > .symbol { vertical-align: middle; margin-inline: .0625rem; }
 /* Float rows for mana options that are not one plain symbol each (Orbit otherwise). */
 .chooser {
   --game-mana-size: 1.25rem;

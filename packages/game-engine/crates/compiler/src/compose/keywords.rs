@@ -1967,7 +1967,7 @@ fn enchant_restriction(
     {
         return Err(reject("filter:cls"));
     }
-    crate::operands::lower_target_filter(f, None).map_err(|_| reject("filter"))
+    crate::operands::lower_target_filter(f, None, false).map_err(|_| reject("filter"))
 }
 
 /// The printed keyword form of a permanent enchant restriction, as the
@@ -2893,7 +2893,6 @@ pub(super) fn encore(
             player: PlayerExpr::you(Context::Triggered),
             what: SetExpr::Captured {},
             count: None,
-            greatest_power: false,
         },
     );
     Ok(ActivatedAbility {
@@ -3649,7 +3648,6 @@ pub(super) fn triggered(
                     player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
                     count: Some(kir::Amount::fixed(i64::from(n))),
                     what: SetExpr::battlefield(Pred::default()),
-                    greatest_power: false,
                 }),
                 block,
             ));

@@ -201,12 +201,16 @@ fn search_chosen_funding(
 }
 
 fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
-    use mtg_contracts::{ManaReplacementCondition, kir::StaticEffect};
+    use crate::query::production::static_interference;
+    use mtg_contracts::{
+        ManaReplacementCondition,
+        kir::{StaticEffect, Until},
+    };
 
     use effects::ResolvedEffectKind;
 
-    // A hidden-zone permission cannot change a battlefield payment. Only
-    // examine resolved changes that name a still-present permanent.
+    // CR 611.2c: resolved characteristic and control changes already
+    // have fixed recipients, but a condition can end the effect mid-payment.
     if txn
         .state
         .rules
@@ -214,9 +218,12 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
         .iter()
         .chain(&txn.state.rules.pending_effects)
         .any(|effect| match &effect.kind {
-            ResolvedEffectKind::Continuous { targets, .. } => targets
-                .iter()
-                .any(|&target| txn.is_battlefield_object(target)),
+            ResolvedEffectKind::Continuous { targets, .. } => {
+                matches!(effect.duration.until, Until::AsLongAs { .. })
+                    && targets
+                        .iter()
+                        .any(|&target| txn.is_battlefield_object(target))
+            }
             ResolvedEffectKind::MoveReplacement { .. } => true,
             _ => false,
         })
@@ -242,10 +249,8 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
             || txn
                 .static_abilities_in(object, FunctioningZone::Battlefield)?
                 .any(|effect| {
-                    matches!(
-                        effect,
-                        StaticEffect::Continuous { .. } | StaticEffect::Rule { .. }
-                    )
+                    // Every source may be a producer in the unbounded ceiling.
+                    static_interference(effect, true, |_| Some(())).unwrap_or(true)
                 })
         {
             return Ok(true);
@@ -385,13 +390,32 @@ fn chosen_funding_options(
     Ok(Some(options))
 }
 
+type Bound = (usize, [usize; 6]);
+
+pub(in crate::engine) struct ManaCeiling {
+    pub all: Bound,
+    sources: BTreeMap<ObjectId, Bound>,
+}
+
+impl ManaCeiling {
+    // CR 602.2b, 601.2h: every option counted by chosen_funding_options
+    // taps or sacrifices its source, so none can also pay this tap cost.
+    pub(in crate::engine) fn reserving(&self, source: ObjectId) -> Bound {
+        let (mut total, mut colors) = self.all;
+        if let Some((count, units)) = self.sources.get(&source) {
+            total -= count;
+            for (available, n) in colors.iter_mut().zip(units) {
+                *available -= n;
+            }
+        }
+        (total, colors)
+    }
+}
+
 /// Optimistic totals for display only. Count each source once toward the
 /// total but give it every colour it could make. A priced chain or an
 /// interfering effect leaves the hint unknown, just like chosen funding.
-pub(in crate::engine) fn mana_ceiling(
-    txn: &RulesTxn,
-    player: PlayerId,
-) -> Option<(usize, [usize; 6])> {
+pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Option<ManaCeiling> {
     if funding_has_interference(txn).ok()? {
         return None;
     }
@@ -408,6 +432,7 @@ pub(in crate::engine) fn mana_ceiling(
         colors[*color as usize] += amount.to_usize()?;
     }
     let mut priced = Vec::new();
+    let mut sources = BTreeMap::new();
     for object in txn
         .state
         .rules
@@ -434,10 +459,16 @@ pub(in crate::engine) fn mana_ceiling(
                 *max = n.max(*max);
             }
         }
+        if best > 0 {
+            sources.insert(object.id, (best, per_color));
+        }
         total = total.checked_add(best)?;
         for (available, n) in colors.iter_mut().zip(per_color) {
             *available += n;
         }
     }
-    Some((total, colors))
+    Some(ManaCeiling {
+        all: (total, colors),
+        sources,
+    })
 }

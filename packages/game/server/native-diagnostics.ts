@@ -60,7 +60,7 @@ export function nativeDiagnostics(sink?: GameDiagnosticSink) {
       const safe: NativeFileDetail = {};
       if (cause === "private_file" && detail) {
         const { file_scope, file_step, file_check, file_links } = detail;
-        if (file_scope !== undefined && ["bootstrap_guard", "bootstrap_seat", "status"].includes(file_scope)) safe.file_scope = file_scope;
+        if (file_scope !== undefined && ["bootstrap_guard", "bootstrap_seat", "operator", "status"].includes(file_scope)) safe.file_scope = file_scope;
         if (file_step !== undefined && ["guard", "lstat", "metadata", "read"].includes(file_step)) safe.file_step = file_step;
         if (file_check !== undefined && ["identity", "lifecycle", "owner", "links", "type", "mode", "size"].includes(file_check)) safe.file_check = file_check;
         if (file_links !== undefined && ["zero", "one", "multiple", "invalid"].includes(file_links)) safe.file_links = file_links;

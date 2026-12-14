@@ -439,22 +439,13 @@ fn validate_program(
     }) {
         return cell("target", format!("{}:{}", name(&t.domain), name(&context)));
     }
-    if p.targets
-        .iter()
-        .any(TargetSpec::mana_value_at_most_announced_x)
-        && !(announced_x
-            && context == Context::Spell
-            && p.targets.len() == 1
-            && p.variable_target_count().is_none()
-            && matches!(
-                p.targets[0].domain,
-                TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
-            ))
-    {
-        return cell(
-            "target",
-            "mana_value_requires_own_graveyard_and_announced_x",
-        );
+    // CR 107.3a, 107.3m: a trigger reading an earlier cast's X has
+    // no announcement of its own for these comparisons.
+    if !announced_x || context == Context::Triggered {
+        if p.targets.iter().any(TargetSpec::has_announced_x_bound) {
+            return cell("target", "comparison_requires_announced_x");
+        }
+        reject_unannounced_search_x(p)?;
     }
     // An X-sized target group needs an announced X. For an enters trigger
     // that X is the entering spell's (CR 107.3m), read from history when the
@@ -735,6 +726,21 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
     Some(verb)
 }
 
+fn reject_unannounced_search_x(p: &SpellProgram) -> Result<(), String> {
+    for Instruction::Kernel { node, .. } in &p.instructions {
+        if node.any_verb(&mut |verb| match verb {
+            kir::Verb::Search { search, .. } => search
+                .filter
+                .computed_bounds()
+                .any(kir::bound_reads_announced_x),
+            _ => false,
+        }) {
+            return cell("search", "comparison_requires_announced_x");
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
     if matches!(
         p.variable_target_count(),
@@ -746,10 +752,11 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
     ) || p.targets.iter().any(|t| {
         t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
-            || t.mana_value_at_most_announced_x()
+            || t.has_announced_x_bound()
     }) {
         return cell("target", "resolution_trigger_announcement");
     }
+    reject_unannounced_search_x(p)?;
     validate_target_bindings(p, None, false, None)
 }
 
@@ -1328,29 +1335,30 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             false,
         );
     }
-    // CR 113.6m, 110.4: a graveyard ability paying one fixed mana cost
-    // moves its own card; only a permanent card enters the battlefield
-    // (CR 702.84a's unearth among them).
-    if a.functioning_zone == FunctioningZone::Graveyard
+    // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana
+    // cost, or a hand ability moving its own card, moves that card; only a
+    // permanent card enters the battlefield (CR 702.84a's unearth among them).
+    if (a.functioning_zone == FunctioningZone::Graveyard
+        || a.functioning_zone == FunctioningZone::Hand && a.moves_own_zone_card())
         && let Some(cost) = a.cost.mana_only()
     {
-        let to_hand = a
-            .program
-            .instructions
-            .iter()
-            .any(|Instruction::Kernel { node, .. }| {
-                node.any_verb(&mut |verb| {
-                    matches!(
-                        verb,
-                        kir::Verb::Move {
-                            to: kir::Destination::OwnerHand,
-                            ..
-                        }
-                    )
-                })
-            });
-        if !a.moves_own_graveyard_card()
-            || (!to_hand
+        let to_battlefield =
+            a.program
+                .instructions
+                .iter()
+                .any(|Instruction::Kernel { node, .. }| {
+                    node.any_verb(&mut |verb| {
+                        matches!(
+                            verb,
+                            kir::Verb::Move {
+                                to: kir::Destination::Battlefield { .. },
+                                ..
+                            }
+                        )
+                    })
+                });
+        if !a.moves_own_zone_card()
+            || (to_battlefield
                 && !matches!(
                     d.characteristics.kind,
                     CardKind::Land
@@ -2061,11 +2069,40 @@ fn validate_face(d: &Definition, source: Option<&serde_json::Value>) -> Result<(
                 .chain(d.activated.iter().flat_map(ActivatedAbility::programs))
                 .chain(d.triggered.iter().flat_map(TriggeredAbility::programs))
                 .flat_map(|program| &program.instructions)
-                .any(|instruction| instruction.source_block() as usize >= labels.blocks.len()))
+                .any(|instruction| instruction.source_block() as usize >= labels.blocks.len())
+            || !labels.clauses.is_sorted_by(|a, b| a.at < b.at)
+            || labels
+                .clauses
+                .iter()
+                .any(|clause| clause.text.is_empty() || !clause_in_range(d, labels, clause.at)))
     {
         return Err("invalid source label provenance".into());
     }
     surfaces(d)
+}
+
+/// Whether a clause key names a block, or a grant change, of `d`.
+fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::ClauseAt) -> bool {
+    let grant = |changes: &[kir::Change], change: u32| {
+        matches!(
+            changes.get(change as usize),
+            Some(kir::Change::GrantAbility { .. })
+        )
+    };
+    match at {
+        crate::ClauseAt::Followup { block } => (block as usize) < labels.blocks.len(),
+        crate::ClauseAt::Static {
+            static_ability,
+            change,
+        } => matches!(
+            d.static_abilities.get(static_ability as usize).map(|s| &s.effect),
+            Some(StaticEffect::Continuous { changes, .. }) if grant(changes, change)
+        ),
+        crate::ClauseAt::Step { step, change } => matches!(
+            d.grant_steps().get(step as usize),
+            Some((_, Verb::Continuous { changes, .. })) if grant(changes, change)
+        ),
+    }
 }
 
 /// CR 107.4e-f: a two-color hybrid symbol names two distinct colors and a

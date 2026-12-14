@@ -7,7 +7,7 @@ use crate::{
     ipc::{WorkerCommand, WorkerErrorCode, WorkerReply},
     protocol::{
         self, CommandDecoder, CommandExecutionStatus, PaymentAdviceRequest, PaymentAdviceResponse,
-        PublicManifest, RejectionReason, SubmissionResult,
+        PublicManifest, RejectionReason, SeatResume, SubmissionResult,
     },
 };
 use axum::{
@@ -144,6 +144,16 @@ impl Host {
         id: &str,
         headers: &HeaderMap,
     ) -> Result<(Arc<HostedMatch>, u8), StatusCode> {
+        match self.authorize(id, headers)? {
+            (item, Principal::Seat(seat)) => Ok((item, seat)),
+            (_, Principal::Operator) => Err(StatusCode::UNAUTHORIZED),
+        }
+    }
+    fn authorize(
+        &self,
+        id: &str,
+        headers: &HeaderMap,
+    ) -> Result<(Arc<HostedMatch>, Principal), StatusCode> {
         if !valid_match_id(id) {
             return Err(StatusCode::NOT_FOUND);
         }
@@ -157,12 +167,24 @@ impl Host {
         if values.next().is_some() {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let seat = item
-            .credentials
-            .authenticate_seat(value)
-            .ok_or(StatusCode::UNAUTHORIZED)?;
-        Ok((item, seat))
+        let principal = match item.credentials.authenticate_seat(value) {
+            Some(seat) => Principal::Seat(seat),
+            // Supervision reads seat 0, so a revoked seat 0 revokes it too.
+            None if item.credentials.seats[0].is_some()
+                && item.credentials.authenticate_operator(value) =>
+            {
+                Principal::Operator
+            }
+            None => return Err(StatusCode::UNAUTHORIZED),
+        };
+        Ok((item, principal))
     }
+}
+enum Principal {
+    Seat(u8),
+    /// The host-only operator capability; the relay forwards only the human
+    /// seat's bearer, so browsers never hold or present it.
+    Operator,
 }
 fn valid_match_id(id: &str) -> bool {
     !id.is_empty()
@@ -493,9 +515,20 @@ async fn resume(
     Query(query): Query<ResumeQuery>,
     request: Request,
 ) -> Response {
-    let (item, seat) = match host.authenticate(&id, request.headers()) {
+    let (item, principal) = match host.authorize(&id, request.headers()) {
         Ok(value) => value,
         Err(status) => return failure(status),
+    };
+    let seat = match principal {
+        Principal::Seat(seat) => seat,
+        // Supervision reads the lifecycle's human seat once, on its own permit.
+        Principal::Operator if query.after.is_none() && query.wait_ms.is_none() => {
+            return match read_body(request.into_body(), 0).await {
+                Ok(body) if body.is_empty() => checked(item.broker.supervise(0).await),
+                _ => failure(StatusCode::BAD_REQUEST),
+            };
+        }
+        Principal::Operator => return failure(StatusCode::BAD_REQUEST),
     };
     let wait = match (query.after, query.wait_ms) {
         (None, None) => None,
@@ -518,7 +551,10 @@ async fn resume(
             return broker_failure(error);
         }
     }
-    match item.broker.resume(seat).await {
+    checked(item.broker.resume(seat).await)
+}
+fn checked(resume: Result<SeatResume, BrokerError>) -> Response {
+    match resume {
         Ok(resume) => match protocol::checked_resume(&resume) {
             Ok(body) => response(StatusCode::OK, body),
             Err(_) => failure(StatusCode::SERVICE_UNAVAILABLE),

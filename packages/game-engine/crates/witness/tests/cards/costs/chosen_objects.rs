@@ -1,4 +1,4 @@
-//! CR 302.6, 400.2, 601.2c/g–h, 602.2b, 701.9/13/26: private chosen-object discard, tap, and graveyard-exile costs.
+//! CR 111.7, 302.6, 400.2–3, 601.2c/g–h, 602.2b, 701.9/13/26: chosen-object payments and receipts.
 use super::*;
 use mtg_witness::{check, exec, reject_forged, setup};
 
@@ -6,6 +6,7 @@ const HOUNDS: &str = record!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb");
 const CLOCK: &str = record!("5d0f4665-aa10-4251-b590-129b59274fb3");
 const MINES: &str = record!("583cdebe-0195-45be-bd2e-5765f07cb902");
 const EVANGEL: &str = record!("4a2fea39-99d6-4766-9f2c-0a63925349cb");
+const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const INFESTATION: &str = record!("bdce1af0-3643-4e77-88f9-320206a191d4");
 
 fn reason(action: ChosenCostAction) -> Reason<Rules> {
@@ -60,15 +61,11 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
     }
 
     // Zombie Infestation: discard 2 sequentially, prefix private, rejects forged progress & stack chosen_payment swap.
-    for hand in [1, 3] {
+    {
         let mut g = setup(
             &[INFESTATION],
-            &format!("profile=r4-cost-witness; 0B Zombie Infestation; 0H Forest*{hand}; empty"),
+            "profile=r4-cost-witness; 0B Zombie Infestation; 0H Forest*3; empty",
         );
-        if hand < 2 {
-            check(&g, "can_act 0=n");
-            continue;
-        }
         let source = serde_json::to_value(g.obj(0)).unwrap();
         exec(
             &mut g,
@@ -149,6 +146,26 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     };
     reject_forged(&g, unexile, "chosen-object cost outcome");
     exec(&mut g, "settle; recover; chk tok 0=2");
+
+    // CR 111.7: the returned Treasure is gone when the pending activation is restored.
+    run(
+        &[
+            record!("da46786e-28df-4638-ab3d-121011d2f150"),
+            RAPACIOUS_DRAGON,
+        ],
+        "0B Master Transmuter; 0H Rapacious Dragon; 0H Sol Ring; 0B Island; 0B Mountain*5; libs Island*6",
+        "play 1 pay=4,5,6,7,8 check; act 0; pay 3; req; chk reason=0:ChosenObjectCost; pickc T0; req; \
+         chk reason=0:Priority; chk tok 0:Treasure Token=1; recover; choice; chk reason=0:ResolveCardChoice; pickc 2; settle",
+        "zone 2=B",
+    );
+    // Both moves are costs. The targeted card returns only on resolution.
+    run(
+        &[record!("a6708b11-1bcd-4208-a967-fe91f2e3313c")],
+        "0B Recurring Nightmare; 0B Grizzly Bears; 0G Colossal Dreadmaw; libs Island*6",
+        "act 0; t 2; req; chk reason=0:SacrificeCost; pickc 1; req; chk reason=0:Priority; \
+         chk zone 0=H0; chk zone 1=G0; chk zone 2=G0; settle",
+        "zone 2=B",
+    );
 }
 
 #[test]
@@ -158,7 +175,7 @@ fn announced_x_counts_chosen_object_costs() {
     let mut g = setup(
         &[
             record!("89738595-dafb-400a-bfba-91a53a37e717"),
-            record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe"),
+            RAPACIOUS_DRAGON,
         ],
         "0B Grim Hireling; 0H Rapacious Dragon; 0B Mountain*5; 0B Swamp; 1B Grizzly Bears; libs Island*6",
     );

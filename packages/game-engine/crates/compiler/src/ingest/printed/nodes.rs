@@ -186,6 +186,25 @@ impl<'a> BlockNodes<'a> {
         starts
     }
 
+    /// Each recorded node's printed end in the block text.
+    pub(super) fn ends(
+        &self,
+        offset: usize,
+        lines: &[Line<'_>],
+    ) -> std::collections::BTreeMap<String, usize> {
+        self.entries
+            .iter()
+            .filter_map(|node| {
+                let (span, _) = runs(node);
+                let TokenRun([line, _, end]) = span.last()?;
+                Some((
+                    path(node).to_owned(),
+                    lines[*line as usize].tokens[*end as usize - 1].n[1] as usize - offset,
+                ))
+            })
+            .collect()
+    }
+
     /// Innermost node covering every token in the run, or the root for
     /// tokens outside any credited extent.
     pub(super) fn owner(&self, [line, start, end]: [u32; 3]) -> &str {

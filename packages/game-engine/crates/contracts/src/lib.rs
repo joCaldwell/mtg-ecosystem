@@ -2276,6 +2276,39 @@ pub struct SourceLabels {
     pub mana: Vec<u32>,
     #[serde(default)]
     pub statics: Vec<u32>,
+    /// CR 603.7, 603.12, 113.10: a block's own printed clause for a
+    /// follow-up trigger or a quoted grant, sorted by `at`; a block with
+    /// none shows its line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clauses: Vec<SourceClause>,
+}
+/// The printed text of one ability within its block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SourceClause {
+    pub at: ClauseAt,
+    pub text: String,
+}
+/// Where a clause belongs on its face: a block's delayed or reflexive
+/// trigger, or one grant change of a static ability or of a grant step
+/// (`Definition::grant_steps`).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ClauseAt {
+    Followup { block: u32 },
+    Static { static_ability: u32, change: u32 },
+    Step { step: u32, change: u32 },
+}
+impl SourceLabels {
+    /// The clause recorded at `at`.
+    pub fn clause(&self, at: ClauseAt) -> Option<&str> {
+        self.clauses
+            .binary_search_by_key(&at, |clause| clause.at)
+            .ok()
+            .map(|i| self.clauses[i].text.as_str())
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -2842,6 +2875,17 @@ impl Definition {
     /// by position here (`ResolvedChange::GrantAbility`, a spell rule's
     /// trigger).
     pub fn grant_steps(&self) -> Vec<(u32, &kir::Verb)> {
+        self.walk_programs().1
+    }
+
+    /// Every program of this face, those its grant steps give included,
+    /// in `grant_steps`' order; the programs of delayed and reflexive
+    /// triggers are within them.
+    pub fn face_programs(&self) -> Vec<&SpellProgram> {
+        self.walk_programs().0
+    }
+
+    fn walk_programs(&self) -> (Vec<&SpellProgram>, Vec<(u32, &kir::Verb)>) {
         let mut programs: Vec<&SpellProgram> = self
             .spell_programs()
             .chain(self.activated.iter().flat_map(ActivatedAbility::programs))
@@ -2854,8 +2898,9 @@ impl Definition {
             .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
             .collect();
         programs.reverse();
-        let mut steps = vec![];
+        let (mut walked, mut steps) = (vec![], vec![]);
         while let Some(program) = programs.pop() {
+            walked.push(program);
             let mut found = vec![];
             for Instruction::Kernel { node, source_block } in &program.instructions {
                 node.each_node(&mut |node| {
@@ -2881,7 +2926,7 @@ impl Definition {
                 }
             }
         }
-        steps
+        (walked, steps)
     }
 
     /// CR 114.4: the static abilities this face's emblem steps give, in
