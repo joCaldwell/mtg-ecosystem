@@ -230,11 +230,11 @@ fn program_for<'a>(
         return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
     }
     if let StackKind::Triggered {
-        ability: EffectiveTriggerAbility::Followup { creator },
+        ability: EffectiveTriggerAbility::Followup { creator, cursor },
         ..
     } = stack.kind
     {
-        return Ok(txn.resolution_trigger_program(creator)?);
+        return Ok(txn.resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?);
     }
     if stack.kind.is_spell() {
         return Ok(spell_program(
@@ -258,9 +258,11 @@ pub(in crate::engine) fn ability_program<'a>(
     match kind {
         StackKind::Spell => Err("a spell is not an ability".to_string().into()),
         StackKind::Triggered { ability, .. } => match ability {
-            EffectiveTriggerAbility::Followup { creator } => {
-                Ok(txn.resolution_trigger_program(*creator)?)
-            }
+            EffectiveTriggerAbility::Followup { creator, cursor } => Ok(txn
+                .resolution_trigger_program(ResolutionTriggerKey {
+                    creator: *creator,
+                    cursor: *cursor,
+                })?),
             EffectiveTriggerAbility::Intrinsic { index } => {
                 let ability = txn
                     .face_definition(source)?

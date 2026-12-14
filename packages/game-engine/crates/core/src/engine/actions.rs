@@ -857,6 +857,7 @@ fn validate_resolving_children(
     txn.validate_additional_cost_entry(txn.entry(frame.stack_id)?)?;
     txn.validate_condition_cache(frame)?;
     txn.validate_target_facts(frame)?;
+    txn.validate_departed_captures(frame)?;
     let entry = txn.entry(frame.stack_id)?;
     let program = txn.program_for(entry)?;
     if frame.entrant_draw.is_some() {

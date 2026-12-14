@@ -546,7 +546,30 @@ export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle 
         Stack{busy && <span className={styles.peekCount}>{count}</span>}
         {busy && <svg className={styles.peekCaret} viewBox="0 0 12 12"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>}
       </span>
-      <span className={styles.peekName} aria-hidden="true">{name ?? 'Empty'}</span>
+      <span className={styles.peekName} aria-hidden="true" data-peek-top={top?.id}>{name ?? 'Empty'}</span>
     </button>
   </div>;
+}
+
+/** A host's departure beat for object `id` while the stack only peeks
+ * (PlayStackPeek, list closed): over `ms`, the drawer's flight, the name
+ * lifts out of the peek's slot and fades, then the next name fades in.
+ * Returns the animations (none when the peek does not show `id`, or under
+ * reduced motion) so the host can finish them with its beat. */
+export function departPeek(root: ParentNode, id: string, ms: number): Animation[] {
+  const name = root.querySelector<HTMLElement>(`[data-play-peek] [data-peek-top="${CSS.escape(id)}"]`);
+  const slot = name?.closest<HTMLElement>('[data-play-peek]');
+  if (!name || !slot || ms < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) return [];
+  const at = slot.getBoundingClientRect(), box = name.getBoundingClientRect();
+  const ghost = name.cloneNode(true) as HTMLElement;
+  ghost.removeAttribute('data-peek-top');
+  ghost.classList.add(styles.peekGhost!);
+  Object.assign(ghost.style, { left: `${box.left - at.left}px`, top: `${box.top - at.top}px`, width: `${box.width}px` });
+  slot.append(ghost);
+  const out = ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-.5rem)', offset: .7 }, { opacity: 0, transform: 'translateY(-.5rem)' }],
+    { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' });
+  const gone = () => ghost.remove();
+  out.addEventListener('finish', gone);
+  out.addEventListener('cancel', gone);
+  return [out, name.animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], { duration: ms, easing: 'ease-out' })];
 }

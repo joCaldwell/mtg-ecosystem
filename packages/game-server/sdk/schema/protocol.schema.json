@@ -4594,6 +4594,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
+            "properties": {
+              "ref": {
+                "const": "captured",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
             "properties": {
               "ref": {
@@ -15501,6 +15515,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
+            "properties": {
+              "ref": {
+                "const": "captured",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its\nowner's graveyard when its host left, read by the Aura's\nhost-departure trigger.",
             "properties": {
               "ref": {
@@ -23422,6 +23450,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
+            "properties": {
+              "ref": {
+                "const": "captured",
                 "type": "string"
               }
             },
@@ -37329,6 +37371,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
+            "properties": {
+              "ref": {
+                "const": "captured",
                 "type": "string"
               }
             },
@@ -58012,6 +58068,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
+            "properties": {
+              "ref": {
+                "const": "captured",
                 "type": "string"
               }
             },

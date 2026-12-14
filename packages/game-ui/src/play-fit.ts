@@ -97,6 +97,7 @@ export const FIT = {
   seatPillMin: 112, // its narrowest, its label cut short, before a live seat wraps
   seatFloor: 208, // a live seat's narrowest: its life steps and total, a name and its menu
   seatSteps: 320, // below this, a seat holding a choice drops its life steps for the choice and its count
+  seatNamed: 272, // below this, a full seat beside the stack peek drops its life steps so a 14-character name (about 100px) keeps its room
   seatSide: 190, // a compact cell this wide keeps total, name and menu side by side (a full chip's name room); narrower, they stack
   seatCell: 70, // a compact cell's narrowest: total over name over chips
   seatEnd: 128, // the stack peek's slot at the band's first row's end, on tables narrower than seatEndUntil
