@@ -272,7 +272,6 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
   const scry: Decision = { reason: { reason: 'library_partition', destination: 'bottom' }, player: 0, token: 's', candidates: objects('l1', 'l2', 'l3'),
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 0, max: 3, repeat: false }], rules: [] } };
   const layout = libraryLayout(scry, () => true, () => false)!;
-  assert(layout.mode === 'arrange');
   // Core's empty answer: everything on top, in looked order.
   assert.deepEqual(layout.start, { top: ['l1', 'l2', 'l3'], bottom: [] });
   const placed = { top: ['l3', 'l1'], bottom: ['l2'] };

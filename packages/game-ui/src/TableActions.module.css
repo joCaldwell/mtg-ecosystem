@@ -91,7 +91,7 @@
 }
 .action[data-tone="quiet"][data-busy]::after, .action[data-tone="plain"][data-busy]::after { border-color: var(--game-soft); border-inline-end-color: transparent; }
 @keyframes game-action-spin { to { transform: rotate(1turn); } }
-@media (prefers-reduced-motion: reduce) { .action[data-busy]::after { animation-duration: 2s; } }
+@media (prefers-reduced-motion: reduce) { .action[data-busy]::after { animation-duration: 2s; } [data-zone][data-swap] { animation: none; } }
 /* The key that performs it, after the label: a quiet key cap at the
    design system's key size, dimmed while another button holds the key. */
 .keys { display: inline-flex; gap: 3px; margin-inline-start: 2px; }
@@ -245,6 +245,9 @@
 .zc[data-empty] { padding: 0; box-shadow: none; }
 .zr { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .zc > *, .zr > * { flex: none; }
+/* Contents swapped in a held outline fade in; the outline stays still. */
+[data-zone][data-swap] { animation: swap .2s ease-out; }
+@keyframes swap { from { opacity: 0; } }
 /* A prompt that wraps grows the bar upward; C and R stay on its bottom line. */
 .bar:not([data-stacked]) > :is(.zc, .zr) { align-self: end; }
 .toggleProbe { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
