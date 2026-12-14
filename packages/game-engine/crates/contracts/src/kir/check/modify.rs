@@ -1248,8 +1248,15 @@ impl Walk<'_, '_> {
             ) => Ok(()),
             // CR 611.2c, 109.5: a class read at each declaration, its "you"
             // the saved controller; it names no source object.
-            (CombatProhibitionScope::Matching { filter }, R::CantBlock)
-                if !filter.0.is_empty()
+            (
+                CombatProhibitionScope::Matching { filter },
+                R::CantAttack
+                | R::CantBlock
+                | R::CantAttackOrBlock
+                | R::CantBeBlocked
+                | R::AttackEachCombat
+                | R::AttackAsThoughNoDefender,
+            ) if !filter.0.is_empty()
                     && super::super::statics::declaration_pred_valid(filter)
                     && !names_object(filter) =>
             {
