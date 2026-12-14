@@ -1478,7 +1478,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Another seat holds priority, or declares its attackers (a turn-based
   // action, CR 508.1, with no priority): the bar names it and takes its colour.
   const othersDeclare = view.priority === null && view.turn.step === 'declare_attackers';
-  const acting = !waiting || view.setup ? null
+  // A finished match waits on nobody.
+  const acting = !waiting || view.setup || over !== null ? null
     : view.priority !== null ? (view.priority === view.viewer ? null : view.priority)
     : othersDeclare && view.turn_owner !== view.viewer ? view.turn_owner : null;
   const seatOf = (player: number) => model.opponents?.find((seat) => seat.id === seatHandle(player));
@@ -1789,7 +1790,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack} onStackPeek={setStackPeeks}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={over === null ? beat.dots : null} stackTurn={view.turn.number} onStackClose={releaseStack} onStackPeek={setStackPeeks}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : logOpen ? logLit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
         stage={browse && browsed ? { open: browse.open, onToggle: () => setBrowse({ ...browse, open: !browse.open }), origin: browsed.id,

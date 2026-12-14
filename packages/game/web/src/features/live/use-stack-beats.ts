@@ -153,6 +153,11 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     return () => run.stop();
   }, [playing]);
   const skip = useRef(() => { fx.current!.skip(); setState((s) => ({ ...s, queue: [], shown: null })); }).current;
+  // A decision of the viewer's is about the live top (the object it
+  // responds to, resolves or casts): a replay not showing it yet goes to
+  // now, so the stack never reads as missing what the bar asks about.
+  const behind = !!yours && !!topId && pending > 0 && !now.shown?.stack.some((card) => card.id === topId);
+  useEffect(() => { if (behind) skip(); }, [behind]);
   // Esc skips to now, unless something else took it first (an overlay
   // closing). It never takes Esc from what follows: a cast or payment
   // still backs out on the same press.
