@@ -712,9 +712,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const tapPayers = new Map(produce?.tap_payers.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   const tapReserved = new Map(produce?.tapped.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   // Core's proposed taps not yet reserved, by the symbol core assigned
-  // ("1" for generic): marked like a suggested mana source.
+  // ("1" for generic): marked like a suggested mana source until a run pays.
   const tapSuggest = new Map<string, string[]>();
-  for (const { candidate, symbol } of useFill ? staging?.taps ?? [] : []) {
+  for (const { candidate, symbol } of useFill && !running ? staging?.taps ?? [] : []) {
     const id = objectAt(candidate);
     if (id && symbol && !tapReserved.has(id)) tapSuggest.set(id, [...tapSuggest.get(id) ?? [], symbol === 'generic' ? '1' : symbol.color]);
   }

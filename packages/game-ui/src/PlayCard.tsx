@@ -139,7 +139,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     count > 1 ? `${count} × ${card.face.name}` : seenFaceDown(card) ? `${seenFaceDown(card)!.name}, face down` : card.face.name,
     card.onStack ? `controlled by ${card.onStack.controller}` : null,
     spent ? (count > 1 ? `${count - spent} of ${count} untapped` : 'tapped for the cost') : null,
-    suggest.length ? `auto-pay would use it for ${suggest.join(' ')}` : null,
+    suggest.length ? `auto-pay would use it for ${suggest.map((s) => s === '1' ? 'generic' : s).join(' ')}` : null,
     card.tapped ? 'tapped' : null,
     card.token ? 'token' : null,
     attacks.length > 1 ? attacks.map(({ attack, count: n }) => `${n} ${attack.label.toLowerCase()}`).join(', ')
