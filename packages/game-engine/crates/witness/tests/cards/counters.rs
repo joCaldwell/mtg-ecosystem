@@ -11,6 +11,7 @@ fn settle(g: &mut Game) {
 
 const BLACK_SUNS_ZENITH: &str = record!("038c0165-32b6-4e81-8180-604b49905207");
 const SCAR: &str = record!("4eafe158-abff-43e9-aeae-596430c5ce21");
+const DEEPGLOW_SKATE: &str = record!("debce64a-18bd-42f5-9e85-158c2242e9e9");
 const SPIKE_FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
 const SPONTANEOUS_FLIGHT: &str = record!("04da8c46-9703-47f2-974b-c144464ec380");
 const DARING_FIENDBONDER: &str = record!("0a746c49-cc44-467a-85b7-3c498559aea7");
@@ -73,13 +74,6 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "has_kw 3=flying; ctr 3:kw:flying=2",
         ),
         (
-            "evil reawakened returns Bears with two +1/+1 counters",
-            &[EVIL_REAWAKENED],
-            "0G Grizzly Bears; 0H Evil Reawakened; 0B Swamp*5",
-            "play 1 t=0 pay=2,3,4,5,6 check",
-            "zone 0=B; ctr 0:+1=2",
-        ),
-        (
             "evil reawakened sums with Diregraf Colossus self-zombie count",
             &[EVIL_REAWAKENED, DIREGRAF_COLOSSUS],
             "any; 0G Diregraf Colossus; 0H Evil Reawakened; 0B Swamp*5",
@@ -94,11 +88,16 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "zone 0=G0; zone 1=G0; zone 2=G0",
         ),
         (
-            "unbreakable bond returns Bears with a lifelink counter",
-            &[UNBREAKABLE_BOND],
-            "0G Grizzly Bears; 0H Unbreakable Bond; 0B Swamp*5",
-            "play 1 t=0 pay=2,3,4,5,6 check",
-            "zone 0=B; ctr 0:kw:lifelink=1; has_kw 0=lifelink",
+            "Deepglow Skate doubles every kind on the Bond return and Jace together",
+            &[
+                UNBREAKABLE_BOND,
+                SPIKE_FEEDER,
+                DEEPGLOW_SKATE,
+                super::planeswalker::JACE,
+            ],
+            "0G Spike Feeder; 0H Unbreakable Bond; 0B Swamp*5; 0H Deepglow Skate; 0B Island*5; 1B Jace Beleren",
+            "play 1 t=0 pay=2..=6 check; chk ctr 0:kw:lifelink=1; chk ctr 0:+1=2; cast 7; pay 8..=12; to_choice; t 0,13; settle; recover",
+            "zone 0=B; ctr 0:kw:lifelink=2; ctr 0:+1=4; has_kw 0=lifelink; ctr 13:loyalty=6",
         ),
     ]);
 }
