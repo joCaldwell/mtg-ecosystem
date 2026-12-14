@@ -23,8 +23,7 @@ fn order_costs(g: &mut Game, sac_first: bool) {
         ]
     );
     assert_recoverable((&*g).into());
-    let c = d.candidates[usize::from(sac_first)].clone();
-    answer_candidate(g, &d, c);
+    answer_candidate(g, &d, d.candidates[usize::from(sac_first)].clone());
 }
 
 #[test]

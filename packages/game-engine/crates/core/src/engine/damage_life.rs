@@ -477,7 +477,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
         } else if terms
             .0
             .iter()
-            .any(|term| term.chosen_counter_placement().is_some())
+            .any(|term| term.chosen_counter_subject().is_some())
         {
             txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
         } else {

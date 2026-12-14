@@ -9543,6 +9543,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -9698,6 +9730,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -9847,6 +9911,38 @@
               "term",
               "subject",
               "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
               "amount"
             ],
             "type": "object"
@@ -29024,6 +29120,38 @@
               "place_counters"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h: no kind means one counter of any kind present.",
+            "properties": {
+              "remove_counters": {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "counter": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/CounterKind"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "amount"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "remove_counters"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -29242,6 +29370,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -29397,6 +29557,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -29546,6 +29738,38 @@
               "term",
               "subject",
               "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
               "amount"
             ],
             "type": "object"
@@ -37693,7 +37917,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a\ncard type) or choose one of an instruction's options while applying\nit.",
+            "description": "CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a\ncard type) or choose one of an instruction's options while applying\nit. CR 601.2h also lets a payer choose which kind of counter to remove.",
             "properties": {
               "kind": {
                 "$ref": "#/definitions/ValueKind"
@@ -49937,6 +50161,38 @@
               "place_counters"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h: no kind means one counter of any kind present.",
+            "properties": {
+              "remove_counters": {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "counter": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/CounterKind"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "amount"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "remove_counters"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -50155,6 +50411,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -50310,6 +50598,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 606.4: add or remove the printed loyalty from the source.",
             "properties": {
               "change": {
@@ -50459,6 +50779,38 @@
               "term",
               "subject",
               "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
               "amount"
             ],
             "type": "object"
@@ -58701,7 +59053,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a\ncard type) or choose one of an instruction's options while applying\nit.",
+            "description": "CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a\ncard type) or choose one of an instruction's options while applying\nit. CR 601.2h also lets a payer choose which kind of counter to remove.",
             "properties": {
               "kind": {
                 "$ref": "#/definitions/ValueKind"

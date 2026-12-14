@@ -359,23 +359,18 @@ pub(crate) fn announced_terms(
                     amount: fixed_positive_amount(&pay.amount)?,
                 }
             }
-            ast::Cost::RemoveCounters(remove) => CostTerm::RemoveSourceCounters {
-                cost: crate::rules::lower_remove_counter_cost(remove)?,
+            ast::Cost::RemoveCounters(remove) => match chosen_counter_removal(cost, remove) {
+                Some(term) => term,
+                None => CostTerm::RemoveSourceCounters {
+                    cost: crate::rules::lower_remove_counter_cost(remove)?,
+                },
             },
             ast::Cost::PutCounters(put) => {
                 let subject = if crate::references::names_source(&put.on) {
                     CounterPlacementSubject::Source
                 } else {
-                    let (filter, 1) = chosen_objects(&put.on).ok_or_else(|| unread(cost))? else {
-                        return Err(unread(cost));
-                    };
-                    if filter.control != Some(ast::ObjectFilterControl::You) {
-                        return Err(unread(cost));
-                    }
-                    let mut filter = filter.clone();
-                    filter.control = None;
                     CounterPlacementSubject::Chosen {
-                        filter: crate::operands::lower_cost_permanent_filter(&filter)?,
+                        filter: counter_cost_filter(cost, &put.on)?,
                     }
                 };
                 CostTerm::PlaceCounters {
@@ -397,6 +392,45 @@ pub(crate) fn announced_terms(
         return Err(unsupported("compose.cost", "x-mana-and-counter-x"));
     }
     Ok((ActivationCost(terms), hybrid, x))
+}
+
+/// CR 601.2h: choose one matching permanent controlled by the payer.
+fn counter_cost_filter(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir::Pred, Failure> {
+    let Some((filter, 1)) = chosen_objects(subject) else {
+        return Err(unread(cost));
+    };
+    if filter.control != Some(ast::ObjectFilterControl::You) {
+        return Err(unread(cost));
+    }
+    let mut filter = filter.clone();
+    filter.control = None;
+    crate::operands::lower_cost_permanent_filter(&filter)
+}
+
+/// CR 118.3, 601.2h, 602.2b: "Remove [N] [kind] counter(s) from a [quality]
+/// you control", or "a counter" of any kind. One permanent is chosen as the
+/// cost is paid; counters among several permanents are another cost.
+fn chosen_counter_removal(cost: &ast::Cost, remove: &ast::CostRemoveCounters) -> Option<CostTerm> {
+    if remove.distributed.is_some() || crate::references::names_source(&remove.from) {
+        return None;
+    }
+    let filter = counter_cost_filter(cost, &remove.from).ok()?;
+    let ast::CostRemoveCountersCount::Amount(count) = &*remove.count else {
+        return None;
+    };
+    let amount = fixed_positive_amount(count).ok()?;
+    let counter = match &*remove.counter {
+        ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) => {
+            Some(crate::operands::object_counter_kind(&spec.r#type).ok()?)
+        }
+        ast::ObjectFilterCounterConstraintsItemCounter::Any if amount == Quantity::from(1) => None,
+        _ => return None,
+    };
+    Some(CostTerm::RemoveChosenCounters {
+        filter,
+        counter,
+        amount,
+    })
 }
 
 fn same_slot(left: &CostTerm, right: &CostTerm) -> bool {
