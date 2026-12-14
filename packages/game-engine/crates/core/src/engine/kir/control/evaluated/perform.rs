@@ -1702,12 +1702,7 @@ fn kernel_sacrifice_candidates(
     } else {
         task
     };
-    let Evaluated::Sacrifice {
-        what,
-        greatest_power,
-        ..
-    } = *operands
-    else {
+    let Evaluated::Sacrifice { what, .. } = *operands else {
         return Err("sacrifice candidates outside a sacrifice".into());
     };
     if !txn.is_live(player) {
@@ -1716,25 +1711,9 @@ fn kernel_sacrifice_candidates(
     let Resolved::Present(objects) = txn.evaluated_objects(task, what)? else {
         return Ok(vec![]);
     };
-    let options: Vec<ObjectId> = objects
+    Ok(objects
         .into_iter()
         .filter(|object| txn.sacrificeable(player, *object))
-        .collect();
-    if !greatest_power {
-        return Ok(options);
-    }
-    let mut powers = Vec::new();
-    for object in options {
-        let power = txn.characteristics(object)?.power.unwrap_or_default();
-        powers.push((object, power));
-    }
-    let Some(greatest) = powers.iter().map(|(_, power)| power.clone()).max() else {
-        return Ok(vec![]);
-    };
-    Ok(powers
-        .into_iter()
-        .filter(|(_, power)| *power == greatest)
-        .map(|(object, _)| object)
         .collect())
 }
 fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {

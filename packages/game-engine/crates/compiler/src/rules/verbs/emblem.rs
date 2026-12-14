@@ -204,7 +204,6 @@ fn ring(player: PlayerExpr, block: u32) -> Verb {
                     player: PlayerExpr::EachPlayer,
                     count: None,
                     what: SetExpr::Captured {},
-                    greatest_power: false,
                 })])),
             }],
         ),
