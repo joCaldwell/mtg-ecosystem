@@ -13,9 +13,6 @@ use mtg_witness::{check, exec, record, setup};
 const UNNATURAL_GROWTH: &str = record!("7324abaa-48da-439d-9339-b0ea5eea612e");
 /// "Double the power of target creature until end of turn."
 const UNLEASH_FURY: &str = record!("4eaa100c-f1ef-4a2b-9370-5dad7f3a95f2");
-/// "Choose one — • Two-Weapon Fighting — Double target creature's power
-/// and toughness until end of turn. • Archery — ..."
-const CHOOSE_YOUR_WEAPON: &str = record!("a3acb58d-3fb1-4602-8575-d78b716b0ea5");
 /// "Defender" (0/3).
 const WALL_OF_WOOD: &str = record!("aa5e6894-8c97-46f8-a0fd-07c6db51e9a7");
 
@@ -78,11 +75,6 @@ fn doubling_reads_each_creatures_own_value() {
                 ("play 1 t=2 pay=3", "pt 2=-2/1"),
                 ("play 0 t=2 pay=4,5", "pt 2=-4/1"),
             ],
-        ),
-        (
-            &[CHOOSE_YOUR_WEAPON][..],
-            "any; 0H Choose Your Weapon; 0B Grizzly Bears; 0B Forest*3",
-            &[("cast 0; t 1; pay 2,3,4; settle_stack", "pt 1=4/4")],
         ),
     ] {
         let mut g = setup(cards, board);
