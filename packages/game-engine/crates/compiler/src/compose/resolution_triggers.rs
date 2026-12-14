@@ -138,7 +138,7 @@ fn delayed_on(
                 .map_err(|_| reject("unproved_capture"))?,
         )
     } else {
-        created_result(child, enclosing, context)?
+        captured_result(child, enclosing, context, source_block)?
     };
     scope.captured_result = capture_from;
     let capture_operand = match child {
@@ -313,13 +313,13 @@ fn delayed_step(
     }
 }
 
-/// The instruction whose created objects the delayed `step` acts on: the
-/// account resolves its object to the result of the step lowered to the
-/// enclosing program's last instruction, a token creation (CR 111.1, 608.2c).
-fn created_result(
+/// CR 111.1, 400.7j, 603.7c: the account names an earlier battlefield
+/// move or the immediately preceding creation by this controller.
+fn captured_result(
     step: &ast::Effect,
     enclosing: &SpellProgram,
     context: Context,
+    source_block: u32,
 ) -> Result<Option<u32>, Failure> {
     let what = match step {
         ast::Effect::Exile(step) => &step.what,
@@ -327,9 +327,16 @@ fn created_result(
         ast::Effect::Sacrifice(step) => &step.what,
         _ => return Ok(None),
     };
-    let Some(producer) = crate::references::objects_result_instruction(what) else {
+    let Some(producer) = crate::references::capture_instruction(what) else {
         return Ok(None);
     };
+    if enclosing
+        .instructions
+        .get(producer..)
+        .is_some_and(|range| Instruction::captures_battlefield_move(range, source_block))
+    {
+        return Ok(u32::try_from(producer).ok());
+    }
     if producer.checked_add(1) != Some(enclosing.instructions.len()) {
         return Ok(None);
     }
