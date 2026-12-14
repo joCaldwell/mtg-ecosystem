@@ -459,6 +459,8 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
   const rail = root.querySelector('[data-play-rail]')?.getBoundingClientRect(), drawer = stack.closest('aside')?.getBoundingClientRect();
   // Where the lane passes left of the rail, when the rail shows (not under a narrow window's drawer).
   const past = rail && rail.width > 0 && Number.isFinite(lane) && (!drawer || drawer.left > rail.left) ? rail.left - frame.left - LANE : null;
+  // A bend onto the lane stays in the gutter right of the rail.
+  const floor = past !== null && rail ? rail.right - frame.left + 2 : undefined;
   for (const card of cards) {
     const from = find(stack, card.id);
     if (!from) continue;
@@ -476,15 +478,16 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       // unless a narrow window's stack drawer lies over it (then its seat chip).
       let onBoard = target.card ? boardBox(layout, target.card)
         ?? (target.pile ? root.querySelector(`[data-play-pile="${CSS.escape(target.pile)}"] > button`)?.getBoundingClientRect() ?? null : null) : null;
-      const inRail = !!onBoard && !!rail && rail.width > 0 && onBoard.left >= rail.left - 1;
+      const inRail = !!onBoard && !!rail && rail.width > 0 && onBoard.left >= rail.left - 1 && onBoard.top < rail.bottom && onBoard.bottom > rail.top;
       if (onBoard && inRail && drawer && onBoard.right > drawer.left && onBoard.left < drawer.right
         && onBoard.bottom > drawer.top && onBoard.top < drawer.bottom) onBoard = null;
       if (onBoard) {
         const ring = grow(local(onBoard), RING);
         // Never across the pile rail: a rail pile is met from the stack's side,
-        // a card left of the rail by the lane over the rail's top.
+        // any other card by the lane over the rail's top, down from its left
+        // (from above a card that reaches under the lane's turn).
         const route = inRail ? toBox(start, ring, { beside: true })
-          : past !== null && past < start.x - 20 && ring.x + ring.width < past ? toBox(start, ring, { past: { x: past, y: lane } }) : toBox(start, ring);
+          : past !== null && past < start.x - 20 ? toBox(start, ring, { past: { x: ring.x + ring.width < past ? past : Math.min(past, ring.x + ring.width / 2), y: lane }, floor }) : toBox(start, ring);
         marks.push({ ...base, ...route, ring: target.gone ? undefined : ring, ...share(ring) });
         continue;
       }
@@ -494,7 +497,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       if (!chip) continue;
       // A player, or a card on a board not shown: up into the seat's chip,
       // threading a gap between the chips of a lower row when the band wraps.
-      const route = toSeat(start, chip, lane, riseAt(chip, chips.filter((c) => c.y >= chip.y + chip.height)));
+      const route = toSeat(start, chip, lane, riseAt(chip, chips.filter((c) => c.y >= chip.y + chip.height)), floor);
       if (!route) continue;
       const ring = grow(chip, RING), n = target.share ? onChip.get(target.seat!) ?? 0 : 0;
       if (target.share) onChip.set(target.seat!, n + 1);
