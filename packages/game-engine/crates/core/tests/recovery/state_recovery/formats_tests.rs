@@ -189,8 +189,8 @@ fn check(name: &str, ver: u32, samples: &[String]) {
         .chain(&lines)
         .flat_map(|l| [l.as_str(), "\n"])
         .collect();
-    let file =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("formats/{name}.shape"));
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../core/formats/{name}.shape"));
     if std::env::var_os("UPDATE_FORMATS").is_some() {
         return std::fs::write(&file, actual).unwrap();
     }

@@ -209,6 +209,7 @@ pub(super) fn kir_check(
         in_combat,
         linked_costs: &[],
         linked_type: false,
+        aura: false,
         granted,
         context,
         source_zone,

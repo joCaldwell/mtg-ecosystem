@@ -1422,14 +1422,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return () => window.removeEventListener('keydown', onKey);
   }, [model.opponents]);
   // S focuses the stack: its first object, or the first trigger being ordered.
+  // On a narrow table it opens the stack from its peek, focus following.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 's' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
       if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], [popover], dialog')) return;
       const item = scope.current?.querySelector<HTMLElement>('[data-play-stack] [data-order-id], [data-play-stack] [data-play-card]');
-      if (!item) return;
+      const peek = scope.current?.querySelector<HTMLButtonElement>('[data-play-peek] button:enabled');
+      if (!item && !peek) return;
       e.preventDefault();
-      item.focus();
+      if (item) item.focus();
+      else peek!.click();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1458,7 +1461,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
   // The stack holds the panel open from its first object until the turn ends.
   const [stackHeld, releaseStack] = useStackHold(view.stack.length > 0 || !!beat.stack?.length || stackOrder !== null, view.turn.number);
-  const effectsShown = effectsOpen || (stackHeld && !logOpen);
+  // A narrow table's stack peeks from the band: Effects then opens only when asked.
+  const [stackPeeks, setStackPeeks] = useState(false);
+  const effectsShown = effectsOpen || (stackHeld && !logOpen && !stackPeeks);
   const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals}
       onLight={(line) => setLogLit(line?.lights ? { id: `log:${line.key}`, text: '', source: { name: '' }, ends: 'ongoing', endsLabel: '', duration: '', cards: line.lights.cards ?? [], seats: line.lights.seats ?? [] } : null)} /> }
@@ -1573,7 +1578,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={beat.dots} stackTurn={view.turn.number} onStackClose={releaseStack} onStackPeek={setStackPeeks}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsShown ? lit : logOpen ? logLit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
         {...overlay} />

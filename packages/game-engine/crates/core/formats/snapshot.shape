@@ -1977,6 +1977,7 @@ $.state.history.records[].fact {amount,combat,fact,source}
 $.state.history.records[].fact {amount,fact,gain}
 $.state.history.records[].fact {appearance,completed_cast,completing_spell,fact,from,to}
 $.state.history.records[].fact {appearance,exiling_instruction,fact,from,to}
+$.state.history.records[].fact {appearance,fact,from,state_based,to}
 $.state.history.records[].fact {appearance,fact,from,to}
 $.state.history.records[].fact {appearance,fact}
 $.state.history.records[].fact {cast,fact}
@@ -2385,6 +2386,7 @@ $.state.history.records[].fact.source.object.card: number
 $.state.history.records[].fact.source.object.incarnation: number
 $.state.history.records[].fact.source.zone {zone}
 $.state.history.records[].fact.source.zone.zone: string
+$.state.history.records[].fact.state_based: bool
 $.state.history.records[].fact.to {owner,zone}
 $.state.history.records[].fact.to {zone}
 $.state.history.records[].fact.to.owner: number

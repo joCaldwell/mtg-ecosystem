@@ -4,6 +4,7 @@ import { useDrop } from './play-drop.tsx';
 import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
 import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
+import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
 import { chipSpan, grow, LANE, riseAt, RING, TAG_DROP, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
@@ -59,11 +60,12 @@ function targetText(targets: readonly PlayStackTarget[] | undefined): string | n
   return targets?.length ? `→ ${targets.map((t) => t.share ? `${t.label} (${t.share})` : t.label).join(', ')}` : null;
 }
 
-/** A row's second line: targets, then modes, X and costs; else its type. */
-function subline(card: PlayCard): string {
-  const info = card.onStack;
-  const parts = [targetText(info?.targets), ...(info?.lines ?? [])].filter(Boolean);
-  return parts.length ? parts.join(' · ') : card.face.typeLine ?? '';
+/** A row's second line: targets, then modes, X and costs (their mana as
+ * symbols; a target may be a player's own name, so stays text); else its type. */
+function subline(card: PlayCard): ReactNode {
+  const info = card.onStack, targets = targetText(info?.targets), lines = info?.lines ?? [];
+  if (!targets && !lines.length) return card.face.typeLine ?? '';
+  return <>{targets}{targets && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top
@@ -73,8 +75,10 @@ function subline(card: PlayCard): string {
  * only. The top never scrolls away.
  * Objects the viewer orders (`order`) sit above it, dashed, from "Resolves
  * first" to "Resolves last". ↑↓ walk the objects; Enter opens one's menu. */
-export function PlayStack({ zone, order, action, dots, onPoint }: {
+export function PlayStack({ zone, order, action, dots, onPoint, id }: {
   zone: PlayZone;
+  /** The section's element id, for a control that opens it. */
+  id?: string | undefined;
   order?: PlayStackOrder | null | undefined;
   /** A control in the header, such as the playtester's "Resolve top". */
   action?: ReactNode;
@@ -122,7 +126,7 @@ export function PlayStack({ zone, order, action, dots, onPoint }: {
   }
   const point = (e: { target: EventTarget }) => onPoint((e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null);
   const count = cards.length;
-  return <div ref={section} role="region" className={styles.stack} {...drop.state} {...drop.handlers} aria-label={`Stack, ${count} ${count === 1 ? 'object' : 'objects'}`} data-play-stack=""
+  return <div ref={section} id={id} role="region" className={styles.stack} {...drop.state} {...drop.handlers} aria-label={`Stack, ${count} ${count === 1 ? 'object' : 'objects'}`} data-play-stack=""
     onKeyDown={keyDown} onPointerOver={point} onFocus={point} onPointerLeave={() => onPoint(null)} onBlur={() => onPoint(null)}>
     <header className={styles.head}>
       <h2 className={styles.title}>Stack <span className={styles.count}>{count}</span></h2>
@@ -167,7 +171,7 @@ function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
       {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
       {target.gone && <span className={styles.hidden}> (gone)</span>}
     </span>)}
-    {info?.lines?.map((line) => <span key={line} className={styles.line}>{line}</span>)}
+    {info?.lines?.map((line, i) => <span key={i} className={styles.line}><PlayManaText text={line} /></span>)}
     {info?.casting && <span className={styles.line}>Being cast</span>}
   </div>;
 }
@@ -509,4 +513,40 @@ export function useStackHold(busy: boolean, turn: unknown): readonly [boolean, (
   if (busy !== next.busy) next = { ...next, busy, held: !next.released && (next.held || busy) };
   if (next !== hold) setHold(next);
   return [next.held, () => setHold((h) => ({ ...h, held: false, released: true }))] as const;
+}
+
+/** The stack on a table narrower than FIT.seatEndUntil: a FIT.seatEnd slot
+ * at the end of the band's first row, kept whether or not anything is on
+ * the stack, naming the count and the top object (else the first the viewer
+ * orders). Pressing it opens the full stack (`PlayStack`) over the table and
+ * closes it again; empty, it rests quiet. It never opens by itself, so a
+ * choice answered in the stack (triggers to order, a candidate on it) marks
+ * it instead. A card dropped on it goes on the stack, where the host allows it. */
+export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle }: {
+  zone: PlayZone;
+  order?: PlayStackOrder | null | undefined;
+  busy: boolean;
+  open: boolean;
+  /** The open stack's id, for aria-controls. */
+  list: string;
+  button: RefObject<HTMLButtonElement | null>;
+  onToggle: (keyboard: boolean) => void;
+}) {
+  const drop = useDrop({ zone: zone.id }, false);
+  const play = usePlay();
+  const top = zone.cards.at(-1) ?? order?.cards[0];
+  const name = top ? top.onStack?.name ?? top.face.name : null;
+  const count = zone.cards.length + (order?.cards.length ?? 0);
+  const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
+  return <div ref={drop.ref} className={styles.peek} {...drop.state} {...drop.handlers} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>
+    <button ref={button} type="button" className={styles.peekButton} disabled={!busy} aria-expanded={busy ? open : undefined}
+      aria-controls={open ? list : undefined} aria-label={busy ? `Stack, ${count} ${count === 1 ? 'object' : 'objects'}${name ? `: ${name} on top` : ''}${wants ? ', choice waiting' : ''}` : 'Stack, empty'}
+      title={name ?? undefined} onClick={(e) => onToggle(e.detail === 0)}>
+      <span className={styles.peekHead} aria-hidden="true">
+        Stack{busy && <span className={styles.peekCount}>{count}</span>}
+        {busy && <svg className={styles.peekCaret} viewBox="0 0 12 12"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>}
+      </span>
+      <span className={styles.peekName} aria-hidden="true">{name ?? 'Empty'}</span>
+    </button>
+  </div>;
 }

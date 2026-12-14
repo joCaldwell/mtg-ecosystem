@@ -286,15 +286,40 @@ def cached_export(base_key, head_key, head_export, cache):
     return json.loads(cached.read_text())
 
 
-def sdk_changes(base, server):
-    """(added, removed) or a notice string when the base export is not cached."""
-    head_export = export_schema(server)
+def tracked_export(commit, cwd=ROOT):
+    """Fallback base export from the commit's tracked schema snapshots (verified on main by host::sdk_schema_export)."""
+    protocol = git('show', f'{commit}:packages/game-server/sdk/schema/protocol.schema.json', cwd=cwd, check=False)
+    bootstrap = git('show', f'{commit}:packages/game-server/sdk/schema/bootstrap.schema.json', cwd=cwd, check=False)
+    if not protocol or not bootstrap:
+        return None
+    try:
+        return {'schema': json.loads(protocol), 'bootstrap': json.loads(bootstrap)}
+    except json.JSONDecodeError:
+        return None
+
+
+def worktree_tracked_export(cwd=ROOT):
+    """Read the worktree's schema snapshots directly (only valid after host::sdk_schema_export passed on this exact Rust tree)."""
+    try:
+        protocol = (cwd / 'packages/game-server/sdk/schema/protocol.schema.json').read_text()
+        bootstrap = (cwd / 'packages/game-server/sdk/schema/bootstrap.schema.json').read_text()
+        return {'schema': json.loads(protocol), 'bootstrap': json.loads(bootstrap)}
+    except (OSError, json.JSONDecodeError) as error:
+        raise Failure(f'cannot read tracked schema snapshots: {error}') from None
+
+
+def sdk_changes(base, server, head_export=None, persist=True):
+    """(added, removed) or a notice string when the base export is unavailable."""
+    if head_export is None:
+        head_export = export_schema(server)
     head = sdk_names(head_export, json.loads((ROOT / PRESENTATION).read_text()))
     head_key = sdk_key('HEAD')
     clean = not git('status', '--porcelain', '--untracked-files=all', '--', *SDK_KEY_PATHS)
-    if clean:
+    if clean and persist:
         store_export(head_key, head_export)
     base_export = cached_export(sdk_key(base), head_key if clean else None, head_export, sdk_cache())
+    if base_export is None:
+        base_export = tracked_export(base)
     if base_export is None:
         return (f'no cached schema export for base {base[:12]}; to list SDK names, run '
                 f'`sh scripts/engine-env.sh python3 -B scripts/rework-baseline.py ensure --ref {base}` and rerun')
@@ -304,12 +329,14 @@ def sdk_changes(base, server):
 
 
 def build_server():
-    """The gate's own test build, which also builds the `mtg-server` binary."""
+    """Build only the `host` test target (which builds `mtg-server` with the exact
+    workspace feature set of `check:engine:gate`) so review-diff shares 100% of
+    the gate cache without compiling the other 14 test binaries."""
     command = ('lock=$(python3 -B scripts/engine-cache.py lock); mkdir -p "$(dirname -- "$lock")"; '
                'exec 9>>"$lock"; flock 9; MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check >&2; '
-               'cargo test --locked --workspace --features mtg-core/testkit --tests --no-run --quiet >&2')
+               'cargo test --locked --workspace --features mtg-core/testkit --test host --no-run --quiet >&2')
     if subprocess.run(['sh', '-ec', command], cwd=ROOT).returncode:
-        raise Failure('test build failed')
+        raise Failure('mtg-server build failed')
 
 
 # ---- zero diff (--identical) ------------------------------------------------
@@ -456,6 +483,8 @@ def main():
     fresh = parser.add_mutually_exclusive_group(required=True)
     fresh.add_argument('--build', action='store_true', help='run the gate\'s test build first (standalone use)')
     fresh.add_argument('--built', action='store_true', help='the gate\'s test build has just run')
+    fresh.add_argument('--cached', action='store_true',
+                       help='the gate reused a verified Rust cache pass (compare tracked schema snapshots without reading target/engine)')
     fresh.add_argument('--identical', action='store_true',
                        help='release build, then fail on any compiler output, pod or wire difference from base')
     args = parser.parse_args()
@@ -476,16 +505,20 @@ def main():
         lines += listing('Single-producer KIR variants new at head', fresh)
         added, removed = kir_variant_changes(base_counts, head_counts)
         lines += listing('KIR variants added', added) + listing('KIR variants removed', removed)
+        head_export = None
+        server = None
         if args.identical:
             built = Path(tempfile.mkdtemp(prefix='review-identical-build-'))
             server = rework_baseline().build(ROOT, built, 'release', server=True)[1]
-        elif args.build:
-            build_server()
-        if not args.identical:
+        elif args.cached:
+            head_export = worktree_tracked_export()
+        else:
+            if args.build:
+                build_server()
             server = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'debug/mtg-server'
-        if not server.is_file():
-            raise Failure(f'{server} is missing; rerun with --build')
-        sdk = sdk_changes(base, server)
+            if not server.is_file():
+                raise Failure(f'{server} is missing; rerun with --build')
+        sdk = sdk_changes(base, server, head_export=head_export, persist=not args.cached)
         if isinstance(sdk, str):
             lines.append(f'SDK names: {sdk}')
         else:

@@ -1026,6 +1026,7 @@ fn names_only_the_originals(refs: &[RefEntry], base: &str) -> bool {
         | ResolvedRef::AttachedTo(_)
         | ResolvedRef::EventObject(_)
         | ResolvedRef::EventMembers(_)
+        | ResolvedRef::SourceSuccessor(_)
         | ResolvedRef::EventPlayer(_) => true,
         ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => false,
         ResolvedRef::Target(_)
@@ -1519,7 +1520,18 @@ impl Site<'_> {
             resolved: Some(&resolved),
             event_pattern: None,
             set: &set,
-            amount: &|_| reject("condition:compare"),
+            // CR 107.3a, 608.2c: "if X is N or more" reads the announced X
+            // the block account bound at the compared value.
+            amount: &|at, value| match value {
+                ast::Amount::X(_) => {
+                    match super::turn_facts::reference(self.resolution.block_refs(self.index)?, at)
+                    {
+                        Some(ResolvedRef::AnnouncedX(_)) => Ok(kir::Amount::announced_x()),
+                        _ => reject("condition:compare_x_binding"),
+                    }
+                }
+                _ => reject("condition:compare"),
+            },
             reject: &|what| unsupported("compose.control", format!("condition:{what}")),
             object: Some(&object),
             at: super::condition::ReadAt::Resolution,
