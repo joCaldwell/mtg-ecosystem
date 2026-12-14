@@ -36395,6 +36395,16 @@
               "null"
             ]
           },
+          "choosing": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleChoosing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "combat": {
             "items": {
               "$ref": "#/definitions/VisibleAttacker"
@@ -36502,25 +36512,6 @@
           },
           "revealed_library_cards": {
             "description": "CR 701.20a: library identities revealed while a spell resolves.\nA reveal gives neither a position nor an object handle.",
-            "items": {
-              "items": [
-                {
-                  "format": "uint8",
-                  "maximum": 255,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                {
-                  "type": "string"
-                }
-              ],
-              "maxItems": 2,
-              "minItems": 2,
-              "type": "array"
-            },
-            "type": "array"
-          },
-          "sacrifice_choices": {
             "items": {
               "items": [
                 {
@@ -37877,64 +37868,25 @@
           {
             "additionalProperties": false,
             "properties": {
-              "previous": {
-                "items": {
-                  "items": [
-                    {
-                      "format": "uint8",
-                      "maximum": 255,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
-              },
               "reason": {
                 "const": "forced_sacrifice",
                 "type": "string"
               }
             },
             "required": [
-              "reason",
-              "previous"
+              "reason"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
-            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. `previous` are the choices already made, each\nwith the player it was made for.",
+            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. The picks already announced are the view's\n`choosing`.",
             "properties": {
               "member": {
                 "format": "uint8",
                 "maximum": 255,
                 "minimum": 0,
                 "type": "integer"
-              },
-              "previous": {
-                "items": {
-                  "items": [
-                    {
-                      "format": "uint8",
-                      "maximum": 255,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
               },
               "reason": {
                 "const": "choose_for_each",
@@ -37954,8 +37906,7 @@
             "required": [
               "reason",
               "member",
-              "slot",
-              "previous"
+              "slot"
             ],
             "type": "object"
           },
@@ -43680,6 +43631,48 @@
             "type": "object"
           }
         ]
+      },
+      "VisibleChoosing": {
+        "additionalProperties": false,
+        "description": "CR 101.4, 101.4b, 608.2d: an open choice among public objects made in\nAPNAP order: who chooses now, the player it is made for, and the choices\nalready announced, each with the player it was made for.",
+        "properties": {
+          "chooser": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "member": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "picks": {
+            "items": {
+              "items": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "chooser",
+          "member"
+        ],
+        "type": "object"
       },
       "VisibleChosenCost": {
         "additionalProperties": false,
@@ -57613,6 +57606,16 @@
               "null"
             ]
           },
+          "choosing": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleChoosing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "combat": {
             "items": {
               "$ref": "#/definitions/VisibleAttacker"
@@ -57720,25 +57723,6 @@
           },
           "revealed_library_cards": {
             "description": "CR 701.20a: library identities revealed while a spell resolves.\nA reveal gives neither a position nor an object handle.",
-            "items": {
-              "items": [
-                {
-                  "format": "uint8",
-                  "maximum": 255,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                {
-                  "type": "string"
-                }
-              ],
-              "maxItems": 2,
-              "minItems": 2,
-              "type": "array"
-            },
-            "type": "array"
-          },
-          "sacrifice_choices": {
             "items": {
               "items": [
                 {
@@ -59190,64 +59174,25 @@
           {
             "additionalProperties": false,
             "properties": {
-              "previous": {
-                "items": {
-                  "items": [
-                    {
-                      "format": "uint8",
-                      "maximum": 255,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
-              },
               "reason": {
                 "const": "forced_sacrifice",
                 "type": "string"
               }
             },
             "required": [
-              "reason",
-              "previous"
+              "reason"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
-            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. `previous` are the choices already made, each\nwith the player it was made for.",
+            "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. The picks already announced are the view's\n`choosing`.",
             "properties": {
               "member": {
                 "format": "uint8",
                 "maximum": 255,
                 "minimum": 0,
                 "type": "integer"
-              },
-              "previous": {
-                "items": {
-                  "items": [
-                    {
-                      "format": "uint8",
-                      "maximum": 255,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
               },
               "reason": {
                 "const": "choose_for_each",
@@ -59267,8 +59212,7 @@
             "required": [
               "reason",
               "member",
-              "slot",
-              "previous"
+              "slot"
             ],
             "type": "object"
           },
@@ -64745,6 +64689,16 @@
                   "null"
                 ]
               },
+              "choosing": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleChoosing"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "combat": {
                 "items": {
                   "$ref": "#/definitions/VisibleAttacker"
@@ -64852,25 +64806,6 @@
               },
               "revealed_library_cards": {
                 "description": "CR 701.20a: library identities revealed while a spell resolves.\nA reveal gives neither a position nor an object handle.",
-                "items": {
-                  "items": [
-                    {
-                      "format": "uint8",
-                      "maximum": 255,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
-              },
-              "sacrifice_choices": {
                 "items": {
                   "items": [
                     {
@@ -65289,6 +65224,48 @@
             "type": "object"
           }
         ]
+      },
+      "VisibleChoosing": {
+        "additionalProperties": false,
+        "description": "CR 101.4, 101.4b, 608.2d: an open choice among public objects made in\nAPNAP order: who chooses now, the player it is made for, and the choices\nalready announced, each with the player it was made for.",
+        "properties": {
+          "chooser": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "member": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "picks": {
+            "items": {
+              "items": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "chooser",
+          "member"
+        ],
+        "type": "object"
       },
       "VisibleChosenCost": {
         "additionalProperties": false,

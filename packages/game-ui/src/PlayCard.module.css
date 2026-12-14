@@ -183,7 +183,10 @@
 .textName { display: flex; justify-content: space-between; gap: .4em; font-weight: 650; }
 .textCost { font: .9em var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-muted); white-space: nowrap; }
 .textType { color: var(--game-muted); font-size: .9em; border-block-end: 1px solid var(--game-line); padding-block-end: .25em; }
-.textRules { color: var(--game-soft); white-space: pre-line; overflow: hidden; flex: 1; mask-image: linear-gradient(180deg, #000 70%, transparent); }
+/* Rules that overflow fade out at the face's foot; rules that fit show whole:
+   a scroll timeline is inactive without overflow, so the fade never applies. */
+.textRules { color: var(--game-soft); white-space: pre-line; overflow: hidden; flex: 1; animation: rules-fade linear both; animation-timeline: scroll(self block); }
+@keyframes rules-fade { from, to { mask-image: linear-gradient(180deg, #000 70%, transparent); } }
 .textStats { align-self: flex-end; font: 650 1em var(--game-sans); font-variant-numeric: tabular-nums; padding: .05em .4em; border: 1px solid var(--game-control-line); border-radius: .3em; }
 .back {
   position: absolute;

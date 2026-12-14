@@ -1051,7 +1051,7 @@ fn visible_pending_trigger(
         .transpose()?;
     let label = match trigger.ability {
         EffectiveTriggerAbility::Rule { ability } => Some(ability.label().into()),
-        _ => txn.trigger_source_label(trigger.source_key, trigger.ability),
+        _ => txn.trigger_source_label(trigger.source_key, trigger.ability, trigger.own_grant()),
     };
     Ok(VisiblePendingTrigger {
         label: label.map(std::borrow::Cow::into_owned),
@@ -1966,7 +1966,10 @@ fn object_core(
         granted: txn
             .granted_abilities(object.id, static_sources)?
             .into_iter()
-            .map(|(grant, ability)| (grant, ability.clone(), txn.granted_line(grant, None)))
+            .map(|(grant, ability)| {
+                let own = ability_layers::grant_source(txn, grant) == Some(object.id);
+                (grant, ability.clone(), txn.granted_line(grant, None, own))
+            })
             .collect(),
         statics: if printed_active {
             static_rows(definition)
@@ -2262,15 +2265,29 @@ fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
         revealed_face_down: txn.state.knowledge.visibility[viewer.0 as usize]
             .revealed_face_down
             .clone(),
-        sacrifice_choices: if let Frame::Kernel { task } = &txn.state.rules.frame {
-            task.sacrifice_choices()
+        // CR 101.4, 608.2d: shown only while chooser and member are live and
+        // every announced pick is a current object the viewer can see.
+        choosing: (|| {
+            let Frame::Kernel { task } = &txn.state.rules.frame else {
+                return None;
+            };
+            let (chooser, member, picks) = task.public_choice()?;
+            (txn.is_live(chooser) && txn.is_live(member)).then_some(())?;
+            let picks = picks
                 .iter()
-                .filter(|(p, o)| txn.is_live(*p) && txn.current(*o).is_ok())
-                .map(|(p, o)| Ok((*p, txn.object_handle_id(viewer, *o).map(O::from)?)))
-                .collect::<Result<_, String>>()?
-        } else {
-            vec![]
-        },
+                .map(|&(p, o)| {
+                    let seen =
+                        txn.is_live(p) && txn.current(o).is_ok_and(|ob| txn.visible_to(viewer, ob));
+                    seen.then_some(())?;
+                    Some((p, O::from(txn.object_handle_id(viewer, o).ok()?)))
+                })
+                .collect::<Option<_>>()?;
+            Some(VisibleChoosing {
+                chooser,
+                member,
+                picks,
+            })
+        })(),
         setup: txn.visible_setup(),
         effects: vec![],
         random_outcomes: txn.random_outcomes(viewer)?,
