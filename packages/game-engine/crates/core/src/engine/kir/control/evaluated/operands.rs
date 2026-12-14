@@ -1638,17 +1638,21 @@ fn evaluated_amount(
             };
             Quantity::from(i64::try_from(count).map_err(|_| "zone count exceeds object limit")?)
         }
-        greatest @ Amount::Greatest { .. }
+        // CR 608.2h, 701.39a: the greatest or least current stat among the
+        // matching permanents, signed (CR 107.1b); zero when none match,
+        // which a choice over the same set never acts on.
+        extreme @ (Amount::Greatest { .. } | Amount::Least { .. })
             if let Some((
+                extremum,
                 SetExpr::Matching {
                     zone: zone @ ZoneExpr::Battlefield,
                     filter,
                 },
                 stat,
-            )) = greatest.greatest_stat() =>
+            )) = extreme.extremum_stat() =>
         {
             match txn.evaluated_set(task, zone, filter)? {
-                Resolved::Present(objects) => txn.greatest_stat(objects, stat)?,
+                Resolved::Present(objects) => txn.extreme_stat(objects, stat, extremum)?,
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             }
         }

@@ -137,14 +137,14 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         | Amount::SignedStatOf { object: of, .. }
         | Amount::CountersOn { object: of, .. }
         | Amount::BlockersOf { object: of, .. } => *of == named,
-        Amount::Count { set }
-        | Amount::Greatest {
-            over: Domain::Objects { set },
-            ..
+        Amount::Count { set } | Amount::Distinct { set, .. } | Amount::Total { set, .. } => {
+            set_names(set, named)
         }
-        | Amount::Distinct { set, .. }
-        | Amount::Total { set, .. } => set_names(set, named),
-        Amount::Greatest { of, .. } => amount_names(of, named),
+        // CR 608.2h: the set read and the value read of each member.
+        Amount::Greatest { over, of, .. } | Amount::Least { over, of, .. } => {
+            matches!(over, Domain::Objects { set } if set_names(set, named))
+                || amount_names(of, named)
+        }
         Amount::Times { of, .. } | Amount::Half { of, .. } => amount_names(of, named),
         Amount::Sum { terms } => terms.iter().any(|term| amount_names(term, named)),
         Amount::Difference {

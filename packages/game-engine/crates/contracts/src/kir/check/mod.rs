@@ -571,9 +571,13 @@ fn counts_hidden_characteristics(amount: &Amount) -> bool {
             over: Domain::Objects { set },
             ..
         }
+        | Amount::Least {
+            over: Domain::Objects { set },
+            ..
+        }
         | Amount::Total { set, .. }
         | Amount::Distinct { set, .. } => hidden(set, false),
-        Amount::Greatest { of, .. } => counts_hidden_characteristics(of),
+        Amount::Greatest { of, .. } | Amount::Least { of, .. } => counts_hidden_characteristics(of),
         Amount::Times { of, .. } | Amount::Half { of, .. } => counts_hidden_characteristics(of),
         Amount::Sum { terms } => terms.iter().any(counts_hidden_characteristics),
         Amount::Difference {
@@ -2079,6 +2083,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Amount::Times { .. }
                 | Amount::Half { .. }
                 | Amount::Greatest { .. }
+                | Amount::Least { .. }
                 | Amount::Total { .. }
         ) {
             self.partial_operand(|part| part.amount(amount))?;
@@ -2152,7 +2157,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .expect(object, &[RefKind::Object], "measured object")
                 .map(drop),
             // CR 608.2h: `of` is read once per member, each bound as `var`.
-            Amount::Greatest { var, over, of } => {
+            Amount::Greatest { var, over, of } | Amount::Least { var, over, of } => {
                 let kind = match over {
                     Domain::Objects { set } => {
                         self.set(set)?;
@@ -2371,10 +2376,12 @@ impl<'a, 'e> Walk<'a, 'e> {
             } if of.is_you() => self.audit_verb_count(set),
             // CR 608.2b: the core resolves an announced player's or the
             // event player's permanents before the ordinary predicate.
+            // Its computed comparisons are measured before the set is read
+            // (core `measured_filter`, CR 608.2h).
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(filter, false, &self.bound),
+            } => self.resolving_board_filter(filter, true, &self.bound),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
                 filter,
@@ -4983,9 +4990,22 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. } => {
-                    if value.as_fixed().is_none()
-                        && !(measured && *zone == ZoneExpr::Battlefield && measured_value(value))
+                    let measured = measured && *zone == ZoneExpr::Battlefield;
+                    // CR 608.2h, 701.39a: the greatest or least stat among a
+                    // battlefield set, measured once before this set is read;
+                    // its own set is an unmeasured battlefield read.
+                    if let Some((
+                        _,
+                        SetExpr::Matching {
+                            zone: inner @ ZoneExpr::Battlefield,
+                            filter: extreme,
+                        },
+                        _,
+                    )) = value.extremum_stat()
+                        && measured
                     {
+                        Self::audit_set_filter(inner, extreme, false, bound)?;
+                    } else if value.as_fixed().is_none() && !(measured && measured_value(value)) {
                         return unaudited("computed set comparison");
                     }
                 }

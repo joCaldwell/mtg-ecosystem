@@ -3488,6 +3488,7 @@ pub(super) fn triggered(
                 block,
             ));
             EventPattern::Enters {
+                from: None,
                 object: Pred(vec![
                     creature(),
                     Atom::ControlledBy {

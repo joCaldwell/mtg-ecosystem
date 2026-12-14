@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departPeek, effectBoard, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departPeek, effectBoard, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
@@ -9,7 +9,7 @@ import { PLAYTEST_HOTKEYS } from "./playtestHotkeys.ts";
 import { LIBRARY_VERBS, LibraryPanel, type LibraryVerb } from "./LibraryPanel.tsx";
 import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
 import { decodeToggles, nextTurn, stepBack, stepForward } from "./phaseTrack.ts";
-import { playtestActions, type Destination } from "./playAdapter.ts";
+import { livePick, playtestActions, type Destination, type PlaytestPick } from "./playAdapter.ts";
 import {
   PLAYER_SEAT, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
@@ -102,8 +102,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // and whether it shows or the table does: view state only, never saved,
     // so it opens and closes at once and no save's echo can reopen it.
     [browse, setBrowse] = useState<{ pile: string; open: boolean } | null>(null),
-    // The stack object whose targets are being picked on the table.
-    [targetingId, setTargeting] = useState<string | null>(null),
+    // What is being picked on the table: targets, a host or a seat.
+    [pickState, setPick] = useState<PlaytestPick | null>(null),
     // The permanent whose mana chooser is open.
     [manaFor, setManaFor] = useState<string | null>(null),
     // Its combination being split: the count, the cost and each colour's share so far.
@@ -240,13 +240,20 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
   const looking = scry !== null;
   const options: ModelOptions = { drawn, looking, side };
-  const targeting = targetingId && f.zones.stack.includes(targetingId) ? targetingId : null;
-  // Picking ends for good once its object leaves the stack: an undo that brings it back does not resume it.
-  useEffect(() => { if (targetingId && !targeting) setTargeting(null); }, [targetingId, targeting]);
+  const picking = livePick(v, pickState);
+  // A pick ends for good once its source leaves: an undo that brings it back does not resume it.
+  useEffect(() => { if (pickState && !picking) setPick(null); }, [pickState, picking]);
   const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The object being targeted wears the accent ring while its targets are picked.
-  const model = useMemo(() => !targeting || !built.stack ? built
-    : { ...built, stack: { ...built.stack, cards: built.stack.cards.map((x) => x.id === targeting ? { ...x, current: true } : x) } }, [built, targeting]);
+  // A pick's source wears the accent ring while it lasts.
+  const model = useMemo(() => {
+    const sources = new Set(!picking ? [] : picking.kind === "control" ? picking.ids : [picking.id]);
+    if (!sources.size) return built;
+    const ring = (x: PlayCard): PlayCard => ({ ...x, ...(sources.has(x.id) ? { current: true } : {}), ...(x.attachments ? { attachments: x.attachments.map(ring) } : {}) });
+    const rows = (field: PlayTableModel["battlefield"]) => field.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(ring) })));
+    return { ...built, battlefield: rows(built.battlefield),
+      ...(built.opponents ? { opponents: built.opponents.map((seat) => seat.battlefield ? { ...seat, battlefield: rows(seat.battlefield) } : seat) } : {}),
+      ...(built.stack ? { stack: { ...built.stack, cards: built.stack.cards.map(ring) } } : {}) };
+  }, [built, picking]);
   const card = useMemo(() => cardMaker(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
   const library = ownedIds(v, "library", side);
   // A pile's press opens its Gallery, closes it while it shows, or swaps to it
@@ -297,7 +304,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // Each card's own tokens, for its menu's Create token.
   const printings = useTokenPrintings(useMemo(() => [...new Set(Object.values(f.objects).flatMap((o) => o.token ? [] : [o.oracle_id]))], [f.objects]));
   const play = playtestActions(v, act, { browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
-    tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), targeting, target: setTargeting,
+    tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), picking, pick: setPick,
     putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, hidden: false }); },
     addMana: (id: string) => { setCombining(null); setManaFor(id); } }, boardShown ? focusSeat : side, side);
   const mana = manaFor && f.zones.battlefield.includes(manaFor) ? manaFor : null;
@@ -393,7 +400,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // An open zone panel, where targets may be picked too, closes before picking ends.
     // A browsed pile's Gallery takes Esc itself (View table), keeping its selection.
     escape: (e) => {
-      if (targeting || counting) { e.preventDefault(); return targeting ? setTargeting(null) : closePanel(); }
+      if (picking || counting) { e.preventDefault(); return picking ? setPick(null) : closePanel(); }
       if (!browse) return selectedIds.length || focus === null ? setSelection([]) : setFocus(null);
     },
     0: showSeat(0),
@@ -516,9 +523,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
       {/* Escape ends picking targets before the table's own Escape (selection, stack list), after an open zone panel. */}
       <div className={styles.area} onKeyDownCapture={(e) => {
-        if (!targeting || viewer || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
+        if (!picking || viewer || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
         e.preventDefault();
-        setTargeting(null);
+        setPick(null);
       }}>
         <PlayTable key={game}
           label="Playtest table"
@@ -547,7 +554,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           overlayPlacement={mana ? "card" : token !== null || counting || splitting ? "popover" : "pile"}
           onOverlayDismiss={mana ? closeMana : undefined}
           overlay={mana && combining ? <PlayManaSplit key={mana} title={`Add ${combining.total} mana`} total={combining.total} colors={COMBINED}
-            counts={combining.counts} onCount={(i, n) => setCombining({ ...combining, counts: combining.counts.with(i, n) })}
+            counts={combining.counts} onCount={(i, n) => setCombining({ ...combining, counts: combining.counts.map((x, at) => at === i ? n : x) })}
             onConfirm={() => { play.recordMana(mana, Object.fromEntries(COMBINED.flatMap((c, i) => combining.counts[i] ? [[c, combining.counts[i]]] : [])), combining.cost); closeMana(); }} />
           : mana ? <PlayManaChooser key={mana} choices={play.manaChoices(mana, closeMana, (total, cost) => setCombining({ total, cost, counts: COMBINED.map(() => 0) }))} /> : splitting ? (
             <CountPrompt stepper key={`attack ${splitting.seat}`} title={splitting.seat ? `Attack ${seatName(v, splitting.seat)}` : "Attack you"} verb="Attack"

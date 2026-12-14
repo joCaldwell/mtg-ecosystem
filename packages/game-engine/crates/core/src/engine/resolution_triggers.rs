@@ -2327,7 +2327,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                         == Some(movement.previous.incarnation)
                                     && matches!(movement.from, Zone::Graveyard { .. })
                             }
-                            EventPattern::Enters { object }
+                            EventPattern::Enters { object, .. }
                                 if object.0.contains(&Atom::Is {
                                     object: Ref::Source,
                                 }) =>
