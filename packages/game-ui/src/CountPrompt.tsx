@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { float } from './FloatPanel.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './TablePrompts.module.css';
 
@@ -27,7 +28,9 @@ type CountPromptProps = {
   keep?: string;
 });
 
-/** A quick number confirms immediately. Enter confirms the field instead. */
+/** A Float panel: its title and ×, quick numbers that confirm immediately
+ * (All too, for a group of more than seven), then − n + and the go button,
+ * which Enter presses. */
 export function CountPrompt(props: CountPromptProps) {
   const { title, verb, max = 1000, onSubmit, onClose, stepper } = props;
   const [draft, setDraft] = useState(String(max));
@@ -58,23 +61,28 @@ export function CountPrompt(props: CountPromptProps) {
   const n = Number(value);
   const ok = Number.isInteger(n) && n >= 1 && n <= max;
   const step = (delta: number) => onChange(String(Math.min(max, Math.max(1, (Number.isInteger(n) ? n : 0) + delta))));
-  return <form ref={root} className={styles.prompt} data-stepper={stepper || undefined} role="dialog" aria-label={title}
+  return <form ref={root} className={`${float.surface} ${styles.prompt}`} role="dialog" aria-label={title}
     onSubmit={(e) => { e.preventDefault(); if (ok && !disabled) onSubmit(n); }}
     onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); onClose(true); } }}>
-    {stepper && props.head}
-    <div className={styles.quick}>
-      {QUICK.filter((q) => q <= max).map((q) => <button key={q} type="button" className={styles.number} data-current={q === n || undefined}
-        disabled={disabled} onClick={() => onSubmit(q)}>{q}</button>)}
+    <div className={float.head}>
+      <span className={float.title}>{title}</span>
+      <button type="button" className={float.close} aria-label="Close" tabIndex={-1} onClick={() => onClose(true)}>×</button>
     </div>
-    <div className={styles.custom}>
-      {stepper && <button type="button" className={styles.step} aria-label="One fewer" title="One fewer"
-        disabled={!ok || n <= 1} onClick={() => step(-1)}><PlayIcon name="minus" /></button>}
-      <input ref={input} className={styles.field} type="number" min={1} max={max} inputMode="numeric"
-        aria-label={stepper ? props.field ?? `Number of cards to ${verb.toLowerCase()}` : title}
-        value={value} onChange={(e) => onChange(e.target.value)} onFocus={stepper ? (e) => e.currentTarget.select() : undefined} />
-      {stepper && <button type="button" className={styles.step} aria-label="One more" title="One more"
-        disabled={ok && n >= max} onClick={() => step(1)}><PlayIcon name="plus" /></button>}
-      <button type="submit" className={styles.go} disabled={disabled || !ok}>{ok ? `${verb} ${n}` : verb}</button>
+    {stepper && props.head}
+    <div className={float.chips}>
+      {QUICK.filter((q) => q <= max).map((q) => <button key={q} type="button" data-current={q === n || undefined}
+        disabled={disabled} onClick={() => onSubmit(q)}>{q}</button>)}
+      {!stepper && max > QUICK.length && <button type="button" data-current={max === n || undefined} onClick={() => onSubmit(max)}>All</button>}
+    </div>
+    <div className={float.line}>
+      <span className={float.stepper}>
+        <button type="button" aria-label="One fewer" title="One fewer" disabled={!ok || n <= 1} onClick={() => step(-1)}><PlayIcon name="minus" /></button>
+        <input ref={input} type="number" min={1} max={max} inputMode="numeric"
+          aria-label={stepper ? props.field ?? `Number of cards to ${verb.toLowerCase()}` : title}
+          value={value} onChange={(e) => onChange(e.target.value)} onFocus={(e) => e.currentTarget.select()} />
+        <button type="button" aria-label="One more" title="One more" disabled={ok && n >= max} onClick={() => step(1)}><PlayIcon name="plus" /></button>
+      </span>
+      <button type="submit" className={float.go} disabled={disabled || !ok}>{ok ? `${verb} ${n}` : verb}</button>
     </div>
     {stepper && props.foot}
   </form>;
