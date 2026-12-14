@@ -375,12 +375,7 @@ fn resolve_mana_ability(
     let source = Some(a.source);
     let units =
         txn.mana_production_units(a.player, source, &a.ability.production, color, |count| {
-            read_immediate_mana_count(
-                txn,
-                a.player,
-                ManaCountSource::Settled(receipt),
-                count,
-            )
+            read_immediate_mana_count(txn, a.player, ManaCountSource::Settled(receipt), count)
         })?;
     txn.produce_mana_units(a, units)
 }
