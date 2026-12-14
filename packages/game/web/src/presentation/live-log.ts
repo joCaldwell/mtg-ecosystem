@@ -119,18 +119,19 @@ class Lines {
       // The opening's lines stay in it, even from the view after it ended.
       const opening = extra.mulligan || extra.kept !== undefined;
       return { key: `${cursor}.${i}`, turn: opening ? 0 : draft.turn, player: draft.player, parts, ...extra };
-    }).reduce(alike, []);
+    });
     // Earlier turns first, each in the order its lines were found.
-    return entries.map((entry, i) => [entry, i] as const).sort(([a, i], [b, j]) => a.turn - b.turn || i - j).map(([entry]) => entry);
+    return entries.map((entry, i) => [entry, i] as const).sort(([a, i], [b, j]) => a.turn - b.turn || i - j).map(([entry]) => entry).reduce(alike, []);
   }
 }
-/** Adjacent lines of one view that say the same of the same card read as
- * one with a count ("Spike Feeder ×2 died"). Only a line naming one card and
+/** Adjacent lines of one view that say the same of another copy of the same
+ * card read as one with a count ("Spike Feeder ×2 died"); one card twice
+ * stays two lines. Only a line naming one card and
  * carrying nothing but lights merges, so no tally is lost. */
 function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
   const prev = entries.at(-1), was = prev && soleCard(prev), now = soleCard(entry);
   if (!prev || !was || !now || prev.player !== entry.player || prev.turn !== entry.turn
-    || !sameCard(was.object, now.object) || shape(prev) !== shape(entry)) return [...entries, entry];
+    || now.object.handle === was.object.handle || !sameCard(was.object, now.object) || shape(prev) !== shape(entry)) return [...entries, entry];
   const n = Number(COUNT.exec(String(prev.parts[was.at + 1]))?.[1] ?? 1) + 1;
   const lights = [...prev.lights ?? [], ...entry.lights ?? []];
   return [...entries.slice(0, -1), { ...prev, parts: [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + 1)], ...(lights.length ? { lights } : {}) }];
