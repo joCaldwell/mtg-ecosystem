@@ -41,10 +41,10 @@ test('every effect arm is said from its structure', () => {
   assert.deepEqual(shield.cards, ['card-a']);
   assert.deepEqual(shield.source, { name: 'Source Card', image: null, id: 'src' });
 
-  // CR 603.7: a waiting delayed trigger says its creating line, else only its event's kind.
-  const waiting = { effect: 'delayed_trigger', handle: 'd', controller: 0, source: null, turn: 5, event: { pattern: { event: 'step_begins' } } } as unknown as VisibleEffect;
+  // CR 603.7: a waiting delayed trigger says its creating line, else its event as core states it.
+  const waiting = { effect: 'delayed_trigger', handle: 'd', controller: 0, source: null, turn: 5, event: { pattern: { event: 'step_begins', step: 'end', active: { player: 'each_player' } } } } as unknown as VisibleEffect;
   assert.deepEqual([say({ ...waiting, text: 'Return it at the beginning of the next end step.' } as VisibleEffect).text, say(waiting).text, say(waiting).pending, say(waiting).endsLabel],
-    ['Return it at the beginning of the next end step.', 'Delayed trigger: step begins', true, 'When it triggers']);
+    ['Return it at the beginning of the next end step.', 'At the beginning of the next end step', true, 'When it triggers']);
 
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'all' })).text, 'Activated abilities can’t be activated');
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'non_mana' })).text, 'Non-mana activated abilities can’t be activated');
