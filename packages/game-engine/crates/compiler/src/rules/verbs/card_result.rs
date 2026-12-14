@@ -653,7 +653,11 @@ pub(super) fn measured_result(
 ) -> Result<Option<Ref>, Failure> {
     use crate::resolution::vocabulary::StepResultRole;
 
-    if recorded_mention(object) != Some(false) {
+    // CR 608.2h: "the sacrificed creature" names one object an earlier step
+    // or cost recorded, like "that"; a plural mention stays refused.
+    let related_one = matches!(object, ast::ObjectRef::Related(related)
+            if related.number == ast::ObjectRefCopyResultNumber::Singular);
+    if !related_one && recorded_mention(object) != Some(false) {
         return Ok(None);
     }
     let Some(result) = account_step_result(object) else {

@@ -687,9 +687,9 @@ test('Brainstorm: row keys put two hand cards on top, in order, and Put back sen
   await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [1, 0] }]);
 });
 
-test('a few looked-at cards are chosen on the stage', async ({ page }) => {
+test('a looked-at card is chosen on the stage by its face', async ({ page }) => {
   const proof = await host(page, 'inspected');
-  await page.getByRole('button', { name: /^Choose / }).nth(2).click();
+  await page.locator('[data-stage-card] [data-face]').nth(2).click();
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[2]] }]);
 });
