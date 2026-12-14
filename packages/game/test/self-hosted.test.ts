@@ -137,9 +137,14 @@ test("replies to the site's own requests never spend the relay's frame budget", 
     const bridge = f.connect();
     await until(async () => (await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_rate_01", server_id: f.server.id }) }).then(r => r.json())).game?.state === "active", "launch");
     const game = (await f.api("/api/games").then(r => r.json())).games[0] as GameRecord;
-    // Thirty reads in flight answer far faster than five frames a second.
-    const read = () => f.api(`/api/games/${game.id}/native/v1/observation`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` } }).then(r => r.status);
-    for (let round = 0; round < 2; round++) assert.deepEqual(await Promise.all(Array.from({ length: 30 }, read)), Array(30).fill(200));
+    // Thirty reads in flight answer far faster than five frames a second,
+    // and so do the late answers to thirty reads the browser gave up on.
+    const echo = f.local.proxy!;
+    f.local.proxy = async (g, request, signal) => { if (request.path.includes("slow")) await new Promise(r => setTimeout(r, 200)); return echo(g, request, signal); };
+    const read = (path = "observation", signal?: AbortSignal) => f.api(`/api/games/${game.id}/native/v1/${path}`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` }, signal }).then(r => r.status, () => 0);
+    await Promise.all(Array.from({ length: 30 }, () => read("slow", AbortSignal.timeout(50))));
+    await new Promise(r => setTimeout(r, 400));
+    for (let round = 0; round < 2; round++) assert.deepEqual(await Promise.all(Array.from({ length: 30 }, () => read())), Array(30).fill(200));
     assert.ok(!f.logs.some(line => line.startsWith("Lost the connection"))); assert.ok(!f.stops.includes("shutdown"));
     await bridge.stop();
   } finally { await f.close(); }

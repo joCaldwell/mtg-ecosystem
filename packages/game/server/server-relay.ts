@@ -22,6 +22,8 @@ interface Connection {
   refilled: number;
   /** Data frames of the message being received, charged once it is read. */
   fragments: number;
+  /** Cancelled requests whose replies are still owed; each holds its slot. */
+  cancelled: Set<number>;
 }
 export interface ServerRelayOptions {
   /** Whether this site launches games on a server's exact build. */
@@ -74,7 +76,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       void ports.sql(() => ports.servers.disconnected(connection.server)).catch(() => {});
     }
     for (const waiter of connection.pending.values()) waiter.reject(failure());
-    connection.pending.clear();
+    connection.pending.clear(); connection.cancelled.clear();
   };
   // Recovery may not have sent any ensure yet. The saved records and
   // outstanding operations together cover both sides of a launch or stop.
@@ -102,12 +104,12 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
 
   function request(connection: Connection, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
     if (!connection.peer.open || online.get(connection.server) !== connection) return Promise.reject(failure());
-    if (connection.pending.size >= limits.pending) return Promise.reject(failure());
+    if (connection.pending.size + connection.cancelled.size >= limits.pending) return Promise.reject(failure());
     signal.throwIfAborted();
     const id = connection.next++;
     return new Promise<unknown>((resolve, reject) => {
       const abort = () => {
-        if (connection.pending.delete(id)) connection.peer.send(JSON.stringify({ type: "cancel", id }));
+        if (connection.pending.delete(id)) { connection.cancelled.add(id); connection.peer.send(JSON.stringify({ type: "cancel", id })); }
         reject(failure());
       };
       signal.addEventListener("abort", abort, { once: true });
@@ -152,8 +154,8 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
   }
   /** Token bucket charged per inbound frame the server starts (control and
    * continuation frames included). A reply to one of the site's own pending
-   * requests is free: `pending` bounds those, and the browser-facing per-user
-   * limits bound what the site asks. Returns false once it closed the peer. */
+   * or cancelled requests is free: `pending` bounds those, and the
+   * browser-facing per-user limits bound what the site asks. Returns false once it closed the peer. */
   function charge(connection: Connection, frames = 1): boolean {
     const time = now();
     connection.tokens = Math.min(limits.frames_per_second, connection.tokens + (time - connection.refilled) * limits.frames_per_second / 1000);
@@ -167,7 +169,8 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
     const frames = connection.fragments; connection.fragments = 0;
     let message: { type?: unknown; id?: unknown; ok?: unknown; result?: unknown };
     try { message = JSON.parse(text); } catch { return connection.peer.close(CLOSE.protocol, "json"); }
-    const reply = message.type === "response" && typeof message.id === "number" && connection.pending.has(message.id);
+    // A cancelled request is still answered, once, and its slot frees then.
+    const reply = message.type === "response" && typeof message.id === "number" && (connection.pending.has(message.id) || connection.cancelled.delete(message.id));
     if (!reply && !charge(connection, frames)) return;
     if (!connection.hello) {
       if (connection.greeted) return message.type === "pong" ? undefined : connection.peer.close(CLOSE.protocol, "early");
@@ -213,7 +216,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         frame: control => { if (!connection) return; if (control) charge(connection); else connection.fragments++; },
       });
       if (!peer) return;
-      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now(), fragments: 0 };
+      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now(), fragments: 0, cancelled: new Set() };
       connections.add(connection);
       const helloTimer = setTimeout(() => { if (!connection!.hello) peer.close(CLOSE.protocol, "hello"); }, limits.hello_ms);
       helloTimer.unref();
