@@ -18,6 +18,13 @@ impl RulesTxn {
         specialist_resume(self, frame)
     }
 
+    /// The frame a replacement order replays, with its saved link, or the
+    /// current frame.
+    #[inline]
+    fn replayed_frame(&self) -> Result<(Option<FrameLink>, &Frame), String> {
+        replayed_frame(self)
+    }
+
     /// The current frame is the specialist transaction that resumes the task
     /// saved at `depth`.
     #[inline]
@@ -278,7 +285,6 @@ fn validate_sequence(
 
 fn specialist_resume(_txn: &RulesTxn, frame: &Frame) -> Option<FrameLink> {
     match frame {
-        Frame::ReplacementOrder { order } => Some(order.resume),
         Frame::SettleBatch { batch } => match &batch.completion {
             BatchCompletion::Evaluated { resume } => Some(*resume),
             _ => None,
@@ -288,9 +294,26 @@ fn specialist_resume(_txn: &RulesTxn, frame: &Frame) -> Option<FrameLink> {
     }
 }
 
+// CR 616.1: a replacement order rolls its step back and replays the frame
+// it saved, which may itself be a specialist over the kernel.
+fn replayed_frame(txn: &RulesTxn) -> Result<(Option<FrameLink>, &Frame), String> {
+    match &txn.state.rules.frame {
+        Frame::ReplacementOrder { order } => {
+            Ok((Some(order.resume), txn.saved_frame(order.resume)?))
+        }
+        frame => Ok((None, frame)),
+    }
+}
+
 fn specialist_resumes(txn: &RulesTxn, depth: usize) -> bool {
-    txn.specialist_resume(&txn.state.rules.frame)
-        .is_some_and(|resume| resume.0 == depth)
+    let Ok((link, frame)) = txn.replayed_frame() else {
+        return false;
+    };
+    let resume = match frame {
+        Frame::Kernel { .. } => link,
+        frame => txn.specialist_resume(frame),
+    };
+    resume.is_some_and(|resume| resume.0 == depth)
         && !matches!(txn.state.rules.frame, Frame::CommanderReturn { .. })
 }
 
@@ -720,7 +743,7 @@ fn validate_step_results(txn: &RulesTxn, root: &Task) -> Result<(), String> {
         return Err("invalid result batch boundary".into());
     }
     let mut events = BTreeSet::new();
-    let active = match &txn.state.rules.frame {
+    let active = match txn.replayed_frame()?.1 {
         Frame::Kernel { task } => Some(task.as_ref()),
         frame => match txn.specialist_resume(frame) {
             Some(resume) => match txn.saved_frame(resume)? {

@@ -64444,6 +64444,89 @@
         ],
         "type": "object"
       },
+      "VisibleMoveReason": {
+        "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "finality",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "exile_on_leave",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "commander",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "effect",
+                "type": "string"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "VisibleMoveReplacement": {
+        "additionalProperties": false,
+        "description": "CR 614.1a, 616.1: the replacements that sent a move elsewhere.",
+        "properties": {
+          "by": {
+            "items": {
+              "$ref": "#/definitions/VisibleMoveReason"
+            },
+            "type": "array"
+          },
+          "proposed": {
+            "$ref": "#/definitions/Zone"
+          }
+        },
+        "required": [
+          "proposed",
+          "by"
+        ],
+        "type": "object"
+      },
       "VisibleObject": {
         "additionalProperties": false,
         "properties": {
@@ -65317,6 +65400,16 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "replaced": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/VisibleMoveReplacement"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "successor": {

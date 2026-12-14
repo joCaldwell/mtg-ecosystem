@@ -77,7 +77,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
 }) {
   const effects = plan.map(p => p.effect).filter(Boolean).join(', ');
   const label = effects ? `Pay · ${effects}` : 'Pay';
-  return <TableActions className={insufficient ? styles.short + " " + styles.strip : styles.strip} label={prompt} busy={busy}>
+  return <TableActions className={insufficient ? styles.short + " " + styles.strip : styles.strip} label={prompt} busy={busy} backdrop>
     <div className={styles.info}>
       <b title={prompt}>{name}</b>
       <PaymentCost {...cost} />
