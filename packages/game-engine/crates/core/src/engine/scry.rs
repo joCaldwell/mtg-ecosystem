@@ -146,8 +146,9 @@ impl RulesTxn {
         &mut self,
         player: PlayerId,
         objects: &[ObjectId],
+        source: Option<ObjectId>,
     ) -> Result<EventFacts, String> {
-        apply_found_reveal(self, player, objects)
+        apply_found_reveal(self, player, objects, source)
     }
 }
 
@@ -448,6 +449,7 @@ fn apply_found_reveal(
     txn: &mut RulesTxn,
     player: PlayerId,
     objects: &[ObjectId],
+    source: Option<ObjectId>,
 ) -> Result<EventFacts, String> {
     let zone = objects
         .first()
@@ -467,6 +469,7 @@ fn apply_found_reveal(
     if objects.iter().collect::<BTreeSet<_>>().len() != objects.len() {
         return Err("revealed cards must be distinct".into());
     }
+    publish::table_events::push_reveal(txn, kir::Shown::All, player, zone, objects, source)?;
     // CR 701.20a: a cost reveals a hand card to every player.
     if zone == (Zone::Hand { owner: player }) {
         txn.remember_revealed_hand_cards(player, objects)?;
