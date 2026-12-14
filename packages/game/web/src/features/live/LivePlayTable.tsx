@@ -10,7 +10,7 @@ import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, lockedSlot, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, tapSymbols, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, lockedSlot, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { libraryLayout, stagedOrder, type StagedLibrary } from '../../decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
@@ -1171,7 +1171,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
       ...announced,
       ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || untouched, onSelect: () => draftStep({ picks: opening }) }] : []),
-      // Offered only when nothing is a complete answer (a convoke tap needs some).
+      // Offered only when nothing is a complete answer.
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
       ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
@@ -1179,12 +1179,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !options.length && !stepNote && !refusal) return null;
     const progress = ballots ?? (back || pick.single || !most ? null : tableProgress(asked, state.picks));
-    // A convoke tap shows the symbol each pick pays before the prompt, in
-    // room kept from open for the most it takes, so the prompt never moves.
-    const paid = tapSymbols(asked, state.picks);
-    const taps = paid && { paid, room: Math.max(most, paid.length) };
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
-    return { ...words, progress, taps,
+    return { ...words, progress,
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       options, commits, primary, busy: !current };
@@ -1431,10 +1427,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
       layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
-      name={row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <>{row.taps && <span className={styles.taps}>
-        {row.taps.paid.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} state="on" />)}
-        <span className={styles.room}>{Array.from({ length: row.taps.room - row.taps.paid.length }, (_, i) => <PlayManaSymbol key={i} symbol="1" />)}</span>
-      </span>}<PlayManaText text={row.prompt} /></> : null} promptTitle={row.about ?? row.prompt}
+      name={row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
       alert={stepNote ?? refusal ?? row.alert} reason={row.reason} options={rowOptions} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
@@ -1747,8 +1740,6 @@ interface RowHeading {
 interface Row {
   readonly name: string;
   readonly progress?: string | null;
-  /** A convoke tap's symbols paid so far, in room for the most it takes. */
-  readonly taps?: { readonly paid: readonly string[]; readonly room: number } | null;
   readonly prompt?: string | null;
   readonly about?: string | null | undefined;
   readonly alert?: string | null;
