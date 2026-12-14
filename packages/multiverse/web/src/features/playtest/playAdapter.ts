@@ -26,15 +26,19 @@ export function printedAbilities(text: string | null | undefined): { activated: 
 }
 type ManaColor = PlayManaChoice["mana"][number];
 const MANA: readonly ManaColor[] = ["W", "U", "B", "R", "G", "C"];
+const COUNTS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 /** A face's printed mana productions, reminder text included (a basic land's
  * only text): each "Add" option of an activated ability (CR 605.1a), with its
- * cost. A display hint only; the chooser offers every colour as well. */
-export function printedMana(text: string | null | undefined): { mana: ManaColor[]; cost: string }[] {
+ * cost, and a written count "in any combination of colors" (CR 106.1a) as
+ * `combination`. A display hint only; the chooser offers every colour as well. */
+export function printedMana(text: string | null | undefined): { mana: ManaColor[]; cost: string; combination?: number }[] {
   return (text ?? "").split("\n").flatMap((raw) => {
     const line = raw.trim().replace(/^\((.*)\)$/, "$1"), colon = line.indexOf(":");
     const cost = line.slice(0, colon).replace(/^[A-Z][\w' ,-]* — /, "").trim(), effect = line.slice(colon + 1);
     // A quoted ability is granted to other permanents, not this one's.
     if (colon < 0 || line.slice(0, colon).includes("\"") || !/\bAdd\b/.test(effect)) return [];
+    const combination = COUNTS.indexOf(/\bAdd (\w+) mana in any combination of colors/.exec(effect)?.[1] ?? "") + 1;
+    if (combination) return [{ mana: [], cost, combination }];
     const any = /any (color|type)/.test(effect) ? MANA.filter((c) => c !== "C" || /any type/.test(effect)).map((c) => [c]) : [];
     const parts = any.length ? any : effect.split(/,? or |, /).map((part) => [...part.matchAll(/\{([WUBRGC])\}/g)].map((m) => m[1] as ManaColor));
     return parts.filter((mana) => mana.length).map((mana) => ({ mana, cost }));
@@ -726,21 +730,30 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   }
   /** A permanent's mana options: its printed productions, then every other
    * colour, since the table records any mana. One with {T} in its cost also
-   * taps the permanent, in the same step. */
-  function manaChoices(id: string, done: () => void): PlayManaChoice[] {
+   * taps the permanent, in the same step. A combination opens `combine` with
+   * its count; `recordMana` then records the split. */
+  function manaChoices(id: string, done: () => void, combine: (total: number, cost: string) => void): PlayManaChoice[] {
     const obj = f.objects[id];
     if (!obj) return [];
     const printed = obj.face_down ? [] : printedMana(faceOf(s.cards[obj.oracle_id], obj.face).oracle_text);
     const plain = new Set(printed.flatMap((p) => p.mana.length === 1 && p.cost === "{T}" ? p.mana : []));
-    return [...printed, ...MANA.filter((c) => !plain.has(c)).map((c) => ({ mana: [c], cost: "" }))].map(({ mana, cost }) => ({
-      mana, label: cost === "{T}" ? "" : cost, choose: () => {
+    return [...printed, ...MANA.filter((c) => !plain.has(c)).map((c) => ({ mana: [c], cost: "" }))].map(({ mana, cost, combination }) => ({
+      mana, label: [cost !== "{T}" && cost, combination && `Any combination · ${combination}`].filter(Boolean).join(" · "),
+      choose: () => {
+        if (combination) { combine(combination, cost); return; }
         const delta: Partial<Record<ManaColor, number>> = {};
         for (const c of mana) delta[c] = (delta[c] ?? 0) + 1;
-        batch([{ type: "mana", delta, ...(obj.controller ? { seat: obj.controller } : {}) },
-          ...(cost.includes("{T}") && !obj.tapped ? [{ type: "tap" as const, ids: [id], tapped: true }] : [])]);
+        recordMana(id, delta, cost);
         done();
       },
     }));
+  }
+  /** Records mana a permanent adds, tapping it when its cost has {T}. */
+  function recordMana(id: string, delta: Partial<Record<ManaColor, number>>, cost: string) {
+    const obj = f.objects[id];
+    if (!obj) return;
+    batch([{ type: "mana", delta, ...(obj.controller ? { seat: obj.controller } : {}) },
+      ...(cost.includes("{T}") && !obj.tapped ? [{ type: "tap" as const, ids: [id], tapped: true }] : [])]);
   }
   /** The library panel's one-click actions. */
   function libraryActions(): LibraryAction[] {
@@ -755,6 +768,6 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         onSelect: () => later((lf) => ({ type: "top-revealed", value: !revealing(lf), ...mine })) },
     ];
   }
-  return { adapter, moveTo, libraryActions, manaChoices, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, attack, giveControl,
+  return { adapter, moveTo, libraryActions, manaChoices, recordMana, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, attack, giveControl,
     setOpponents, exists, zoneOf };
 }
