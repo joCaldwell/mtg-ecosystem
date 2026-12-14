@@ -13,7 +13,6 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     grant: &ast::EffectGrantPlayPermission,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::EffectGrantPlayPermission {
         optional,
         decided_by,
@@ -146,8 +145,13 @@ fn from_graveyard(
                 depth: None,
                 owner: from.owner.clone(),
             }));
-            let slot =
-                bind_graveyard_target(cx.program, cx.slots, &ast::ObjectRef::Target(target), true)?;
+            let slot = bind_graveyard_target(
+                cx.program,
+                cx.slots,
+                &ast::ObjectRef::Target(target),
+                true,
+                cx.x.is_none(),
+            )?;
             SetExpr::One {
                 object: Ref::Target { slot },
             }

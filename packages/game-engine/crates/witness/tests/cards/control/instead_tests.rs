@@ -18,17 +18,11 @@ fn printed_instead_alternatives_pick_exact_branch() {
             &mut g,
             "play 0 t=p1 pay=1..=4 prio; to_choice; chk reason=1:ResolveDiscard; chk hand 1=4; restore; recover",
         );
-        let d = g.next_test_decision();
-        g.reply(
-            &d,
-            Answer::Pick {
-                picks: vec![(0..discards).collect()],
-            },
-        );
+        let picks = if discards == 2 { "0,1" } else { "0,1,2" };
         exec(
             &mut g,
             &format!(
-                "settle; restore; recover; chk hand 1={}; chk gy 1={discards}",
+                "pick {picks}; settle; restore; recover; chk hand 1={}; chk gy 1={discards}",
                 4 - discards
             ),
         );
@@ -41,13 +35,11 @@ fn printed_instead_alternatives_pick_exact_branch() {
             &[DARK_TEMPER],
             &format!("0H Dark Temper; 0B Mountain*3; 1B Vampire Nighthawk{extra}; libs Island*6"),
         );
-        let nighthawk = g.obj(4);
         exec(
             &mut g,
             "play 0 t=4 pay=1..=3 prio; restore; recover; settle; restore; recover",
         );
         if black {
-            assert!(g.zone(nighthawk).is_none());
             check(&g, "zone 4=G1");
         } else {
             check(&g, "zone 4=B; dmg 4=2");

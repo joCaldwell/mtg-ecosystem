@@ -1,6 +1,7 @@
 //! Independent permitted-capture and hypothetical-origin adversarial proofs (public API only).
 use crate::support::{
-    Fixture, fixture_catalog, observe, pass_default, request, settle_budget, submit as submit_only,
+    Fixture, fixture_catalog, observe, pass_default, pick, request, settle_budget,
+    submit as submit_only,
 };
 use mtg_contracts::{CardKind, canonical, digest, sha256};
 use mtg_core::*;
@@ -11,11 +12,6 @@ fn cfg(i: u16) -> MatchConfig {
     let h = sha256(format!("p7-independent-capture/{i}").as_bytes());
     let b = std::array::from_fn(|k| u8::from_str_radix(&h[2 * k..2 * k + 2], 16).unwrap());
     MatchConfig::for_profile("commander-foundations-v1", b, PlayerId(0)).unwrap()
-}
-fn pass() -> Answer {
-    Answer::Pick {
-        picks: vec![vec![0]],
-    }
 }
 fn mapped(m: &RootHandleMap, g: &SampledGame) -> Observation {
     m.mapped_observation(&sobs(g, PlayerId(0))).unwrap()
@@ -35,9 +31,6 @@ fn root(i: u16, mulls: [u8; 4], own_turn: usize) -> Game {
         ));
         let (p, r) = request(&g);
         let a = match &r.reason {
-            Reason::OpeningHandAction => Answer::Pick {
-                picks: vec![vec![]],
-            },
             Reason::OpeningHand {
                 mulligans_taken: m, ..
             } => {
@@ -75,8 +68,7 @@ fn root(i: u16, mulls: [u8; 4], own_turn: usize) -> Game {
                     pass_default(&r)
                 }
             }
-            Reason::Attackers | Reason::Blockers | Reason::Discard => pass_default(&r),
-            _ => panic!("unexpected root request"),
+            _ => pass_default(&r),
         };
         submit_only(&mut g, a);
     }
@@ -168,7 +160,7 @@ pub(crate) fn proposal(c: &SearchCapture, rev: bool) -> WorldProposal {
         future_seed: [73; 32],
     }
 }
-fn build(c: &SearchCapture, p: WorldProposal, q: u64) -> (SampledGame, RootHandleMap) {
+pub(crate) fn build(c: &SearchCapture, p: WorldProposal, q: u64) -> (SampledGame, RootHandleMap) {
     let cat = fixture_catalog(Fixture::Match).clone();
     let mut r = SampledGame::build(cat, c, p, Budget::new(q));
     for _ in 0..1_000_000 {
@@ -193,7 +185,7 @@ fn squery(g: &SampledGame, mut q: QueryResult) -> QueryValue {
     }
     panic!("query bound")
 }
-fn sobs(g: &SampledGame, p: PlayerId) -> Observation {
+pub(crate) fn sobs(g: &SampledGame, p: PlayerId) -> Observation {
     let QueryValue::Observation(o) = squery(g, g.observe(p, Budget::new(100_000))) else {
         panic!()
     };
@@ -304,7 +296,7 @@ fn projected_root_hides_hands_hypotheses_library_order_and_future_rng() {
     assert_eq!(mapped(&m1, &g1), mapped(&m2, &g2));
     for g in [&mut g1, &mut g2] {
         let r = sobs(g, PlayerId(0)).decision.unwrap();
-        ssubmit(g, PlayerId(0), r.id, pass());
+        ssubmit(g, PlayerId(0), r.id, pick(0));
         for _ in 0..10_000 {
             if !matches!(g.advance(Budget::new(1)), Advance::Suspended { .. }) {
                 break;
@@ -322,7 +314,7 @@ fn hypothetical_query_work_and_receipts_are_foreign_stale_and_recovery_prefix_sc
     let (mut a, _) = build(&c, proposal(&c, false), 1);
     let (b, _) = build(&c, proposal(&c, true), 1);
     let tok = sobs(&a, PlayerId(0)).decision.unwrap().id;
-    let q = a.check_player_response(PlayerId(0), tok.clone(), pass(), Budget::new(0));
+    let q = a.check_player_response(PlayerId(0), tok.clone(), pick(0), Budget::new(0));
     let QueryResult::Incomplete { work, .. } = q else {
         panic!("chk")
     };
@@ -337,7 +329,7 @@ fn hypothetical_query_work_and_receipts_are_foreign_stale_and_recovery_prefix_sc
         panic!("rec")
     };
     assert!(a.fork().submit_validated(receipt).is_err());
-    ssubmit(&mut a, PlayerId(0), tok, pass());
+    ssubmit(&mut a, PlayerId(0), tok, pick(0));
     assert!(a.restore_work(&sidecar).is_err());
     assert!(matches!(
         a.resume_work(work, Budget::new(1)),

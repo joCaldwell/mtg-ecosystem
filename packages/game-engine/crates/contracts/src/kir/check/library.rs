@@ -342,12 +342,15 @@ impl Walk<'_, '_> {
     }
 
     /// CR 701.20e, 701.22a, 701.25a: the controller privately looks at a
-    /// fixed positive number for an audited library procedure.
+    /// fixed positive number, or a number the step measures (CR 608.2h; 0
+    /// is no event, CR 701.22b, 701.25c), for an audited library procedure.
     fn audit_look(&self, player: &PlayerExpr, amount: &Amount) -> Result<(), KirError> {
         if self.library_player(player)? {
             return unaudited("look player");
         }
-        Self::fixed_at_least(amount, 1, "look amount")?;
+        if amount.as_fixed().is_some() {
+            Self::fixed_at_least(amount, 1, "look amount")?;
+        }
         if amount.as_fixed().is_some_and(|n| n.to_u32().is_none()) {
             return kind("look amount exceeds the card bound");
         }

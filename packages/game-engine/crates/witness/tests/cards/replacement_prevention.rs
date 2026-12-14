@@ -16,33 +16,39 @@ const SHIELDMATES_BLESSING: &str = record!("4ed55e9c-84ea-42a3-a32f-469da56b3eb5
 const GUARD_GOMAZOA: &str = record!("7c565975-aebc-4599-ac32-5594c718e2cb");
 const VODALIAN_ZOMBIE: &str = record!("58e4f299-bb32-4727-8498-a364166adc38");
 
-fn combat_to_main2(
+/// Attack with `(card, defender)` pairs to Main 2, answering replacements via `choose`; counts them.
+pub(super) fn attack_to_main2(
     g: &mut Game,
-    attackers: &[u32],
+    attacks: &[(u32, u8)],
     mut choose: impl FnMut(&Game, &Decision<Rules>) -> usize,
 ) -> usize {
-    let mut n = 0;
+    let mut choices = 0;
     for _ in 0..80 {
-        let r = g.req();
-        let ans = match &r.reason {
-            Reason::Attackers => {
-                r.attack(attackers.iter().map(|a| (g.obj(*a), PlayerId(1))).collect())
-            }
-            Reason::Blockers => r.block(vec![]),
+        let d = g.req();
+        let ans = match &d.reason {
+            Reason::Attackers => d.attack(
+                attacks
+                    .iter()
+                    .map(|&(a, p)| (g.obj(a), PlayerId(p)))
+                    .collect(),
+            ),
+            Reason::Blockers => d.block(vec![]),
             Reason::Replacement { .. } => {
+                choices += 1;
+                g.validate_state().unwrap();
+                assert_recoverable_pending(g);
                 g.checked_recoverable();
-                n += 1;
-                r.select(r.candidates[choose(g, &r)].clone())
+                d.select(d.candidates[choose(g, &d)].clone())
             }
             Reason::Priority if g.state.rules.turn.step == TurnStep::PostcombatMain => {
                 g.checked_recoverable();
-                return n;
+                return choices;
             }
-            Reason::Priority => default_answer(&r),
-            other => panic!("combat {other:?}"),
+            Reason::Priority => default_answer(&d),
+            r => panic!("combat {r:?}"),
         };
-        g.reply(&r, ans);
-        if matches!(r.reason, Reason::Replacement { .. }) {
+        g.reply(&d, ans);
+        if matches!(d.reason, Reason::Replacement { .. }) {
             g.checked_recoverable();
         }
     }
@@ -118,7 +124,7 @@ fn prevention_shields_and_affected_player_replacement_ordering() {
         );
         exec(&mut g, "play 0 t=p1 pay=1 check");
         check(&g, "zone 0=G0");
-        let n = combat_to_main2(&mut g, &[2, 3], |g, d| {
+        let n = attack_to_main2(&mut g, &[(2, 1), (3, 1)], |g, d| {
             assert!(d.player == PlayerId(1) && d.candidates.len() == 2);
             let lbls = crate::checked_decision_labels(g, d)
                 .decision_context
@@ -206,7 +212,7 @@ fn prevention_shields_and_affected_player_replacement_ordering() {
         );
         let (bears, dict, armor) = (g.obj(0), g.obj(1), g.obj(2));
         g.actual_journal = Some(Box::default());
-        let n = combat_to_main2(&mut g, &[0], |g, d| {
+        let n = attack_to_main2(&mut g, &[(0, 1)], |g, d| {
             assert!(d.player == PlayerId(1) && d.candidates.len() == 2);
             let lbls = crate::checked_decision_labels(g, d)
                 .decision_context

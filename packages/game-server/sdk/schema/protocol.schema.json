@@ -5401,6 +5401,13 @@
         "minimum": 2,
         "type": "integer"
       },
+      "reason": {
+        "description": "CR 508.1d: why an attack draft that breaks only requirements falls short.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "revision": {
         "$ref": "#/definitions/DecimalU64Counter"
       },
@@ -18542,6 +18549,28 @@
             },
             "required": [
               "per_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
             ],
             "type": "object"
           }
@@ -38765,6 +38794,13 @@
                 "type": "null"
               }
             ]
+          },
+          "requirement": {
+            "description": "CR 508.1d: the attack requirements on this slot's creature.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -41171,6 +41207,28 @@
             },
             "required": [
               "per_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
             ],
             "type": "object"
           }
@@ -59435,6 +59493,13 @@
                 "type": "null"
               }
             ]
+          },
+          "requirement": {
+            "description": "CR 508.1d: the attack requirements on this slot's creature.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -61857,6 +61922,28 @@
             },
             "required": [
               "per_player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c, 107.3: \"up to X\", where the text defines X. The count is\nread once, as the targets are announced, and never again; it reads\nonly what exists then ([`Amount::announcement_readable`]).",
+            "properties": {
+              "computed": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/Amount"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "computed"
             ],
             "type": "object"
           }

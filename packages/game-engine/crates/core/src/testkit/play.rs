@@ -2,6 +2,9 @@
 use super::*;
 use mtg_contracts::kir::CounterKind;
 
+/// One published `Revealed` table event: `(player, from, cards, source)`.
+pub type Reveal = (PlayerId, Zone, Vec<String>, Option<ObjectHandle>);
+
 /// Return `base` offset by `delta` without mutating `base`.
 pub fn plus(base: &Quantity, delta: i64) -> Quantity {
     let mut value = base.clone();
@@ -9,12 +12,15 @@ pub fn plus(base: &Quantity, delta: i64) -> Quantity {
     value
 }
 
-/// Answer routine priority, combat, and discard decisions with defaults.
+/// Answer routine priority, combat, discard and trigger-order decisions with defaults.
 pub fn default_answer(decision: &Decision<Rules>) -> Answer {
     match decision.reason {
         Reason::Priority => decision.pass(),
         Reason::Attackers => decision.attack(vec![]),
         Reason::Blockers => decision.block(vec![]),
+        Reason::OrderTriggers => Answer::Order {
+            order: (0..decision.candidates.len() as u32).collect(),
+        },
         Reason::Discard => {
             let n = decision.required_count();
             decision.pick_objects(decision.objects_offered().into_iter().take(n).collect())
@@ -101,9 +107,7 @@ impl Game {
     }
     /// Advance to the next decision, keeping each seat's published `Revealed`
     /// table events as `(player, from, cards, source)`.
-    pub fn advance_reveals(
-        &mut self,
-    ) -> [Vec<(PlayerId, Zone, Vec<String>, Option<ObjectHandle>)>; 4] {
+    pub fn advance_reveals(&mut self) -> [Vec<Reveal>; 4] {
         let (_, events) = self.advance_with_table_events(Budget::unlimited());
         events.map(|seat| {
             seat.into_iter()

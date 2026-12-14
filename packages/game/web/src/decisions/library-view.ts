@@ -5,37 +5,37 @@ import { tableAnswer, tableProgress, type TableDraft } from './table-choice.ts';
 export interface LibraryRow {
   readonly id: string; readonly label: string; readonly short: string; readonly key: string;
   readonly ordered: boolean; readonly first?: string; readonly last?: string; readonly max?: number;
+  /** A lone card's move into this row, as a bar action: "Put on bottom". */
+  readonly put?: string;
 }
 export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;
 
-/** A decision over library cards (or cards going onto the library) as the
- * shared library panel shows it. Arrange: labelled rows, every card starting
- * where core's empty or given answer leaves it. Choose: the eligible cards,
- * none chosen. `draft` turns the panel's state into the decision's own
- * answer draft, so completeness and the answer are the shape's alone. */
-export type LibraryLayout = ({
-  readonly mode: 'arrange';
+/** A decision arranging library cards (or cards going onto the library)
+ * as the shared library panel shows it: labelled rows, every card starting
+ * where core's empty or given answer leaves it. `draft` turns the panel's
+ * placement into the decision's own answer draft, so completeness and the
+ * answer are the shape's alone. Searches and looked-at picks are table
+ * picks, shown in the Gallery. */
+export interface LibraryLayout {
+  readonly label: string;
   readonly rows: readonly LibraryRow[];
   readonly start: LibraryPlacement;
   readonly draft: (placement: LibraryPlacement) => TableDraft;
   readonly progress: (placement: LibraryPlacement) => string | null;
   /** A partition's arrangement kept for core's follow-up order decisions. */
   readonly staged: (placement: LibraryPlacement) => StagedLibrary | null;
-} | {
-  readonly mode: 'choose';
-  readonly ids: readonly string[];
-  readonly max: number;
-  readonly draft: (chosen: readonly string[]) => TableDraft;
-  readonly progress: (chosen: readonly string[]) => string;
-}) & { readonly label: string };
+  /** For a decision shown on the centred stage: its title ("Scry 3") and
+   * the bar's way back to it from the table ("Return to scry"). */
+  readonly stage?: { readonly title: string; readonly back: string };
+}
 
 /** The rows a partition left, each in the player's order: top first, and
  * the bottom group from its top down. */
 export interface StagedLibrary { readonly top: readonly string[]; readonly bottom: readonly string[] }
 
-const TOP: LibraryRow = { id: 'top', label: 'Top of library', short: 'Top', key: 't', ordered: true, first: 'Next draw' };
-const BOTTOM: LibraryRow = { id: 'bottom', label: 'Bottom of library', short: 'Bottom', key: 'b', ordered: true, last: 'Deepest' };
-const GRAVEYARD: LibraryRow = { id: 'graveyard', label: 'Graveyard', short: 'Graveyard', key: 'g', ordered: false };
+const TOP: LibraryRow = { id: 'top', label: 'Top of library', short: 'Top', key: 't', ordered: true, first: 'Next draw', put: 'Keep on top' };
+const BOTTOM: LibraryRow = { id: 'bottom', label: 'Bottom of library', short: 'Bottom', key: 'b', ordered: true, last: 'Deepest', put: 'Put on bottom' };
+const GRAVEYARD: LibraryRow = { id: 'graveyard', label: 'Graveyard', short: 'Graveyard', key: 'g', ordered: false, put: 'Put in graveyard' };
 
 /** The panel layout for a library decision, or null when the decision is
  * not one or a candidate is not a card the client can show. */
@@ -51,7 +51,9 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     const dest = request.reason.destination === 'bottom' ? BOTTOM : GRAVEYARD;
     const allowed = slot.allowed.map((i) => ids[i]!);
     const rest = ids.filter((id) => !allowed.includes(id));
-    return { mode: 'arrange', label: `Top ${ids.length} of your library`, rows: [TOP, { ...dest, max: slot.max }], start: { top: [...rest, ...allowed], [dest.id]: [] },
+    // Scry (CR 701.22) shows on the centred stage.
+    const stage = dest === BOTTOM ? { stage: { title: `Scry ${ids.length}`, back: 'Return to scry' } } : {};
+    return { label: `Top ${ids.length} of your library`, ...stage, rows: [TOP, { ...dest, max: slot.max }], start: { top: [...rest, ...allowed], [dest.id]: [] },
       draft: (p) => [(p[dest.id] ?? []).map(index).sort((a, b) => a - b)],
       progress: (p) => `${p.top?.length ?? 0} top · ${p[dest.id]?.length ?? 0} ${dest.short.toLowerCase()}`,
       staged: (p) => ({ top: [...p.top ?? []], bottom: dest.id === 'bottom' ? [...p.bottom ?? []] : [] }) };
@@ -63,16 +65,10 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     // Every card goes there: one row in core's order. Fewer (Brainstorm's
     // two of a hand): the rest wait in a row of their own.
     const label = `${row.short} of your library`;
-    if (shape.min === items.length) return { mode: 'arrange', label, rows: [row], start: { [row.id]: items }, draft, progress: () => null, staged: () => null };
+    if (shape.min === items.length) return { label, rows: [row], start: { [row.id]: items }, draft, progress: () => null, staged: () => null };
     const from: LibraryRow = { id: 'from', label: items.every(inHand) ? 'Hand' : 'Cards', short: items.every(inHand) ? 'Hand' : 'Back', key: 'h', ordered: false };
-    return { mode: 'arrange', label, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,
+    return { label, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,
       progress: (p) => tableProgress(request, draft(p)), staged: () => null };
-  }
-  if ((reason === 'search_library' || reason === 'choose_inspected' || reason === 'search_split_battlefield') && shape.shape === 'pick' && shape.slots.length === 1) {
-    const slot = shape.slots[0]!;
-    const draft = (chosen: readonly string[]): TableDraft => [chosen.map(index)];
-    const label = reason === 'search_library' ? 'Your library' : reason === 'choose_inspected' ? 'Cards you looked at' : 'Cards you found';
-    return { mode: 'choose', label, ids: slot.allowed.map((i) => ids[i]!), max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
   }
   return null;
 }

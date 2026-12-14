@@ -40,6 +40,23 @@ Iterate on the touched selector with `check:engine` or `engine:dev`, then run on
 - `sh scripts/engine-env.sh python3 -B scripts/review_diff.py --identical` — refactor zero-diff gate: fails on any compiler output, seeded pod digest or wire change from merge base.
 - `sh scripts/engine-env.sh npm run check:engine:tooling` — harness tests and guards without Cargo.
 
+## Client scenario frames
+
+An engine lane fills the shared binary cache after a merge. A client lane on the same machine fetches without Rust. Both commands default to `origin/main`. Use the same base revision for both.
+
+```sh
+npm run engine:bin-fill -- --commit REV
+npm run engine:frames -- --commit REV --scenario scenario.json --out /tmp/port-town
+```
+
+Use a new output directory. For Port Town, save this witness input as `scenario.json`.
+
+```json
+{"cards":["458d2b12-f578-4392-98d3-c3bc83f316c4"],"board":"any; 0H Port Town; 0H Island; 0H Forest","seats":[0,1],"steps":[{"name":"offer","script":"land 0"},{"name":"reveal","script":"pickc 1"}]}
+```
+
+Use fixture UUIDs and the board and command syntax in `packages/game-engine/crates/witness/src/scenario.rs`. Each named step advances to the next decision or game end. `frames.json` lists the step name, seat, permitted observation and event delta for each requested seat. Omit `--scenario` for binaries alone. On a miss, send the printed fill command to the engine lane.
+
 ## Cargo coordination
 
 - Never spawn thread pools inside test helpers.

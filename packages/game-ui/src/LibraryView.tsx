@@ -25,20 +25,13 @@ export interface LibraryRow {
 /** Each row's cards, in order. */
 export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;
 
-/** Cards this many and more get a find field and type filters. */
-const FIND_FROM = 12;
-const TYPES = ['Creature', 'Land', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Planeswalker', 'Battle'];
 const DRAG_TYPE = 'application/x-library-card';
 
-type Arrange = { readonly rows: readonly LibraryRow[]; readonly placement: LibraryPlacement; readonly onChange: (next: LibraryPlacement) => void };
-type Choose = { readonly ids: readonly string[]; readonly chosen: readonly string[]; readonly max: number; readonly onChoose: (next: readonly string[]) => void };
-
-/** Library cards over the table, for scry, surveil, ordering, searching and
- * looking at the top: in labelled rows a click moves a card between (more
- * than two rows: a "Put on…" menu), drag or ←/→ reorders it, and a row's key
- * moves it there; or, choosing, a grid whose clicks tick cards up to `max`.
- * Esc takes back the last move, then goes to `onEscape`. It holds no rules
- * and sends nothing: the host answers from the placement. */
+/** Library cards over the table, for partitions and orderings: in labelled
+ * rows a click moves a card between (more than two rows: a "Put on…" menu),
+ * drag or ←/→ reorders it, and a row's key moves it there. Esc takes back
+ * the last move, then goes to `onEscape`. It holds no rules and sends
+ * nothing: the host answers from the placement. */
 export function LibraryView(props: {
   readonly label: string;
   readonly card: (id: string) => PlayCard;
@@ -50,18 +43,19 @@ export function LibraryView(props: {
   /** Shows the table under the panel (the eye button). */
   readonly onHide?: (() => void) | undefined;
   readonly onEscape: () => void;
-} & (Arrange | Choose)) {
+  readonly rows: readonly LibraryRow[];
+  readonly placement: LibraryPlacement;
+  readonly onChange: (next: LibraryPlacement) => void;
+}) {
   const { label, card, height, busy, actions, onHide, onEscape } = props;
   const play = usePlay();
-  const arrange = 'rows' in props ? props : null, choose = 'ids' in props ? props : null;
+  const arrange = props;
   // Moves to take back, latest last.
-  const history = useRef<(LibraryPlacement | readonly string[])[]>([]);
+  const history = useRef<LibraryPlacement[]>([]);
   const [chosenCell, setChosenCell] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<{ row: string; before: string | null } | null>(null);
-  const [query, setQuery] = useState('');
-  const [type, setType] = useState<string | null>(null);
   const body = useRef<HTMLElement>(null);
   useEffect(() => {
     const focus = () => body.current?.querySelector<HTMLElement>('[data-library-card]')?.focus({ preventScroll: true });
@@ -78,14 +72,14 @@ export function LibraryView(props: {
   });
 
   function change(next: LibraryPlacement) {
-    if (!arrange || busy) return;
+    if (busy) return;
     history.current.push(arrange.placement);
     arrange.onChange(next);
   }
-  const rowOf = (id: string) => arrange?.rows.find((row) => arrange.placement[row.id]?.includes(id));
-  const room = (row: LibraryRow, id: string) => row.max === undefined || rowOf(id) === row || (arrange?.placement[row.id]?.length ?? 0) < row.max;
+  const rowOf = (id: string) => arrange.rows.find((row) => arrange.placement[row.id]?.includes(id));
+  const room = (row: LibraryRow, id: string) => row.max === undefined || rowOf(id) === row || (arrange.placement[row.id]?.length ?? 0) < row.max;
   function put(id: string, row: LibraryRow, before: string | null = null) {
-    if (!arrange || !room(row, id)) return;
+    if (!room(row, id)) return;
     const next: Record<string, string[]> = Object.fromEntries(arrange.rows.map((r) => [r.id, (arrange.placement[r.id] ?? []).filter((x) => x !== id)]));
     const list = next[row.id]!, at = before ? list.indexOf(before) : -1;
     list.splice(at < 0 ? list.length : at, 0, id);
@@ -99,25 +93,16 @@ export function LibraryView(props: {
     if (to < 0 || to >= list.length) return;
     put(id, row, step < 0 ? list[to]! : list[to + 1] ?? null);
   }
-  function toggle(id: string) {
-    if (!choose || busy) return;
-    const next = choose.chosen.includes(id) ? choose.chosen.filter((x) => x !== id)
-      : choose.max === 1 ? [id] : choose.chosen.length < choose.max ? [...choose.chosen, id] : null;
-    if (!next) return;
-    history.current.push(choose.chosen);
-    choose.onChoose(next);
-  }
   // The other row of two takes a click; with more, the menu picks one.
-  const other = (row: LibraryRow) => arrange && arrange.rows.length === 2 ? arrange.rows.find((r) => r !== row)! : null;
+  const other = (row: LibraryRow) => arrange.rows.length === 2 ? arrange.rows.find((r) => r !== row)! : null;
   function cardKey(e: KeyboardEvent<HTMLElement>, id: string) {
     if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
-    const target = arrange?.rows.find((row) => row.key === e.key.toLowerCase());
+    const target = arrange.rows.find((row) => row.key === e.key.toLowerCase());
     const arrow = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     const enter = e.key === 'Enter';
     if (!target && !arrow && !enter) return;
     setChosenCell(id);
-    if (choose) { if (enter) toggle(id); else return; }
-    else if (target) put(id, target);
+    if (target) put(id, target);
     else if (arrow) shift(id, arrow);
     else { const to = other(rowOf(id)!); if (to) put(id, to); else setMenu(true); }
     e.preventDefault();
@@ -129,12 +114,10 @@ export function LibraryView(props: {
     e.preventDefault();
     e.stopPropagation();
     if (menu) { setMenu(false); return; }
-    if (query && (e.target as Element).tagName === 'INPUT') { setQuery(''); return; }
     const last = history.current.pop();
     refocus.current = (e.target as HTMLElement).closest<HTMLElement>('[data-library-card]')?.dataset.libraryCard ?? null;
     if (!last) onEscape();
-    else if (arrange) arrange.onChange(last as LibraryPlacement);
-    else choose?.onChoose(last as readonly string[]);
+    else arrange.onChange(last);
   }
   const dragOver = (row: LibraryRow, before: string | null) => (e: DragEvent) => {
     if (!dragging || !Array.from(e.dataTransfer.types).includes(DRAG_TYPE) || !room(row, dragging)) return;
@@ -193,14 +176,14 @@ export function LibraryView(props: {
       </span>
       {selected && menu && !to && <span className={styles.menu} role="menu" aria-label={`Put ${shown.face.name} on`}
         data-side={index >= length - 1 ? 'start' : undefined} onClick={(e) => e.stopPropagation()}>
-        {arrange!.rows.filter((r) => r !== row).map((r) => <button key={r.id} type="button" role="menuitem" className={styles.menuItem}
+        {arrange.rows.filter((r) => r !== row).map((r) => <button key={r.id} type="button" role="menuitem" className={styles.menuItem}
           disabled={!room(r, id)} onClick={() => { put(id, r); setMenu(false); }}>
           <span>{r.label}</span><kbd>{r.key.toUpperCase()}</kbd></button>)}
       </span>}
     </li>;
   }
   const rowView = (row: LibraryRow) => {
-    const ids = arrange!.placement[row.id] ?? [];
+    const ids = arrange.placement[row.id] ?? [];
     const count = <span className={styles.count}>{row.max !== undefined ? `${ids.length} of ${row.max}` : ids.length}</span>;
     if (row.pile) return <div key={row.id} className={styles.pile} data-over={over?.row === row.id || undefined}
       onDragOver={dragOver(row, null)} onDrop={drop(row, null)}>
@@ -224,44 +207,16 @@ export function LibraryView(props: {
     </div>;
   };
 
-  // Choosing: every card, found by name or type line, ticked up to max.
-  const all = choose?.ids ?? [];
-  const many = all.length >= FIND_FROM;
-  const typed = (id: string, t: string) => card(id).face.typeLine?.includes(t) ?? false;
-  const needle = query.trim().toLocaleLowerCase();
-  const visible = all.filter((id) => (!type || typed(id, type)) && (!needle || [card(id).face.name, card(id).face.typeLine]
-    .some((text) => text?.toLocaleLowerCase().includes(needle))));
-  const chips = many ? TYPES.map((t) => [t, all.filter((id) => typed(id, t)).length] as const).filter(([, n]) => n > 0) : [];
-
   return <section ref={body} className={styles.panel} aria-label={label} aria-busy={busy || undefined} onKeyDown={keys}
     style={{ '--game-library-h': `${height}px` } as CSSProperties}>
     <header className={styles.head}>
-      <h2 className={styles.title}>{label}{choose && <span className={styles.count}>{all.length}</span>}</h2>
-      {many && <>
-        <label className={styles.find}><PlayIcon name="search" />
-          <input type="search" value={query} placeholder="Find by name or type" aria-label="Find by name or type" onChange={(e) => setQuery(e.target.value)} /></label>
-        <span className={styles.chips} role="group" aria-label="Card type">
-          <button type="button" className={styles.chip} aria-pressed={!type} onClick={() => setType(null)}>All<span>{all.length}</span></button>
-          {chips.map(([t, n]) => <button key={t} type="button" className={styles.chip} aria-pressed={type === t} onClick={() => setType(type === t ? null : t)}>{t}<span>{n}</span></button>)}
-        </span>
-      </>}
+      <h2 className={styles.title}>{label}</h2>
       <span className={styles.spacer} />
       {onHide && <button type="button" className={styles.hide} aria-label="Show the table" title="Show the table" onClick={onHide}><PlayIcon name="eye" /></button>}
     </header>
-    {arrange ? <div className={styles.strip}>{arrange.rows.filter((r) => !r.pile).map(rowView)}
+    <div className={styles.strip}>{arrange.rows.filter((r) => !r.pile).map(rowView)}
       {arrange.rows.some((r) => r.pile) && <div className={styles.piles}>{arrange.rows.filter((r) => r.pile).map(rowView)}</div>}
       {actions && <div className={styles.actions}>{actions}</div>}
-    </div> : <>
-      <ol className={styles.grid} aria-label={label}>
-        {visible.map((id) => {
-          const ticked = choose!.chosen.includes(id), full = !ticked && choose!.max > 1 && choose!.chosen.length >= choose!.max;
-          return <li key={id} className={styles.pick} tabIndex={0} data-library-card={id} aria-selected={ticked} data-full={full || undefined}
-            aria-label={card(id).face.name} onClick={() => { setChosenCell(id); toggle(id); }} onKeyDown={(e) => cardKey(e, id)}>
-            {face(card(id))}{ticked && <span className={styles.tick} aria-hidden="true">✓</span>}</li>;
-        })}
-      </ol>
-      {!visible.length && <p className={styles.empty}>No cards match</p>}
-      {actions && <div className={styles.actions}>{actions}</div>}
-    </>}
+    </div>
   </section>;
 }

@@ -32,15 +32,6 @@ const BANNER: &str = record!("8cf38025-5821-45a0-9483-266353b7e82d");
 const GWENNA: &str = record!("7d95e72a-461e-4993-a190-847466a4b17c");
 const DUNGROVE: &str = record!("32083c9f-04c6-4b6f-9e24-cc8f3cae3e3e");
 
-fn trigs(g: &Game) -> usize {
-    g.state
-        .rules
-        .stack
-        .iter()
-        .filter(|e| matches!(e.kind, StackKind::Triggered { .. }))
-        .count()
-}
-
 fn step_while(g: &mut Game, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
     for _ in 0..64 {
         let d = g.req();
@@ -101,20 +92,21 @@ fn cast_spell_predicates() {
         exec(&mut g, &format!("cast 2; x {x}; pay {pay}"));
         let d = g.req();
         if x < 2 {
-            assert!(d.reason == Reason::Priority && trigs(&g) == 0);
-            g.checked_recoverable();
+            assert_eq!(d.reason, Reason::Priority);
+            exec(&mut g, "chk triggers=0; recover");
             continue;
         }
         assert!(d.reason == Reason::OrderTriggers && d.candidates.len() == 2);
-        exec(&mut g, "recover; order 0,1");
-        assert!(g.req().reason == Reason::Priority && trigs(&g) == 2);
+        exec(
+            &mut g,
+            "recover; order 0,1; req; chk reason=Priority; chk triggers=2",
+        );
         let spell = g.state.rules.stack[0].id;
         exec(&mut g, "recover; pass; cast 3; t s0; pay 9,10");
         drive(&mut g, &[], |g| {
             g.card_zone(2) == Some(Zone::Graveyard { owner: PlayerId(0) })
         });
-        assert_eq!(trigs(&g), 2);
-        g.checked_recoverable();
+        exec(&mut g, "chk triggers=2; recover");
 
         let mut f = snap(&g);
         let row = f
@@ -153,11 +145,11 @@ fn cast_spell_predicates() {
         exec(&mut g, &format!("cast 2; pay {pay}"));
         let d = g.req();
         assert!(if n == 0 {
-            d.reason == Reason::Priority && trigs(&g) == 0
+            d.reason == Reason::Priority
         } else {
             d.reason == Reason::OrderTriggers && d.candidates.len() == n
         });
-        g.checked_recoverable();
+        exec(&mut g, &format!("chk triggers={n}; recover"));
     }
 }
 
@@ -209,8 +201,7 @@ fn opus_magecraft_and_cast_from_zone_triggers() {
         step_while(&mut g, |_, d| {
             d.reason == Reason::Priority && d.player == PlayerId(0)
         });
-        assert_eq!(trigs(&g), 1);
-        exec(&mut g, "pass; cast 2; t s0; pay 8,9");
+        exec(&mut g, "chk triggers=1; pass; cast 2; t s0; pay 8,9");
         clear0(&mut g);
         check(&g, &format!("zone 1=E; {fb_chk}"));
         assert_restorable(&g);

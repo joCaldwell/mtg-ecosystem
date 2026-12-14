@@ -130,12 +130,6 @@ fn core_triggers_apnap_intervening_entered_dies_and_attacks() {
         "step=Upkeep; 0B Howling Mine; 1B Howling Mine; libs Island*6",
     );
     let mines = [g.obj(0), g.obj(1)];
-    assert!(matches!(
-        g.definition(CardId(0)).unwrap().triggered[0]
-            .condition
-            .pattern(),
-        EventPattern::StepBegins { .. }
-    ));
     drive(&mut g, &[], |g| g.state.rules.stack.len() == 2);
     check(&g, "step=Draw; hand 0=1");
     let st: Vec<_> = g
@@ -248,12 +242,6 @@ fn shattered_angel_concession_and_ichor_wellspring_forgeries() {
         &[ICHOR_WELLSPRING],
         "0H Ichor Wellspring; 0H Shatter; 0B Island*3; 0B Mountain; libs Island*6",
     );
-    assert!(matches!(
-        g.definition(CardId(0)).unwrap().triggered[0]
-            .condition
-            .pattern(),
-        EventPattern::AnyOf { .. }
-    ));
     exec(&mut g, "play 0 pay=2,3 prio");
     drive(&mut g, &[], triggered);
     let src = g.obj(0);

@@ -16,6 +16,7 @@ const GRUMGULLY: &str = record!("fa4afcf7-9cf7-4f67-95b9-1f7fe66bf332");
 const OATH: &str = record!("ea168acc-22a1-4ba5-affd-fb813b93535a");
 const CUSTODI: &str = record!("c7a8daff-9913-4970-8765-52ba9d9d01db");
 const ZEGANA: &str = record!("311e9368-696a-47e7-aa2f-3ef1b1a92e2b");
+const SPECTRAL_DELUGE: &str = record!("bb9bb65e-504f-4edd-8d47-d0efa03e7d17");
 const GUILDGATE: &str = record!("ad1712d8-809f-410c-8b91-ffe6fb8a69a1");
 
 fn eval_tokens(d: &Definition) -> bool {
@@ -64,11 +65,43 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
 
     run_cases(&[
         (
+            "Door counts its charge counters for friendly Bears",
+            &[record!("9b6d3dcf-aa5a-4516-bd48-a0723e86bfd1")],
+            "0H Door of Destinies; 0B Grizzly Bears; 0B Llanowar Elves; 0H Grizzly Bears; 0B Forest*6",
+            "play 0 pay=4..=7 prio; choice; ctype Bear; settle; chk pt 1=2/2; play 3 pay=8,9 check",
+            "ctr 0:charge=1; pt 1=3/3; pt 3=3/3; pt 2=1/1",
+        ),
+        (
+            "Clamavus counts each friendly creature's own counters",
+            &[
+                record!("d772b16b-31db-48aa-8bb6-da32f45eebe4"),
+                super::entry_x::WALKING_BALLISTA,
+            ],
+            "0B Clamavus; 0H Walking Ballista; 1H Walking Ballista; 0B Island*4; 1B Island*4",
+            "play 1 x=2 pay=3..=6; to_main 1; play 2 x=2 pay=7..=10",
+            "pt 0=3/3; ctr 1:+1=2; pt 1=4/4; ctr 2:+1=2; pt 2=2/2",
+        ),
+        (
+            "Sunsteel recounts opponents after a concession",
+            &[record!("46c77100-ab2e-43eb-b1cb-c22ed114213e")],
+            "0B Blazing Sunsteel; 0B Grizzly Bears; 0B Island*4",
+            "use 0 t=1 pay=2..=5; chk pt 1=5/2; concede 3; req",
+            "pt 1=4/2",
+        ),
+        (
             "Gatekeeper Gargoyle counts only its controller's Gates",
             &[GARGOYLE, GUILDGATE],
             "0H Gatekeeper Gargoyle; 0B Azorius Guildgate*2; 1B Azorius Guildgate; 0B Island*6",
             "play 0 pay=4..=9 check",
             "ctr 0:+1=2",
+        ),
+        (
+            // CR 608.2h: X counts only your Islands as the return is performed.
+            "Spectral Deluge compares toughness with its controller's Islands",
+            &[SPECTRAL_DELUGE],
+            "0H Spectral Deluge; 0B Island*2; 0B Swamp*4; 1B Island*3; 1B Grizzly Bears; 1B Vampire Nighthawk",
+            "cast 0; pay 1..=6; settle",
+            "zone 10=H1; zone 11=B",
         ),
         (
             "Grumgully cannot grant itself a counter",

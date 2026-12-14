@@ -24,7 +24,6 @@ pub(super) fn player_rule(
     cx: &mut StepCx<'_>,
     e: &ast::EffectPlayerRule,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let until = until("player-rule", &e.duration)?;
     let (who, action) = restricted_action(&e.rule).map_err(|code| step("player-rule", &code))?;
     let player = pilot_player(cx, who)?;
@@ -45,7 +44,6 @@ pub(super) fn untap_skip(
     cx: &mut StepCx<'_>,
     e: &ast::EffectUntapStepSuppression,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     const NAME: &str = "untap-step-suppression";
     if !matches!(
         *e.step.owner,
@@ -125,7 +123,6 @@ pub(super) fn prohibit(
     cx: &mut StepCx<'_>,
     e: &ast::EffectProhibit,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let until = until("prohibit", &e.duration)?;
     let rule = match &*e.prohibition {
         ast::GameProhibition::PreventDamage(x) => {
@@ -184,7 +181,6 @@ pub(super) fn grant_cast_keyword(
     cx: &mut StepCx<'_>,
     e: &ast::EffectGrantCastKeyword,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let name = cast_keyword_name(e);
     let ability = crate::compose::keywords::cast_keyword_trigger(name, true, cx.source_block)
         .ok_or_else(|| step("grant-cast-keyword", &format!("keyword:{name}")))?;
@@ -212,7 +208,6 @@ pub(super) fn modify_spells_cast(
     e: &ast::EffectModifySpellsCast,
 ) -> Result<Instruction, Failure> {
     const S: &str = "modify-spells-cast";
-    uncounted(cx)?;
     let until = until(S, &e.duration)?;
     let scope = &*e.scope;
     if !matches!(
