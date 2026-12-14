@@ -354,6 +354,10 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;
+  /** Land plays the turn's count leaves for other zones (CR 305.2a): any land
+   * that left hand, or arrived from nowhere this viewer saw, may be the play. */
+  let elsewhere = (view.turn.number === before.turn.number ? view.turn.lands_played - before.turn.lands_played : 0)
+    - moves.filter(({ from, to, source }) => to?.zone.zone !== 'stack' && (source === 'hand' ? isType(from!, 'land') : !from && !!to && landDrop(to))).length;
   const destination = new Map<VisibleObject, ZoneName>();
   /** A card that stopped showing in a hidden zone (another player's hand)
    * with nothing seen arriving: it may not have moved at all. */
@@ -436,6 +440,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       ?? eventAt(events, (e) => e.kind === 'moved' && !!from && e.previous === from.handle);
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
     const why = instead(hop(m), [view, before]);
+    // Every move to a hand reads one way, a token's (gone at once, CR 704.5d) too.
+    const returned = (object: VisibleObject): LogPart[] => ['Returned ', { object }, ` to hand${source !== 'battlefield' ? words : ''}`, ...why];
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && source === 'stack' && departed.has(from.handle)) continue;
     if (!to) {
@@ -444,7 +450,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!)) continue;
       if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', from!, { after: why, subject: true });
       else if (where === 'graveyard' && source === 'battlefield') lines.add(from!.controller, [{ object: from! }, isType(from!, 'creature') && !why.length ? ' died' : ' went to the graveyard', ...why]);
-      else if (where === 'hand') lines.add(from!.owner, [{ object: from! }, ' returned to hand', ...why]);
+      else if (where === 'hand') lines.add(from!.owner, returned(from!));
       else if (where === 'library') lines.add(from!.owner, [{ object: from! }, ' was put into the library', ...why]);
       else lines.add(source === 'battlefield' ? from!.controller : from!.owner, [{ object: from! }, ` left ${ZONE_WORDS[source!]}`, ...why]);
       continue;
@@ -461,7 +467,10 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       case 'battlefield':
         if (source === 'stack') lines.add(to.controller, ['Resolved ', { object: to }]);
         else if (to.token && !from) tokens.push(to);
-        else if (source === 'hand' && landDrop(to)) lines.add(to.controller, ['Played ', { object: to }], { counts: { lands: 1 }, played: to }, lines.now);
+        // CR 305.1: a land played from hand, or from another zone a permission names (CR 305.2a).
+        else if (source && landDrop(to) && (source === 'hand' || elsewhere-- > 0)) {
+          lines.add(to.controller, ['Played ', { object: to }, ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to }, lines.now);
+        }
         else lines.add(to.controller, ['Put ', { object: to }, ` onto the battlefield${words}`, ...why]);
         break;
       case 'graveyard':
@@ -479,7 +488,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         break;
       case 'hand':
         // A card that arrives from nowhere in your hand was drawn (above).
-        if (from) lines.add(to.owner, ['Returned ', { object: to }, ` to hand${source !== 'battlefield' ? words : ''}`, ...why]);
+        if (from) lines.add(to.owner, returned(to));
         break;
       case 'command':
         lines.add(to.owner, [{ object: to }, ' went to the command zone', ...why]);
@@ -504,6 +513,13 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   counted(lines, was, now, events);
   chosen(lines, view, was, events);
   lines.at = undefined;
+  // CR 702.26a: a permanent phasing out or in stays where it is; only its status
+  // changes, most often in the untap step (CR 502.1), so under the new turn.
+  for (const [handle, object] of now) {
+    const prior = was.get(handle);
+    if (prior?.zone.zone === 'battlefield' && object.zone.zone === 'battlefield' && !prior.phased_out !== !object.phased_out)
+      lines.add(object.controller, [{ object }, object.phased_out ? ' phased out' : ' phased in'], {}, lines.now);
+  }
   revealed(lines, before, view, events);
   combat(lines, before, view, was, now, events);
   players(lines, before, view, events);

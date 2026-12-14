@@ -132,6 +132,17 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   assert.deepEqual(turn.counts, { drawn: 0, lands: 1, spells: 2 });
   assert.deepEqual(turn.played.map((p) => [p.card.name, p.seat]), [['Plain Land', 0], ['Bear', 0], ['Relic', 1]]);
 });
+test('a land played from the graveyard reads as a land play from there', () => {
+  const log = read(view({ objects: [card('g1', 'land', yard())] }), view({ lands: 1, objects: [card('b1', 'land', field)] }));
+  assert.deepEqual(lines(log), ['You: Played [Plain Land] from the graveyard']);
+  assert.equal(liveLogPanel(log, log.view!, metadata).turns[0]!.counts.lands, 1);
+  const both = read(view({ objects: [card('g2', 'land', yard()), card('h2', 'land', hand())] }), view({ lands: 1, objects: [card('b2', 'land', field), card('b3', 'land', field)] }));
+  assert.deepEqual(lines(both).sort(), ['You: Played [Plain Land]', 'You: Put [Plain Land] onto the battlefield from the graveyard']);
+});
+test('a permanent phasing out reads as such', () => {
+  const log = read(view({ objects: [card('b1', 'bear', field, 1)] }), view({ objects: [card('b1', 'bear', field, 1, { phased_out: true })] }));
+  assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out']);
+});
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
   const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }] });
   const a = view({ objects: [card('b2', 'bear', field), card('s2', 'relic', stack, 1), card('s3', 'bolt', stack)], stack: [relic, zap] });
@@ -199,16 +210,16 @@ test('deaths, discards, mills and tokens read by where a card came from; one vie
   players: [seat(0), seat(1, { hand_count: 4, library_count: 39 })] });
   assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] ×2 died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]']);
 });
-test('a move the host names reads where it went, even a token\'s that ceased to exist; a replaced one where it would have gone and why', () => {
+test('a move the host names reads where it went, even a token\'s that ceased to exist (a return reads as any card\'s); a replaced one where it would have gone and why', () => {
   const exile: Zone = { zone: 'exile' };
-  const a = view({ objects: [card('b1', 'bear', field), card('b2', 'alpha', field), card('r1', 'relic', field, 1), card('t1', 'bravo', field, 0, { token: { name: 'Bravo', keywords: [] } })] });
+  const a = view({ objects: [card('b1', 'bear', field), card('b2', 'alpha', field), card('r1', 'relic', field, 1), card('t1', 'bravo', field, 0, { token: { name: 'Bravo', keywords: [] } }), card('t3', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } })] });
   const b = view({ objects: [card('e1', 'bear', exile), card('e2', 'alpha', exile), card('r1', 'relic', field, 1)] });
   const moved = (previous: string, successor: string, by: { reason: 'finality' } | { reason: 'effect'; source: string }) =>
     ({ kind: 'moved' as const, from: field, to: exile, previous, successor, replaced: { proposed: yard(), by: [by] } });
   const [first, second] = steps(a, b);
-  const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b1', 'e1', { reason: 'finality' }), moved('b2', 'e2', { reason: 'effect', source: 'r1' }), { kind: 'moved', from: field, to: exile, previous: 't1', successor: 't2' }] }]);
+  const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b1', 'e1', { reason: 'finality' }), moved('b2', 'e2', { reason: 'effect', source: 'r1' }), { kind: 'moved', from: field, to: exile, previous: 't1', successor: 't2' }, { kind: 'moved', from: field, to: { zone: 'hand', owner: 0 }, previous: 't3', successor: 't4' }] }]);
   assert.deepEqual(lines(log), ['You: [Bear] was exiled instead of going to the graveyard (finality counter)',
-    'You: [Alpha] was exiled instead of going to the graveyard ([Relic])', 'You: [Bravo] was exiled']);
+    'You: [Alpha] was exiled instead of going to the graveyard ([Relic])', 'You: [Bravo] was exiled', 'You: Returned [Gem] to hand']);
 });
 test('each resolution reads after its own lines, as core sends them, paused or not, even of like cards paired by guess', () => {
   const exile: Zone = { zone: 'exile' };
