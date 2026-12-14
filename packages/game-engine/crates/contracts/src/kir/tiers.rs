@@ -546,6 +546,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.delve
         && d.flashback.is_none()
         && d.graveyard_costs.is_empty()
+        && d.play_permission_cost().is_none()
         && d.face_down.is_none()
         && !d.retrace
         && d.escape.is_none()

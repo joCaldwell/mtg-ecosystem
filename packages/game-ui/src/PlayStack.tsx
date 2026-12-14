@@ -526,9 +526,9 @@ export function useStackHold(busy: boolean, turn: unknown): readonly [boolean, (
  * at the end of the band's first row, kept whether or not anything is on
  * the stack, naming the count and the top object (else the first the viewer
  * orders). Pressing it opens the full stack (`PlayStack`) over the table and
- * closes it again; empty, it rests quiet. It never opens by itself, so a
- * choice answered in the stack (triggers to order, a candidate on it) marks
- * it instead. A card dropped on it goes on the stack, where the host allows it. */
+ * closes it again; empty, it rests quiet. A choice answered in the stack
+ * marks it; the table opens it only for triggers to order or a choice among
+ * stack objects alone. A card dropped on it goes on the stack, where the host allows it. */
 export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle }: {
   zone: PlayZone;
   order?: PlayStackOrder | null | undefined;

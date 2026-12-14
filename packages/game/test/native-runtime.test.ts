@@ -15,7 +15,7 @@ import { gameApplication } from "../server/index.ts";
 import { catalogEnvironment, createNativeAdmission, nativeAdmissionFromEnvironment } from "../server/native-admission.ts";
 import { createNativeCatalogService } from "../server/native-catalog-service.ts";
 import { createNativeLifecycle } from "../server/native-lifecycle.ts";
-import type { GameDeck, GameIdentity, GameRecord } from "../shared/contracts.ts";
+import type { GameDeck, GameDiagnosticEvent, GameIdentity, GameRecord } from "../shared/contracts.ts";
 
 process.umask(0o077);
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "engine", server_build_id: "server" };
@@ -29,7 +29,7 @@ async function admissionFixture(source: string) {
   const path = await mkdtemp(join(tmpdir(), "native-admission-"));
   const executable = join(path, "native-fixture");
   await writeFile(executable, `#!${process.execPath}\n${source}`); await chmod(executable, 0o700);
-  return { adapter: createNativeAdmission(executable, identity), close: () => rm(path, { recursive: true, force: true }) };
+  return { executable, adapter: createNativeAdmission(executable, identity), close: () => rm(path, { recursive: true, force: true }) };
 }
 
 test("native admission enforces exact process transport, role rejections, fail-closed errors, abort and env guards", async () => {
@@ -135,6 +135,17 @@ process.stdin.setEncoding("utf8").on("data", chunk => {
     await Promise.all([service.close(), wrongService?.close(), brokenService?.close()]);
     await rm(dir, { recursive: true, force: true });
   }
+});
+test("a lifecycle child's exit diagnostic carries its exit code and a credential-screened stderr tail", async () => {
+  const fixture = await admissionFixture(`process.stdin.resume();console.error('GET http://127.0.0.1:9/v1?token=x\\nError: "native resume(0) failed: Busy" at 0123456789abcdef0123456789abcdef');process.exit(3)`);
+  const events: GameDiagnosticEvent[] = [], directory = await mkdtemp(join(tmpdir(), "native-exit-"));
+  const adapter = createNativeLifecycle({ executable: fixture.executable, identity, directory, humanOrigin: "http://127.0.0.1:8787", diagnostic: event => { events.push(event); } });
+  const game = { id: "d".repeat(32), deck, bots: [deck, deck, deck], identity } as GameRecord;
+  try {
+    await assert.rejects(adapter.ensure(game, AbortSignal.timeout(5_000)));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.deepEqual(events.find(event => event.source === "adapter" && event.stage === "child"), { source: "adapter", game_id: game.id, stage: "child", cause: "child_exit", exit_code: 3, stderr_tail: ['Error: "native resume(0) failed: Busy" at [redacted]'] });
+  } finally { await fixture.close(); await rm(directory, { recursive: true, force: true }); }
 });
 // ---- Opt-in real native binary lifecycle witnesses (skipped without MULTIVERSE_TEST_NATIVE_EXECUTABLE) ----
 

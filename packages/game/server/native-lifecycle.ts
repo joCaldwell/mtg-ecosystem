@@ -33,6 +33,20 @@ export type NativeLifecycleAdapter = NativeGameAdapter & { close(): Promise<void
 const MAX_PRESENTATION_CACHE = 16;
 const same = (a: GameIdentity, b: GameIdentity) => ["catalog_sha256", "profile", "engine_build_id", "server_build_id"].every(key => a[key as keyof GameIdentity] === b[key as keyof GameIdentity]);
 const unavailable = () => new Error("Native lifecycle unavailable");
+/** Keeps the last 40 lines / 8 KB of a child's stderr in memory, nowhere else. */
+function stderrTail(child: ChildProcess): () => string[] {
+  const lines: string[] = [];
+  let partial = "", bytes = 0;
+  child.stderr!.setEncoding("utf8");
+  child.stderr!.on("data", (chunk: string) => {
+    const parts = (partial + chunk).split("\n");
+    partial = parts.pop()!.slice(-8192);
+    for (const line of parts) { lines.push(line.slice(-8192)); bytes += lines.at(-1)!.length; }
+    while (lines.length > 40 || bytes > 8192) bytes -= lines.shift()!.length;
+  });
+  child.stderr!.on("error", () => {});
+  return () => partial ? [...lines, partial] : [...lines];
+}
 /** Actual offline registry/native process bridge. Default browser qualification
  * remains false in composition. Foundations supplies the finite launch policy. */
 export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLifecycleAdapter {
@@ -147,14 +161,18 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
           }
           if (signal.aborted || stoppingGames.has(game.id) || generation(directory) !== epoch) throw unavailable();
         }
-        const child = spawn(options.executable, ["lifecycle", directory], { stdio: ["pipe", "pipe", "ignore"], env: nativeEnvironment() });
+        const child = spawn(options.executable, ["lifecycle", directory], { stdio: ["pipe", "pipe", "pipe"], env: nativeEnvironment() });
         child.stdin!.on("error", () => {});
+        const stderr = stderrTail(child);
         const joined = new Promise<void>(resolve => { child.once("close", () => resolve()); child.once("error", () => resolve()); });
         const state: Running = { child, joined, ready: Promise.resolve(), stopping: false, binding: immutableBinding };
         running.set(game.id, state);
-        child.once("exit", () => {
-          diagnostic(game.id, "child", state.stopping ? "child_exit_during_stop" : "child_exit");
+        child.once("exit", (code, signal) => {
+          const cause = state.stopping ? "child_exit_during_stop" : "child_exit";
           state.stopping = true;
+          // stderr may still be draining at exit; wait briefly for close.
+          void Promise.race([joined, new Promise(resolve => setTimeout(resolve, 250).unref())]).then(() =>
+            diagnostic(game.id, "child", cause, undefined, undefined, undefined, { ...(code === null ? {} : { exit_code: code }), ...(signal ? { exit_signal: signal } : {}), stderr_tail: stderr() }));
         });
         child.once("error", () => diagnostic(game.id, "child", "child_error"));
         const abort = () => { void stopRunning(state); };
@@ -238,7 +256,8 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
       }
     },
     async status(game, signal) {
-      return nativeStatus(game, signal, { identity: options.identity, state: running.get(game.id), bootstrap: observe => bootstrap(game, observe),
+      return nativeStatus(game, signal, { identity: options.identity, state: running.get(game.id),
+        operator: observe => readNativeBootstrap(game.identity, options.identity, () => running.get(game.id), () => root(game), observe, "operator"),
         readStatus: observe => readPrivate(join(root(game), "status.json"), 65_536, observe), diagnostic });
     },
     async stop(game, reason, signal) {

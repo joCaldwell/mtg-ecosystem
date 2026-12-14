@@ -40,6 +40,11 @@ const INITIAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
 const SNAPSHOT_RECORDS: u64 = 64;
 /// Each new decision gets this budget; it matches the site's think time.
 const DECISION_CLOCK_NS: u64 = 30 * 60 * 1_000_000_000;
+/// Automated answers one seat may give in a row within one turn step before
+/// the match pauses as stalled. A scripted step takes far fewer; a policy
+/// loop that rewinds forever would otherwise grow the journal by two
+/// records an answer.
+const AUTOMATED_STREAK: u32 = 2_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
@@ -295,6 +300,11 @@ pub struct Worker {
     last_automated: Option<Instant>,
     /// STEP_BUDGET; a test shortens it to bound every step.
     step_budget: std::time::Duration,
+    /// The last automated answer's (seat, turn, step) and how many answers
+    /// in a row it has had; past `streak_limit` the match pauses. Volatile.
+    streak: Option<((u8, u64, mtg_core::TurnStep), u32)>,
+    /// AUTOMATED_STREAK; a test shortens it.
+    streak_limit: u32,
     /// Answers each seat asked the host to give (autopilot.rs); volatile.
     autopilot: [crate::autopilot::Autopilot; 4],
     catalog: std::sync::Arc<Catalog>,
@@ -601,6 +611,8 @@ impl Worker {
             automation: None,
             last_automated: None,
             step_budget: STEP_BUDGET,
+            streak: None,
+            streak_limit: AUTOMATED_STREAK,
             pending_events: Some(Default::default()),
             autopilot: Default::default(),
             catalog: kept.clone(),
@@ -809,6 +821,8 @@ impl Worker {
             automation: None,
             last_automated: None,
             step_budget: STEP_BUDGET,
+            streak: None,
+            streak_limit: AUTOMATED_STREAK,
             pending_events: Some(Default::default()),
             autopilot: Default::default(),
             catalog: kept.clone(),
@@ -1005,6 +1019,12 @@ impl Worker {
     ) -> Result<SubmissionResult, String> {
         let busy = Instant::now();
         let result = self.submit_inner(seat, request, now);
+        // Another seat's accepted answer ends an automated seat's run.
+        if let Ok(SubmissionResult::Accepted { .. }) = result
+            && self.streak.is_some_and(|((s, ..), _)| s != seat)
+        {
+            self.streak = None;
+        }
         let duration = busy.elapsed();
         if let Some(anchor) = self.last_sample {
             self.last_sample = Some(
@@ -1452,6 +1472,7 @@ impl Worker {
                 Err(error) if self.halted => return Err(error),
                 // Anything else would repeat after recovery: pause instead.
                 Ok(false) | Err(_) => {
+                    self.streak = None;
                     self.clock(
                         ClockControl::ResourcePause {
                             reason: PauseReason::AutomationFailed,
@@ -1601,6 +1622,20 @@ impl Worker {
             .ok_or("automated seat lost its decision")?
             .id
             .clone();
+        // A seat that keeps answering within one step makes no progress.
+        let at = (
+            seat,
+            observation.view.turn.number,
+            observation.view.turn.step,
+        );
+        let run = match self.streak {
+            Some((last, run)) if last == at => run + 1,
+            _ => 1,
+        };
+        self.streak = Some((at, run));
+        if run > self.streak_limit {
+            return Ok(false);
+        }
         // Command ID and policy seed derive from the public decision
         // token, never from the match's private seed.
         let key = sha256(
@@ -2403,16 +2438,20 @@ mod tests {
         // A crash inside a step drops the whole step: recovery is back at
         // the previous step's digested head.
         let mut worker = recovered;
-        worker.set_automation(Seats::scripted(Automation {
-            seats: [true; 4],
-            pace: Duration::ZERO,
-        }));
+        let all = Automation::parse("0123@0").unwrap();
+        worker.set_automation(Seats::scripted(all));
         worker.store.begin_batch().unwrap();
         worker.automate().unwrap();
         assert!(worker.head.sequence > head.sequence + 1);
         drop(worker);
-        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(recovered.head, head);
+        let mut worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(worker.head, head);
+        // A seat answering past the streak limit in one step pauses the match.
+        worker.streak_limit = 1;
+        worker.set_automation(Seats::scripted(all));
+        while worker.step(Instant::now(), Worker::advance).unwrap() == ExecutionStatus::Running {}
+        let stalled = PauseReason::AutomationFailed;
+        assert_eq!(worker.host.phase, WorkerPhase::Paused { reason: stalled });
     }
     #[test]
     fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {

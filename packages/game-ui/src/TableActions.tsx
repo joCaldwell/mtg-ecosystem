@@ -300,7 +300,9 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     {probing && options && <span className={styles.toggleProbe} data-zone="toggle" aria-hidden="true">
       <TableAction tabIndex={-1}><svg viewBox="0 0 16 16" /> {trayLabel}</TableAction>
     </span>}
-    {(trayOpen || why) && <div className={styles.tray} role={trayOpen ? 'group' : undefined} aria-label={trayOpen ? trayLabel : undefined}>{why}{trayOpen && options}</div>}
+    {(trayOpen || why) && <div className={styles.tray} role={trayOpen ? 'group' : undefined} aria-label={trayOpen ? trayLabel : undefined}>
+      <div className={styles.trayList}>{why}{trayOpen && options}</div>
+    </div>}
   </section>;
 }
 

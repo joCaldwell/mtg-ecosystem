@@ -1,5 +1,5 @@
 use super::*;
-use activation_payment::BoundPayment;
+use activation_payment::{BoundPayment, PaymentBinding};
 use mtg_contracts::kir::PlayerAction;
 
 /// CR 106.6: the purchase that owns this exact payment window. `x_cost`:
@@ -279,9 +279,9 @@ impl RulesTxn {
     pub(super) fn payment_step_with_objects(
         &mut self,
         cast: Casting,
-        selected: &[ObjectId],
+        binding: &PaymentBinding,
     ) -> Result<(), String> {
-        payment_step_with_objects(self, cast, selected)
+        payment_step_with_objects(self, cast, binding)
     }
 
     #[inline]
@@ -355,10 +355,10 @@ fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quant
         }
     }
     if stack.kind.is_spell()
-        && stack.uses_printed_graveyard_route()
+        && !txn.is_spell_copy(stack)
+        && matches!(stack.cast_from, Zone::Graveyard { .. })
         && let Some(amount) = txn
-            .stack_definition(stack)?
-            .graveyard_costs
+            .graveyard_route_terms(txn.stack_definition(stack)?, stack.play_permission.as_ref())
             .iter()
             .find_map(CostTerm::life)
     {
@@ -728,7 +728,7 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
 fn spent_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
     Ok(
         if txn.invocation_chosen_cost(txn.top()?)?.is_some()
-            || txn.invocation_counter_placement(txn.top()?)?.is_some()
+            || txn.invocation_counter_term(txn.top()?)?.is_some()
         {
             RulesTxn::chosen_cost_frame(cast)
         } else if txn.invocation_sacrifice(txn.top()?).is_some() {
@@ -764,14 +764,14 @@ fn enter_spent_stage(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     }
 }
 fn payment_step(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    txn.payment_step_with_objects(cast, &[])
+    txn.payment_step_with_objects(cast, &PaymentBinding::default())
 }
 fn payment_step_with_objects(
     txn: &mut RulesTxn,
     cast: Casting,
-    selected: &[ObjectId],
+    binding: &PaymentBinding,
 ) -> Result<(), String> {
-    txn.start_stack_payment(cast, selected)
+    txn.start_stack_payment(cast, binding)
 }
 fn finish_announcement_payment(
     txn: &mut RulesTxn,
@@ -907,7 +907,7 @@ fn stack_spell_payment(
         },
         fixed,
         phyrexian_life(&stack.hybrid_colors),
-        subjects,
+        PaymentBinding::objects(subjects.to_vec()),
     )))
 }
 /// CR 106.6: what the units spent on a cast spell do to it.

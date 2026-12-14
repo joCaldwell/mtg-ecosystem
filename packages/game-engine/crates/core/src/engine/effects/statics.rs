@@ -666,7 +666,7 @@ fn static_player(
 
 /// CR 109.5, 601.2e: the source facts a filter reads. A cast permission
 /// binds these at proposal. A resolved effect only binds “you”.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::engine) struct Holder<'a> {
     you: PlayerId,
     source: Option<ObjectId>,
@@ -689,7 +689,7 @@ impl<'a> Holder<'a> {
                     _ => source.controller,
                 },
                 source.id,
-                source.entry_selection,
+                source.entry_selection.clone(),
             )
         }
     }
@@ -742,7 +742,7 @@ fn static_predicate(
     controller: PlayerId,
 ) -> Result<bool, String> {
     for atom in &filter.0 {
-        if !txn.static_atom(atom, holder, target, characteristics, controller)? {
+        if !txn.static_atom(atom, holder.clone(), target, characteristics, controller)? {
             return Ok(false);
         }
     }
@@ -852,7 +852,7 @@ fn static_atom(
             .is_some_and(|host| target.is_attached_to(host)),
         Atom::AnyOf { alternatives } => {
             for p in alternatives {
-                if txn.static_predicate(p, holder, target, characteristics, controller)? {
+                if txn.static_predicate(p, holder.clone(), target, characteristics, controller)? {
                     return Ok(true);
                 }
             }
@@ -942,14 +942,26 @@ fn declaration_predicate(
             Atom::AnyOf { alternatives } => {
                 let mut any = false;
                 for p in alternatives {
-                    if txn.declaration_predicate(p, holder, target, characteristics, keywords)? {
+                    if txn.declaration_predicate(
+                        p,
+                        holder.clone(),
+                        target,
+                        characteristics,
+                        keywords,
+                    )? {
                         any = true;
                         break;
                     }
                 }
                 any
             }
-            other => txn.static_atom(other, holder, target, characteristics, target.controller)?,
+            other => txn.static_atom(
+                other,
+                holder.clone(),
+                target,
+                characteristics,
+                target.controller,
+            )?,
         };
         if !holds {
             return Ok(false);

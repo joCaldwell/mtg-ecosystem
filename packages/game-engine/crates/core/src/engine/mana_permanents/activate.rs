@@ -1078,7 +1078,7 @@ fn bound_mana_payment(
         a.cause(),
         mana.into_iter().collect(),
         Quantity::zero(),
-        selection.selected.as_slice(),
+        activation_payment::PaymentBinding::objects(selection.selected.to_vec()),
     );
     Ok(if a.counter_count.is_some() {
         payment.observing_tap(a.source)
