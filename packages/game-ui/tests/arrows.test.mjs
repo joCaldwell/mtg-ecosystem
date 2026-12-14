@@ -15,6 +15,12 @@ test("stack arrows meet the centre of the target's facing edge and pass under th
   assert.equal(riseAt(chip, [{ x: 700, y: 83, width: 300, height: 60 }, { x: 1006, y: 83, width: 300, height: 60 }]), 1003);
   // A card on the shown board, left of the stack: its right edge's middle.
   assert.deepEqual(tip(toBox(start, { x: 425, y: 115, width: 120, height: 160 })), [546, 195]);
+  // Past the pile rail: along the lane to its left edge first, never across it.
+  assert.match(toBox(start, { x: 425, y: 115, width: 120, height: 160 }, { past: { x: 940, y: 91 } }).path, /,91 H940 C[\d.]+,91 /);
+  // A rail pile far below: met from the stack's side, the curve kept between them.
+  const pile = toBox(start, { x: 1000, y: 500, width: 80, height: 110 }, { beside: true });
+  assert.deepEqual(tip(pile), [1081, 555]);
+  assert.ok([...pile.path.matchAll(/(?:^M| |C)([-\d.]+),/g)].every((m) => Number(m[1]) >= 1088));
   // A chip under a narrow window's drawer gets no arrow.
   assert.equal(chipSpan({ x: 740, y: 101 }, { x: 700, y: 17, width: 275, height: 60 }), null);
 });

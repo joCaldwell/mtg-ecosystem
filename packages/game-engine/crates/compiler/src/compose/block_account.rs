@@ -1063,7 +1063,9 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
     match effect {
         E::Variant76(e) => matches!(
             e.effect,
-            ast::EffectVariant76Effect::Support | ast::EffectVariant76Effect::Monstrosity
+            ast::EffectVariant76Effect::Support
+                | ast::EffectVariant76Effect::Monstrosity
+                | ast::EffectVariant76Effect::Bolster
         ),
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
         E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
@@ -4643,18 +4645,21 @@ impl<'a> Walker<'a> {
 }
 
 /// The one self-replacement step of a sentence's effect.
-fn self_replacement(sentence: &ast::Sentence) -> Option<String> {
+fn self_replacement(sentence: &ast::Sentence) -> Option<(String, &ast::EffectSelfReplacement)> {
     let mut paths = sentence
         .steps
         .iter()
         .enumerate()
         .filter_map(|(j, step)| match step {
-            ast::Effect::SelfReplacement(_) => Some(format!("steps/{j}")),
+            ast::Effect::SelfReplacement(rider) => Some((format!("steps/{j}"), &**rider)),
             ast::Effect::CreateReflexiveTrigger(trigger)
                 if let [body] = trigger.effects.as_slice() =>
             {
                 let k = one_step(body, |step| matches!(step, ast::Effect::SelfReplacement(_)))?;
-                Some(format!("steps/{j}/effects/0/steps/{k}"))
+                let ast::Effect::SelfReplacement(rider) = &body.steps[k] else {
+                    return None;
+                };
+                Some((format!("steps/{j}/effects/0/steps/{k}"), &**rider))
             }
             _ => None,
         });
@@ -4995,7 +5000,7 @@ fn spans(
                     .len()
                     .checked_sub(1)
                     .filter(|_| sentence.contains(" instead"))
-                    .and_then(|i| self_replacement(effects.get(i)?))
+                    .and_then(|i| Some(self_replacement(effects.get(i)?)?.0))
                 {
                     // CR 614.1a, 614.6: "... instead" completes the
                     // self-replacement step of the sentence before it.
@@ -5128,6 +5133,23 @@ fn spans(
             );
             base += line.len() + 1;
         }
+    } else if let [line] = options.as_slice()
+        && let Some(effects) = fields.block.effects
+        && let Some(i) = effects.len().checked_sub(1)
+        && let Some((step, rider)) = self_replacement(&effects[i])
+        && let Some(label) = rider.ability_word.as_deref()
+        && let Some(rest) = line.strip_prefix(&format!("{label} — "))
+        && rest.contains(" instead")
+    {
+        // CR 207.2c, 614.1a: one "<ability word> — ... instead" line prints
+        // the self-replacement of the block's last sentence, the label its
+        // `abilityWord`.
+        let base = header.len() + 1;
+        add(
+            base,
+            base + line.trim_end().len(),
+            Owner::Fields(vec![format!("/effects/{i}/{step}")]),
+        );
     } else if !options.is_empty() {
         if options
             .iter()

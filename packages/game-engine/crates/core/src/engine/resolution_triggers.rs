@@ -268,6 +268,12 @@ impl CreatorProgram {
                 grant: emblem,
                 index,
             }),
+            // CR 603.7e: a granted trigger's delayed trigger is the granted
+            // ability's, read from its grant as an activated one is.
+            StackKind::Triggered {
+                ability: EffectiveTriggerAbility::Granted { grant, key },
+                ..
+            } => Ok(Self::Granted { grant, key }),
             StackKind::Triggered { .. } => Err("a resolution trigger cannot create another".into()),
         }
     }
@@ -294,8 +300,11 @@ impl CreatorProgram {
                 definition.activated.get(index as usize).map(|a| &a.program)
             }
             Self::Granted { grant, .. } => ability_layers::granted_activated(definition, grant)
-                .ok()
-                .map(|a| &a.program),
+                .map(|a| &a.program)
+                .or_else(|_| {
+                    ability_layers::granted_triggered(definition, grant).map(|a| &a.program)
+                })
+                .ok(),
             Self::Triggered { index } => {
                 definition.triggered.get(index as usize).map(|a| &a.program)
             }
@@ -2126,7 +2135,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                 txn,
                                 &TokenOrigin {
                                     stack_id: creator,
-                                    key: row.creator_key(),
+                                    // CR 603.7e: tokens carry the key of
+                                    // their creator's source.
+                                    key: row.source_key,
                                     instruction,
                                     path: path.to_vec(),
                                 },
@@ -2317,7 +2328,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                         == Some(movement.previous.incarnation)
                                     && matches!(movement.from, Zone::Graveyard { .. })
                             }
-                            EventPattern::Enters { object }
+                            EventPattern::Enters { object, .. }
                                 if object.0.contains(&Atom::Is {
                                     object: Ref::Source,
                                 }) =>

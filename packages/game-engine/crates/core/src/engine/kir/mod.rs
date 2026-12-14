@@ -179,12 +179,13 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn greatest_stat(
+    pub(in crate::engine) fn extreme_stat(
         &self,
         objects: Vec<ObjectId>,
         stat: mtg_contracts::kir::Stat,
+        extremum: mtg_contracts::kir::Extremum,
     ) -> Result<Quantity, String> {
-        greatest_stat(self, objects, stat)
+        extreme_stat(self, objects, stat, extremum)
     }
 
     /// The X an entry's instructions read. CR 107.3m: an ability triggered
@@ -665,12 +666,15 @@ fn total_stat(
     }
     Ok(total)
 }
-fn greatest_stat(
+/// CR 608.2h: the greatest or least current `stat` among `objects`; zero
+/// when there are none.
+fn extreme_stat(
     txn: &RulesTxn,
     objects: Vec<ObjectId>,
     stat: mtg_contracts::kir::Stat,
+    extremum: mtg_contracts::kir::Extremum,
 ) -> Result<Quantity, String> {
-    let mut greatest: Option<Quantity> = None;
+    let mut extreme: Option<Quantity> = None;
     for object in objects {
         let c = txn.characteristics(object)?;
         let value = match stat {
@@ -678,12 +682,13 @@ fn greatest_stat(
             mtg_contracts::kir::Stat::Toughness => c.toughness.unwrap_or_default(),
             mtg_contracts::kir::Stat::ManaValue => c.printed_mana_value(),
         };
-        greatest = Some(match greatest {
-            Some(previous) => previous.max(value),
-            None => value,
+        extreme = Some(match (extreme, extremum) {
+            (Some(previous), mtg_contracts::kir::Extremum::Greatest) => previous.max(value),
+            (Some(previous), mtg_contracts::kir::Extremum::Least) => previous.min(value),
+            (None, _) => value,
         });
     }
-    Ok(greatest.unwrap_or_default())
+    Ok(extreme.unwrap_or_default())
 }
 fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>, String> {
     match &entry.kind {
@@ -828,7 +833,11 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             )) = greatest.greatest_stat() =>
         {
             Ok(txn
-                .greatest_stat(txn.kernel_set(frame, zone, filter)?.0, stat)?
+                .extreme_stat(
+                    txn.kernel_set(frame, zone, filter)?.0,
+                    stat,
+                    mtg_contracts::kir::Extremum::Greatest,
+                )?
                 .max(Quantity::zero()))
         }
         // CR 208.3, 608.2h: the summed current power or toughness of the
