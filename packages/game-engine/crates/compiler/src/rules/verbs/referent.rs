@@ -322,7 +322,7 @@ pub(super) fn pronoun(
         }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
             if cx.captured_result.is_some_and(|producer| {
-                references::objects_result_instruction(object) == Some(producer as usize)
+                references::capture_instruction(object) == Some(producer as usize)
             }) =>
         {
             Ok(Some(SetExpr::Captured {}))
