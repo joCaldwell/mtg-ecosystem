@@ -140,17 +140,19 @@ mod object_evidence;
 use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
 
 /// The account Rust proves for `card` with each face's typed abilities,
-/// decoded once, or the located shape it declines, which rejects the card.
+/// decoded and split once (each face's lines become its split lines), or
+/// the located shape it declines, which rejects the card.
 pub(super) fn account(
-    card: &CardSource,
-) -> Result<(resolution::Resolution, Vec<Vec<ast::Ability>>), Failure> {
+    card: &mut CardSource,
+) -> Result<(resolution::Resolution, Vec<SplitBlocks>), Failure> {
     let mut faces = Vec::with_capacity(card.faces.len());
     let mut abilities = Vec::with_capacity(card.faces.len());
-    for (index, (source, face)) in card.faces.iter().enumerate() {
+    for (index, (source, face)) in card.faces.iter_mut().enumerate() {
         super::probe::at_face(index);
-        let blocks = match face_account(source, face)? {
+        let split = super::anchor_words::split(face)?;
+        let blocks = match face_account(source, face, split.typed)? {
             Ok((blocks, typed)) => {
-                abilities.push(typed);
+                abilities.push((typed, split.anchors));
                 blocks
             }
             Err(Decline(reason)) => {
@@ -177,6 +179,9 @@ pub(super) fn account(
 
 type FaceAccount = (Vec<resolution::BlockResolution>, Vec<ast::Ability>);
 
+/// A face's typed blocks and what an anchor-word split made of each.
+pub(super) type SplitBlocks = (Vec<ast::Ability>, Vec<Option<super::anchor_words::Anchor>>);
+
 /// CR 106.4, 106.6: mana kept until end of turn is unrestricted; a spend
 /// restriction or rider on it is refused before any sentence or operand
 /// is read.
@@ -198,11 +203,15 @@ fn kept_unit_rule(abilities: &[ast::Ability]) -> Result<(), Failure> {
     Ok(())
 }
 
-fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAccount>, Failure> {
+fn face_account(
+    source: &SourceFace,
+    face: &ParseResult,
+    typed: Option<Vec<ast::Ability>>,
+) -> Result<Proof<FaceAccount>, Failure> {
     if !face.ok || face.lines.iter().any(|line| !line.ok) {
         return Ok(Err(no("face:unparsed")));
     }
-    let Ok(typed) = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities") else {
+    let Some(typed) = typed else {
         return Ok(Err(no("face:abilities")));
     };
     kept_unit_rule(&typed)?;
@@ -1036,6 +1045,9 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
             | A::Static(_)
             | A::Triggered(_)
     )
+        // CR 614.12c: an anchor-word choice is admitted once split from
+        // its options; an unsplit one is refused.
+        || matches!(ability, A::AnchorWords(anchor) if anchor.options.is_empty())
 }
 
 fn admitted_effect(effect: &ast::Effect) -> bool {
@@ -2187,6 +2199,8 @@ fn refs(
             ControllerRole::CardOwner
         }
         "static" => ControllerRole::StaticController,
+        // CR 614.12a: the permanent's controller-to-be chooses the word.
+        "anchor-words" => ControllerRole::StaticController,
         // CR 601.2b, 601.2f-h: the player casting the spell announces and
         // pays its additional costs.
         "additional-cost" => ControllerRole::ProspectiveCaster,
