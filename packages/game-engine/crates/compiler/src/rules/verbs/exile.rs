@@ -239,7 +239,20 @@ fn exile_object(
                     )?),
                 }
             }
-            other => return Err(operand("exile_zone_owner", variant(other))),
+            // CR 406.2, 608.2f: any other named player's graveyard; "each
+            // opponent's" is every graveyard card those players own.
+            other => match pilot_player(cx, other)? {
+                of if of.is_opponents_of_you() => {
+                    return Ok(cx.act(Verb::Move {
+                        what: SetExpr::Matching {
+                            zone: kir::ZoneExpr::Graveyards,
+                            filter: Pred(vec![kir::Atom::OwnedBy { player: of }]),
+                        },
+                        to: Destination::Exile { counters: vec![] },
+                    }));
+                }
+                of => kir::ZoneExpr::Graveyard { of },
+            },
         };
         return Ok(cx.act(Verb::Move {
             what: SetExpr::Matching {
