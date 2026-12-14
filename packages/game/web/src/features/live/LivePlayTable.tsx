@@ -37,7 +37,7 @@ const NONE: ReadonlySet<string> = new Set();
 /** Zones whose cards a small pick shows on the centred stage. */
 const PILED: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile']);
 /** Zones off the table, whose cards' choices name them. */
-const OFF_TABLE: ReadonlySet<string> = new Set([...PILED, 'command']);
+const OFF_TABLE: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile', 'command']);
 
 /** The live game on the shared table under one top bar. Core supplies
  * every choice: the table lights exactly the candidates it offers, a click
