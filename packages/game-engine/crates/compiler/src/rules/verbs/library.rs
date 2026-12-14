@@ -109,6 +109,10 @@ pub(super) fn search(
         reveal = true;
         at += 1;
     }
+    // CR 101.4a: a search by several players keeps every pick face down.
+    if reveal && player.is_group() {
+        return Err(search_error("reveal"));
+    }
     if let [
         shuffle @ ast::Effect::Shuffle(_),
         movement @ ast::Effect::MoveZone(_),
@@ -197,6 +201,11 @@ pub(super) fn search(
         return Err(search_error("found_cards"));
     }
     let to = destination(to, &player, &owner, tapped.unwrap_or(false))?;
+    // CR 608.2f: several searchers' cards move together only onto the
+    // battlefield, each under its owner.
+    if player.is_group() && !matches!(to, kir::Destination::Battlefield { .. }) {
+        return Err(search_error("destination"));
+    }
     at += 1;
     validate_search_shuffle(steps.get(at).ok_or_else(|| search_error("shuffle"))?, who)?;
     let search = cx.act(Verb::Search {
@@ -441,6 +450,12 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
         ast::PlayerRef::Controller(controller) => Ok(PlayerExpr::ControllerOf {
             object: pilot_object(cx, &controller.of)?,
         }),
+        // CR 115.1, 101.4: a target player or opponent, or each player or
+        // opponent, searching their own library.
+        ast::PlayerRef::TargetPlayer(_)
+        | ast::PlayerRef::TargetOpponent(_)
+        | ast::PlayerRef::EachPlayer(_)
+        | ast::PlayerRef::EachOpponent(_) => pilot_player(cx, who),
         other => Err(operand("player", variant(other))),
     }
 }

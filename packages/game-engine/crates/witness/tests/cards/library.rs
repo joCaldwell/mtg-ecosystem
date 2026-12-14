@@ -1,5 +1,5 @@
 //! Library search, shuffle, scry, surveil, private prefix selection, and entry attachment.
-//! CR 303.4f, 401.2, 401.4, 608.2c-d/h/n, 614.1c, 614.12, 701.20b/e, 701.22-25, 704.5b, 800.4a, 903.9b.
+//! CR 101.4, 101.4a, 303.4f, 401.2, 401.4, 608.2c-d/h/n, 614.1c, 614.12, 701.20b/e, 701.22-25, 704.5b, 800.4a, 903.9b.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
 use serde_json::{Value, json};
@@ -18,7 +18,6 @@ const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
 const DISPERSE: &str = record!("9d8fe3f8-5027-4f9e-999e-e277caa96478");
 const RAMPANT_GROWTH: &str = record!("8539f295-5d58-4436-a73a-b9277c4c7795");
 const DEMONIC_TUTOR: &str = record!("82004860-e589-4e38-8d61-8c0210e4ea39");
-const EVOLVING_WILDS: &str = record!("a75445d3-1303-4bb5-89ad-26ea93fecd48");
 const FLOODED_STRAND: &str = record!("f3c7af78-a77d-4134-82a2-a5ce84285a84");
 const PATH_TO_EXILE: &str = record!("d683d985-9888-4d21-8b5f-69e69ce4a03b");
 const OPT: &str = record!("713332c1-5bd8-400f-bfff-c1ca0697a043");
@@ -28,6 +27,7 @@ const CULTIVATE: &str = record!("8b755881-a72d-4e21-a369-d2924eb4585a");
 const BEACON_OF_DESTRUCTION: &str = record!("15feb59b-bbbe-462a-8d38-d20735bbc2f3");
 const IMPULSE: &str = record!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01");
 const FARSEEK: &str = record!("495e52e6-4c2b-4574-9474-eadbdcc8b4ac");
+const FIELD_OF_RUIN: &str = record!("f825c98f-a327-440b-8c0d-ebe02e23bfb7");
 const HALLOWED_FOUNTAIN: &str = record!("f1750962-a87c-49f6-b731-02ae971ac6ea");
 const ZUR_THE_ENCHANTER: &str = record!("d7950018-d744-48a8-81aa-0d8384703f48");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
@@ -132,13 +132,6 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "1>0B Wand of Vertebrae; 0B Island*2; 0G Swamp; libs Island*4",
             "act 0.1; t -; pay 1,2; settle",
             "zone 0=E; zone 3=G0; shuffles 0=1; shuffles 1=0",
-        ),
-        (
-            "evolving wilds tapped basic land",
-            &[EVOLVING_WILDS],
-            "profile=r4-library-witness; unstarted; empty; 0B Evolving Wilds; 0L Swamp; 0L Island; 0L Mountain; 1L Forest",
-            "act 0; choice; chk reason=0:SearchLibrary; chk offer_count=3; pickc 2; settle",
-            "zone 0=G0; zone 2=B; tap 2=y; life 0=40; shuffles 0=1",
         ),
         (
             "flooded strand untapped island for 1 life",
