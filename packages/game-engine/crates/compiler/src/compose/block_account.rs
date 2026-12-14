@@ -138,7 +138,9 @@ mod discourse;
 mod groups;
 use groups::{SpellMention, spell_mentions};
 mod object_evidence;
+mod related;
 use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
+use related::{CostObject, cost_object};
 
 /// The account Rust proves for `card` with each face's typed abilities,
 /// decoded and split once (each face's lines become its split lines), or
@@ -369,48 +371,6 @@ fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
         }
     }
     choices
-}
-
-/// The one object a spell's additional cost records and the event that
-/// acted on it.
-type CostObject = (Choice, ast::ObjectRelationEventResultEvent);
-
-/// CR 601.2b, 601.2h, 118.8: the one object a spell's additional cost
-/// records, when the face's additional costs are exactly one mandatory term
-/// and it acts on one selected object. Any other term, or more than one,
-/// records no single object "the sacrificed creature" or "the revealed
-/// card" can name.
-fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
-    let mut terms = abilities.iter().enumerate().flat_map(|(block, ability)| {
-        let (costs, optional) = match ability {
-            ast::Ability::AdditionalCost(cost) => (cost.costs.as_slice(), cost.optional.is_some()),
-            _ => (&[][..], false),
-        };
-        costs
-            .iter()
-            .enumerate()
-            .map(move |(index, cost)| (block, index, cost, optional))
-    });
-    let (block, index, cost, optional) = terms.next()?;
-    let event = match cost {
-        ast::Cost::Sacrifice(_) | ast::Cost::Reveal(_) => {
-            object_evidence::selected_event(Some(cost), None)?
-        }
-        _ => return None,
-    };
-    if terms.next().is_some() || optional {
-        return None;
-    }
-    let step = format!("/costs/{index}/what");
-    let category = "cost".into();
-    Some((
-        Choice {
-            block,
-            step,
-            category,
-        },
-        event,
-    ))
 }
 
 /// "The chosen" value a carrier names (CR 607.2d).
@@ -4049,66 +4009,8 @@ impl<'a> Walker<'a> {
                         step_result(group, StepResultRole::Remainder),
                     );
                 }
-                // CR 701.21a: "the sacrificed creature" is the one object
-                // the block's sacrifice selected; CR 118.8: "the exiled
-                // card" or "the revealed card" the one its cost selected.
-                // CR 601.2b, 601.2h, 701.20a: in a spell, it may instead be
-                // the one object the spell's additional cost recorded, an
-                // earlier block of the face.
-                Reference::Object(ObjectRef::Related(related))
-                    if let Some(event) = resolution::contextual_result(related)
-                        && (event == ast::ObjectRelationEventResultEvent::Sacrifice
-                            || self.selections.iter().any(|(step, selected)| {
-                                *selected == event && step.starts_with("/costs/")
-                            })
-                            || self.cost_object.is_some_and(|(_, cost)| *cost == event)) =>
-                {
-                    let cost = self
-                        .cost_object
-                        .filter(|(_, cost)| self.kind == "spell" && *cost == event)
-                        .map(|(choice, _)| choice);
-                    let selected: Vec<_> = self
-                        .selections
-                        .iter()
-                        .filter(|(_, selected)| *selected == event)
-                        .map(|(step, _)| step)
-                        .collect();
-                    let reference = match (selected.as_slice(), cost) {
-                        ([step], None)
-                            if event == ast::ObjectRelationEventResultEvent::Sacrifice
-                                && self.named.iter().any(|(name, at)| {
-                                    at == *step
-                                        && matches!(
-                                            name,
-                                            Named::TriggerRole {
-                                                role: EventObjectRole::Sacrificed,
-                                                ..
-                                            }
-                                        )
-                                }) =>
-                        {
-                            event_object(EventObjectRole::Sacrificed)
-                        }
-                        ([step], None) => {
-                            if !step.starts_with("/costs/")
-                                && !step_of(step).is_some_and(|s| {
-                                    s != step_of(path).unwrap_or_default() && after(s, path)
-                                })
-                            {
-                                return Err(no("related:sacrificed"));
-                            }
-                            step_result(step.as_str(), StepResultRole::Selection)
-                        }
-                        ([], Some(cost)) => {
-                            ResolvedRef::LinkedResult(Box::new(ResolvedRefLinkedResult {
-                                block: i64::try_from(cost.block).map_err(|_| no("cost:block"))?,
-                                step: cost.step.clone(),
-                                role: StepResultRole::Selection,
-                            }))
-                        }
-                        _ => return Err(no("related:sacrificed")),
-                    };
-                    self.refer(path.to_owned(), reference);
+                Reference::Object(ObjectRef::Related(related)) => {
+                    self.related(path, related, printed_ref)?;
                 }
                 // CR 115.1d, 608.2c: "Choose two target creature cards ...
                 // return the chosen cards": the one target group the block
@@ -4187,32 +4089,6 @@ impl<'a> Walker<'a> {
                 // "If two or more are tied, <player> chooses one": no
                 // compiled choice picks one of the tied objects.
                 Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
-                // CR 406.2, 608.2c: "the cards exiled this way" and "the
-                // exiled card" are the objects of the one earlier exile of
-                // this mode.
-                Reference::Object(ObjectRef::Related(related))
-                    if resolution::exile_event_result(related) =>
-                {
-                    let exile = self.earlier_step(path, "ref:related", |effect| match effect {
-                        ast::Effect::Exile(_) => true,
-                        ast::Effect::MoveZone(effect) => effect.to.zone == ast::Zone::Exile,
-                        _ => false,
-                    })?;
-                    self.refer(
-                        path.to_owned(),
-                        step_result(&exile, StepResultRole::Objects),
-                    );
-                }
-                Reference::Object(ObjectRef::Related(related))
-                    if matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
-                            if event.event == ast::ObjectRelationEventResultEvent::Mill
-                                && event.period.is_none() && event.who.is_none()) =>
-                {
-                    let mill = self.earlier_step(path, "ref:related", |effect| {
-                        matches!(effect, ast::Effect::Mill(_))
-                    })?;
-                    self.refer(path.to_owned(), step_result(&mill, StepResultRole::Objects));
-                }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
         } else if printed_ref == Some("affected-object")
