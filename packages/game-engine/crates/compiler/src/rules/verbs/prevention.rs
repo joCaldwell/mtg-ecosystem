@@ -26,7 +26,6 @@ pub(super) fn lower(
     prevention: &ast::DamagePrevention,
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     match duration {
         ast::Duration::ThisTurn(_) | ast::Duration::EndOfTurn(_) => {}
         other => return Err(operand("duration", variant(other))),
