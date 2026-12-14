@@ -265,44 +265,32 @@ fn departed_targets_and_chosen_counts() {
             "zone 0=G0; hand 0=2; hand 1=1",
         ),
     ]);
-    // CR 603.7d: each departed spell's followup is ordered under its own
-    // printed block.
-    let mut g = setup(&[BURGEONING, ARCANE_DENIAL], DENIAL_BOARD);
-    exec(
-        &mut g,
-        &format!("{DENIAL_CAST}; to End; choice; chk reason=1:OrderTriggers"),
-    );
-    let d = g.next_test_decision();
-    let labels = crate::checked_decision_labels(&g, &d)
-        .decision_context
-        .unwrap()
-        .candidates;
-    let texts: Vec<_> = labels.iter().map(|label| label.text.as_str()).collect();
+    // CR 603.7d, 603.10a: each departed source's trigger is ordered under
+    // its own printed block, never a bare "Card".
+    let order = |records: &[&str], board: &str, script: &str| -> Vec<String> {
+        let mut g = setup(records, board);
+        exec(&mut g, script);
+        let d = g.next_test_decision();
+        let ctx = crate::checked_decision_labels(&g, &d).decision_context;
+        let candidates = ctx.unwrap().candidates;
+        candidates.into_iter().map(|l| l.text).collect()
+    };
+    let denial = format!("{DENIAL_CAST}; to End; choice; chk reason=1:OrderTriggers");
     assert_eq!(
-        texts,
+        order(&[BURGEONING, ARCANE_DENIAL], DENIAL_BOARD, &denial),
         [
             "Counter target spell. Its controller may draw up to two cards at the beginning of the next turn's upkeep.",
             "You draw a card at the beginning of the next turn's upkeep.",
         ]
     );
-    // CR 603.10a: each creature that died together keeps its own block.
-    let mut g = setup(
+    let verdict = order(
         &[
             record!("0230de18-8d15-4cfa-9d42-7ccddd9f9570"),
             record!("b544f690-e4bf-4a5b-984d-9256518fd574"),
             record!("0cee5539-d10b-4de2-aee8-e02f0e24ac26"),
         ],
         "any; empty; 0H Supreme Verdict; 0B Filigree Familiar; 0B Ministrant of Obligation; 0B Plains*3; 0B Island; libs Island*6",
-    );
-    exec(
-        &mut g,
         "cast 0; pay 3..=6; choice; chk reason=0:OrderTriggers",
     );
-    let d = g.next_test_decision();
-    let labels = crate::checked_decision_labels(&g, &d)
-        .decision_context
-        .unwrap()
-        .candidates;
-    assert!(labels.len() == 2 && labels[0].text != labels[1].text);
-    assert!(labels.iter().all(|label| label.text != "Card"));
+    assert!(verdict.len() == 2 && verdict[0] != verdict[1] && !verdict.contains(&"Card".into()));
 }
