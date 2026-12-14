@@ -644,11 +644,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const modes = entry.chosen_modes ?? (mask == null ? null : [...Array(8).keys()].filter((bit) => mask & (1 << bit)));
   // CR 601.2b: announced choices, including alternative costs, before
   // payment. A repeatable cost can occur more than once.
-  const costs = new Map<string, number>();
-  for (const cost of entry.selected_additional_costs ?? []) {
-    const label = cost === 'printed' ? 'Printed alternative cost' : !cost || cost.startsWith('additional_cost:') ? 'Additional cost' : words(cost);
-    costs.set(label, (costs.get(label) ?? 0) + 1);
-  }
+  const costs = entry.selected_additional_costs?.map(cost => cost.text) ?? [];
   const payments = entry.hybrid_colors?.map((choice) => choice === 'pay_two_life' ? '2 life'
     : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
@@ -659,7 +655,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.x != null ? `X = ${entry.x}` : null,
     paidLine('Convoked by', entry.paid_costs?.convoked_by),
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
-    ...[...costs].map(([cost, n]) => n > 1 ? `${cost} ×${n}` : cost),
+    ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,

@@ -291,13 +291,14 @@ fn mana_only_cast(
         work.charge(1 + program.additional_costs.len())?;
         if let Some(selected) = &entry.selected_additional_costs {
             work.charge(selected.len() * program.optional_additional_costs.len())?;
+            let chosen = |id: &str| selected.iter().any(|row| row.id == id);
             if program
                 .optional_additional_costs
                 .iter()
-                .any(|cost| selected.contains(&cost.identity) && cost.mana_only().is_none())
+                .any(|cost| chosen(&cost.identity) && cost.mana_only().is_none())
                 // CR 118.9: an announced alternative's life or objects.
                 || definition.alternative_cost.as_ref().is_some_and(|cost| {
-                    selected.contains(&cost.identity)
+                    chosen(&cost.identity)
                         && cost
                             .terms
                             .iter()
