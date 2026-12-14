@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithou
 import { PlayIcon } from './PlayIcon.tsx';
 import { TableKeys } from './TableBar.tsx';
 import { takesPrimaryKey, type SpaceOptions } from './prompt-key.ts';
+import { useTableVoid } from './TableVoid.tsx';
 import styles from './TableActions.module.css';
 
 /** A callback ref, such as `useTableMenu().trigger.ref`. */
@@ -10,14 +11,17 @@ type ButtonRef = ((element: HTMLButtonElement | null) => void) | undefined;
 /** The table's choices in one quiet row, as `PlayTable`'s `prompt`: under
  * the opening hand, or above the hand in play. The playtester's Keep and
  * Mulligan and every live decision use it alike. */
-export function TableActions({ label, busy, className, children }: {
+export function TableActions({ label, busy, backdrop, className, children }: {
   label: string;
+  /** The row is the slot's decision, with the void behind it. */
+  backdrop?: boolean | undefined;
   /** An answer is on its way. */
   busy?: boolean | undefined;
   className?: string | undefined;
   children: ReactNode;
 }) {
   const row = useRef<HTMLElement>(null);
+  const voided = useTableVoid(row, !!backdrop);
   // A row that scrolls sideways scrolls with a mouse's vertical wheel too.
   useEffect(() => {
     const element = row.current!;
@@ -33,7 +37,8 @@ export function TableActions({ label, busy, className, children }: {
     element.addEventListener('wheel', wheel, { passive: false });
     return () => element.removeEventListener('wheel', wheel);
   }, []);
-  return <section ref={row} className={`${styles.row} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined} data-play-keep="">
+  return <section ref={row} className={`${styles.row} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined} data-play-keep=""
+    data-void={voided || undefined}>
     {children}
   </section>;
 }
@@ -219,6 +224,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   className?: string | undefined;
 }) {
   const bar = useRef<HTMLElement>(null);
+  const voided = useTableVoid(bar);
   const [fit, setFit] = useState<BarFit | null>(null);
   const [open, setOpen] = useState<string | null>(layoutKey);
   const probing = fit?.key !== layoutKey;
@@ -271,7 +277,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   const tray = !probing && !!fit?.tray;
   const trayOpen = tray && open === layoutKey;
   return <section ref={bar} className={`${styles.bar} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined}
-    data-play-keep="" data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
+    data-play-keep="" data-void={voided || undefined} data-probe={probing || undefined} data-stacked={!probing && fit?.stacked || undefined} style={style}>
     <div className={styles.zl} data-zone="l">
       <span className={styles.name}>{name}</span>
       <span className={styles.progress} role="status" aria-live="polite">{progress}</span>

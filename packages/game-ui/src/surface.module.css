@@ -105,3 +105,16 @@
   }
   :where(.surface) :where(button:disabled, button[aria-disabled='true']) { color: GrayText; }
 }
+
+/* Below the table's narrowest window: its message on the felt. */
+.narrow {
+  display: grid;
+  place-items: center;
+  min-block-size: max(100%, 24rem);
+  padding: var(--game-space-6);
+  text-align: center;
+  background: radial-gradient(ellipse 80% 70% at 50% 40%, var(--game-mat-top), var(--game-mat-base) 75%), var(--game-mat-base);
+}
+.narrow > section { display: grid; justify-items: center; gap: var(--game-space-4); }
+.narrow h2 { margin: 0; color: var(--game-soft); font-size: var(--game-text-title); font-weight: 600; }
+.narrow a.control { color: var(--game-text); text-decoration: none; }

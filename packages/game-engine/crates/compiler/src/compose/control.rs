@@ -1146,7 +1146,7 @@ impl Site<'_> {
             // and `self_replacement_read` keeps any later step from reading
             // either.
             // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-            let chosen = self.optional(PlayerExpr::you(self.context), Box::new(replacement))?;
+            let chosen = optional(PlayerExpr::you(self.context), Box::new(replacement))?;
             // A hidden-card selection folds its may into the selection
             // (CR 402.3), which records no decision to fall back on.
             if !kir::records_decision(&chosen) {
@@ -1179,7 +1179,7 @@ impl Site<'_> {
                     Some(path) => self.player(path)?,
                     None => PlayerExpr::you(self.context),
                 };
-                return self.optional(chooser, node);
+                return optional(chooser, node);
             }
             Kind::Pays {
                 path,
@@ -1379,46 +1379,6 @@ impl Site<'_> {
             hybrid_mana: vec![],
             contains_x: false,
         }))
-    }
-
-    /// CR 608.2d: `chooser`'s optional `node`, or the one choice of hidden
-    /// cards that folds the may into its selection.
-    fn optional(&self, chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Failure> {
-        // CR 608.2d: one named player decides; the kernel checker
-        // admits who (`kir::check`, optional chooser). CR 800.4a,
-        // 800.4g: a departed chooser who would search or shuffle
-        // only their own library has none left, so any reassigned
-        // choice performs nothing.
-        if !matches!(chooser, PlayerExpr::Is { .. }) && !own_library(&node, &chooser) {
-            return reject("optional_chooser");
-        }
-        // CR 608.2d, 402.3: "you may put/return [cards] from your
-        // hand or graveyard" is the one choice of those cards, where
-        // choosing none declines. A separate yes/no question would
-        // tell other seats whether a hidden card matched.
-        if let Node::Do(Verb::Search { player, search }) = &*node
-            && search.from != kir::SelectionZone::Library
-            && chooser == *player
-        {
-            let mut search = search.clone();
-            search.optional = true;
-            return Ok(Node::Do(Verb::Search {
-                player: player.clone(),
-                search,
-            }));
-        }
-        // A printed "may" over a condition, alone or as a step, is not
-        // offered: the kernel asks an `Optional` over an `If` without
-        // reading its condition, which is only the private match's
-        // question (`compose::inspection`, CR 402.3), made after this.
-        if conditional_step(&node) || !kir::optional_feasible(&node) {
-            return reject("optional_feasibility");
-        }
-        Ok(Node::Optional {
-            chooser,
-            up_to: false,
-            node,
-        })
     }
 
     /// The payer the condition names; the cost's implicit payer, when the
@@ -2925,6 +2885,47 @@ fn conditional_step(node: &Node) -> bool {
         Node::Seq(members) => members.iter().any(conditional_step),
         _ => false,
     }
+}
+
+/// CR 608.2d: `chooser`'s optional `node`, or the one choice of hidden
+/// cards that folds the may into its selection. The one rule for a printed
+/// "may": peeled sentence control and the card moves it doesn't reach.
+pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Failure> {
+    // CR 608.2d: one named player decides; the kernel checker
+    // admits who (`kir::check`, optional chooser). CR 800.4a,
+    // 800.4g: a departed chooser who would search or shuffle
+    // only their own library has none left, so any reassigned
+    // choice performs nothing.
+    if !matches!(chooser, PlayerExpr::Is { .. }) && !own_library(&node, &chooser) {
+        return reject("optional_chooser");
+    }
+    // CR 608.2d, 402.3: "you may put/return [cards] from your
+    // hand or graveyard" is the one choice of those cards, where
+    // choosing none declines. A separate yes/no question would
+    // tell other seats whether a hidden card matched.
+    if let Node::Do(Verb::Search { player, search }) = &*node
+        && search.from != kir::SelectionZone::Library
+        && chooser == *player
+    {
+        let mut search = search.clone();
+        search.optional = true;
+        return Ok(Node::Do(Verb::Search {
+            player: player.clone(),
+            search,
+        }));
+    }
+    // A printed "may" over a condition, alone or as a step, is not
+    // offered: the kernel asks an `Optional` over an `If` without
+    // reading its condition, which is only the private match's
+    // question (`compose::inspection`, CR 402.3), made after this.
+    if conditional_step(&node) || !kir::optional_feasible(&node) {
+        return reject("optional_feasibility");
+    }
+    Ok(Node::Optional {
+        chooser,
+        up_to: false,
+        node,
+    })
 }
 
 #[cfg(test)]

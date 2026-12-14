@@ -4,6 +4,16 @@ use super::*;
 mod wording;
 
 impl RulesTxn {
+    /// A replacement effect's source object, when this viewer can see it.
+    #[inline]
+    pub(in crate::engine) fn effect_source_handle(
+        &self,
+        viewer: PlayerId,
+        effect: &EffectKey,
+    ) -> Option<ObjectHandle> {
+        effect_source_handle(self, viewer, effect)
+    }
+
     /// `key`: the values the trigger came from (CR 113.7a, 712.15).
     #[inline]
     pub(crate) fn trigger_source_label(
@@ -84,18 +94,13 @@ impl RulesTxn {
         &self,
         viewer: PlayerId,
         request: Option<&Decision<Viewer>>,
-    ) -> Option<DecisionContext> {
+    ) -> Result<Option<DecisionContext>, QueryRejection> {
         permitted_decision_context(self, viewer, request)
     }
 
     #[inline]
     fn candidate_label(&self, viewer: PlayerId, candidate: &Candidate<Viewer>) -> CandidateLabel {
         candidate_label(self, viewer, candidate)
-    }
-
-    #[inline]
-    fn frame_context(&self, viewer: PlayerId, decision: &Decision<Viewer>) -> DecisionContext {
-        frame_context(self, viewer, decision)
     }
 }
 
@@ -437,20 +442,18 @@ fn permitted_decision_context(
     txn: &RulesTxn,
     viewer: PlayerId,
     request: Option<&Decision<Viewer>>,
-) -> Option<DecisionContext> {
-    let decision = request.filter(|d| d.player == viewer)?;
-    Some(txn.frame_context(viewer, decision))
-}
-
-fn frame_context(txn: &RulesTxn, viewer: PlayerId, decision: &Decision<Viewer>) -> DecisionContext {
+) -> Result<Option<DecisionContext>, QueryRejection> {
+    let Some(decision) = request.filter(|d| d.player == viewer) else {
+        return Ok(None);
+    };
     let mut context = provenance(txn, viewer, &decision.reason).unwrap_or_default();
     context.candidates = decision
         .candidates
         .iter()
         .map(|c| txn.candidate_label(viewer, c))
         .collect();
-    wording::describe(txn, decision, &mut context);
-    context
+    wording::describe(txn, decision, &mut context)?;
+    Ok(Some(context))
 }
 
 fn identified_candidate_object(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Option<&Object> {
@@ -497,6 +500,14 @@ fn object_candidate_text(
         _ => "Card",
     }
     .into()
+}
+
+fn effect_source_handle(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    effect: &EffectKey,
+) -> Option<ObjectHandle> {
+    effect_candidate_source(txn, viewer, effect)?.object
 }
 
 fn effect_candidate_source(
