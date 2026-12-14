@@ -521,6 +521,12 @@
   pointer-events: none;
 }
 .layout:has(> .scrim) > .rail { position: relative; z-index: 15; }
+/* A stack's arrows (PlayStack .arrows, 25) lie with the board under an open
+   pile's scrim or a stage's blur, never over the panel; a target picked in
+   it shows its own ring. */
+.table:has(> .layout > .scrim) > [data-play-arrows] { z-index: 13; }
+.table > [data-play-arrows] { transition: filter .36s; }
+.table:has(> .layout[data-stage="open"]) > [data-play-arrows] { filter: blur(2.6px) brightness(.52); }
 /* A stage (CenterStage) centred over the board: everything but the prompt
    row blurs and darkens under a veil and stops taking the pointer; closed,
    the table clears again (scry-studies/scry-motion.html). The bar never
@@ -567,7 +573,7 @@
    the field, so the bar's leaving void stays put. */
 .stageBar { grid-area: field; justify-content: flex-end; }
 @media (prefers-reduced-motion: reduce) {
-  .layout[data-stage] > *, .stage, .stage[data-open], .stage[data-from] { transition: none; transform: none; }
+  .layout[data-stage] > *, .stage, .stage[data-open], .stage[data-from], .table > [data-play-arrows] { transition: none; transform: none; }
 }
 .overlay {
   position: absolute;
