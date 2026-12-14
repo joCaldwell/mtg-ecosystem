@@ -253,7 +253,7 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
             ][..],
             "0H Frantic Search; 0B Myriad Landscape; 0B Exotic Orchard; 0B Wayfarer's Bauble; 0B Swamp*2; 0B Tegwyll, Duke of Splendor; 1B Bronze Guardian; 2B Island; 0L Mountain*2",
             "cast 0",
-            "choice; pickc 9,10; choice; pick -; settle; chk zone 0=G0; chk gy 0=3",
+            "choice; pick -; settle; chk zone 0=G0; chk gy 0=3",
         ),
     ] {
         let mut g = setup(cards, &format!("any; {board}"));

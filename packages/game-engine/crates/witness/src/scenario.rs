@@ -1046,6 +1046,7 @@ fn check_one(g: &Game, raw: &str) {
         .split_once(' ')
         .map_or((lhs, ""), |(k, a)| (k, a.trim()));
     let context = || g.observe_seat(parse_u8(arg)).decision_context.unwrap();
+    let obj = || g.current(resolve_obj(g, arg)).unwrap();
     match key {
         "life" => {
             let seat = parse_u8(arg);
@@ -1089,20 +1090,11 @@ fn check_one(g: &Game, raw: &str) {
                 "{raw}"
             );
         }
-        "tap" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.tapped, parse_bool(rhs), "{raw}");
-        }
-        "dmg" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.marked_damage, Quantity::from(parse_i64(rhs)), "{raw}");
-        }
-        "ctrl" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.controller, PlayerId(parse_u8(rhs)), "{raw}");
-        }
+        "tap" => assert_eq!(obj().tapped, parse_bool(rhs), "{raw}"),
+        "dmg" => assert_eq!(obj().marked_damage, Quantity::from(parse_i64(rhs)), "{raw}"),
+        "ctrl" => assert_eq!(obj().controller, PlayerId(parse_u8(rhs)), "{raw}"),
         "attach" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
+            let obj = obj();
             let want = if rhs == "-" {
                 None
             } else if let Some(p) = rhs.strip_prefix('p') {
@@ -1114,14 +1106,13 @@ fn check_one(g: &Game, raw: &str) {
             };
             assert_eq!(obj.attached_to, want, "{raw}");
         }
-        "phased" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.phased_out.is_some(), parse_bool(rhs), "{raw}");
-        }
+        "phased" => assert_eq!(obj().phased_out.is_some(), parse_bool(rhs), "{raw}"),
         // `instr S=T` / `title S=T`: seat S's pending decision shows instruction text / title T.
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
-        "title" => assert_eq!(context().name, rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
+        // `progress S=J`: seat S's cost step counts as wire JSON J (`null`: none).
+        "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
+        "title" => assert_eq!(context().name, rhs, "{raw}"),
         // `choosing V=C,M,N`: seat V sees C choose for M, N picks shown; `-` if none.
         "choosing" => {
             let c = g.observe_seat(parse_u8(arg)).view.choosing;
@@ -1586,15 +1577,12 @@ fn check_one(g: &Game, raw: &str) {
             );
         }
         "face_down" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
+            let obj = obj();
             // CR 708.2, 406.3: a face-down permanent or spell, or exiled card.
             let face_down = obj.face_down.is_some() || obj.exiled_face_down.is_some();
             assert_eq!(face_down, parse_bool(rhs), "{raw}");
         }
-        "transforms" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.transforms, parse_u32(rhs), "{raw}");
-        }
+        "transforms" => assert_eq!(obj().transforms, parse_u32(rhs), "{raw}"),
         _ => panic!("unknown expectation {raw:?}"),
     }
 }

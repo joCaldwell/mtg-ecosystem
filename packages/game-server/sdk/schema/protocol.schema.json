@@ -30675,6 +30675,17 @@
             ],
             "description": "Only for producing mana during an attack or block declaration."
           },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/DecisionProgress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2h: a multi-object cost step, counted for the deciding seat."
+          },
           "prompt": {
             "type": "string"
           },
@@ -30723,6 +30734,29 @@
         "required": [
           "source_block",
           "text"
+        ],
+        "type": "object"
+      },
+      "DecisionProgress": {
+        "additionalProperties": false,
+        "description": "Objects chosen so far of a cost's fixed total, never their identities.",
+        "properties": {
+          "chosen": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chosen",
+          "total"
         ],
         "type": "object"
       },
@@ -51831,6 +51865,17 @@
             ],
             "description": "Only for producing mana during an attack or block declaration."
           },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/DecisionProgress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2h: a multi-object cost step, counted for the deciding seat."
+          },
           "prompt": {
             "type": "string"
           },
@@ -51879,6 +51924,29 @@
         "required": [
           "source_block",
           "text"
+        ],
+        "type": "object"
+      },
+      "DecisionProgress": {
+        "additionalProperties": false,
+        "description": "Objects chosen so far of a cost's fixed total, never their identities.",
+        "properties": {
+          "chosen": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chosen",
+          "total"
         ],
         "type": "object"
       },

@@ -66,13 +66,12 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
             &[INFESTATION],
             "profile=r4-cost-witness; 0B Zombie Infestation; 0H Forest*3; empty",
         );
-        let third = g.obj(3);
+        let source = serde_json::to_value(g.obj(0)).unwrap();
         exec(
             &mut g,
-            "act 0; req; chk reason=0:ChosenObjectCost; chk offer_objs=1,2; pickc 2; req; chk reason=0:ChosenObjectCost; chk offer_objs=3; chk hand 0=3; chk private 0=0",
+            "act 0; req; chk reason=0:ChosenObjectCost; chk offer_objs=1,2,3; pickc 2; req; chk reason=0:ChosenObjectCost; chk offer_objs=1,3; chk hand 0=3; chk private 0=0",
         );
-        let third = serde_json::to_value(third).unwrap();
-        let tamper = |s: &mut serde_json::Value| s["frame"]["selected"] = vec![third].into();
+        let tamper = |s: &mut serde_json::Value| s["frame"]["selected"] = vec![source].into();
         reject_forged(&g, tamper, "chosen-object cost progress");
         exec(
             &mut g,
@@ -98,13 +97,13 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     );
     exec(
         &mut g,
-        "act 0; req; chk reason=Targets; t 4; req; chk reason=0:ChosenObjectCost; chk offer_objs=0,1,2; pickc 1; req; chk offer_objs=2,3; chk tap 1=n; pickc 2; req; chk reason=0:Priority; chk tap 1=y; chk tap 2=y",
+        "act 0; req; chk reason=Targets; t 4; req; chk reason=0:ChosenObjectCost; chk offer_objs=0,1,2,3; pickc 1; req; chk offer_objs=0,2,3; chk tap 1=n; pickc 2; req; chk reason=0:Priority; chk tap 1=y; chk tap 2=y",
     );
     let untap = |s: &mut serde_json::Value| s["objects"]["1"]["tapped"] = false.into();
     reject_forged(&g, untap, "chosen-object cost outcome");
     exec(
         &mut g,
-        "act 0; t 1; req; chk offer_objs=0; pickc 0; req; chk offer_objs=3; pickc 3; req; chk can_act 0=n; pass 4; req; chk stack=1; chk tap 1=n; restore; settle",
+        "act 0; t 1; req; chk offer_objs=0,3; pickc 0; req; chk offer_objs=3; pickc 3; req; chk can_act 0=n; pass 4; req; chk stack=1; chk tap 1=n; restore; settle",
     );
 
     // Selesnya Evangel: {T} + tap another creature must be distinct and recheck after mana payment.
@@ -130,7 +129,7 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     );
     exec(
         &mut g,
-        "act 0; pay 1..=4; req; chk reason=0:ChosenObjectCost; chk offer_objs=5; chk zone 5=G0; pickc 5; req; chk offer_objs=6; chk zone 5=G0; pickc 6; req; chk offer_objs=7; chk zone 5=G0",
+        "act 0; pay 1..=4; req; chk reason=0:ChosenObjectCost; chk offer_objs=5,6,7; chk zone 5=G0; pickc 5; req; chk offer_objs=6,7; chk zone 5=G0; pickc 6; req; chk offer_objs=7; chk zone 5=G0",
     );
     let swap =
         |s: &mut serde_json::Value| s["frame"]["selected"].as_array_mut().unwrap().swap(0, 1);
@@ -190,10 +189,11 @@ fn announced_x_counts_chosen_object_costs() {
     // Eliminate the Competition: an additional cost; X=2 sacrifices both own Bears, destroys two.
     let mut g = setup(
         &[record!("26e549c0-a08b-475b-9138-6dde175cdf55")],
-        "0H Eliminate the Competition; 0B Swamp*5; 0B Grizzly Bears*2; 1B Grizzly Bears*2; libs Island*6",
+        "0H Eliminate the Competition; 0B Swamp*5; 0B Grizzly Bears*3; 1B Grizzly Bears*2; libs Island*6",
     );
+    // CR 601.2h: each step offers every unchosen Bear and counts the chosen ones.
     exec(
         &mut g,
-        "cast 0; x 2; t 8,9; pay 1..=5; req; chk reason=0:SacrificeCost; pickc 6; req; pickc 7; req; chk reason=0:Priority; chk zone 6=G0; chk zone 7=G0; settle; chk zone 8=G1; chk zone 9=G1",
+        r#"cast 0; x 2; t 9,10; pay 1..=5; req; chk reason=0:SacrificeCost; chk offer_objs=6,7,8; chk progress 0={"chosen":0,"total":2}; pickc 8; req; chk offer_objs=6,7; chk progress 0={"chosen":1,"total":2}; pickc 6; req; chk reason=0:Priority; chk zone 6=G0; chk zone 7=B; chk zone 8=G0; settle; chk zone 9=G1; chk zone 10=G1"#,
     );
 }
