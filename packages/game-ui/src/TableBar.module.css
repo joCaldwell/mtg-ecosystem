@@ -157,7 +157,6 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: var(--game-step-height);
   padding: 2px 7px 2px 12px;
   border: 0;
   border-radius: 7px;
@@ -167,6 +166,8 @@
   white-space: nowrap;
   cursor: pointer;
 }
+/* Its floor yields to the apps' touch floor (a plain `button` rule), as before. */
+:where(.go) { min-height: var(--game-step-height); }
 .go:hover { background: var(--game-text); }
 .go .kbd { background: rgb(0 0 0 / .1); box-shadow: none; color: var(--game-bar-go-key); }
 .go:disabled, .step:disabled { cursor: default; opacity: .6; }
