@@ -101,6 +101,9 @@ test('core\'s drawn events are the draws: yours name their cards, another player
   // Off the draw step, a drawn event is still a draw; a move without one never is.
   assert.deepEqual(lines(readDraws([[1, 2]], view({ players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] }), view({ players: [seat(0), seat(1, { hand_count: 5, library_count: 48 })] }))), ['Seat 2: Drew 2 cards']);
   assert.deepEqual(lines(read(a, b)), ['You: Put [Alpha] into hand from the library']);
+  // Draw four, discard three: the discards left the hand they were drawn into.
+  const lore = view({ objects: [card('d1', 'alpha', yard(1), 1), card('d2', 'bear', yard(1), 1), card('d3', 'bolt', yard(1), 1)], players: [seat(0), seat(1, { hand_count: 4, library_count: 46 })] });
+  assert.deepEqual(lines(readDraws([[1, 4]], view({ players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] }), lore)), ['Seat 2: Drew 4 cards', 'Seat 2: Discarded 3: [Alpha], [Bear], [Zap]']);
   for (const entry of log.entries.filter((e) => e.player === 1)) assert.ok(entry.parts.every((p) => typeof p === 'string'));
   const prints = structuredClone(metadata);
   prints.cards[0]!.faces[0]!.image_url = presentation.cards[0]!.faces[0]!.image_url;
@@ -240,8 +243,9 @@ test('a resume after other seats moved logs their moves, filed by round and play
   // The resume after the viewer acted skips turn 2: seat 3 drew on turn 3.
   const b = view({ turn: 3, turn_owner: 2, active: 2, live_turn_order: [0, 1, 2], players: players(3, 4) });
   const c = view({ turn: 4, turn_owner: 0, live_turn_order: [0, 1, 2], players: players(3, 4), objects: [card('h1', 'alpha', hand())] });
-  const log = readDraws([[2, 1], [0, 1]], a, b, c);
-  assert.deepEqual(lines(log), ['Seat 3: Drew a card', 'You: Drew [Alpha]']);
+  // A resume read carries no events, so its cards are never called draws.
+  const log = read(a, b, c);
+  assert.deepEqual(lines(log), ['Seat 3: Put a card into hand from the library', 'You: Put [Alpha] into hand from the library']);
   const rounds = liveLogPanel(log, log.view!, metadata).turns;
   assert.deepEqual(rounds.map((r) => [r.label, r.turns?.map((t) => t.label)]), [['Round 1', ['Seat 3']], ['Round 2', ['You']]]);
 });

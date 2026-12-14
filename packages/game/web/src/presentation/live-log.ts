@@ -359,11 +359,14 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       // Your hand is seen, so a card that arrives there from nowhere left your
       // library; one arriving elsewhere did while your library shrank.
       const toHand = arrivals.flatMap((m) => (m.to!.zone.zone === 'hand' ? [m.to!] : []));
-      let fromLibrary = 0;
+      // Drawn cards no longer in hand left it in this view (drawn, then discarded).
+      const fromDraws = Math.max(drawing, toHand.length);
+      let fromLibrary = 0, drawnGone = fromDraws - toHand.length;
       for (const m of arrivals) {
-        if (m.to!.zone.zone !== 'hand' && !m.to!.face_down && fromLibrary < libraryLoss - toHand.length) { m.source = 'library'; fromLibrary++; }
+        if (m.to!.zone.zone === 'hand' || m.to!.face_down) continue;
+        if (fromLibrary < libraryLoss - fromDraws) { m.source = 'library'; fromLibrary++; } else if (drawnGone > 0) { m.source = 'hand'; drawnGone--; }
       }
-      let intoLibrary = Math.max(0, fromLibrary + toHand.length - libraryLoss);
+      let intoLibrary = Math.max(0, fromLibrary + fromDraws - libraryLoss);
       for (const m of departures) if (intoLibrary > 0 && m.from!.zone.zone !== 'stack') { destination.set(m.from!, 'library'); intoLibrary--; }
       toHand.forEach((o, i) => i < drawing ? lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.now })
         : lines.group(viewer, 'Put', o, { after: FROM_LIBRARY, turn: lines.now }));
@@ -376,10 +379,11 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     let fromHand = 0, fromLibrary = 0;
     for (const m of arrivals) if (m.to!.zone.zone === 'stack' || landDrop(m.to!)) { m.source = 'hand'; m.guessed = true; fromHand++; }
     let handLeft = Math.max(0, -handGain) - fromHand;
+    // Once draws account for the library's loss, the rest left the hand they were drawn into.
     for (const m of arrivals) {
       if (m.source || m.to!.zone.zone === 'hand') continue;
       m.guessed = true;
-      if (handLeft > 0) { m.source = 'hand'; handLeft--; fromHand++; } else { m.source = 'library'; fromLibrary++; }
+      if (handLeft > 0 || (drawing > 0 && fromLibrary >= libraryLoss - drawing)) { m.source = 'hand'; handLeft--; fromHand++; } else { m.source = 'library'; fromLibrary++; }
     }
     // A guess that a card left the library never cancels a draw the counts show.
     const toHand = Math.max(0, Math.min(libraryLoss, handGain + fromHand));
