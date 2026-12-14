@@ -62,11 +62,17 @@ impl TargetSpec {
             .flat_map(kir::Pred::computed_bounds)
     }
 
+    pub(crate) fn has_announced_x_bound(&self) -> bool {
+        self.computed_bounds().any(kir::bound_reads_announced_x)
+    }
+
+    /// CR 601.2b-c: only the graveyard target's mana-value ceiling
+    /// supplies a minimum for choosing X before announcing targets.
     pub fn mana_value_at_most_announced_x(&self) -> bool {
-        self.filter
-            .as_ref()
-            .and_then(|filter| filter.predicate.as_ref())
-            .is_some_and(|predicate| predicate.0.iter().any(kir::mana_value_at_most_announced_x))
+        matches!(
+            self.domain,
+            TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
+        ) && self.has_announced_x_bound()
     }
 
     /// CR 601.2c, 115.1: the controller announces one target for `slot` as the
@@ -631,14 +637,16 @@ impl ActivatedAbility {
         }
     }
 
-    /// CR 113.6m, 400.7: a graveyard ability paying only mana whose effect
-    /// moves this card out of its graveyard, optionally ("you may"), and
+    /// CR 113.6m, 400.7: a graveyard or hand ability paying only mana whose
+    /// effect moves this card out of that zone, optionally ("you may"), and
     /// reads nothing of it afterward but the delayed exile of the object it
-    /// became (CR 702.84a's unearth). The card stays in the graveyard until
-    /// the ability resolves.
-    pub fn moves_own_graveyard_card(&self) -> bool {
-        self.functioning_zone == FunctioningZone::Graveyard
-            && self.cost.mana_only().is_some()
+    /// became (CR 702.84a's unearth). The card stays in its zone until the
+    /// ability resolves.
+    pub fn moves_own_zone_card(&self) -> bool {
+        matches!(
+            self.functioning_zone,
+            FunctioningZone::Graveyard | FunctioningZone::Hand
+        ) && self.cost.mana_only().is_some()
             && self.modal.is_none()
             && self.program.targets.is_empty()
             && match self.program.instructions.as_slice() {

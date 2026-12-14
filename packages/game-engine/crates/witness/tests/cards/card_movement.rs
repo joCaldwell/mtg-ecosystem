@@ -10,6 +10,7 @@ const FLOOD_OF_RECOLLECTION: &str = record!("02393093-e970-40a0-848b-9cd758450cb
 const GORGING_VULTURE: &str = record!("67330f45-d08c-4fe2-8ae3-8d18939c512a");
 const HYMN: &str = record!("992d9a72-d34d-47d7-96fb-37f0efb515ef");
 const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
+const TALON_GATES: &str = record!("8c45bf9d-a017-43bf-9e32-67810a8a217b");
 const TREASURED_FIND: &str = record!("e99d6c5c-b029-4cd1-bd7a-6f8ea91eb4a7");
 const PONDER: &str = record!("02090581-61aa-4348-ad57-451be8ee91c2");
 
@@ -45,11 +46,12 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
             "zone 0=E; zone 9=H0",
         ),
         (
-            "flood of recollection self-exiles",
-            exile_cards,
-            exile_board,
-            "play 6 t=9 pay=7,8 check",
-            "zone 6=E; zone 9=H0",
+            // CR 113.6m: a hand ability puts its own card onto the battlefield.
+            "talon gates puts itself from hand onto the battlefield",
+            &[TALON_GATES],
+            "any; profile=r4-card-movement; seed=29; 0H Talon Gates of Madara; 0B Plains*4; empty",
+            "use 0.0 pay=1..=4 prio; choice; chk reason=Targets",
+            "zone 0=B",
         ),
         (
             "calamitys wake exiles graveyards and self",

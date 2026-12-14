@@ -17,7 +17,7 @@ pub(super) fn phase_out(
         SetExpr::One { object }
     } else if let Some(group) = referent::target_group(cx, what)? {
         group
-    } else if let Some(count) = bind_optional_target_group(cx.program, cx.slots, what)? {
+    } else if let Some(count) = cx.bind_optional_target_group(what)? {
         SetExpr::Targets {
             slots: (0..count).collect(),
         }

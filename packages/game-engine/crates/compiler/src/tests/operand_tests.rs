@@ -63,6 +63,7 @@ fn targets_amounts_players_destinations_groups_and_bound_x() {
             &tgt(ex),
             TargetRequirement::Creature,
             None,
+            false,
         )
     };
     let (mut opt, mut ctrl, mut gnd) = (prog(), prog(), prog());
@@ -106,6 +107,7 @@ fn targets_amounts_players_destinations_groups_and_bound_x() {
         &all,
         TargetRequirement::Permanent,
         None,
+        false,
     );
     assert!(code(e.unwrap_err()) == "operand:target:ref_all");
 
