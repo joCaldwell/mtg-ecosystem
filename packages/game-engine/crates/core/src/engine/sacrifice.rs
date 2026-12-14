@@ -106,21 +106,23 @@ fn invocation_sacrifice(
                     CostTerm::Object {
                         cost: ObjectCost::Chosen(cost),
                     } if cost.action == ChosenCostAction::Sacrifice => {
-                        Some((cost.filter, cost.count, None))
+                        let count = cost.fixed_count()?;
+                        Some((cost.filter, count, None))
                     }
                     _ => None,
                 })
         }
+        // CR 601.2f: an X count sacrifices the announced X.
         StackKind::Activated { .. } => txn
-            .stack_cost_terms(entry)?
-            .chosen()
+            .locked_activation_chosen(entry)
+            .ok()?
             .filter(|cost| cost.action == ChosenCostAction::Sacrifice)
-            .map(|cost| {
-                (
+            .and_then(|cost| {
+                Some((
                     cost.filter.clone(),
-                    cost.count,
+                    cost.fixed_count()?,
                     entry.source.filter(|_| cost.another),
-                )
+                ))
             }),
         _ => None,
     }

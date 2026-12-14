@@ -39,7 +39,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         }
         _ => return Err(gap()),
     };
-    let (quality, count) = chosen_objects(what).ok_or_else(gap)?;
+    let (quality, count) = chosen_quantity(what).ok_or_else(gap)?;
     let mut filter = quality.clone();
     let another = match filter.other.take() {
         None => false,

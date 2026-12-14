@@ -5,6 +5,7 @@ use super::{FunctioningZone, ManaCost, Quantity, RemoveCounterCost};
 use crate::kir::{CounterKind, PlayerCounterKind, Pred, cost_characteristic_predicate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 /// CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take
 /// an owned hand card and chosen exile takes an owned hand or graveyard card. Return,
@@ -64,8 +65,9 @@ impl ChosenCostAction {
 pub struct ChosenObjectCost {
     pub action: ChosenCostAction,
     pub filter: Pred,
-    #[schemars(range(min = 1))]
-    pub count: u32,
+    /// CR 107.3a, 601.2b, 602.2b: a printed count, or the X announced with
+    /// the cost.
+    pub count: CostQuantity,
     /// CR 702.122a: if set, choose any positive number with this total power.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minimum_power: Option<u32>,
@@ -100,22 +102,41 @@ pub enum CostQuantity {
     X,
 }
 
+impl CostQuantity {
+    pub fn fixed(n: u32) -> Self {
+        Self::Fixed(Quantity::from(i64::from(n)))
+    }
+}
+
 /// A required additional cost of a spell (CR 601.2f).
 pub type SpellCostTerm = CostTerm<ManaCost, CostQuantity>;
 
 impl SpellCostTerm {
     /// CR 601.2f: the term with its amount locked to the announced X. Before
     /// the announcement, X counts as 0, its least legal value (CR 107.3a).
-    pub fn locked(&self, x: Option<&Quantity>) -> CostTerm {
-        self.map_life(|amount| match amount {
+    /// An object X locks to the announced X and drops at 0; unannounced, it
+    /// is an error.
+    pub fn locked(&self, x: Option<&Quantity>) -> Result<Option<CostTerm>, String> {
+        let term = self.map_life(|amount| match amount {
             CostQuantity::Fixed(n) => n.clone(),
             CostQuantity::X => x.cloned().unwrap_or_else(Quantity::zero),
-        })
+        });
+        match term {
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            } => Ok(cost.locked(x)?.map(|cost| CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            })),
+            term => Ok(Some(term)),
+        }
     }
 
     /// CR 107.3a: the caster announces this term's X.
     pub fn announces_x(&self) -> bool {
         matches!(self.life(), Some(CostQuantity::X))
+            || self
+                .chosen_object()
+                .is_some_and(ChosenObjectCost::announces_x)
     }
 }
 
@@ -281,9 +302,13 @@ impl ActivationCost {
                     cost: ObjectCost::Chosen(cost),
                 } => (
                     3,
-                    cost.valid()
-                        && (battlefield
-                            || zone == FunctioningZone::Hand && cost.action.takes_permanents()),
+                    // CR 601.2b, 602.2b: only an activation announces X.
+                    (if immediate {
+                        cost.valid()
+                    } else {
+                        cost.valid_counting_x()
+                    }) && (battlefield
+                        || zone == FunctioningZone::Hand && cost.action.takes_permanents()),
                 ),
                 CostTerm::RemovePlayerCounters { counter, amount } => (
                     8,
@@ -390,12 +415,37 @@ impl ActivationCost {
             || self.has_source_object_cost(ChosenCostAction::Sacrifice)
             || self.chosen().is_some_and(|cost| {
                 cost.action == ChosenCostAction::Tap
-                    || (cost.action == ChosenCostAction::Sacrifice && cost.count == 1)
+                    || (cost.action == ChosenCostAction::Sacrifice && cost.fixed_count() == Some(1))
             })
     }
 
     pub fn chosen(&self) -> Option<&ChosenObjectCost> {
         self.0.iter().find_map(CostTerm::chosen_object)
+    }
+
+    /// CR 107.3a, 602.2b: a chosen-object term counts the announced X.
+    pub fn announces_x(&self) -> bool {
+        self.chosen().is_some_and(ChosenObjectCost::announces_x)
+    }
+
+    /// CR 601.2f, 602.2b: the terms with an object X locked to the announced
+    /// X; a term locked to 0 is no action.
+    pub fn locked(&self, x: Option<&Quantity>) -> Result<Cow<'_, ActivationCost>, String> {
+        if !self.announces_x() {
+            return Ok(Cow::Borrowed(self));
+        }
+        let mut terms = Vec::with_capacity(self.0.len());
+        for term in &self.0 {
+            match term {
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(cost),
+                } => terms.extend(cost.locked(x)?.map(|cost| CostTerm::Object {
+                    cost: ObjectCost::Chosen(cost),
+                })),
+                term => terms.push(term.clone()),
+            }
+        }
+        Ok(Cow::Owned(ActivationCost(terms)))
     }
 
     pub fn life(&self) -> Option<&Quantity> {
@@ -446,20 +496,74 @@ impl ActivationCost {
 impl ChosenObjectCost {
     /// CR 118.8, 702.122a. A variable cohort never names one paid object.
     pub fn single_object(&self) -> bool {
-        self.minimum_power.is_none() && self.count == 1
+        self.minimum_power.is_none() && self.fixed_count() == Some(1)
+    }
+
+    /// CR 107.3a: the count is the X announced with the cost.
+    pub fn announces_x(&self) -> bool {
+        matches!(self.count, CostQuantity::X)
+    }
+
+    /// The printed or locked count; none for an unlocked X.
+    pub fn fixed_count(&self) -> Option<u32> {
+        match &self.count {
+            CostQuantity::Fixed(n) => n.to_u32(),
+            CostQuantity::X => None,
+        }
+    }
+
+    /// CR 601.2f, 107.3a: the term with its X locked to the announced value;
+    /// none when X is 0 (no action). An unannounced X is an error.
+    pub fn locked(&self, x: Option<&Quantity>) -> Result<Option<Self>, String> {
+        if !self.announces_x() {
+            return Ok(Some(self.clone()));
+        }
+        let x = x.ok_or("chosen-object X not announced")?;
+        let x = x.to_u32().ok_or("chosen-object X out of range")?;
+        Ok((x > 0).then(|| Self {
+            count: CostQuantity::fixed(x),
+            ..self.clone()
+        }))
+    }
+
+    /// CR 601.2h: the count a payment completes; an X not yet locked is an
+    /// error.
+    pub fn locked_count(&self) -> Result<u32, String> {
+        self.fixed_count()
+            .ok_or_else(|| "chosen-object X not locked".into())
+    }
+
+    /// CR 107.3a: the count, an unannounced X counting as 0, its least
+    /// legal value.
+    pub fn least_count(&self) -> usize {
+        self.fixed_count().unwrap_or(0) as usize
+    }
+
+    /// An X term is judged as the same term counting one object; only an
+    /// activation or a spell's additional cost announces it (CR 601.2b, 602.2b).
+    pub(crate) fn valid_counting_x(&self) -> bool {
+        if self.announces_x() {
+            Self {
+                count: CostQuantity::fixed(1),
+                ..self.clone()
+            }
+            .valid()
+        } else {
+            self.valid()
+        }
     }
 
     pub(crate) fn valid(&self) -> bool {
         use ChosenCostAction::Tap;
         if self.action == ChosenCostAction::EXILE_FROM_BATTLEFIELD
-            || self.count == 0
+            || !matches!(self.fixed_count(), Some(1..))
             || self.another && self.action.takes_hand_cards()
         {
             return false;
         }
         if let Some(power) = self.minimum_power {
             return power > 0
-                && self.count == 1
+                && self.fixed_count() == Some(1)
                 && self.action == Tap
                 && self.another
                 && self.filter == Pred::creatures();
