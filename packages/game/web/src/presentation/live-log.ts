@@ -81,7 +81,7 @@ interface Draft {
   parts: LogPart[];
   readonly extra: Omit<LogEntry, 'key' | 'turn' | 'player' | 'parts'>;
   readonly group?: { readonly verb: string; readonly after: string; readonly objects: VisibleObject[]; readonly drawn?: true };
-  readonly at: number | undefined;
+  at: number | undefined;
 }
 class Lines {
   readonly drafts: Draft[] = [];
@@ -103,7 +103,8 @@ class Lines {
   group(player: number, verb: string, object: VisibleObject, { after = '', drawn = false, turn = this.earlier } = {}): void {
     const key = `${player}|${verb}|${after}|${turn}`;
     const found = this.#groups.get(key);
-    if (found) { found.group!.objects.push(object); return; }
+    // A group reads at its first card's event.
+    if (found) { found.group!.objects.push(object); if (this.at !== undefined && (found.at === undefined || this.at < found.at)) found.at = this.at; return; }
     const draft: Draft = { player, turn, parts: [], extra: {}, group: { verb, after, objects: [object], ...(drawn ? { drawn: true as const } : {}) }, at: this.at };
     this.#groups.set(key, draft);
     this.drafts.push(draft);
@@ -334,7 +335,6 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const moves: Move[] = [...free].map((g) => ({ from: g, to: null, source: g.zone.zone }));
   for (const o of arrived) { const from = source.get(o) ?? null; moves.push({ from, to: o, source: from?.zone.zone ?? null }); }
 
-  // An outcome takes no event's rank, so it heads the lines of what it did.
   const departed = departures(lines, before, events, was, now);
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
@@ -350,6 +350,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     // Only a draw step's single draw is certainly a draw; any other card
     // from the library to hand may be a search, so it reads as neutral.
     const drawing = drawStep(before, view, player.player) ? 1 : 0;
+    lines.at = eventAt(events, (e) => e.kind === 'drawn' && e.player === player.player);
     const arrivals = moves.filter((m) => !m.from && m.to && m.to.owner === player.player && !m.to.token && !copy(m.to, view) && m.to.zone.zone !== 'library');
     const departures = moves.filter((m) => m.from && !m.to && m.from.owner === player.player && !m.from.token && !copy(m.from, before));
     if (player.player === viewer) {
@@ -390,6 +391,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     if (drawn) lines.add(player.player, ['Drew a card'], { counts: { drawn }, hidden: drawn }, lines.now);
     if (put) lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], {}, lines.now);
   }
+  lines.at = undefined;
 
   const replaced = events.filter((e): e is Moved => e.kind === 'moved' && !!e.replaced), shown = new Set(view.objects.map((o) => o.handle));
   const movedFrom = new Map(events.flatMap((e) => (e.kind === 'moved' ? [[e.previous, e] as const] : [])));
@@ -505,8 +507,11 @@ function departures(lines: Lines, before: View, events: readonly VisibleTableEve
     const origin = entry?.triggered?.ability.origin;
     return object ? { object } : oracle_id ? { oracle_id } : origin === 'emblem' || origin === 'rule' ? entry!.triggered!.ability.label : 'An ability';
   };
-  for (const e of events) {
+  for (const [i, e] of events.entries()) {
     if (e.kind !== 'departed') continue;
+    // An outcome heads what its resolution did; a counter's, its counterspell's.
+    const cause = e.outcome.result === 'countered' ? e.outcome.by : e.handle;
+    lines.at = eventAt(events, (r) => r.kind === 'resolving' && r.handle === cause) ?? i;
     const entry = before.stack.find((s) => s.handle === e.handle);
     // A cast or activation backed out before it finished was never logged.
     if (!entry?.cast_complete) continue;
@@ -517,6 +522,7 @@ function departures(lines: Lines, before: View, events: readonly VisibleTableEve
     const lights = [e.successor, ...entry.targets.map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
     lines.add(entry.controller, [name(e.handle), ' ', word, ...by, ...to], lights.length ? { lights } : {});
   }
+  lines.at = undefined;
   return named;
 }
 
