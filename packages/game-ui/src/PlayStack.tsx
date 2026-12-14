@@ -331,9 +331,13 @@ function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: 
 /** Where a card shows on the board: its own card, or the grouped slot it
  * is one of (a slot shows only its first card). Null when not in view. */
 function boardBox(layout: ParentNode, id: string): DOMRect | null {
-  // An open zone panel's card before a pile's top card that names it too.
+  // An open zone panel's card, while scrolled into its grid's view, before
+  // a pile's top card that names it too.
   const handle = `[data-play-id="${CSS.escape(id)}"]`;
-  let element = layout.querySelector<HTMLElement>(`[data-play-overlay] ${handle}`) ?? layout.querySelector<HTMLElement>(handle);
+  const inPanel = layout.querySelector<HTMLElement>(`[data-play-overlay] ${handle}`);
+  const panel = inPanel?.getBoundingClientRect(), view = inPanel?.closest('ol')?.getBoundingClientRect();
+  if (panel && panel.width > 0 && (!view || (panel.bottom > view.top + 8 && panel.top < view.bottom - 8))) return panel;
+  let element = layout.querySelector<HTMLElement>(`${handle}:not([data-play-overlay] *)`);
   if (!element) {
     const slot = [...layout.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]')].find((s) => decodeHandles(s.dataset.playIds).includes(id));
     element = slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;
@@ -456,7 +460,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
   const lane = Math.max(...chips.map((c) => c.y + c.height)) + LANE;
   // Off-board cards on one seat share one tag.
   const tags = new Map<string, { drop: number; x: number; y: number; label: string; illegal: boolean }>();
-  const rail = root.querySelector('[data-play-rail]')?.getBoundingClientRect();
+  const rail = root.querySelector('[data-play-rail]')?.getBoundingClientRect(), drawer = stack.closest('aside')?.getBoundingClientRect();
   for (const card of cards) {
     const from = find(stack, card.id);
     if (!from) continue;
@@ -474,7 +478,8 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       // unless a narrow window's stack drawer lies over it (then its tag).
       let onBoard = target.card ? boardBox(layout, target.card)
         ?? (target.pile ? root.querySelector(`[data-play-pile="${CSS.escape(target.pile)}"] > button`)?.getBoundingClientRect() ?? null : null) : null;
-      if (onBoard && rail && onBoard.left >= rail.left - 1 && onBoard.right - frame.left > start.x - 20) onBoard = null;
+      if (onBoard && rail && drawer && onBoard.left >= rail.left - 1 && onBoard.right > drawer.left && onBoard.left < drawer.right
+        && onBoard.bottom > drawer.top && onBoard.top < drawer.bottom) onBoard = null;
       if (onBoard) {
         const ring = grow(local(onBoard), RING);
         marks.push({ ...base, ...toBox(start, ring), ring: target.gone ? undefined : ring, ...share(ring) });
