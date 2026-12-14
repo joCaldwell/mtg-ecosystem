@@ -428,6 +428,7 @@ pub(super) fn modify(
     let mut chosen = None;
     // Each modifier kind is stated once; the changes keep layer order.
     let (mut types, mut colors, mut base, mut keywords) = (None, None, None, None);
+    let mut quoted = vec![];
     for modifier in modifiers {
         use ast::ResolvingCharacteristicModifier as M;
         match modifier {
@@ -528,14 +529,20 @@ pub(super) fn modify(
                     }
                 };
             }
-            M::Abilities(m) if keywords.is_none() && !m.abilities.is_empty() => {
-                keywords = Some(Change::AddKeywords {
-                    keywords: m
-                        .abilities
-                        .iter()
-                        .map(gain_abilities::keyword)
-                        .collect::<Result<_, _>>()?,
-                });
+            M::Abilities(m)
+                if keywords.is_none() && quoted.is_empty() && !m.abilities.is_empty() =>
+            {
+                let mut granted = vec![];
+                for ability in &m.abilities {
+                    match ability {
+                        ast::GainedAbility::Quoted(grant) => quoted.push(
+                            gain_abilities::quoted_grant(&grant.ability, "modify-characteristics")?,
+                        ),
+                        _ => granted.push(gain_abilities::keyword(ability)?),
+                    }
+                }
+                keywords =
+                    (!granted.is_empty()).then_some(Change::AddKeywords { keywords: granted });
             }
             other => return Err(step("modify-characteristics", &variant(other))),
         }
@@ -543,6 +550,7 @@ pub(super) fn modify(
     let mut changes = types.unwrap_or_default();
     changes.extend(colors);
     changes.extend(keywords);
+    changes.extend(quoted);
     changes.extend(base);
     let instruction = setter(cx, what, changes, duration)?;
     if stated_as.is_some()
