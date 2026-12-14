@@ -88,9 +88,9 @@ pub(crate) struct StepCx<'a> {
     pub captured_event_object: Option<kir::EventObjectRole>,
     /// CR 603.7c: the account slot of the creator's captured target.
     pub captured_target: Option<i64>,
-    /// CR 113.6m: the ability functions from its card's graveyard, so its
-    /// own move "from your graveyard" lowers.
-    pub graveyard_source: bool,
+    /// CR 113.6m: the ability functions from its card's graveyard or hand,
+    /// so its own move "from your graveyard" or "from your hand" lowers.
+    pub own_zone_source: bool,
     /// The ability's bound-variable ids.
     pub vars: &'a VarIds,
     /// CR 601.2c: the member variable a per-player target's "that player"
@@ -1137,7 +1137,7 @@ pub(crate) fn append_spell_effects(
                 captured_result: scope.captured_result,
                 captured_event_object: scope.captured_event_object,
                 captured_target: scope.captured_target,
-                graveyard_source: scope.graveyard_source,
+                own_zone_source: scope.own_zone_source,
                 vars,
                 pick_player: None,
                 choice: None,
@@ -1215,7 +1215,7 @@ pub(crate) fn append_spell_effects(
                 captured_result: scope.captured_result,
                 captured_event_object: scope.captured_event_object,
                 captured_target: scope.captured_target,
-                graveyard_source: scope.graveyard_source,
+                own_zone_source: scope.own_zone_source,
                 vars,
                 pick_player: None,
                 choice: None,
@@ -2387,7 +2387,7 @@ mod tests {
             captured_result: None,
             captured_event_object: None,
             captured_target: None,
-            graveyard_source: false,
+            own_zone_source: false,
             vars: &crate::compose::vars::VarIds::default(),
             pick_player: None,
             choice: None,
