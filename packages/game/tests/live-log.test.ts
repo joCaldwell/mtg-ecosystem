@@ -216,12 +216,15 @@ test('each resolution heads its own lines, one begun in an earlier view included
 test('attacks, blocks, life and dice', () => {
   const objects = [card('x', 'alpha', field), card('y', 'bravo', field), card('z', 'bear', field, 1)];
   const a = view({ objects });
-  const b = view({ objects, combat: [{ attacker: 'x', defender: 1, blocked: false, blockers: [] }, { attacker: 'y', defender: 1, blocked: false, blockers: [] }] });
-  const c = view({ objects, combat: [{ attacker: 'x', defender: 1, blocked: true, blockers: ['z'] }, { attacker: 'y', defender: 1, blocked: false, blockers: [] }],
+  const stack = [spell('', 0, { spell: null, handle: 'tr', triggered: { ability: { origin: 'intrinsic', index: 0 }, handle: 'ta', oracle_id: 'alpha', source: { announced: 'gone', current: null } } })];
+  const b = view({ objects, stack, combat: [{ attacker: 'x', defender: 1, blocked: false, blockers: [] }, { attacker: 'y', defender: 1, blocked: false, blockers: [] }] });
+  const c = view({ objects, stack, combat: [{ attacker: 'x', defender: 1, blocked: true, blockers: ['z'] }, { attacker: 'y', defender: 1, blocked: false, blockers: [] }],
     players: [seat(0), seat(1, { life: '37' })],
     random_outcomes: [{ kind: 'dice', id: 4, turn: 3, player: 1, source: { kind: 'effect' }, dice: [{ sides: 20, natural: 14 }] } as NonNullable<View['random_outcomes']>[number]] });
-  assert.deepEqual(lines(read(a, b, c)), [
-    'You: Attacked Seat 2 with [Alpha], [Bravo]', 'Seat 2: Blocked [Alpha] with [Bear]', 'Seat 2: Lost 3 life (37)', 'Seat 2: Rolled a d20: 14',
+  const [s0, s1, s2] = steps(a, b, c);
+  assert.deepEqual(lines(observeLog(null, 'match', [s0!, { ...s1!, events: [{ kind: 'attackers_declared', attacks: [{ attacker: 'x', defender: 1 }, { attacker: 'y', defender: 1 }] }, { kind: 'pushed', handle: 'tr' }] },
+    { ...s2!, events: [{ kind: 'blockers_declared', blocks: [{ blocker: 'z', attacker: 'x' }] }] }])), [
+    'You: Attacked Seat 2 with [Alpha], [Bravo]', 'You: [Alpha] triggered', 'Seat 2: Blocked [Alpha] with [Bear]', 'Seat 2: Lost 3 life (37)', 'Seat 2: Rolled a d20: 14',
   ]);
 });
 

@@ -490,7 +490,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   abilities(lines, before, view, was, now, events);
   lines.at = undefined;
   revealed(lines, before, view, events);
-  combat(lines, before, view, was, now);
+  combat(lines, before, view, was, now, events);
   players(lines, before, view, events);
   lines.at = undefined;
   return casting;
@@ -566,29 +566,40 @@ function abilities(lines: Lines, before: View, view: View, was: ReadonlyMap<stri
 
 const seatWords = (view: View, player: number) => (player === view.viewer ? 'you' : `Seat ${player + 1}`);
 const seatOwns = (view: View, player: number) => (player === view.viewer ? 'your' : `Seat ${player + 1}'s`);
-/** Attackers as they are declared and blockers as they block (CR 508, 509). */
-function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): void {
-  const prior = new Map(before.combat.map((attack) => [attack.attacker, attack]));
-  const attacks = new Map<string, { player: number; target: LogPart; objects: VisibleObject[] }>();
-  for (const attack of view.combat) {
-    const object = now.get(attack.attacker);
-    if (!object || prior.has(attack.attacker)) continue;
-    const walker = attack.planeswalker ? now.get(attack.planeswalker) : undefined;
-    const key = `${object.controller}|${attack.defender}|${attack.planeswalker ?? ''}`;
-    const group = attacks.get(key) ?? { player: object.controller, target: walker ? { object: walker } : seatWords(view, attack.defender), objects: [] };
-    group.objects.push(object);
-    attacks.set(key, group);
+/** Each declaration at core's event for it (CR 508.1, 509.1); creatures put
+ * onto the battlefield attacking log only their entry (CR 508.4). A step
+ * with no events (a resume) reads attackers and blockers new to view.combat. */
+function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const object = (h: string) => now.get(h) ?? was.get(h);
+  const declare = (attacks: readonly { attacker: string; defender: number; planeswalker?: string | null }[], blocks: readonly { blocker: string; attacker: string }[]) => {
+    const groups = new Map<string, { player: number; head: LogPart[]; objects: VisibleObject[] }>();
+    const add = (key: string, player: number, head: LogPart[], o: VisibleObject) => {
+      const group = groups.get(key) ?? { player, head, objects: [] };
+      group.objects.push(o);
+      groups.set(key, group);
+    };
+    for (const a of attacks) {
+      const o = object(a.attacker), walker = a.planeswalker ? object(a.planeswalker) : undefined;
+      if (o) add(`a|${o.controller}|${a.defender}|${a.planeswalker ?? ''}`, o.controller, ['Attacked ', walker ? { object: walker } : seatWords(view, a.defender)], o);
+    }
+    for (const b of blocks) {
+      const o = object(b.blocker), attacker = object(b.attacker);
+      if (o && attacker) add(`b|${b.attacker}|${o.controller}`, o.controller, ['Blocked ', { object: attacker }], o);
+    }
+    for (const { player, head, objects } of groups.values()) lines.add(player, [...head, ' with ', ...list(objects)], {}, lines.now);
+  };
+  if (!events.length) {
+    const prior = new Map(before.combat.map((attack) => [attack.attacker, attack]));
+    declare(view.combat.filter((a) => !prior.has(a.attacker)),
+      view.combat.flatMap((a) => a.blockers.filter((h) => !prior.get(a.attacker)?.blockers.includes(h)).map((blocker) => ({ blocker, attacker: a.attacker }))));
+    return;
   }
-  for (const { player, target, objects } of attacks.values()) lines.add(player, ['Attacked ', target, ' with ', ...list(objects)], {}, lines.now);
-  for (const attack of view.combat) {
-    const attacker = now.get(attack.attacker);
-    const had = new Set(prior.get(attack.attacker)?.blockers ?? []);
-    const blockers = attack.blockers.filter((h) => !had.has(h)).map((h) => now.get(h) ?? was.get(h)).filter((o): o is VisibleObject => !!o);
-    if (!attacker || !blockers.length) continue;
-    const by = new Map<number, VisibleObject[]>();
-    for (const b of blockers) by.set(b.controller, [...by.get(b.controller) ?? [], b]);
-    for (const [player, objects] of by) lines.add(player, ['Blocked ', { object: attacker }, ' with ', ...list(objects)], {}, lines.now);
+  for (const [i, e] of events.entries()) {
+    lines.at = i;
+    if (e.kind === 'attackers_declared') declare(e.attacks, []);
+    if (e.kind === 'blockers_declared') declare([], e.blocks);
   }
+  lines.at = undefined;
 }
 
 const amount = (value: string | undefined) => { const n = Number(value ?? 0); return Number.isFinite(n) ? n : 0; };

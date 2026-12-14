@@ -64072,6 +64072,32 @@
         ],
         "type": "object"
       },
+      "VisibleAttack": {
+        "additionalProperties": false,
+        "description": "One declared attacker and what it attacks (CR 508.1b).",
+        "properties": {
+          "attacker": {
+            "type": "string"
+          },
+          "defender": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "planeswalker": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "attacker",
+          "defender"
+        ],
+        "type": "object"
+      },
       "VisibleAttacker": {
         "additionalProperties": false,
         "properties": {
@@ -64108,6 +64134,23 @@
           "defender",
           "blocked",
           "blockers"
+        ],
+        "type": "object"
+      },
+      "VisibleBlock": {
+        "additionalProperties": false,
+        "description": "One declared blocker and one attacker it blocks (CR 509.1a).",
+        "properties": {
+          "attacker": {
+            "type": "string"
+          },
+          "blocker": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "blocker",
+          "attacker"
         ],
         "type": "object"
       },
@@ -66574,6 +66617,48 @@
               "player",
               "previous",
               "current"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1: the attack declaration, in declaration order, before any\ntrigger it causes. Creatures put onto the battlefield attacking never\n\"attacked\" (CR 508.4) and appear in none. `combat` in the view stays\nthe authority; this event only places and attributes log lines.",
+            "properties": {
+              "attacks": {
+                "items": {
+                  "$ref": "#/definitions/VisibleAttack"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "attackers_declared",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "attacks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 509.1: one block declaration, one row per blocker and attacker it\nblocks. Blocks by effect are not declared (CR 509.4) and appear in\nnone. `combat` in the view stays the authority.",
+            "properties": {
+              "blocks": {
+                "items": {
+                  "$ref": "#/definitions/VisibleBlock"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "blockers_declared",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "blocks"
             ],
             "type": "object"
           },
