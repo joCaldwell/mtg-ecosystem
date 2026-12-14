@@ -131,6 +131,20 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
   } finally { await f.close(); }
 });
 
+test("replies to the site's own requests never spend the relay's frame budget", async () => {
+  const f = await fixture({ frames_per_second: 5 });
+  try {
+    const bridge = f.connect();
+    await until(async () => (await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_rate_01", server_id: f.server.id }) }).then(r => r.json())).game?.state === "active", "launch");
+    const game = (await f.api("/api/games").then(r => r.json())).games[0] as GameRecord;
+    // Thirty reads in flight answer far faster than five frames a second.
+    const read = () => f.api(`/api/games/${game.id}/native/v1/observation`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` } }).then(r => r.status);
+    for (let round = 0; round < 2; round++) assert.deepEqual(await Promise.all(Array.from({ length: 30 }, read)), Array(30).fill(200));
+    assert.ok(!f.logs.some(line => line.startsWith("Lost the connection"))); assert.ok(!f.stops.includes("shutdown"));
+    await bridge.stop();
+  } finally { await f.close(); }
+});
+
 test("the relay refuses keys in URLs, browser origins and unknown keys; hello is strict", async () => {
   const f = await fixture();
   try {

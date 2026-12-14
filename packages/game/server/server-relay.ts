@@ -20,6 +20,8 @@ interface Connection {
   heard: number;
   tokens: number;
   refilled: number;
+  /** Data frames of the message being received, charged once it is read. */
+  fragments: number;
 }
 export interface ServerRelayOptions {
   /** Whether this site launches games on a server's exact build. */
@@ -148,20 +150,25 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       validateHumanBootstrap: (bytes, game) => validRemoteSeat(bytes, game, hello.human_origin),
     };
   }
-  /** Token bucket charged per inbound frame (control and continuation frames
-   * included): replies are bounded by pending requests, but nothing else may
-   * let one server spend the site's time. */
-  function charge(connection: Connection) {
+  /** Token bucket charged per inbound frame the server starts (control and
+   * continuation frames included). A reply to one of the site's own pending
+   * requests is free: `pending` bounds those, and the browser-facing per-user
+   * limits bound what the site asks. Returns false once it closed the peer. */
+  function charge(connection: Connection, frames = 1): boolean {
     const time = now();
     connection.tokens = Math.min(limits.frames_per_second, connection.tokens + (time - connection.refilled) * limits.frames_per_second / 1000);
     connection.refilled = time;
-    if (connection.tokens < 1) return connection.peer.close(CLOSE.limit, "rate");
-    connection.tokens--;
+    if (connection.tokens < frames) { connection.peer.close(CLOSE.limit, "rate"); return false; }
+    connection.tokens -= frames;
+    return true;
   }
   function receive(connection: Connection, text: string) {
     connection.heard = now();
+    const frames = connection.fragments; connection.fragments = 0;
     let message: { type?: unknown; id?: unknown; ok?: unknown; result?: unknown };
     try { message = JSON.parse(text); } catch { return connection.peer.close(CLOSE.protocol, "json"); }
+    const reply = message.type === "response" && typeof message.id === "number" && connection.pending.has(message.id);
+    if (!reply && !charge(connection, frames)) return;
     if (!connection.hello) {
       if (connection.greeted) return message.type === "pong" ? undefined : connection.peer.close(CLOSE.protocol, "early");
       connection.greeted = true;
@@ -203,10 +210,10 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       const peer = acceptWebSocket(req, socket, head, limits.message_bytes, {
         message: text => { if (connection) receive(connection, text); },
         closed: () => { if (connection) drop(connection); },
-        frame: () => { if (connection) charge(connection); },
+        frame: control => { if (!connection) return; if (control) charge(connection); else connection.fragments++; },
       });
       if (!peer) return;
-      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now() };
+      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now(), fragments: 0 };
       connections.add(connection);
       const helloTimer = setTimeout(() => { if (!connection!.hello) peer.close(CLOSE.protocol, "hello"); }, limits.hello_ms);
       helloTimer.unref();
