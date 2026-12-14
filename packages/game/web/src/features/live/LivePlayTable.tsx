@@ -267,8 +267,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Sends an answer to the current decision; false when nothing was sent. */
   function sendIntent(intent: DecisionIntent) {
     answeredFor.current = requestKey;
-    // An answer other than a pass, sent while browsing, makes the browse serve this decision.
-    if (passedAt.current !== requestKey) setBrowse((was) => was && { ...was, served: requestKey });
+    // An answer sent while browsing makes the browse serve this decision; a pass makes it serve none.
+    const pass = sendingPass.current;
+    setBrowse((was) => was && { ...was, served: pass ? undefined : requestKey });
     onIntent(intent);
   }
   function respond(response: DecisionCompletion['response']): boolean {
@@ -296,8 +297,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const hostSent = useRef('');
   // The decision the last answer went to (a refusal shows only there).
   const answeredFor = useRef('');
-  // The decision being passed: a pass never closes a browse.
-  const passedAt = useRef('');
+  // Set only while a pass is sent: a pass never closes a browse.
+  const sendingPass = useRef(false);
   // The request whose primary was pressed: only that press spins it.
   const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
@@ -510,14 +511,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!warn) setWarning({ key: passKey, go: () => passNow(true) });
       return;
     }
-    passedAt.current = requestKey;
-    if (send([[passIndex]]) && asked) setMoved({ token: asked.token, to: 'pass', id: '' });
+    sendingPass.current = true;
+    const passed = send([[passIndex]]);
+    sendingPass.current = false;
+    if (passed && asked) setMoved({ token: asked.token, to: 'pass', id: '' });
   };
   useEffect(() => {
     if (step !== 'send' || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
     sent.current.add(passKey);
-    passedAt.current = requestKey;
+    sendingPass.current = true;
     respond(tableAnswer(asked, emptyTableDraft(asked)));
+    sendingPass.current = false;
   });
   const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
     every: keep === 'every' ? putRule(rules.every, rule) : dropRule(rules.every, rule.key),
@@ -872,7 +876,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: string; identity: string } | null>(null);
   // The pile browsed in the Gallery, whether it shows or the table does, and
   // the decision answered from it: once that moves on, the browse closes.
-  const [browse, setBrowse] = useState<{ pile: string; open: boolean; served?: string } | null>(null);
+  const [browse, setBrowse] = useState<{ pile: string; open: boolean; served?: string | undefined } | null>(null);
   if (browse?.served && browse.served !== requestKey) setBrowse(null);
   // A browsed pile belongs to the board it was opened on.
   useEffect(() => setBrowse(null), [focus]);
