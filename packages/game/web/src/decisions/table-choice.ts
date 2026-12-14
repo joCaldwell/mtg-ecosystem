@@ -291,9 +291,12 @@ function removeTablePick(draft: TableDraft, slot: number, position: number): Tab
 
 /** Choices the prompt bar offers as buttons: every candidate that names
  * nothing a click on the visible table reaches, such as a player choice or a
- * card in a graveyard, so every candidate core offers stays reachable. */
+ * card in a graveyard, so every candidate core offers stays reachable. A
+ * card's candidates each stay (two casts of one card); one offered in
+ * several slots shows once. */
 export function promptTableOptions(pick: TablePick, reachable: (handle: string) => boolean): TableOption[] {
-  return pick.options.filter((option) => option.handle === null || !reachable(option.handle));
+  return pick.options.filter((option, i, all) => (option.handle === null || !reachable(option.handle))
+    && (!option.handle || all.findIndex((other) => other.handle === option.handle && other.index === option.index) === i));
 }
 
 /** Whether a draft is a complete answer for the supplied shape; an

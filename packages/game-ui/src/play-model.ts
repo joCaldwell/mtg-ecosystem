@@ -231,6 +231,8 @@ export interface PlayPlayer {
   readonly active?: boolean;
   /** The seat colour, 0–5, when the viewer plays another seat's side. */
   readonly tone?: number;
+  /** Set once the viewer has left the game: their chip becomes a pill, as `PlaySeat.out`. */
+  readonly out?: PlaySeat['out'];
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -269,7 +271,7 @@ export interface PlaySeat {
   /** The seat's colour, 0–5 (0 is the player the viewer plays first): its attackers carry it. */
   readonly tone?: number;
   /** Set once the player has left the game: the seat shrinks to a pill
-   * showing `short` (such as "Opp 3, out T9"); `label` is its spoken
+   * showing `short` (such as "Opp 3, out"); `label` is its spoken
    * name. The pill opens the seat's final totals. */
   readonly out?: { readonly label: string; readonly short: string } | null;
   /** This player takes the current turn. */
@@ -351,6 +353,8 @@ export interface PlayMenuTarget {
   /** Every card in the stack the menu was opened on. */
   readonly group: readonly string[];
   readonly zone: string;
+  /** The card's name where the table holds no copy of it, such as a Gallery card. */
+  readonly name?: string;
 }
 
 export type PlayGesture = 'click' | 'double';
@@ -443,7 +447,12 @@ export interface PlayAdapter {
    * `choose` before anything else, even on a card or seat the viewer may not
    * act for: choosing an opponent's creature as a target is the viewer's own act. */
   candidate?(id: string): PlayCandidate | null;
-  choose?(id: string): void;
+  /** `'menu'`: the card's choices open in its menu, at the card. */
+  choose?(id: string): void | 'menu';
+  /** The host's current choice offers only objects on the stack, such as a
+   * counterspell's target: a narrow table opens its stack peek for it and
+   * closes it again once this is false, unless the player opened it. */
+  readonly stackChoice?: boolean;
   /** An amount the viewer sets on this card for the host's current
    * decision, such as damage assigned to a blocker: a stepper on it. */
   amount?(id: string): PlayAmountStep | null;
@@ -865,5 +874,6 @@ function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
     keywords: player.keywords ?? [], designations: player.designations, cards, attackers: player.attackers ?? 0,
     ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
     ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}),
+    ...(player.out ? { out: player.out } : {}),
   };
 }

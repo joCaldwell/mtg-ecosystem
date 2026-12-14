@@ -417,7 +417,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   for (const m of moves) {
     const { from, to } = m, source = m.source;
     const pushed = to?.zone.zone === 'stack' ? spellEntry(view, to.handle)?.handle : undefined;
-    // A cast has no moved event of its own: core publishes it as pushed.
+    // A cast from a hand or library has no moved event; one from a public zone has both.
     lines.at = eventAt(events, (e) => e.kind === 'moved' && !!to && e.successor === to.handle)
       ?? eventAt(events, (e) => e.kind === 'pushed' && !!pushed && e.handle === pushed)
       ?? eventAt(events, (e) => e.kind === 'moved' && !!from && e.previous === from.handle);
@@ -490,7 +490,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   abilities(lines, before, view, was, now, events);
   lines.at = undefined;
   revealed(lines, before, view, events);
-  combat(lines, before, view, was, now);
+  combat(lines, before, view, was, now, events);
   players(lines, before, view, events);
   lines.at = undefined;
   return casting;
@@ -519,10 +519,8 @@ function departures(lines: Lines, before: View, events: readonly VisibleTableEve
   };
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'departed') continue;
-    // An outcome heads what its resolution did; a counter's, its counterspell's.
-    // A resolution begun in an earlier view (a choice paused it) heads this one.
-    const cause = e.outcome.result === 'countered' ? e.outcome.by : e.handle;
-    lines.at = eventAt(events, (r) => r.kind === 'resolving' && r.handle === cause) ?? (e.outcome.result === 'removed' ? i : -1);
+    // An outcome reads where core sent it: after what its resolution did.
+    lines.at = i;
     const entry = before.stack.find((s) => s.handle === e.handle);
     // A cast or activation backed out before it finished was never logged.
     if (!entry?.cast_complete) continue;
@@ -566,29 +564,40 @@ function abilities(lines: Lines, before: View, view: View, was: ReadonlyMap<stri
 
 const seatWords = (view: View, player: number) => (player === view.viewer ? 'you' : `Seat ${player + 1}`);
 const seatOwns = (view: View, player: number) => (player === view.viewer ? 'your' : `Seat ${player + 1}'s`);
-/** Attackers as they are declared and blockers as they block (CR 508, 509). */
-function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): void {
-  const prior = new Map(before.combat.map((attack) => [attack.attacker, attack]));
-  const attacks = new Map<string, { player: number; target: LogPart; objects: VisibleObject[] }>();
-  for (const attack of view.combat) {
-    const object = now.get(attack.attacker);
-    if (!object || prior.has(attack.attacker)) continue;
-    const walker = attack.planeswalker ? now.get(attack.planeswalker) : undefined;
-    const key = `${object.controller}|${attack.defender}|${attack.planeswalker ?? ''}`;
-    const group = attacks.get(key) ?? { player: object.controller, target: walker ? { object: walker } : seatWords(view, attack.defender), objects: [] };
-    group.objects.push(object);
-    attacks.set(key, group);
+/** Each declaration at core's event for it (CR 508.1, 509.1); creatures put
+ * onto the battlefield attacking log only their entry (CR 508.4). A step
+ * with no events (a resume) reads attackers and blockers new to view.combat. */
+function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const object = (h: string) => now.get(h) ?? was.get(h);
+  const declare = (attacks: readonly { attacker: string; defender: number; planeswalker?: string | null }[], blocks: readonly { blocker: string; attacker: string }[]) => {
+    const groups = new Map<string, { player: number; head: LogPart[]; objects: VisibleObject[] }>();
+    const add = (key: string, player: number, head: LogPart[], o: VisibleObject) => {
+      const group = groups.get(key) ?? { player, head, objects: [] };
+      group.objects.push(o);
+      groups.set(key, group);
+    };
+    for (const a of attacks) {
+      const o = object(a.attacker), walker = a.planeswalker ? object(a.planeswalker) : undefined;
+      if (o) add(`a|${o.controller}|${a.defender}|${a.planeswalker ?? ''}`, o.controller, ['Attacked ', walker ? { object: walker } : seatWords(view, a.defender)], o);
+    }
+    for (const b of blocks) {
+      const o = object(b.blocker), attacker = object(b.attacker);
+      if (o && attacker) add(`b|${b.attacker}|${o.controller}`, o.controller, ['Blocked ', { object: attacker }], o);
+    }
+    for (const { player, head, objects } of groups.values()) lines.add(player, [...head, ' with ', ...list(objects)], {}, lines.now);
+  };
+  if (!events.length) {
+    const prior = new Map(before.combat.map((attack) => [attack.attacker, attack]));
+    declare(view.combat.filter((a) => !prior.has(a.attacker)),
+      view.combat.flatMap((a) => a.blockers.filter((h) => !prior.get(a.attacker)?.blockers.includes(h)).map((blocker) => ({ blocker, attacker: a.attacker }))));
+    return;
   }
-  for (const { player, target, objects } of attacks.values()) lines.add(player, ['Attacked ', target, ' with ', ...list(objects)], {}, lines.now);
-  for (const attack of view.combat) {
-    const attacker = now.get(attack.attacker);
-    const had = new Set(prior.get(attack.attacker)?.blockers ?? []);
-    const blockers = attack.blockers.filter((h) => !had.has(h)).map((h) => now.get(h) ?? was.get(h)).filter((o): o is VisibleObject => !!o);
-    if (!attacker || !blockers.length) continue;
-    const by = new Map<number, VisibleObject[]>();
-    for (const b of blockers) by.set(b.controller, [...by.get(b.controller) ?? [], b]);
-    for (const [player, objects] of by) lines.add(player, ['Blocked ', { object: attacker }, ' with ', ...list(objects)], {}, lines.now);
+  for (const [i, e] of events.entries()) {
+    lines.at = i;
+    if (e.kind === 'attackers_declared') declare(e.attacks, []);
+    if (e.kind === 'blockers_declared') declare([], e.blocks);
   }
+  lines.at = undefined;
 }
 
 const amount = (value: string | undefined) => { const n = Number(value ?? 0); return Number.isFinite(n) ? n : 0; };
@@ -693,10 +702,12 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
       counts,
       played: lines.flatMap((e) => (e.played ? [{ card: card(e.played), seat: seat(e.player) }] : [])),
       runs: () => {
-        const runs: { seat: number; name: string; lines: PlayLogLine[]; hidden: number }[] = [];
+        const runs: { player: number; seat: number; name: string; lines: PlayLogLine[]; hidden: number }[] = [];
         for (const e of lines) {
           let run = runs.at(-1);
-          if (!run || run.seat !== seat(e.player) || run.name !== `Seat ${e.player + 1}`) runs.push(run = { seat: seat(e.player), name: `Seat ${e.player + 1}`, lines: [], hidden: 0 });
+          // Your lines read unnamed only as the first run of your own turn.
+          const name = e.player !== view.viewer ? `Seat ${e.player + 1}` : runs.length || ![undefined, view.viewer].includes(owner(turn)) ? 'You' : '';
+          if (!run || run.player !== e.player) runs.push(run = { player: e.player, seat: seat(e.player), name, lines: [], hidden: 0 });
           // Consecutive unnamed draws read as one line ("Drew 3 cards").
           if (e.hidden && run.hidden) {
             const n = run.hidden + e.hidden, prev = run.lines.at(-1)!;

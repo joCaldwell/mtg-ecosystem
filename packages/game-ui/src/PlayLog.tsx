@@ -27,8 +27,8 @@ export interface PlayLogLine {
 }
 /** Called with a line its `lights` while it is pointed at, and null after. */
 type Light = ((line: PlayLogLine | null) => void) | undefined;
-/** One player's consecutive lines: seat 0 is yours, unnamed; another seat's
- * run is named once, on its colour. */
+/** One player's consecutive lines: seat 0 is yours, unnamed unless given a
+ * name (after another seat's run); another seat's run is named once, on its colour. */
 export interface PlayLogRun { readonly seat: number; readonly name: string; readonly lines: readonly PlayLogLine[] }
 export interface PlayLogCounts { readonly drawn: number; readonly lands: number; readonly spells: number }
 export interface PlayLogTurn {
@@ -116,7 +116,7 @@ function Turn({ turn, open, folds, names, light }: { turn: PlayLogTurn; open: bo
       {inner.map((t, i) => <Turn key={t.key} turn={t} open={folds.open(t.key, i === inner.length - 1)} folds={folds} names={names} light={light} />)}
       {runs.map((run) => {
         const items = run.lines.map((line, i) => <Line key={line.key} line={line} before={run.lines[i - 1]} names={names} light={light} />);
-        if (!run.seat) return <ol key={run.lines[0]!.key}>{items}</ol>;
+        if (!run.seat && !run.name) return <ol key={run.lines[0]!.key}>{items}</ol>;
         return <PlayPanelRun key={run.lines[0]!.key} seat={run.seat} name={run.name}><ol>{items}</ol></PlayPanelRun>;
       })}
     </PlayPanelGroup>

@@ -27,6 +27,10 @@ pub(in crate::ingest) struct ArchivedLine {
     recorded_costs: std::collections::BTreeMap<usize, std::ops::Range<usize>>,
     #[serde(skip)]
     node_starts: std::collections::BTreeMap<String, Option<usize>>,
+    #[serde(skip)]
+    node_ends: std::collections::BTreeMap<String, usize>,
+    #[serde(skip)]
+    reminders: Vec<String>,
     text: String,
     pub(in crate::ingest) ok: bool,
     pub(in crate::ingest) ability: Option<Value>,
@@ -72,6 +76,8 @@ impl ArchivedResult {
                     ability: line.ability.clone().unwrap_or(Value::Null),
                     recorded_costs: line.recorded_costs.clone(),
                     node_starts: line.node_starts.clone(),
+                    node_ends: line.node_ends.clone(),
+                    reminders: line.reminders.clone(),
                 })
                 .collect(),
         })
@@ -241,6 +247,23 @@ fn verify_face(
         } else {
             [n_start as u32, (n_start + legacy.text.len()) as u32]
         };
+        // CR 207.2: the reminder text removed from this block's lines.
+        legacy.reminders = face
+            .removed_reminders
+            .iter()
+            .filter(|reminder| {
+                matches!(
+                    face.edits.get(reminder.edit_index as usize),
+                    Some(Edit::Gap(gap)) if (span[0]..=span[1]).contains(&gap.n.0[0])
+                )
+            })
+            .filter_map(|reminder| {
+                let [start, end] = reminder.o.0;
+                original
+                    .get(start as usize..end as usize)
+                    .map(str::to_owned)
+            })
+            .collect();
         match block {
             PrintedBlock::Read(block)
                 if legacy.ok
@@ -256,6 +279,7 @@ fn verify_face(
                 facts::verify(&block.facts, &nodes, &lines, first..end)?;
                 legacy.recorded_costs = nodes.recorded_costs(first, n_start, &lines);
                 legacy.node_starts = nodes.starts(n_start, &lines);
+                legacy.node_ends = nodes.ends(n_start, &lines);
             }
             PrintedBlock::Failed(block)
                 if !legacy.ok
