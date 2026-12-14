@@ -172,7 +172,7 @@ function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
       {target.gone && <span className={styles.hidden}> (gone)</span>}
     </span>)}
     {info?.lines?.map((line, i) => <span key={i} className={styles.line}><PlayManaText text={line} /></span>)}
-    {info?.casting && <span className={styles.line}>Being cast</span>}
+    {info?.casting && <span className={styles.line}>{info.casting}</span>}
   </div>;
 }
 

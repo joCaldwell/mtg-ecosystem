@@ -1,0 +1,10 @@
+/* The button: its choice and one chevron that turns up while the menu is open. */
+.trigger { display: inline-flex; align-items: center; gap: .375em; white-space: nowrap; }
+.chevron { inline-size: 1em; block-size: 1em; flex: none; opacity: .7; transition: transform 140ms ease-out; }
+.trigger[aria-expanded='true'] > .chevron { transform: rotate(180deg); }
+
+.menu ul { margin: 0; padding: 0; list-style: none; }
+.check { inline-size: 1rem; block-size: 1rem; flex: none; visibility: hidden; }
+[aria-checked='true'] > .check { visibility: visible; }
+
+@media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
