@@ -232,6 +232,13 @@ fn independent_target_domains() {
             "cast 0; pay 2..=7; choice; t 1,p2; div 1,1,p2; settle",
             "zone 1=G1; life 2=39",
         ),
+        (
+            "the trigger distributes counters among its targets",
+            &[record!("3765e8bb-e70d-4503-b8dc-1e684e434c18")],
+            "0H Verdurous Gearhulk; 0B Grizzly Bears*3; 0B Forest*5",
+            "cast 0; pay 4..=8; choice; t 1,2,3; div =; settle",
+            "ctr 1:+1=2; ctr 2:+1=1; ctr 3:+1=1",
+        ),
     ]);
 }
 

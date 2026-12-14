@@ -62,7 +62,7 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "escaped creature enters with its escape counters",
             &[STRIDER],
             "any; 0G Woe Strider; 0G Forest*4; 0B Swamp*5; libs Forest*4",
-            "chk can_cast 0=Escape=3+B,B; cast 0; pay 5..=9; chk reason=0:ChosenObjectCost; chk no_offer=0; pickc 1; pickc 2; pickc 3; pickc 4; settle",
+            "chk can_cast 0=Escape Woe Strider=3+B,B; cast 0; pay 5..=9; chk reason=0:ChosenObjectCost; chk no_offer=0; pickc 1; pickc 2; pickc 3; pickc 4; settle",
             "zone 0=B; ctr 0:+1=2; zone 1=E",
         ),
     ]);

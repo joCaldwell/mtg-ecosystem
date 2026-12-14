@@ -97,6 +97,26 @@ pub(super) fn originals(
     let Ok(originals) = spell_copy::original_targets(txn, frame, choice) else {
         return;
     };
+    // CR 707.10c: only the copier chooses a copy's new targets.
+    if let ResolutionChoice::CopyTargets { .. } = choice {
+        let name = match spell_copy::copied_spell(txn, frame, choice) {
+            Some(spell_copy::CopiedSpell::Spell {
+                face_down: true, ..
+            }) => Some("Face-down spell".to_owned()),
+            Some(spell_copy::CopiedSpell::Spell { definition, .. }) => {
+                Some(definition.name.clone())
+            }
+            Some(spell_copy::CopiedSpell::AbilitySource(id)) => {
+                txn.handle_for(d.player, id).ok().map(|source| {
+                    crate::engine::decision_context::object_candidate_text(
+                        txn, d.player, &source, false,
+                    )
+                })
+            }
+            None => None,
+        };
+        ctx.name = name.map_or_else(|| "Your copy".into(), |name| format!("Your copy · {name}"));
+    }
     for ((slot, label), old) in slots.iter().zip(&mut ctx.slots).zip(originals) {
         if slot.min == 0 {
             label.empty = Some("Keep target".into());
@@ -131,15 +151,8 @@ pub(super) fn originals(
         if let Some(name) = &name {
             label.name.push_str(&format!(" {name}"));
             if slots.len() == 1 {
-                let prompt = format!("{} · was {name}", ctx.prompt);
-                if prompt.chars().count() <= 36 {
-                    ctx.prompt = prompt;
-                } else {
-                    ctx.name = format!("Old target · {name}");
-                }
+                ctx.prompt = format!("{} · was {name}", ctx.prompt);
             }
-        } else if slots.len() == 1 {
-            ctx.name = "Old target".into();
         }
         // An index shared with a different slot can mean a new target there.
         if let Some(i) = candidate
