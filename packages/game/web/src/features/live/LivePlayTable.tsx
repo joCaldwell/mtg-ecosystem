@@ -306,10 +306,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
   const carried = current && asked && kept.current && kept.current.tried !== requestKey ? stagedOrder(asked, kept.current.staged) : null;
-  // The stack replays each view's events (design E); the rest follows the latest view.
+  // The stack replays each view's events (design E); the rest follows the
+  // latest view. An ended game shows its final board at once: automated
+  // seats can queue turns of beats after the viewer is out.
   const tones = useMemo(() => seatTones(view), [view]);
   const beat = useStackBeats({ scope, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
-    speed: beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects });
+    speed: over !== null ? 'instant' : beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects });
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
   // Stops changed while a decision is open govern later steps only: that
@@ -888,6 +890,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [found, setFound] = useState({ key: '', text: '' });
   const [keysOpen, setKeysOpen] = useState(false);
   const [alternate, setAlternate] = useState(false);
+  // The open Gallery's tile copies, by member (set below, read by the adapter).
+  const tileCopies = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
   const adapter = useMemo((): PlayAdapter => ({
     canAct: (seat) => seat === own,
     // Live cards move only by core's answers: no manual edit.
@@ -988,6 +992,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const here = offered(id);
       if (!here.length) return null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
+      // One pick from a Gallery tile's copies: the picked copy alone answers, so the tile gives it back.
+      if (pick.single && !picked && (tileCopies.current.get(id) ?? []).some((copy) => copy !== id && offered(copy).some((o) => state.picks[o.slot]?.includes(o.index)))) return null;
       // No slot can take it and it holds no pick: unlit until a pick is removed.
       if (!takes(here)) return null;
       const verbs = [...new Set(here.map((option) => option.verb))];
@@ -1070,12 +1076,27 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const galleryIds = useMemo(() => {
     if (!pick || !asked || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
     const seen = new Set<string>();
-    for (const [i, c] of asked.candidates.entries()) {
+    for (const c of asked.candidates) {
       const id = c.candidate === 'object' ? aliases.get(c.object) ?? c.object : null;
-      if (id && !reachable.has(id) && !explanation?.candidates?.[i]?.group && cardAt(id)) seen.add(id);
+      if (id && !reachable.has(id) && cardAt(id)) seen.add(id);
     }
     return [...seen];
-  }, [pick, asked, passing, forcing, pairing, sources, running, aliases, reachable, explanation, cards]);
+  }, [pick, asked, passing, forcing, pairing, sources, running, aliases, reachable, cards]);
+  // Core's identical search candidates (one oracle card and face) show as
+  // one tile ×N, the group's first; a pick takes any copy.
+  const galleryGroups = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const [i, c] of asked?.candidates.entries() ?? []) {
+      const set = explanation?.candidates?.[i]?.group, first = asked!.candidates[set?.first ?? -1];
+      if (!set || c.candidate !== 'object' || first?.candidate !== 'object') continue;
+      const tile = aliases.get(first.object) ?? first.object, id = aliases.get(c.object) ?? c.object;
+      const members = groups.get(tile) ?? [];
+      if (id !== tile) members.push(id);
+      groups.set(tile, members);
+    }
+    return new Map([...groups].map(([tile, members]) => [tile, [...members, tile]]));
+  }, [asked, explanation, aliases]);
+  const galleryCopies = useMemo(() => new Map([...galleryGroups.values()].flatMap((ids) => ids.map((id) => [id, ids] as const))), [galleryGroups]);
   // A search, or five or more off-table candidates. The candidates' zone when
   // they share one: a searched library shows every card core lets the viewer
   // see in it, those it does not offer dimmed; a public pile in its own
@@ -1090,9 +1111,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const shown = !pile ? galleryIds.map((id) => cardAt(id)!)
       // A library's browse list holds backs; a decision shows core's objects.
       : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
-    return { title: pile ? pileTitle(pile) : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null, cards: shown };
-  }, [galleryIds, searching, pileCards, view, chipNames, cards]);
+    const tucked = new Set([...galleryGroups.values()].flatMap((ids) => ids.slice(0, -1)));
+    return { title: pile ? pileTitle(pile) : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
+      cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };
+  }, [galleryIds, galleryGroups, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
+  tileCopies.current = galleryOn ? galleryCopies : new Map();
   const galleryOpen = galleryOn && galleryAway !== requestKey;
   const eligible = useMemo(() => new Set(pick?.options.flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : []) ?? []), [pick, aliases]);
   const toggleGallery = () => setGalleryAway(galleryOpen ? requestKey : null);
@@ -1100,7 +1124,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // finds its search, filters and scroll as they were.
   const decisionGallery = galleryShown && !onStage ? <div key="decision" className={styles.held} data-held={browsed ? '' : undefined} inert={!!browsed}>
     <Gallery key={requestKey} title={galleryShown.title} detail={explanation?.detail} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
-      eligible={eligible} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
+      eligible={eligible} groups={galleryGroups} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
   // Whether core admits declaring nothing, read while the draft was empty:
   // "No attacks" is enabled from open and disabled only once core says no.
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
