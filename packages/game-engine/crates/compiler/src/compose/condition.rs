@@ -89,8 +89,8 @@ pub(crate) struct Site<'a> {
     /// CR 603.2: the event that must supply any accounted event role.
     pub(crate) event_pattern: Option<&'a kir::EventPattern>,
     pub(crate) set: &'a SetAt<'a>,
-    /// Any other printed amount the site reads.
-    pub(crate) amount: &'a dyn Fn(&ast::Amount) -> Result<kir::Amount, Failure>,
+    /// Any other printed amount the site reads, printed at the given path.
+    pub(crate) amount: &'a dyn Fn(&str, &ast::Amount) -> Result<kir::Amount, Failure>,
     /// A rejection naming the unread form.
     pub(crate) reject: &'a dyn Fn(&str) -> Failure,
     /// The objects the site binds to printed mentions.
@@ -315,7 +315,7 @@ fn lower_clause(
                         _ => return Err(reject("attribute")),
                     }]))
                 }
-                value => fixed_compare(amount(site, value)?, cmp, n),
+                value => fixed_compare(amount(site, &format!("{path}/value"), value)?, cmp, n),
             }
         }
         // CR 400.1: the cards in a zone or the permanents matching a filter.
@@ -798,7 +798,7 @@ fn board_pred(
 }
 
 /// A printed amount compared against a fixed bound.
-fn amount(site: &Site<'_>, value: &ast::Amount) -> Result<kir::Amount, Failure> {
+fn amount(site: &Site<'_>, path: &str, value: &ast::Amount) -> Result<kir::Amount, Failure> {
     let reject = |what: &str| (site.reject)(what);
     Ok(match value {
         ast::Amount::Fixed(n) => kir::Amount::fixed(n.value),
@@ -856,7 +856,7 @@ fn amount(site: &Site<'_>, value: &ast::Amount) -> Result<kir::Amount, Failure> 
                 characteristic: kir::DistinctCharacteristic::CardType,
             }
         }
-        other => (site.amount)(other)?,
+        other => (site.amount)(path, other)?,
     })
 }
 

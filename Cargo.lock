@@ -704,6 +704,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtg-core-tests"
+version = "0.1.0"
+dependencies = [
+ "mtg-contracts",
+ "mtg-core",
+ "mtg-view",
+ "rand_chacha",
+ "rand_core",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mtg-env"
 version = "0.1.0"
 dependencies = [
