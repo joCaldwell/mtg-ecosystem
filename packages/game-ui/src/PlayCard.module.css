@@ -176,14 +176,21 @@
   line-height: 1.25;
   color: var(--game-text);
   overflow: hidden;
+  /* A word wider than the card (a one-word name) breaks inside it. */
+  overflow-wrap: anywhere;
   /* Mana symbols in the cost and rules scale with the card's text. */
   --game-mana-size: 1em;
 }
 .slot[data-size='mini'] .text { font-size: .5625rem; }
-.textName { display: flex; justify-content: space-between; gap: .4em; font-weight: 650; }
-.textCost { font: .9em var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-muted); white-space: nowrap; }
+/* The cost drops below a name that does not fit beside it whole, so the
+   name never narrows to a sliver (it breaks mid-word only when wider than the card). */
+.textName { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .4em; font-weight: 650; }
+.textCost { margin-inline-start: auto; font: .9em var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-muted); white-space: nowrap; }
 .textType { color: var(--game-muted); font-size: .9em; border-block-end: 1px solid var(--game-line); padding-block-end: .25em; }
-.textRules { color: var(--game-soft); white-space: pre-line; overflow: hidden; flex: 1; mask-image: linear-gradient(180deg, #000 70%, transparent); }
+/* Rules that overflow fade out at the face's foot; rules that fit show whole:
+   a scroll timeline is inactive without overflow, so the fade never applies. */
+.textRules { color: var(--game-soft); white-space: pre-line; overflow: hidden; flex: 1; animation: rules-fade linear both; animation-timeline: scroll(self block); }
+@keyframes rules-fade { from, to { mask-image: linear-gradient(180deg, #000 70%, transparent); } }
 .textStats { align-self: flex-end; font: 650 1em var(--game-sans); font-variant-numeric: tabular-nums; padding: .05em .4em; border: 1px solid var(--game-control-line); border-radius: .3em; }
 .back {
   position: absolute;

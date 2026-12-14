@@ -879,6 +879,8 @@ pub(crate) fn lower_object_filter(
 pub(crate) enum Chosen {
     /// CR 608.2c-d: a chosen type, read by "the chosen type".
     Type,
+    /// CR 105.4, 608.2d: one chosen colour, read by "the chosen color".
+    Color,
     /// CR 706.2: a rolled die's result, read by "the result".
     Die,
     /// CR 701.38a-b: a finished vote between these words, read by "for each
@@ -965,9 +967,15 @@ fn chosen_type_atom(kind: bool, negated: bool, source_choice: bool) -> Result<At
     Ok(Atom::ChosenValue { var, negated })
 }
 
-/// A resolution choice's type is in scope.
+/// A resolution choice's type or colour is in scope, so "the chosen" one
+/// is never its source's entry choice.
 pub(crate) fn chosen_value_bound() -> bool {
-    CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Type, _))))
+    CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Type | Chosen::Color, _))))
+}
+
+/// CR 608.2d: the variable of the enclosing colour choice, marked read.
+pub(crate) fn read_chosen_color() -> Option<u32> {
+    read_chosen(|kind| matches!(kind, Chosen::Color)).map(|(var, _)| var)
 }
 
 /// CR 706.2: "the result" of the die an enclosing roll binds.
@@ -1945,6 +1953,9 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
     }
     let mut pred = lower_filter_for(&plain, &FilterSite::linked(PlayerExpr::static_controller()))?;
     if let Some(chosen) = chosen_color {
+        if chosen_value_bound() {
+            return Err(operand("filter", "chosen-color:resolution"));
+        }
         if chosen.which != ast::ObjectFilterChosenColorWhich::Chosen {
             return Err(operand("filter", "chosen-color:which"));
         }

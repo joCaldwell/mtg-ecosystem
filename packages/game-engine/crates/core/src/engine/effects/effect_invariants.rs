@@ -964,6 +964,21 @@ fn valid_resolved_changes(
                 ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
+                // CR 608.2d, 105.4: the saved keywords name the chosen colours.
+                (
+                    Change::ColorProtection {
+                        colors: ColorsValue::Chosen { var },
+                    },
+                    ResolvedChange::AddKeywords { keywords },
+                ) => keywords
+                    .iter()
+                    .map(|k| k.fixed_protection_color())
+                    .collect::<Option<Vec<_>>>()
+                    .is_some_and(|colors| {
+                        color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                            mtg_contracts::kir::colors_within(&colors, minimum, maximum)
+                        })
+                    }),
                 // CR 113.10a, 611.2c: the saved step is this instruction
                 // on the effect's face.
                 (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => txn

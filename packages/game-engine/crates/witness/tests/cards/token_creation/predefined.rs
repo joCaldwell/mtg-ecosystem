@@ -62,7 +62,10 @@ fn finish_discard(g: &mut Game, card: u32) {
     let ans = d.pick_one(&Candidate::Object { object: obj }).unwrap();
     assert!(before.decision.is_none() && g.respond(PlayerId(1), d.id, ans.clone()).is_err());
     g.reply(&d, ans);
-    assert_eq!(g.observe_seat(1), before);
+    // The accepted answer ends seat 0's announced wait; nothing else shows.
+    let mut after = g.observe_seat(1);
+    after.view.choosing.clone_from(&before.view.choosing);
+    assert_eq!(after, before);
     let next = g.req();
     if next.reason == Reason::OrderCosts {
         assert_recoverable_pending(g);

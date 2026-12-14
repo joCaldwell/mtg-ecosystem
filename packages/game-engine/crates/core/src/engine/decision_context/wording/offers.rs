@@ -936,7 +936,10 @@ pub(in crate::engine::decision_context) fn activation(
                     }
                     Some(Change::SetPowerToughness { .. }) => "Set power and toughness",
                     Some(Change::Controller { .. }) => "Change control",
-                    Some(Change::AddKeywords { .. } | Change::GrantAbility { .. }) => {
+                    Some(change)
+                        if change.grants_keywords()
+                            || matches!(change, Change::GrantAbility { .. }) =>
+                    {
                         "Grant ability"
                     }
                     Some(

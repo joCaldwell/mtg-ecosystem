@@ -1239,7 +1239,7 @@ impl Strategy<'_> {
                 answer
             }
             (
-                Reason::Sacrifice | Reason::SacrificeCost | Reason::ForcedSacrifice { .. },
+                Reason::Sacrifice | Reason::SacrificeCost | Reason::ForcedSacrifice,
                 Shape::Pick { slots, .. },
             ) => {
                 let candidates = slots[0]

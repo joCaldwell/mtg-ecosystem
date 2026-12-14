@@ -544,8 +544,13 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toughness: Option<Amount>,
     },
-    /// Layer 6.
+    /// Layer 6. Never a fixed-colour protection keyword: those are
+    /// [`Change::ColorProtection`].
     AddKeywords { keywords: Vec<KeywordAbility> },
+    /// Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one
+    /// separate quality per colour. A chosen colour is named as the effect
+    /// is applied and saved with it (CR 608.2d, 105.4).
+    ColorProtection { colors: ColorsValue },
     /// Layer 6 (CR 113.10b): every instance of each listed keyword the
     /// recipient has when the change applies.
     RemoveKeywords { keywords: Vec<KeywordAbility> },
@@ -732,12 +737,40 @@ impl Change {
         }
     }
 
+    /// CR 613.1f: a keyword grant, fixed or a colour's protection. Every
+    /// site that reads grant semantics asks this, never a variant.
+    pub fn grants_keywords(&self) -> bool {
+        matches!(
+            self,
+            Self::AddKeywords { .. } | Self::ColorProtection { .. }
+        )
+    }
+
+    /// The keywords this grant can give: a chosen colour may be any of the
+    /// five (CR 105.1).
+    pub fn possible_keywords(&self) -> Vec<KeywordAbility> {
+        use crate::fixed_color_protection::{KEYWORDS, keyword_for_color};
+        match self {
+            Self::AddKeywords { keywords } => keywords.clone(),
+            Self::ColorProtection {
+                colors: ColorsValue::Listed { colors },
+            } => colors
+                .iter()
+                .filter_map(|c| keyword_for_color(*c))
+                .copied()
+                .collect(),
+            Self::ColorProtection { .. } => KEYWORDS.to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The one layer this change belongs to (CR 613.1, 613.4).
     pub fn layer(&self) -> Layer {
         match self {
             Self::PowerToughness { .. } => Layer::PowerToughnessModify,
             Self::SetPowerToughness { .. } => Layer::PowerToughnessSet,
             Self::AddKeywords { .. }
+            | Self::ColorProtection { .. }
             | Self::RemoveKeywords { .. }
             | Self::RemoveAllAbilities { .. }
             | Self::ForbidKeywords { .. }
@@ -819,7 +852,10 @@ impl Verb {
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
             Self::Continuous { what, changes, .. } => match changes.as_slice() {
-                [change @ (Change::PowerToughness { .. } | Change::AddKeywords { .. })] => {
+                [change]
+                    if change.grants_keywords()
+                        || matches!(change, Change::PowerToughness { .. }) =>
+                {
                     Some((what, change))
                 }
                 _ => None,
@@ -1026,10 +1062,8 @@ impl ContinuousKind {
 
     /// CR 113.10a, 613.1f: keywords first, if any, then quoted abilities.
     pub fn grants(changes: &[Change]) -> bool {
-        let quotes = match changes {
-            [Change::AddKeywords { .. }, quotes @ ..] => quotes,
-            quotes => quotes,
-        };
+        let keywords = changes.iter().take_while(|c| c.grants_keywords()).count();
+        let quotes = &changes[keywords..];
         !changes.is_empty()
             && quotes
                 .iter()
@@ -1102,7 +1136,7 @@ impl ContinuousKind {
                     }
                 }
             )
-            && matches!(changes, [Change::AddKeywords { .. }])
+            && matches!(changes, [change] if change.grants_keywords())
         {
             return None;
         }

@@ -129,10 +129,15 @@ $.context.observation.view.turn.schedule.to_come: []
 $.context.observation.view.turn.step: string
 $.context.observation.view.turn_owner: number
 $.context.observation.view.viewer: number
+$.context.permitted_history[] {active,choosing,combat,commanders,live_turn_order,objects,players,priority,setup,stack,turn,turn_owner,viewer}
+$.context.permitted_history[] {active,choosing,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.context.permitted_history[] {active,combat,commanders,live_turn_order,objects,passed,players,priority,stack,turn,turn_owner,viewer}
 $.context.permitted_history[] {active,combat,commanders,live_turn_order,objects,players,priority,setup,stack,turn,turn_owner,viewer}
 $.context.permitted_history[] {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.context.permitted_history[].active: number
+$.context.permitted_history[].choosing {chooser,member}
+$.context.permitted_history[].choosing.chooser: number
+$.context.permitted_history[].choosing.member: number
 $.context.permitted_history[].combat: []
 $.context.permitted_history[].combat[] {attacker,blocked,blockers,defender}
 $.context.permitted_history[].combat[].attacker: string
