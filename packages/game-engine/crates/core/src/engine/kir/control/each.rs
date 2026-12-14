@@ -283,7 +283,6 @@ fn each_request(
     let Stage::Ask(AskKind::Each {
         remaining,
         slot: at,
-        picks,
         ..
     }) = &task.stage
     else {
@@ -308,7 +307,6 @@ fn each_request(
             Reason::ChooseForEach {
                 member,
                 slot: open.kind,
-                previous: picks.clone(),
             },
             open.candidates
                 .into_iter()

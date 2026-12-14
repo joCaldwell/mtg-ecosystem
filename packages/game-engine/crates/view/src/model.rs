@@ -371,17 +371,14 @@ pub enum Reason<S: Space> {
     ChosenObjectCost {
         action: CostChoiceAction,
     },
-    ForcedSacrifice {
-        previous: Vec<(PlayerId, S::Object)>,
-    },
+    ForcedSacrifice,
     /// CR 101.4, 101.4b: choose for `member`, one of the players a choice is
     /// made for in APNAP order: the permanent of type `slot`, or the objects
-    /// a counted choice takes. `previous` are the choices already made, each
-    /// with the player it was made for.
+    /// a counted choice takes. The picks already announced are the view's
+    /// `choosing`.
     ChooseForEach {
         member: PlayerId,
         slot: Option<mtg_contracts::kir::CardTypeName>,
-        previous: Vec<(PlayerId, S::Object)>,
     },
     AnnounceX,
     /// CR 601.2d, 603.3d: divide an amount among the announced targets,
@@ -476,7 +473,7 @@ impl<S: Space> Reason<S> {
             Self::BottomOpening => 13,
             Self::Sacrifice => 14,
             Self::SacrificeCost => 15,
-            Self::ForcedSacrifice { .. } => 16,
+            Self::ForcedSacrifice => 16,
             Self::AnnounceX => 17,
             Self::LegendRule { .. } => 18,
             Self::AdditionalCosts => 19,
