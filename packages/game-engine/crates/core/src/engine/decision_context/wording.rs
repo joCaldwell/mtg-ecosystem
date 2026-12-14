@@ -290,8 +290,10 @@ fn slot_labels(
     names
 }
 
-/// CR 508.1d, 701.15b: every attack requirement on the creature, each
-/// clause naming the ability's source when it is another object.
+/// CR 508.1d, 701.15b: the creature's attack requirements as one consequence
+/// ("X must attack, Seat 2 if able"), each clause naming the ability's source
+/// when it is another object. A directed requirement keeps the bare "attack":
+/// with only excluded players to attack, the creature still must attack.
 fn attack_requirement(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -306,13 +308,11 @@ fn attack_requirement(
             mtg_contracts::kir::CombatRequirement::AttackEachCombat
                 if matches!(source, RequirementSource::Effect(..)) =>
             {
-                "attacks if able".to_owned()
+                "attack".to_owned()
             }
-            mtg_contracts::kir::CombatRequirement::AttackEachCombat => {
-                "attacks each combat if able".to_owned()
-            }
+            mtg_contracts::kir::CombatRequirement::AttackEachCombat => "attack".to_owned(),
             mtg_contracts::kir::CombatRequirement::AttackPlayer { player } => {
-                format!("attacks {} if able", player_name(player))
+                format!("attack, {} if able", player_name(player))
             }
             _ => continue,
         };
@@ -329,10 +329,13 @@ fn attack_requirement(
             }
             _ => None,
         };
-        clauses.push(match named {
+        let clause = match named {
             Some(name) => format!("{clause} ({name})"),
             None => clause,
-        });
+        };
+        if !clauses.contains(&clause) {
+            clauses.push(clause);
+        }
     }
     let goaders = txn
         .object_designations(txn.current(object).ok()?)
@@ -341,28 +344,66 @@ fn attack_requirement(
     if !goaders.is_empty() {
         let names: Vec<_> = goaders.into_iter().map(player_name).collect();
         clauses.push(format!(
-            "attacks each combat if able and attacks a player other than {} if able",
+            "attack, a player other than {} if able",
             names.join(" and ")
         ));
     }
-    (!clauses.is_empty()).then(|| format!("{subject} {}", clauses.join(" and ")))
+    (!clauses.is_empty()).then(|| format!("{subject} must {}", clauses.join(" and ")))
 }
 
-/// The reason a draft obeys fewer attack requirements than it could,
-/// worded from the labels of the slots that could close the shortfall.
+/// The reason a draft obeys fewer attack requirements than it could, worded
+/// from the labels of the slots that could close the shortfall: what they
+/// must do when they can all do it ("Grizzly Bears ×2 must attack."), else
+/// the shortfall and the alternatives.
 pub fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) -> String {
-    let labels: Vec<&str> = unmet
-        .slots
-        .iter()
-        .filter_map(|i| context.slots.get(*i as usize)?.requirement.as_deref())
+    let labels = unmet.slots.iter().filter_map(|i| {
+        let slot = context.slots.get(*i as usize)?;
+        Some((slot.name.as_str(), slot.requirement.as_deref()?))
+    });
+    if !unmet.joint {
+        let n = unmet.shortfall;
+        let noun = if n == 1 {
+            "requirement"
+        } else {
+            "requirements"
+        };
+        let labels: Vec<_> = labels.map(|(_, label)| label).collect();
+        return format!("{n} more {noun} can be obeyed: {}.", labels.join(" or "));
+    }
+    // Slots sharing one consequence read as one group, in slot order.
+    let mut groups: Vec<(&str, Vec<(&str, usize)>)> = vec![];
+    for (name, label) in labels {
+        let rest = label.strip_prefix(name).unwrap_or(label);
+        let at = match groups.iter().position(|(r, _)| *r == rest) {
+            Some(at) => at,
+            None => {
+                groups.push((rest, vec![]));
+                groups.len() - 1
+            }
+        };
+        match groups[at].1.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, count)) => *count += 1,
+            None => groups[at].1.push((name, 1)),
+        }
+    }
+    let groups: Vec<String> = groups
+        .into_iter()
+        .map(|(rest, names)| {
+            let mut names: Vec<String> = names
+                .into_iter()
+                .map(|(name, n)| match n {
+                    1 => name.to_owned(),
+                    n => format!("{name} ×{n}"),
+                })
+                .collect();
+            let last = names.pop().unwrap_or_default();
+            match names.is_empty() {
+                true => format!("{last}{rest}"),
+                false => format!("{} and {last}{rest}", names.join(", ")),
+            }
+        })
         .collect();
-    let n = unmet.shortfall;
-    let noun = if n == 1 {
-        "requirement"
-    } else {
-        "requirements"
-    };
-    format!("{n} more {noun} can be obeyed: {}.", labels.join("; "))
+    format!("{}.", groups.join("; "))
 }
 
 fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> Option<String> {
