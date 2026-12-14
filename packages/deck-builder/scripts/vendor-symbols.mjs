@@ -25,8 +25,8 @@ for (const { svg_uri } of data) {
     throw Error("Review new SVG markup for " + name);
   files.set(name, svg);
 }
-// Every mana-cost symbol the game client draws: generic 0-20, X/Y/Z, colours, snow, hybrid and Phyrexian.
-const pool = [...files.keys()].filter(name => /^(?:1?[0-9]|20|[WUBRGCSXYZP]|[WUBRG2C][WUBRG]|[WUBRG]{1,2}P)$/.test(name));
+// Every symbol the game client draws: generic 0-20, X/Y/Z, colours, snow, hybrid, Phyrexian, tap, untap and energy.
+const pool = [...files.keys()].filter(name => /^(?:1?[0-9]|20|[WUBRGCSXYZPTQE]|[WUBRG2C][WUBRG]|[WUBRG]{1,2}P)$/.test(name));
 if (![..."WUBRGC"].every(name => pool.includes(name))) throw Error("Incomplete symbol set");
 const prefix = "mana-" + sha(JSON.stringify([...files].sort())).slice(0, 12) + "-";
 mkdirSync(assets, { recursive: true });

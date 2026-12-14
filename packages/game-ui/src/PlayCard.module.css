@@ -234,7 +234,7 @@
 [data-play-slot]:not([data-play-ids]) > .slot:not([data-tapped]) > .badges { inset-block-end: auto; inset-block-start: calc(var(--game-h) * .12); }
 /* Badges scale with the card: every length in the column is in em. */
 .badges { font-size: clamp(.625rem, calc(var(--game-w) * .085), .75rem); }
-.badges .mark, .badges .badge, .badges .count, .badges > [data-effect-mark] { font-size: 1em; }
+.badges .mark, .badges .badge, .badges .count, .badges > [data-effect-mark], .badges .attack, .badges .chain { font-size: 1em; }
 .badges .mark, .badges > [data-effect-mark] { min-block-size: 1.6em; }
 .badges .badge { min-block-size: 1.8em; }
 .badges .badgeBody, .badges .mark .badgeBody { padding: .25em .6em; }
@@ -288,13 +288,8 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 /* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
 .slot:hover:not(:has(.slot:hover)) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner,
 .corner[aria-expanded='true'] { display: inline-flex; }
-/* How many cards are attached: a small chip in the host's top-right corner,
-   under the name line. */
+/* How many cards are attached. */
 .chain {
-  position: absolute;
-  inset-block-start: calc(var(--game-h) * .105);
-  inset-inline-end: .25rem;
-  z-index: 3;
   display: inline-flex;
   align-items: center;
   gap: .125rem;
@@ -307,7 +302,6 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   box-shadow: 0 2px 6px rgb(0 0 0 / .5);
   pointer-events: none;
 }
-.slot[data-tapped] > .chain { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 .badge {
   display: inline-flex;
   align-items: center;
@@ -389,10 +383,6 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 /* Its ring yields to a selection, target or choice ring; the label keeps the seat. */
 :where(.slot[data-attacking]) > .card { --game-ring: var(--game-seat); --game-face-edge: transparent; }
 .attack {
-  position: absolute;
-  inset-block-start: .25rem;
-  inset-inline-start: .25rem;
-  z-index: 3;
   padding: .125rem .375rem;
   border: 1.5px solid var(--game-seat);
   border-radius: 999px;
@@ -412,7 +402,6 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .attack[data-split] > [data-tone='3'] { color: var(--game-seat-3); }
 .attack[data-split] > [data-tone='4'] { color: var(--game-seat-4); }
 .attack[data-split] > [data-tone='5'] { color: var(--game-seat-5); }
-.slot[data-tapped] > .attack { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 /* A token: a folded top-right corner, small enough to leave the card in view. */
 .token {
   position: absolute;
