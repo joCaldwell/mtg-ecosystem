@@ -320,6 +320,12 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const arrived = view.objects.filter((o) => { const prior = was.get(o.handle); return o.zone.zone !== 'library' && !(prior && sameZone(prior, o)); });
   const source = new Map<VisibleObject, VisibleObject>();
   for (const o of arrived) { const prior = was.get(o.handle); if (prior && free.delete(prior)) source.set(o, prior); }
+  // Core names which card went where; like cards pair by guess only without it.
+  for (const e of events) {
+    if (e.kind !== 'moved' || !e.successor || !e.previous) continue;
+    const o = arrived.find((a) => a.handle === e.successor), prior = was.get(e.previous);
+    if (o && prior && !source.has(o) && free.delete(prior)) source.set(o, prior);
+  }
   const copy = (o: VisibleObject, v: View) => o.zone.zone === 'stack' && !!spellEntry(v, o.handle)?.spell_copy;
   // Without a shared handle, the arrival with the fewest possible sources
   // pairs first, so a land drop beside an identical land dying keeps both.
@@ -409,10 +415,10 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   for (const m of moves) {
     const { from, to } = m, source = m.source;
     const pushed = to?.zone.zone === 'stack' ? spellEntry(view, to.handle)?.handle : undefined;
-    // Like cards pair by guess, so the arrival's own event comes first.
+    // A cast has no moved event of its own: core publishes it as pushed.
     lines.at = eventAt(events, (e) => e.kind === 'moved' && !!to && e.successor === to.handle)
-      ?? eventAt(events, (e) => e.kind === 'moved' && !!from && e.previous === from.handle)
-      ?? eventAt(events, (e) => e.kind === 'pushed' && !!pushed && e.handle === pushed);
+      ?? eventAt(events, (e) => e.kind === 'pushed' && !!pushed && e.handle === pushed)
+      ?? eventAt(events, (e) => e.kind === 'moved' && !!from && e.previous === from.handle);
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
     const why = instead(hop(m), [view, before]);
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
