@@ -45530,6 +45530,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "quiet": {
+            "description": "CR 111.3, 111.10, 613.1f: a face-up battlefield recipe token\nwhose printed abilities still match and have no static or triggered\nrows. Keywords are separate (`keywords`), as are granted abilities.\nAbsence gives no proof.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -67543,6 +67547,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "quiet": {
+            "description": "CR 111.3, 111.10, 613.1f: a face-up battlefield recipe token\nwhose printed abilities still match and have no static or triggered\nrows. Keywords are separate (`keywords`), as are granted abilities.\nAbsence gives no proof.",
+            "type": "boolean"
           }
         },
         "required": [

@@ -431,10 +431,9 @@ fn stable_production(
         {
             continue;
         }
-        // CR 708.2: a face-down object's hidden text never functions.
-        if !object.face_down {
-            // A predefined token's recipe is checked; any other token's text
-            // isn't identified by its display name.
+        // CR 111.3, 708.2: only skip printed rows proved absent.
+        // Grants below still apply independently of the token's recipe.
+        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.quiet) {
             let (statics, triggered) = match object.token {
                 Some(_) => {
                     let abilities = token_abilities(object)?;
