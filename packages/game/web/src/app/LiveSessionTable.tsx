@@ -148,8 +148,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const reveal = useMemo(() => {
     if (!shownReveal) return undefined;
     const prints = printedCards(snapshot.metadata, tokens);
-    const { id, player, from, cards, source } = shownReveal;
-    return { id, player, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
+    const { id, player, looked, from, cards, source } = shownReveal;
+    return { id, player, looked, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
   },
     [shownReveal, snapshot.metadata, tokens, images]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
