@@ -40,10 +40,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if step.name.trim().is_empty() || scenario.steps[..i].iter().any(|s| s.name == step.name) {
             return Err("frame names must be distinct and nonempty".into());
         }
+        let mut finished = false;
         let events = game.capture_table_events(|game| {
             exec(game, &step.script);
             match game.advance(Budget::unlimited()) {
-                Advance::AwaitingDecision(_) | Advance::Finished { .. } | Advance::Draw => {}
+                Advance::AwaitingDecision(_) => {}
+                Advance::Finished { .. } | Advance::Draw => finished = true,
                 other => panic!("{} failed to reach a frame boundary: {other:?}", step.name),
             }
         });
@@ -52,6 +54,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "name": step.name, "seat": seat, "observation": game.observe_seat(seat),
                 "events": events[usize::from(seat)]
             }))?;
+        }
+        if finished && let Some(next) = scenario.steps.get(i + 1) {
+            frames.end()?;
+            return Err(format!(
+                "game ended in step {:?} before step {:?}",
+                step.name, next.name
+            )
+            .into());
         }
     }
     frames.end()?;

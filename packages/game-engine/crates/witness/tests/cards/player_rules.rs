@@ -229,12 +229,14 @@ fn player_life_win_and_loss_restrictions() {
     let mut g = setup(&[DOOR_TO_NOTHINGNESS], door);
     exec(
         &mut g,
-        "concede 2; concede 3; use 0 t=p1 pay=1,2,3,4,5,6,7,8,9,10 prio",
+        "concede 2; concede 3; use 0 t=p1 pay=1,2,3,4,5,6,7,8,9,10 prio; settle_stack; recover",
     );
-    assert_eq!(
-        pass_until(&mut g, |g| g.state.rules.stack.is_empty()),
-        Some(PlayerId(0))
-    );
+    assert!(matches!(
+        Driver::settle(&mut g, 1),
+        Advance::Finished {
+            winner: PlayerId(0)
+        }
+    ));
     check(&g, "live 1=n");
 }
 
