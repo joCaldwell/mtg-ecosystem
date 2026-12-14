@@ -39,8 +39,6 @@ export type LivePrimary =
     readonly onPass: () => void; readonly disabled: boolean; readonly offers: readonly PassOffer[] }
   | { readonly kind: 'yield'; readonly held: PriorityYield; readonly onCancel: () => void }
   | { readonly kind: 'status'; readonly text: ReactNode; readonly title?: string | undefined;
-    /** The text shortened, tried in turn when it would overflow; `title` holds it whole. */
-    readonly shorter?: readonly ReactNode[] | undefined;
     /** Another seat acts: the bar takes its colour. */
     readonly seat?: number | undefined; readonly busy?: boolean | undefined;
     /** The viewer's own decision, answered in the row above the hand. */
@@ -383,7 +381,7 @@ function useCue(on: boolean) {
 
 function Status({ primary }: { primary: Extract<LivePrimary, { kind: 'status' }> }) {
   const cue = useCue(primary.move !== undefined);
-  return <TableBarStatus busy={primary.busy} title={primary.title} shorter={primary.shorter} seat={primary.seat !== undefined} cue={cue}>{primary.text}</TableBarStatus>;
+  return <TableBarStatus busy={primary.busy} title={primary.title} seat={primary.seat !== undefined} cue={cue}>{primary.text}</TableBarStatus>;
 }
 
 /** Pass and its menu. Its own component, so the menu's open state ends
