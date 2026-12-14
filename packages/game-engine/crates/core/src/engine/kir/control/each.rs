@@ -117,16 +117,14 @@ fn slot(
     })
 }
 
-fn progress(
-    task: &mut Task,
-) -> Result<
-    (
-        &mut Vec<PlayerId>,
-        &mut usize,
-        &mut Vec<(PlayerId, ObjectId)>,
-    ),
-    String,
-> {
+/// The members still to choose, the open slot and the picks so far.
+type Progress<'t> = (
+    &'t mut Vec<PlayerId>,
+    &'t mut usize,
+    &'t mut Vec<(PlayerId, ObjectId)>,
+);
+
+fn progress(task: &mut Task) -> Result<Progress<'_>, String> {
     let Stage::Ask(AskKind::Each {
         remaining,
         slot,
