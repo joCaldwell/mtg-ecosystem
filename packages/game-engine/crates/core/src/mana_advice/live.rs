@@ -518,6 +518,8 @@ fn stable_production(
             | VisibleEffect::PlayPermission { .. }
             | VisibleEffect::PlayerRestriction { .. }
             | VisibleEffect::DamageCantBePrevented { .. } => {}
+            // CR 603.7: a waiting delayed trigger changes nothing until its event.
+            VisibleEffect::DelayedTrigger { .. } => {}
         }
     }
     Some(true)
