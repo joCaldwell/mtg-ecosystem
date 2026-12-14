@@ -687,12 +687,12 @@ pub async fn run(root: &Path) -> Result<(), String> {
             // Re-read the human view only after its stream commits; the bound
             // keeps fence and exit checks prompt.
             if let Some(next) = seen && !broker.wait_beyond(0, next, tokio::time::Instant::now() + Duration::from_millis(100)).await.map_err(|e| format!("native wait_beyond(0) failed: {e:?}"))? { continue; }
-            let resume = broker.resume(0).await.map_err(|e| format!("native resume(0) failed: {e:?}"))?;
+            let resume = broker.host_resume(0).await.map_err(|e| format!("native resume(0) failed: {e:?}"))?;
             seen = Some(resume.next.get());
             allow_recovery_pause = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::Running | crate::protocol::ExecutionStatus::Waiting | crate::protocol::ExecutionStatus::Applied | crate::protocol::ExecutionStatus::Queued));
             let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
             if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
-            let human_clock_expired = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) && broker.clock_expired(0).await.map_err(|e| format!("native clock_expired(0) failed: {e:?}"))?;
+            let human_clock_expired = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) && broker.host_clock_expired(0).await.map_err(|e| format!("native clock_expired(0) failed: {e:?}"))?;
             let stalled = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused | crate::protocol::ExecutionStatus::Faulted));
             project(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, stalled, outcome: &resume.outcome }, &mut status_written)?;
             if !ready {
