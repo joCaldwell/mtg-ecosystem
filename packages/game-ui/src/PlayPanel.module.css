@@ -108,7 +108,8 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
   font-weight: 600;
   line-height: var(--game-panel-line);
 }
-.who { color: var(--game-panel-seat); font-weight: 600; }
+/* A seat label moves to the next line whole ("Seat 3"), never split. */
+.who { display: inline-block; color: var(--game-panel-seat); font-weight: 600; }
 .who b { font-weight: 600; }
 
 /* A card in a line: a chip that fits inside the line's rhythm, never taller. */
