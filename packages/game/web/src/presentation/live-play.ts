@@ -726,7 +726,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
  * spell is being cast (CR 601.2), an activated ability activated (CR 602.2),
  * a trigger put on the stack (CR 603.3). A copy is never cast (CR 707.10). */
 function announcing(entry: View['stack'][number]): string | undefined {
-  return entry.cast_complete || entry.spell_copy ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
+  return entry.cast_complete ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
 }
 
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
