@@ -55,7 +55,7 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "escape exiles only other own graveyard cards (W)",
             &[SENTINELS_EYES],
             "any; 0G Sentinel's Eyes; 0B Grizzly Bears; 0G Forest; 0G Island; 1G Forest; 0B Plains*2; libs Forest*4",
-            "cast 0; t 1; pay 5; chk reason=0:ChosenObjectCost; chk offer_count=1; chk no_offer=4; pickc 2; chk offer_count=1; chk no_offer=4; pickc 3; settle",
+            "cast 0; t 1; pay 5; chk reason=0:ChosenObjectCost; chk offer_count=2; chk no_offer=4; pickc 2; chk offer_count=1; chk no_offer=4; pickc 3; settle",
             "zone 0=B; zone 2=E; zone 3=E; zone 4=G1",
         ),
         (

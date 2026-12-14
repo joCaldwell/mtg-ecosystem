@@ -465,7 +465,7 @@ fn can_finish_mana_cohort(
     let mut suffix = 0;
     let mut free = 0;
     for &id in eligible {
-        if prefix.last().is_none_or(|last| id > *last) && !budget.staged.contains(&id) {
+        if !prefix.contains(&id) && !budget.staged.contains(&id) {
             suffix += 1;
             if !budget.consumes(cost.action, id) {
                 free += 1;
