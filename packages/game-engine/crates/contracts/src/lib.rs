@@ -2632,16 +2632,17 @@ impl Definition {
             })
     }
 
-    /// CR 107.3a/i, 601.2b: a spell's own cast trigger shares its X.
-    /// Only printed triggers are checked against this definition.
+    /// CR 107.3a, 107.3e, 601.2b: a cast trigger reads the X announced for
+    /// the spell it names: this spell's own, or any spell whose mana cost
+    /// contains `{X}`. Only printed triggers are checked against this
+    /// definition (CR 107.3j).
     pub(crate) fn trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
+        let pattern = ability.condition.pattern();
         self.entry_trigger_reads_x(ability)
-            || (matches!(
-                self.characteristics.kind,
-                CardKind::Instant | CardKind::Sorcery
-            ) && self.cost_announces_x()
+            || (self.cost_announces_x()
                 && ability.functioning_zone == FunctioningZone::Stack
-                && ability.condition.pattern().casts_source())
+                && pattern.casts_source())
+            || pattern.casts_x_spell()
     }
 
     /// CR 107.3m: an ability that triggers when this permanent enters reads
