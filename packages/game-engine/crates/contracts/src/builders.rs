@@ -62,11 +62,17 @@ impl TargetSpec {
             .flat_map(kir::Pred::computed_bounds)
     }
 
+    pub(crate) fn has_announced_x_bound(&self) -> bool {
+        self.computed_bounds().any(kir::bound_reads_announced_x)
+    }
+
+    /// CR 601.2b-c: only the graveyard target's mana-value ceiling
+    /// supplies a minimum for choosing X before announcing targets.
     pub fn mana_value_at_most_announced_x(&self) -> bool {
-        self.filter
-            .as_ref()
-            .and_then(|filter| filter.predicate.as_ref())
-            .is_some_and(|predicate| predicate.0.iter().any(kir::mana_value_at_most_announced_x))
+        matches!(
+            self.domain,
+            TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
+        ) && self.has_announced_x_bound()
     }
 
     /// CR 601.2c, 115.1: the controller announces one target for `slot` as the

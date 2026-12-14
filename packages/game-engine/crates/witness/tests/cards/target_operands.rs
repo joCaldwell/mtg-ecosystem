@@ -106,6 +106,13 @@ fn independent_target_domains() {
     let reclaim = "0H Heritage Reclamation*2; 0G Forest; 0B Forest*4; libs Forest*3";
     mtg_witness::run_cases(&[
         (
+            "a target's mana value must equal the announced X",
+            &[record!("b1f2b26c-91b2-4f3c-9f48-6429ec3fde48")],
+            "empty; 0H Repeal; 0B Island*3; 1B Grizzly Bears; 1B Sol Ring; libs Island*2",
+            "cast 0; x 2; recover; chk offer_objs=4; t 4; pay 1..=3; settle",
+            "zone 4=H1; zone 5=B",
+        ),
+        (
             "declining the only target still draws",
             &[heritage],
             reclaim,
