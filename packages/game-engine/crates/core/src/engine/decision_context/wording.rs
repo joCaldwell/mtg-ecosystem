@@ -842,8 +842,9 @@ pub(super) fn describe(
     // when only one subject remains. A choice about a card is still direct.
     let pairing = one.is_some_and(|s| s.subject.is_some())
         && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
-    // A pick among cards off the table (in a library, or looked at, CR
-    // 701.20e) is staged in a panel, so its commit word is published.
+    // A pick among cards off the viewer's table (a library, another player's
+    // hand, or cards looked at, CR 701.20e) is staged in a panel, so its
+    // commit word is published.
     let library = matches!(d.reason, ChooseInspected)
         || (!d.candidates.is_empty()
             && d.candidates.iter().all(|c| {
@@ -851,7 +852,11 @@ pub(super) fn describe(
                 .resolve_handle(viewer, object)
                 .ok()
                 .and_then(|id| identified_candidate_object(txn, viewer, id))
-                .is_some_and(|o| matches!(o.zone, Zone::Library { .. })))
+                .is_some_and(|o| match o.zone {
+                    Zone::Library { .. } => true,
+                    Zone::Hand { owner } => owner != viewer,
+                    _ => false,
+                }))
             }));
     if needs_commit(&d.shape, pairing, library) {
         let label = commit
