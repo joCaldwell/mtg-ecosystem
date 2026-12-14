@@ -16,6 +16,7 @@ const BAST: &str = record!("e3233686-7703-460c-80ee-8cd37b3014ff");
 
 #[test]
 fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals() {
+    use VisibleTableEvent::{AttackersDeclared, Pushed};
     let mut g = setup(
         &[IGNOBLE_HIERARCH, CATHEDRAL_OF_WAR],
         "step=BeginCombat; 0B Grizzly Bears; 0B Ignoble Hierarch; 0B Cathedral of War; 1B Ignoble Hierarch; libs Island*6",
@@ -25,12 +26,18 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
     // CR 508.1, 508.2: every seat reads the declaration before its triggers.
     for seat in events {
         let declared = seat.iter().position(|e| {
-            matches!(e, VisibleTableEvent::AttackersDeclared { attacks }
+            matches!(e, AttackersDeclared { attacks }
                 if matches!(attacks[..], [VisibleAttack { defender: PlayerId(2), planeswalker: None, .. }]))
         });
-        let pushed = seat
-            .iter()
-            .position(|e| matches!(e, VisibleTableEvent::Pushed { .. }));
+        let pushed = seat.iter().position(|e| {
+            matches!(
+                e,
+                Pushed {
+                    triggered: Some(_),
+                    ..
+                }
+            )
+        });
         assert!(
             matches!((declared, pushed), (Some(d), Some(p)) if d < p),
             "{seat:?}"

@@ -367,7 +367,7 @@ pub fn encode(
         n[14] = s.x.as_ref().map_or(0, int);
         n[15] = -1;
         n[16] = s.cast_complete as i32;
-        n[17] = s.spell_copy as i32;
+        n[17] = s.copy as i32;
         n[18] = -1;
         // CR 702.34a: a flashback spell is exiled as it leaves the stack.
         n[19] = s.flashback as i32;
