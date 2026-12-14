@@ -95,8 +95,8 @@ impl VerbDesc for MoveZone {
                 if walk.env.context == Context::Triggered
                     && walk.env.event.is_some_and(|event| {
                         matches!(event.pattern(),
-                    EventPattern::LeavesBattlefield { object, without_dying: false }
-                        if *object == Pred::source())
+                    EventPattern::LeavesBattlefield { object, without_dying: false, to }
+                        if *object == Pred::source() && to.is_none())
                     }) =>
             {
                 Ok(Tiers::EXECUTES)
@@ -546,10 +546,10 @@ impl Walk<'_, '_> {
                 },
                 Destination::Exile { .. } | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
-            // CR 400.7e, 603.6c, 110.2a: a dies trigger returns the card the
-            // creature became from its graveyard, under the trigger's
-            // controller or that card's owner. An Enters event's successor
-            // is already on the battlefield.
+            // CR 400.7e, 603.6c, 110.2a: a dies or exile-leave trigger
+            // returns the card the permanent became from its graveyard or
+            // exile, under the trigger's controller or that card's owner. An
+            // Enters event's successor is already on the battlefield.
             (
                 SetExpr::One {
                     object:
@@ -559,10 +559,14 @@ impl Walk<'_, '_> {
                 },
                 Destination::Battlefield { controller, .. },
             ) if self.env.event.is_some_and(|event| {
-                event
+                event.pattern().alternatives().all(|event| {
+                    matches!(
+                        event,
+                        EventPattern::Dies { .. } | EventPattern::LeavesBattlefield { .. }
+                    )
+                }) && event
                     .pattern()
-                    .alternatives()
-                    .all(|event| matches!(event, EventPattern::Dies { .. }))
+                    .supplies_object(EventObjectRole::ZoneChangeSuccessor)
             }) && (*controller == PlayerExpr::you(self.env.context)
                 || *controller == PlayerExpr::OwnerOf { object: *object }) =>
             {
