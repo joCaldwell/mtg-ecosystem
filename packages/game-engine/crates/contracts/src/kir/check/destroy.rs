@@ -205,6 +205,7 @@ impl Walk<'_, '_> {
                     &Pred(vec![atom.clone()]),
                     true,
                     &self.bound,
+                    Controllers::Plain,
                 )?;
                 measured = true;
                 continue;
