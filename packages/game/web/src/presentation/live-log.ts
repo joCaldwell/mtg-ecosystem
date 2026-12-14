@@ -622,14 +622,23 @@ function abilities(lines: Lines, prior: PreviousStack, view: View, was: Readonly
 }
 
 /** Counters put on or taken off a permanent, at core's event for them
- * (CR 122.1); a player's poison reads from the view (players). */
+ * (CR 122.1); a player's poison reads from the view (players). Like counters
+ * on copies of one card in one resolution read as one line at the first
+ * ("Spike Feeder ×2 got 2 +1/+1 counters each"). */
 function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const said: { readonly key: string; readonly words: string; readonly objects: VisibleObject[]; readonly draft: Draft }[] = [];
+  let resolution = 0;
   for (const [i, e] of events.entries()) {
+    if (e.kind === 'departed') resolution++;
     if (e.kind !== 'counters_changed' || e.holder.entity !== 'object') continue;
     const object = now.get(e.holder.object) ?? was.get(e.holder.object), delta = amount(e.current) - amount(e.previous);
     if (!object || !delta) continue;
+    const words = ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${counterName(e.counter)} counter`)}`;
+    const key = JSON.stringify([object.controller, words, resolution]);
+    const like = said.find((s) => s.key === key && sameCard(s.objects[0]!, object) && !s.objects.some((o) => o.handle === object.handle));
+    if (like) { like.objects.push(object); like.draft.parts = [...list(like.objects), `${like.words} each`]; continue; }
     lines.at = i;
-    lines.add(object.controller, [{ object }, ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${counterName(e.counter)} counter`)}`]);
+    said.push({ key, words, objects: [object], draft: lines.add(object.controller, [{ object }, words]) });
   }
 }
 
