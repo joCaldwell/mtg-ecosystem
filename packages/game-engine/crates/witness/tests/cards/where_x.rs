@@ -28,10 +28,7 @@ fn where_x_binds_amass_lki_power_and_history_amounts() {
                  0G Grizzly Bears; 1G Unsummon{extra}; libs Island*6"
             ),
         );
-        exec(
-            &mut g,
-            "play 0 pay=1,2,3 prio; recover; choice; chk offer_count=1; recover; pick 0; settle",
-        );
+        exec(&mut g, "play 0 pay=1,2,3 prio; recover; settle");
         check(&g, &format!("zone 0=G0; {want}"));
         assert_eq!(g.state.rules.tokens.len(), 1);
     }

@@ -233,7 +233,7 @@ fn hidden_creator_keeps_the_public_grant() {
         &[super::ring::ESCAPE],
         "any; 0H Birthday Escape; 0B Grizzly Bears; 0B Island; 0L Forest*91; 1L Forest*92; 2L Forest*92; 3L Forest*92",
     );
-    exec(&mut g, "cast 0; pay 2; choice; pickc 1; settle");
+    exec(&mut g, "cast 0; pay 2; settle");
     let spell = g.obj(0);
     g.move_object(spell, Zone::Library { owner: PlayerId(0) })
         .unwrap();
