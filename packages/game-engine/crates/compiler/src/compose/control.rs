@@ -1110,8 +1110,13 @@ impl Site<'_> {
                 moved_before,
                 read: std::cell::Cell::new(None),
             };
-            let condition =
-                self.condition(path, condition, None, Some(&own), true, !moved_before)?;
+            let condition = self.condition(
+                path,
+                condition,
+                None,
+                Some(&own),
+                (true, !moved_before, false),
+            )?;
             if let Some(slot) = own.read.get() {
                 // CR 608.2b: an illegal target "fails to determine any such
                 // information", which the read reports as false. Under a
@@ -1287,8 +1292,7 @@ impl Site<'_> {
                     condition,
                     Some((siblings, uses_result)),
                     own.as_ref(),
-                    source_moved,
-                    !moved_before,
+                    (source_moved, !moved_before, *unless),
                 )?;
                 if let Some(slot) = own.and_then(|own| own.read.get())
                     && (*unless
@@ -1423,14 +1427,15 @@ impl Site<'_> {
     /// `result` is the instruction's earlier steps, where a printed count
     /// may read an earlier card result, and whether it does. `own` is an
     /// "instead" condition's, which may read its announced target now.
+    /// `unmoved`: no earlier unit may have moved anything; `unless`: the
+    /// site applies its body when the condition is false.
     fn condition(
         &self,
         path: &str,
         printed: &ast::Condition,
         result: Option<(&[Node], &mut bool)>,
         own: Option<&OwnRead>,
-        source_moved: bool,
-        unmoved: bool,
+        (source_moved, unmoved, unless): (bool, bool, bool),
     ) -> Result<Cond, Failure> {
         let used = std::cell::Cell::new(false);
         let now_read = std::cell::Cell::new(None::<u32>);
@@ -1541,10 +1546,10 @@ impl Site<'_> {
             vars: self.vars,
         };
         let condition = super::condition::lower(&site, path, printed)?;
-        // CR 608.2b: an illegal target reads false; under a negation that
-        // false would choose the branch.
+        // CR 608.2b: an illegal target reads false; under a negation,
+        // printed or an "unless", that false would choose the branch.
         if let Some(slot) = now_read.get()
-            && negates_target(&condition, slot, false)
+            && negates_target(&condition, slot, unless)
         {
             return reject("condition:negated_target_read");
         }
@@ -2448,8 +2453,7 @@ fn repeat(
                 printed,
                 Some((&members, &mut used)),
                 None,
-                moved,
-                !moved,
+                (moved, !moved, *unless),
             )?;
             if *unless {
                 Cond::Not {
