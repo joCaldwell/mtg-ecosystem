@@ -1097,7 +1097,8 @@ pub(super) fn event_mana(refs: &[RefEntry], path: &str, clause: &ast::Condition)
     .flatten()
 }
 
-fn reference<'a>(refs: &'a [RefEntry], path: &str) -> Option<&'a ResolvedRef> {
+/// The block account's unscoped referent at `path`.
+pub(super) fn reference<'a>(refs: &'a [RefEntry], path: &str) -> Option<&'a ResolvedRef> {
     refs.iter().find_map(|entry| match entry {
         RefEntry::Ref(row) if row.path == path && row.scope.is_none() => Some(row.r#ref.as_ref()),
         _ => None,

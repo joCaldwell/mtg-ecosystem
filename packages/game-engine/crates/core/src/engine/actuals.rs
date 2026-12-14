@@ -849,6 +849,7 @@ fn committed_counter_changes(
         }
         Ok(())
     };
+    let mut objects = BTreeSet::new();
     match proposed {
         ProposedEvent::PutCounters { object, .. }
         | ProposedEvent::PayCounterCost { object, .. }
@@ -857,24 +858,37 @@ fn committed_counter_changes(
             object,
             change: mtg_contracts::kir::FaceChange::RevealFront,
         }
-        | ProposedEvent::Untap { object } => on_object(*object, None)?,
+        | ProposedEvent::Untap { object } => {
+            objects.insert(*object);
+        }
+        // CR 122.1c: a shield counter can prevent all of a hit, so every
+        // permanent a settled hit named is read, not only damaged ones.
+        ProposedEvent::Damage { group } => {
+            let cancelled = outcome.damage.as_ref().map(|d| &d.cancelled);
+            for entry in &group.entries {
+                if cancelled.is_some_and(|c| c.contains(&entry.id)) {
+                    continue;
+                }
+                for recipient in [entry.original_recipient, entry.recipient] {
+                    if let DamageRecipient::Permanent { object } = recipient
+                        && txn.current(object).is_ok()
+                    {
+                        objects.insert(object);
+                    }
+                }
+            }
+        }
         _ => {}
     }
-    if let EventFacts {
-        damage: Some(DamageSettlement { hits: actual, .. }),
-        ..
-    } = outcome
+    // CR 122.1c: a replacement may remove a counter instead of the event.
+    if outcome.prevented
+        && let Some(object) = outcome.object
+        && txn.current(object).is_ok()
     {
-        let recipients: BTreeSet<_> = actual
-            .iter()
-            .filter_map(|damage| match damage.recipient {
-                DamageRecipient::Permanent { object } => Some(object),
-                DamageRecipient::Player { .. } => None,
-            })
-            .collect();
-        for object in recipients {
-            on_object(object, None)?;
-        }
+        objects.insert(object);
+    }
+    for object in objects {
+        on_object(object, None)?;
     }
 
     let entry = &mut |member: usize, object| {

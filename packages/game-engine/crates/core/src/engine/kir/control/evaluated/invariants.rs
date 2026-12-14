@@ -18,6 +18,13 @@ impl RulesTxn {
         specialist_resume(self, frame)
     }
 
+    /// The frame a replacement order replays, with its saved link, or the
+    /// current frame.
+    #[inline]
+    fn replayed_frame(&self) -> Result<(Option<FrameLink>, &Frame), String> {
+        replayed_frame(self)
+    }
+
     /// The current frame is the specialist transaction that resumes the task
     /// saved at `depth`.
     #[inline]
@@ -146,6 +153,7 @@ fn validate_sequence(
         players,
         at,
         total,
+        chosen,
         settled_counts,
         result,
         last,
@@ -169,6 +177,11 @@ fn validate_sequence(
     if *at >= players.len()
         || settled_counts.len() != players.len()
         || total.is_negative()
+        || (!chosen.is_empty()
+            && (chosen.len() != players.len()
+                || chosen
+                    .iter()
+                    .any(|count| *count <= Quantity::zero() || count > total)))
         || (*total == Quantity::zero() && (scope.is_none() || !unstarted_sequence(progress)))
     {
         return Err("invalid draw sequence position or count".into());
@@ -178,6 +191,7 @@ fn validate_sequence(
     for (index, row) in players.iter().enumerate() {
         let progress = settled_counts[index].as_ref();
         let count = progress.map(|p| &p.originals);
+        let total = chosen.get(index).unwrap_or(total);
         let children = progress.is_some_and(|p| !p.children.is_empty());
         if row.attempted.is_negative()
             || row.failed.is_negative()
@@ -219,18 +233,25 @@ fn validate_sequence(
     {
         return Err("invalid draw sequence progress".into());
     }
+    // The choices of an optional group or "up to N" draw (`Some(up_to)`).
+    let mut parent = task.clone();
+    let optional = match parent.path.pop() {
+        Some(0) => match txn.node_at(&parent)?.0 {
+            Node::Optional { chooser, up_to, .. } if chooser.is_group() || *up_to => Some(*up_to),
+            _ => None,
+        },
+        _ => None,
+    };
+    // CR 107.1c: only an "up to N" draw keeps each player's own count.
+    if !chosen.is_empty() && optional != Some(true) {
+        return Err("invalid chosen draw counts".into());
+    }
     if let Resolved::Present(expected) = txn.evaluated_players(task, operand)? {
         let mut actual = players
             .iter()
             .filter(|p| txn.is_live(p.player))
             .map(|p| p.player);
-        let mut parent = task.clone();
-        let optional_group = parent.path.pop() == Some(0)
-            && matches!(
-                txn.node_at(&parent)?.0,
-                Node::Optional { chooser, .. } if chooser.is_group()
-            );
-        if optional_group {
+        if optional.is_some() {
             let mut next = actual.next();
             for player in expected {
                 if next == Some(player) {
@@ -264,7 +285,6 @@ fn validate_sequence(
 
 fn specialist_resume(_txn: &RulesTxn, frame: &Frame) -> Option<FrameLink> {
     match frame {
-        Frame::ReplacementOrder { order } => Some(order.resume),
         Frame::SettleBatch { batch } => match &batch.completion {
             BatchCompletion::Evaluated { resume } => Some(*resume),
             _ => None,
@@ -274,9 +294,26 @@ fn specialist_resume(_txn: &RulesTxn, frame: &Frame) -> Option<FrameLink> {
     }
 }
 
+// CR 616.1: a replacement order rolls its step back and replays the frame
+// it saved, which may itself be a specialist over the kernel.
+fn replayed_frame(txn: &RulesTxn) -> Result<(Option<FrameLink>, &Frame), String> {
+    match &txn.state.rules.frame {
+        Frame::ReplacementOrder { order } => {
+            Ok((Some(order.resume), txn.saved_frame(order.resume)?))
+        }
+        frame => Ok((None, frame)),
+    }
+}
+
 fn specialist_resumes(txn: &RulesTxn, depth: usize) -> bool {
-    txn.specialist_resume(&txn.state.rules.frame)
-        .is_some_and(|resume| resume.0 == depth)
+    let Ok((link, frame)) = txn.replayed_frame() else {
+        return false;
+    };
+    let resume = match frame {
+        Frame::Kernel { .. } => link,
+        frame => txn.specialist_resume(frame),
+    };
+    resume.is_some_and(|resume| resume.0 == depth)
         && !matches!(txn.state.rules.frame, Frame::CommanderReturn { .. })
 }
 
@@ -706,7 +743,7 @@ fn validate_step_results(txn: &RulesTxn, root: &Task) -> Result<(), String> {
         return Err("invalid result batch boundary".into());
     }
     let mut events = BTreeSet::new();
-    let active = match &txn.state.rules.frame {
+    let active = match txn.replayed_frame()?.1 {
         Frame::Kernel { task } => Some(task.as_ref()),
         frame => match txn.specialist_resume(frame) {
             Some(resume) => match txn.saved_frame(resume)? {

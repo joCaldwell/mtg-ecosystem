@@ -901,9 +901,14 @@ fn measured_object(
         // public zone it was expected to be in; if it's no longer in that
         // zone, or if the effect has moved it from a public zone to a
         // hidden zone, the effect uses the object's last known
-        // information." The one object an earlier step acted on is read
-        // as it is now while that incarnation exists; once the step
-        // moved it, from its facts just before the move.
+        // information." CR 400.7j: the effect finds the one object an
+        // earlier step of it left in a public zone. A permanent the step
+        // put onto the battlefield is read as it is there now; the
+        // compiler admits no step between that could move it. Any other
+        // object is read as it is now while that incarnation exists (a
+        // created token); once the step moved it, from its facts just
+        // before the move, or for a card that left a hidden zone, as it
+        // was revealed in its destination.
         Ref::StepResult {
             step,
             role: StepRole::Objects,
@@ -917,15 +922,34 @@ fn measured_object(
                 [member] => member,
                 _ => return Err("expected one measured step object".into()),
             };
+            if member.destination == Some(Zone::Battlefield) {
+                let successor = member
+                    .successor
+                    .ok_or("battlefield result without successor")?;
+                if txn.current(successor)?.zone != Zone::Battlefield {
+                    return Err("measured battlefield result left before the read".into());
+                }
+                return txn.object_before(successor).map(Some);
+            }
             if txn.current(member.prior).is_ok() {
                 return txn.object_before(member.prior).map(Some);
             }
-            member
+            // CR 608.2h: an object moved from a public zone to a hidden
+            // one is read from its last-known information. Only a card
+            // hidden in its origin and destination and never revealed has
+            // no public information, so nothing is read (cf. CR 701.9c).
+            // A public-origin member without it stays an error.
+            if let Some(known) = member
                 .last_known
                 .as_deref()
-                .cloned()
-                .map(Some)
-                .ok_or_else(|| "missing last-known step object".into())
+                .or(member.public_card.as_deref())
+            {
+                return Ok(Some(known.clone()));
+            }
+            if member.destination.is_some_and(hidden_zone) {
+                return Ok(None);
+            }
+            Err("missing last-known step object".into())
         }
         Ref::BoundVar { id } => {
             let Some(Binding::Objects(ids)) = task.and_then(|task| task.bindings.get(id)) else {
@@ -2005,6 +2029,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
                 }],
                 at: 0,
                 total,
+                chosen: Vec::new(),
                 settled_counts: vec![None],
                 result: StepResult {
                     amount: Some(Quantity::zero()),
@@ -2157,7 +2182,9 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
                 }],
             )
         }
-        Distribution::EachSequential => txn.begin_draw_sequence(task, players, amount, result),
+        Distribution::EachSequential => {
+            txn.begin_draw_sequence(task, players, amount, Vec::new(), result)
+        }
         Distribution::EachSimultaneous => {
             let changes = players
                 .into_iter()

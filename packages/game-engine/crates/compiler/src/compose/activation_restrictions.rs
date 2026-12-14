@@ -162,7 +162,7 @@ pub(super) fn condition(
         resolved: Some(player),
         event_pattern: None,
         set: &set,
-        amount: &|_| Err(reject()),
+        amount: &|_, _| Err(reject()),
         reject: &|what| {
             if [
                 "life_change:",

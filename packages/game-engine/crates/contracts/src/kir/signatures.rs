@@ -1439,6 +1439,76 @@ pub fn move_result_zone(to: &Destination) -> Option<ResultZone> {
     }
 }
 
+/// CR 111.1: a singular reference needs exactly one printed token.
+pub fn single_token(parts: &[TokenPart]) -> bool {
+    matches!(parts, [part] if part.count.as_fixed() == Some(&Quantity::from(1)))
+}
+
+/// What a later part of the same effect can find of a producing step's
+/// objects ([`object_result`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectResult {
+    /// At most one object, in a public zone (CR 400.7j).
+    One,
+    /// Possibly more than one object.
+    Several,
+    /// The step moved its object to a hidden zone (CR 400.7j).
+    Hidden,
+}
+
+/// CR 400.7j, 608.2h: how many objects a later read of `verb`'s step finds,
+/// and whether it can find them: a move of one object, one player's
+/// discard or sacrifice of one, a destroy of one, one created token, or one
+/// card exiled from the top of one library. `None` for a verb whose step
+/// records no objects such a read may measure. The one rule for the
+/// compiler and the checker.
+pub fn object_result(verb: &Verb) -> Option<ObjectResult> {
+    let one = |single: bool| {
+        if single {
+            ObjectResult::One
+        } else {
+            ObjectResult::Several
+        }
+    };
+    let fixed_one =
+        |amount: Option<&Amount>| amount.and_then(Amount::as_fixed) == Some(&Quantity::from(1));
+    Some(match verb {
+        Verb::Move { what, to } => match to {
+            Destination::Exile { .. }
+            | Destination::ExileUntilSourceLeaves
+            | Destination::OwnerGraveyard
+            | Destination::Battlefield { .. }
+            | Destination::BattlefieldWithEffects { .. } => {
+                one(matches!(what, SetExpr::One { .. }))
+            }
+            Destination::ExileLinkedToSource { .. }
+            | Destination::OwnerHand
+            | Destination::OwnerLibraryTop
+            | Destination::OwnerLibraryBottom
+            | Destination::OwnerLibraryBottomRandom
+            | Destination::OwnerLibraryShuffled => ObjectResult::Hidden,
+            Destination::OneTappedRestOwnerHand => return None,
+        },
+        Verb::Destroy { what, .. } => one(matches!(what, SetExpr::One { .. })),
+        Verb::Sacrifice { player, count, .. } => {
+            one(!player.is_group() && fixed_one(count.as_ref()))
+        }
+        Verb::Discard {
+            player,
+            amount,
+            what: None,
+            ..
+        } => one(!player.is_group() && fixed_one(amount.as_ref())),
+        Verb::CreateTokens { parts, .. } => one(single_token(parts)),
+        Verb::ExileLibraryTop {
+            player,
+            amount,
+            until: None,
+        } => one(!player.is_group() && fixed_one(Some(amount))),
+        _ => return None,
+    })
+}
+
 /// CR 603.12, 603.12a: the action `node` performs, when "When you do"
 /// may read it as the trigger event: the ability controller's own direct
 /// or optional action whose result amount counts how much of it happened.
@@ -1455,7 +1525,11 @@ pub fn move_result_zone(to: &Destination) -> Option<ResultZone> {
 pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
     let verb = match node {
         Node::Do(verb) => verb,
-        Node::Optional { chooser, node } => {
+        Node::Optional {
+            chooser,
+            up_to: false,
+            node,
+        } => {
             let Node::Do(verb) = node.as_ref() else {
                 return Err(PerformedRejection::Producer);
             };
@@ -1608,7 +1682,8 @@ pub fn optional_feasible(node: &Node) -> bool {
 /// A choice made by each of several players is not one decision.
 pub fn records_decision(node: &Node) -> bool {
     match node {
-        Node::Optional { chooser, .. } => !chooser.is_group(),
+        // "Draw up to N" records a count, not a decision (CR 107.1c).
+        Node::Optional { chooser, up_to, .. } => !chooser.is_group() && !*up_to,
         Node::IfPays { .. } | Node::UnlessPays { .. } => true,
         _ => false,
     }

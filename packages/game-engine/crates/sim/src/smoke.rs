@@ -63,7 +63,7 @@ fn identity() -> Value {
         "opt_level": BUILD.opt_level, "debug_assertions": BUILD.debug_assertions,
         "target": BUILD.target,
         "smoke_source_sha256": sha256(include_str!("smoke.rs").as_bytes()),
-        "cli_source_sha256": sha256(include_str!("main.rs").as_bytes())
+        "cli_source_sha256": sha256(include_str!("cli.rs").as_bytes())
     })
 }
 fn prepare(identity: &mut Value) -> Result<Prepared, String> {

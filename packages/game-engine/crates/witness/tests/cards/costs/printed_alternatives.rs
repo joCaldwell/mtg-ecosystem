@@ -176,7 +176,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             SNUFF_OUT,
             "0H Snuff Out; 1B Grizzly Bears; 0B Swamp",
             "",
-            "t 1",
+            "chk chosen_costs 1=Pay 4 life; t 1",
             Some(0),
             "settle",
             "zone 1=G1; life 0=36",
@@ -248,7 +248,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             FORCE,
             "0H Force of Will; 0H Lightning Bolt; 0B Mountain; 0H Unsummon",
             "play 1 t=p1 pay=2 prio",
-            "t s0",
+            "chk chosen_costs 1=Pay 1 life, exile a blue card; t s0",
             Some(0),
             "pickc 3; settle",
             "life 0=39; life 1=40; zone 3=E",
@@ -300,6 +300,8 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
         exec(&mut g, tgt);
         check_mv(&g);
         if offer == Some(1) {
+            g.req();
+            crate::payment_advice::assert_no_advice(&g, PlayerId(0));
             exec(
                 &mut g,
                 "mana 4; req; chk reason=ManaColor; pick 0; finish_undo; restore",

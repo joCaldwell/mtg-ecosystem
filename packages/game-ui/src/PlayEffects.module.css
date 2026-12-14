@@ -69,7 +69,7 @@
 .line .art { inline-size: 1.75rem; margin-block-start: .125rem; }
 
 /* Effect marks: an icon pill per glyph in a card's badge column or beside a
-   player's life ring, and their tip. */
+   player's life total, and their tip. */
 .mark {
   display: inline-flex;
   align-items: center;

@@ -56,6 +56,7 @@ fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<V
         candidates,
         shape: decision.shape,
         cancel: decision.cancel,
+        back: decision.back,
         mana_hint,
     }))
 }
@@ -224,23 +225,9 @@ fn viewer_candidate(
                 },
             },
         },
-        Candidate::AdditionalCost { id, mana } => {
-            let entry = txn.stack_handle_for(viewer, txn.top()?.id)?;
-            Candidate::AdditionalCost {
-                id: format!("{}/cost/{id}", entry.0),
-                mana,
-            }
-        }
-        Candidate::HybridPayment { payment } => Candidate::HybridPayment { payment },
-        Candidate::Modes {
-            mask,
-            labels,
-            chosen_modes,
-        } => Candidate::Modes {
-            mask,
-            labels,
-            chosen_modes,
-        },
+        Candidate::AdditionalCost { id, mana } => Candidate::AdditionalCost { id, mana },
+        Candidate::CostOutcome { cost, life } => Candidate::CostOutcome { cost, life },
+        Candidate::Modes { chosen_modes } => Candidate::Modes { chosen_modes },
         Candidate::Flag { flag } => Candidate::Flag { flag },
         Candidate::Action { action } => Candidate::Action {
             action: match action {

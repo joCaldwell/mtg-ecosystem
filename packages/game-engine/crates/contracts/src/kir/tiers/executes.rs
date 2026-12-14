@@ -160,7 +160,9 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                 .enumerate()
                 .all(|(n, c)| {
                     !c.identity.is_empty()
-                        && !matches!(c.identity.as_str(), crate::EVOKE_COST | crate::DASH_COST)
+                        && !matches!(c.identity.as_str(), crate::EVOKE_COST | crate::DASH_COST
+                            | crate::OVERLOAD_COST | crate::DISTURB_COST
+                            | crate::SPECTACLE_COST | crate::PRINTED_ALTERNATIVE_COST)
                         && c.permanent_completion.is_none()
                         // CR 601.2b: only an alternative cost carries an
                         // offer condition; the core reads none here.
@@ -684,7 +686,11 @@ fn batch_group_node(node: &kir::Node, count: usize) -> bool {
             then,
             otherwise: None,
         } if kir::target_free_condition(condition) => batch_group_node(then, count),
-        kir::Node::Optional { chooser, node } if chooser.is_you() => {
+        kir::Node::Optional {
+            chooser,
+            up_to: false,
+            node,
+        } if chooser.is_you() => {
             matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
         }
         kir::Node::Seq(nodes) => {

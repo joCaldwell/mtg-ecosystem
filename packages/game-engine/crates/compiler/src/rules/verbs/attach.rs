@@ -56,10 +56,13 @@ fn attach(cx: &mut StepCx<'_>, what: Ref, host: &ast::ObjectRef) -> Result<kir::
             attach_to_result(what, cx.vars.bind().id(), step)
         }
         Some(_) => return Err(step("attach", "host_result")),
-        None => kir::Node::Do(Verb::Attach {
-            what,
-            to: permanent(cx, host)?,
-        }),
+        None => match card_result::joined_token(cx, host)? {
+            Some(step) => attach_to_result(what, cx.vars.bind().id(), step),
+            None => kir::Node::Do(Verb::Attach {
+                what,
+                to: permanent(cx, host)?,
+            }),
+        },
     })
 }
 

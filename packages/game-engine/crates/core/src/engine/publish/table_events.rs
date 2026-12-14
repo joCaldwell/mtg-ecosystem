@@ -21,7 +21,7 @@ pub(in crate::engine) enum Beat {
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
-    Move(Zone, Zone, ObjectId, ObjectId),
+    Move(Zone, Zone, ObjectId, ObjectId, Option<ZoneRedirect>),
     Token(PlayerId, ObjectId),
     Counters(CounterChange),
     Draw(PlayerId),
@@ -115,9 +115,13 @@ impl TableEvents {
                         };
                         Beat::Depart(entry.id, outcome, Some(m.destination), Some(m.successor))
                     }
-                    Facet::Moved { change: m, .. } if m.destination != Zone::Stack => {
-                        Beat::Move(m.from, m.destination, m.previous, m.successor)
-                    }
+                    Facet::Moved { change: m, .. } if m.destination != Zone::Stack => Beat::Move(
+                        m.from,
+                        m.destination,
+                        m.previous,
+                        m.successor,
+                        m.redirect.clone(),
+                    ),
                     Facet::Created { creator, .. } => {
                         let Some(id) = actual.entrant() else { continue };
                         Beat::Token(*creator, id)
@@ -165,10 +169,10 @@ impl TableEvents {
                     // ties and face-down arrivals. Never echo library or search order.
                     let mut rows: Vec<_> = group.iter().collect();
                     rows.sort_by_key(|row| match row {
-                        Beat::Move(_, Zone::Library { .. }, id, _) => {
+                        Beat::Move(_, Zone::Library { .. }, id, ..) => {
                             before.object_handle_id(viewer, *id).ok()
                         }
-                        Beat::Move(_, _, previous, next) => after
+                        Beat::Move(_, _, previous, next, _) => after
                             .object_handle_id(viewer, *next)
                             .ok()
                             .or_else(|| before.object_handle_id(viewer, *previous).ok()),
@@ -230,7 +234,7 @@ impl Beat {
                     .filter(|_| !destination.is_some_and(hidden))
                     .and_then(new),
             },
-            Self::Move(from, to, prev, next) => {
+            Self::Move(from, to, prev, next, ref redirect) => {
                 let previous = old(prev).filter(|_| !hidden(from));
                 let successor = new(next).filter(|_| !hidden(to));
                 if previous.is_none() && successor.is_none() {
@@ -241,6 +245,14 @@ impl Beat {
                     to,
                     previous,
                     successor,
+                    replaced: redirect.as_ref().map(|r| VisibleMoveReplacement {
+                        proposed: r.proposed_destination,
+                        by: r
+                            .applied
+                            .iter()
+                            .map(|key| move_reason(before, after, seat, key))
+                            .collect(),
+                    }),
                 }
             }
             Self::Token(creator, id) => Event::TokenCreated {
@@ -268,5 +280,35 @@ impl Beat {
                 current: l.current.clone(),
             },
         })
+    }
+}
+
+/// CR 122.1h, 702.84a, 903.9b name their rule. An effect's source goes
+/// through the decision wording's mapping and the viewer's handles.
+fn move_reason(
+    before: &RulesTxn,
+    after: &RulesTxn,
+    seat: PlayerId,
+    key: &MoveReplacementKey,
+) -> VisibleMoveReason {
+    let effect = match *key {
+        MoveReplacementKey::Finality => return VisibleMoveReason::Finality,
+        MoveReplacementKey::ExileOnLeave => return VisibleMoveReason::ExileOnLeave,
+        MoveReplacementKey::Commander => return VisibleMoveReason::Commander,
+        MoveReplacementKey::Static {
+            source, ability, ..
+        } => Some(EffectKey::StaticAbility { source, ability }),
+        MoveReplacementKey::Resolved { effect } => Some(EffectKey::Resolved { id: effect }),
+        MoveReplacementKey::StackDeparture { .. }
+        | MoveReplacementKey::Buyback { .. }
+        | MoveReplacementKey::Adventure { .. }
+        | MoveReplacementKey::Rebound { .. } => None,
+    };
+    VisibleMoveReason::Effect {
+        source: effect.and_then(|effect| {
+            after
+                .effect_source_handle(seat, &effect)
+                .or_else(|| before.effect_source_handle(seat, &effect))
+        }),
     }
 }

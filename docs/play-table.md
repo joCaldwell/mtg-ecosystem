@@ -34,10 +34,14 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   counters: poison, commander damage per commander, energy, experience, rad,
   monarch, initiative, day/night. Commander tax derives from cast count; a Card marks setting
   hides such marks on table cards (the preview keeps them).
-- **Layout.** Seat bar at top: one equal chip per player (life ring draining from
-  40, counters, designations, menu), yours first then opponents in turn order;
-  chips don't move, take seat colour when viewing their board, and count waiting
-  choices. Rail holds command zone (commander + tax badge) and library/graveyard/exile
+- **Layout.** Seat bar at top: one black band with an uneven amber lower edge, one
+  equal chip per player (life total, counters, designations, menu), yours first then
+  opponents in turn order; chips don't move and count waiting choices. The turn
+  player's name, dot and life are amber over an amber pulse on the edge (static under
+  reduced motion, paused while unseen); the shown board's chip has a thin seat-colour
+  line above it. The two cues are independent. When full chips need more rows than
+  compact cells, the chips become cells (total, name and menu; stacked when narrow),
+  which wrap only when a row can't hold them. Rail holds command zone (commander + tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens
   a public pile's viewer). Creatures attacking you show as a front row on your
   board; blockers drop on them. Centred reorderable battlefield
@@ -47,6 +51,9 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   until anything but tapping differs (tapped copies lie across the untapped);
   attachments tuck under hosts. Log, observations and tags
   live in a default-closed drawer.
+- **Width (Josh, 2026-12-13).** No phones or portrait: both tables need a
+  landscape window at least 64rem (1024 px, a medium iPad held sideways).
+  Otherwise `TableMinWidth` shows one shared message instead.
 
 ## Phases
 

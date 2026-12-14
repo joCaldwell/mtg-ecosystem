@@ -166,7 +166,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   cmd.faces = { layout: 'modal_double_faced', front_name: 'Front Name', back_name: 'Back Name', active_face: 'back' };
   cmd.characteristics = { ...cmd.characteristics!, all_creature_types: true, subtypes: ['Shapeshifter'] };
   cmd.attached_player = 0; v.players[0]!.monarch = true;
-  cmd.plus_one_counters = '2'; cmd.loyalty_counters = '3'; cmd.restrictions = ['cant_block']; cmd.entry_selection = { chosen: 'color', color: 'R' };
+  cmd.plus_one_counters = '2'; cmd.loyalty_counters = '3'; cmd.counters = [{ kind: { counter: 'shield' }, count: '1' }]; cmd.restrictions = ['cant_block']; cmd.entry_selection = { chosen: 'color', color: 'R' };
   v.commanders[0]!.history.command_casts = { 0: '2' }; v.commanders[1]!.history.combat_damage = { 0: '16' };
   const spell = structuredClone(cmd); spell.handle = 'spell-1'; spell.zone = { zone: 'stack' };
   v.objects.push(spell);
@@ -175,7 +175,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ announced: cmd.handle, current: cmd.handle, legal: false }, { announced: 'gone-1', current: null, legal: false }], player_targets: [2], x: '9007199254740993',
       paid_costs: { convoked_by: [{ handle: 'a', name: 'Rat Token' }, { handle: 'b', name: 'Rat Token' }],
         sacrificed: [{ handle: 'retired', name: 'Relentless Rats' }] },
-      mana_value: '9007199254740995', selected_additional_costs: ['kicker', 'kicker'], hybrid_colors: ['U', 'pay_two_life'], mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, divided: ['1', '1', '2'], handle: 's1' },
+      mana_value: '9007199254740995', selected_additional_costs: [{ id: 'kicker', text: 'Multikicker' }, { id: 'kicker', text: 'Multikicker' }], hybrid_colors: ['U', 'pay_two_life'], mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, divided: ['1', '1', '2'], handle: 's1' },
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
   ];
   const stTable = livePlayModel(st, metadata, route)!;
@@ -187,7 +187,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   // The drawer draws an arrow to each live target, at its card or its seat; a gone one has neither.
   assert.deepEqual(stackSpell.onStack!.targets!.map(t => [t.card ?? null, Boolean(t.seat), Boolean(t.gone)]), [[cmd.handle, true, false], [null, false, true], [null, true, false]]);
   assert.ok(stackSpell.facts!.includes('X = 9007199254740993'));
-  assert.ok(stackSpell.facts!.includes('Mana value: 9007199254740995') && stackSpell.facts!.includes('Kicker ×2'));
+  assert.ok(stackSpell.facts!.includes('Mana value: 9007199254740995') && stackSpell.facts!.filter(line => line === 'Multikicker').length === 2);
   assert.ok(stackSpell.facts!.includes('Payment choices: Blue, 2 life'));
   assert.ok(stackSpell.onStack!.lines!.includes('Convoked by 2 Rats'));
   assert.ok(stackSpell.onStack!.lines!.includes('Sacrificed Relentless Rats'));
@@ -202,7 +202,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(cmdCard.facts?.includes("Can't block") && cmdCard.facts.includes('Chosen color: Red'));
   // Each opponent's commander sits in its seat's Command zone (CR 408.2).
   assert.deepEqual(stTable.opponents!.map((seat) => seat.zones?.map((z) => [z.label, z.cards.length])), [[['Command', 1]], [['Command', 1]], [['Command', 1]]]);
-  assert.deepEqual(cmdCard.counters?.map(b => [b.key, b.value]), [['p1p1', '2'], ['loyalty', '3']]);
+  assert.deepEqual(cmdCard.counters?.map(b => [b.key, b.value, b.icon]), [['p1p1', '2', undefined], ['loyalty', '3', 'loyalty'], ['shield', '1', 'shield']]);
   assert.deepEqual(cmdCard.marks?.map(b => [b.key, b.value]), [['tax', '4']]);
   assert.deepEqual(stTable.player.damage?.map(b => [b.value, b.tone]), [['16', 'bad']]);
   assert.deepEqual(stTable.opponents!.map(s => s.damage.map(b => b.value)), [['0'], ['0'], ['0']]);
