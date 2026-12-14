@@ -34,6 +34,8 @@ const GALLERY_FROM = 5;
 const FIND_FROM = 10;
 /** Live cards are chosen through core's candidates, never selected. */
 const NONE: ReadonlySet<string> = new Set();
+/** Zones whose cards a small pick shows on the centred stage. */
+const PILED: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile']);
 
 /** The live game on the shared table under one top bar. Core supplies
  * every choice: the table lights exactly the candidates it offers, a click
@@ -202,7 +204,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Library arrangements (scry, surveil, ordering) are answered in the
   // library panel or on the stage, never by table clicks.
   const handKey = handIds.join(' ');
-  const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h)) : null, [asked, cards, aliases, handKey]);
+  const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
+    (h) => PILED.has(view.objects.find((o) => o.handle === h)?.zone.zone ?? '')) : null, [asked, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
     return found && onTableHandles(found, aliases);
