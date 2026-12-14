@@ -354,6 +354,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;
+  /** Land plays the turn's count still has to name. */
+  let plays = view.turn.number === before.turn.number ? view.turn.lands_played - before.turn.lands_played : 0;
   const destination = new Map<VisibleObject, ZoneName>();
   /** A card that stopped showing in a hidden zone (another player's hand)
    * with nothing seen arriving: it may not have moved at all. */
@@ -461,7 +463,10 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       case 'battlefield':
         if (source === 'stack') lines.add(to.controller, ['Resolved ', { object: to }]);
         else if (to.token && !from) tokens.push(to);
-        else if (source === 'hand' && landDrop(to)) lines.add(to.controller, ['Played ', { object: to }], { counts: { lands: 1 }, played: to }, lines.now);
+        // CR 305.1: a land played from hand, or from another zone a permission names (CR 305.2a).
+        else if (source && plays > 0 && landDrop(to) && plays--) {
+          lines.add(to.controller, ['Played ', { object: to }, ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to }, lines.now);
+        }
         else lines.add(to.controller, ['Put ', { object: to }, ` onto the battlefield${words}`, ...why]);
         break;
       case 'graveyard':
