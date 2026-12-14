@@ -15,6 +15,8 @@
   scrollbar-width: none;
 }
 .strip.strip[data-void] { block-size: 3.5rem; }
+/* While it resizes its frame stands at its new size, past the box's edges (useBarFlow). */
+.strip.strip[data-flowing] { overflow: visible; }
 .strip > [data-flow] { flex-wrap: nowrap; justify-content: flex-start; gap: .5rem; }
 .info, .cost { display: flex; align-items: center; }
 /* No floors: a short name leaves no room after it; a cramped strip narrows the name first. */
@@ -35,7 +37,7 @@
 
 @container (max-width: 46rem) {
   .strip.short > [data-flow] { gap: .25rem; }
-  .strip.short { inline-size: calc(100cqw - 1rem); padding-inline: .625rem var(--game-bar-inset); }
+  .strip.short { padding-inline: .625rem var(--game-bar-inset); }
   .short .info { gap: .375rem; }
   .short .cost { --game-mana-size: 1.125rem; gap: .1875rem; }
   .short .actions { gap: .25rem; }

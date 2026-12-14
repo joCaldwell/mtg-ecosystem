@@ -41,11 +41,14 @@ export function useBarFlow(box: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const element = box.current, place = element?.parentElement;
     if (!element || !place) return;
-    arrived.current = left.get(place) ?? null;
+    // StrictMode's remount finds no entry and keeps what the mount found.
+    arrived.current = left.get(place) ?? arrived.current;
     left.delete(place);
     return () => {
       const rect = element.getBoundingClientRect();
-      if (element.isConnected && rect.width) left.set(place, rect);
+      // A measuring pass is not a size anyone saw; the first bar to leave a place in a commit
+      // is the one replaced, not a status row beside it.
+      if (element.isConnected && rect.width && !element.hasAttribute('data-probe') && !left.has(place)) left.set(place, rect);
       // Kept only through the commit that removes this bar.
       queueMicrotask(() => { if (left.get(place) === rect) left.delete(place); });
     };

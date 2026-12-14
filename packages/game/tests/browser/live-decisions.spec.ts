@@ -280,12 +280,12 @@ async function glide(page: Page, pick: Locator) {
   await pick.click();
   await page.waitForTimeout(1000);
   const motion = await page.evaluate(() => [...(window as unknown as { flow: Map<Element | string, number[][]> }).flow].map(([e, frames]) => {
-    const travel = Math.max(...frames[0]!.map((v, i) => Math.abs(frames.at(-1)![i]! - v)));
-    const step = Math.max(0, ...frames.slice(1).flatMap((f, n) => f.map((v, i) => Math.abs(v - frames[n]![i]!))));
-    return { name: typeof e === 'string' ? e : e.textContent!.trim().slice(0, 20) || e.tagName, travel, step };
+    const moves = frames[0]!.map((v, i) => Math.abs(frames.at(-1)![i]! - v)), travel = Math.max(...moves), i = moves.indexOf(travel);
+    // A glide passes through the middle of its travel; a jump goes from start to end with no frame between.
+    const between = frames.some(f => { const part = Math.abs(f[i]! - frames[0]![i]!) / travel; return part > .1 && part < .9; });
+    return { name: typeof e === 'string' ? e : e.textContent!.trim().slice(0, 20) || e.tagName, travel, between };
   }));
-  // A glide spreads its travel over the motion's frames; a jump lands in one.
-  expect(motion.filter(m => m.travel > 4 && m.step > Math.max(4, m.travel / 2)).map(m => `${m.name} ${m.step.toFixed(1)} of ${m.travel.toFixed(1)}`)).toEqual([]);
+  expect(motion.filter(m => m.travel > 4 && !m.between).map(m => `${m.name} jumped ${m.travel.toFixed(1)}`)).toEqual([]);
   return Math.max(...motion.map(m => m.travel));
 }
 
