@@ -5,7 +5,7 @@ import { logRuns, logTurns, openingSummary, type LogPart } from "./playLog.ts";
 import { opponentsOf, printedCard } from "./playModel.ts";
 
 /** A card by its oracle id, with its full print and the table's preview. */
-function logCard(view: PlaytestView, oracle: string, name: string): PlayLogCard {
+export function logCard(view: PlaytestView, oracle: string, name: string): PlayLogCard {
   return { key: oracle, name, image: view.session.cards[oracle]?.image_normal, preview: () => printedCard(view, oracle) };
 }
 const part = (view: PlaytestView) => (p: LogPart) => (typeof p === "string" ? p : logCard(view, p.oracle, p.name));

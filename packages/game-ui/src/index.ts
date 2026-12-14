@@ -24,8 +24,7 @@ export { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 export type * from './play-model.ts';
 export { Gallery, GalleryBar } from './Gallery.tsx';
 export { GALLERY_DISPLAY, galleryDisplay, type GalleryDisplay } from './gallery-display.ts';
-export { LibraryView, type LibraryPlacement, type LibraryRow } from './LibraryView.tsx';
-export { CenterStage } from './CenterStage.tsx';
+export { CenterStage, type LibraryPlacement, type LibraryRow } from './CenterStage.tsx';
 export { PLAY_MANA, boardSeats, decodeHandles, effectBoard, groupEffects, markGroups, guardAdapter, PLAY_EFFECT_ENDS, readOnlyAdapter, viewerModel } from './play-model.ts';
 export { DieShape, type PlayDieSides } from './PlayDie.tsx';
 export { coinSummary, type CoinFace, type CoinResult } from './coin-result.ts';
@@ -37,6 +36,7 @@ export { TableAction, TableActionFind, TableActionGroup, TableActionHeading, Tab
 export { CountPrompt } from './CountPrompt.tsx';
 export { HotkeySheet } from './HotkeySheet.tsx';
 export { TableKeep, TableMulligan, TableSetAside, TableSetAsideMark } from './TableOpening.tsx';
+export { FloatPanel, placeFloat, float, type FloatSource, type FloatSide } from './FloatPanel.tsx';
 export { TableMenu, useTableMenu } from './TableMenu.tsx';
 export type { TableMenuItem } from './TableMenu.tsx';
 export { useDismiss } from './play-dismiss.ts';

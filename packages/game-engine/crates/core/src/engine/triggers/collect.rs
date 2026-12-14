@@ -738,9 +738,10 @@ fn collect_triggers(
             });
         }
         let mut seen = BTreeSet::new();
+        let batch = TriggerOccurrenceId::Batch(occurrence.id.clone());
         for witness in witnesses {
             txn.collect_designation_trigger(&occurrence.id, &witness)?;
-            txn.collect_delayed_triggers(before, &occurrence.id, &witness)?;
+            txn.collect_delayed_triggers(before, &batch, &witness)?;
             if witness.enters()
                 || matches!(
                     witness,
@@ -780,7 +781,7 @@ fn collect_triggers(
                         member: witness.committed_member(|| witness.actual_member(members)),
                         seen: &mut seen,
                     }),
-                    TriggerOccurrenceId::Batch(occurrence.id.clone()),
+                    batch.clone(),
                     witness,
                 )?;
             }

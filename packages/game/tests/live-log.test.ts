@@ -73,28 +73,18 @@ test('the opening replays from its tally: mulligans, keeps and the kept hand', (
   assert.equal(panel.totals.label, 'Game');
 });
 
-test('a card revealed from an opening hand is logged for its owner by Oracle identity', () => {
-  const setup = (known: [number, string][]) => view({
-    known_searched_hand: known,
-    setup: { round: 0, phase: 'opening_actions', players: [{ player: 0, kept: true, mulligans_taken: 0 }, { player: 1, kept: true, mulligans_taken: 0 }] } as unknown as NonNullable<View['setup']>,
-  });
-  const log = read(setup([]), setup([[1, 'bear']]), setup([[1, 'bear'], [1, 'relic'], [0, 'bear']]), view({ turn: 1, step: 'upkeep', known_searched_hand: [[1, 'bear'], [1, 'relic'], [0, 'bear']] }));
-  assert.deepEqual(lines(log), ['You: Kept 7', 'Seat 2: Kept 7', 'Seat 2: Revealed [Bear]', 'Seat 2: Revealed [Relic]', 'You: Revealed [Bear]']);
-});
-
-test('an in-game hand reveal is logged and shown once; a returning cast or the viewer\'s own look is not', () => {
-  const known = (...rows: [number, string][]) => view({ known_searched_hand: rows });
-  const casting = view({ known_searched_hand: [[1, 'bear']], objects: [card('s1', 'relic', stack, 1)], stack: [spell('s1', 1, { cast_complete: false })] });
-  const mine = view({ known_searched_hand: [[1, 'bear'], [0, 'bear']], stack: [spell('s9', 0)] });
-  // Seat 2 reveals a Bear, then Relic leaves its hand to be cast and the cast reverses; you reveal; your spell shows you Seat 2's Alpha.
-  const trail = steps(known(), known([1, 'bear']), casting, known([1, 'bear'], [1, 'relic']), mine, view({ known_searched_hand: [[1, 'bear'], [0, 'bear'], [1, 'alpha']] }));
-  assert.deepEqual(lines(observeLog(null, 'match', trail)), ['Seat 2: Revealed [Bear]', 'You: Revealed [Bear]']);
+test('core\'s reveal events log zone, cards and source as sent and queue one table beat each, never on a reload', () => {
+  const a = view({ objects: [card('p1', 'relic', field)] }), b = view({ objects: [card('p1', 'relic', field)] });
+  const [first, second] = steps(a, b);
+  const trail = [first!, { ...second!, events: [
+    { kind: 'revealed' as const, player: 1, from: { zone: 'hand' as const, owner: 1 }, cards: ['bear', 'alpha'], source: 'p1' },
+    { kind: 'revealed' as const, player: 0, from: { zone: 'library' as const, owner: 0 }, cards: ['bravo'], source: null }] }];
+  assert.deepEqual(lines(observeLog(null, 'match', trail)), ['Seat 2: Hand: [Bear], [Alpha] · [Relic]', 'You: Library: [Bravo]']);
   const feed = observeReveals(null, 'match', trail);
-  assert.deepEqual(feed.queue.map(({ player, from, cards }) => ({ player, from, cards })),
-    [{ player: 1, from: 'hand', cards: ['bear'] }, { player: 0, from: 'hand', cards: ['bear'] }]);
+  assert.deepEqual(feed.queue.map(({ player, from, cards, source }) => [player, from, cards, source?.handle ?? null]),
+    [[1, 'hand', ['bear', 'alpha'], 'p1'], [0, 'library', ['bravo'], null]]);
   assert.deepEqual(dismissReveal(feed, 0).queue.map((r) => r.player), [0]);
-  // Across a resume gap another player's new row may be your private look: nothing shows.
-  assert.deepEqual(observeReveals(null, 'match', [trail[0]!, { ...trail[1]!, cursor: String(BigInt(trail[1]!.cursor) + 2n) }]).queue, []);
+  assert.deepEqual(observeReveals(null, 'match', trail.slice(1)).queue, []);
 });
 
 test('your draws name their cards; another player\'s draws are a count, never a card', () => {
@@ -185,9 +175,8 @@ test('deaths, discards, mills and tokens read by where a card came from', () => 
   // Seat 2's hand shrank by one: one card was discarded; the other left the library.
   const b = view({ objects: [card('g1', 'bear', yard(1), 1), card('g2', 'alpha', yard(1), 1), card('g3', 'bravo', yard(1), 1),
     card('t1', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } }), card('t2', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } })],
-  players: [seat(0), seat(1, { hand_count: 4, library_count: 39 })], revealed_library_cards: [[1, 'relic']] });
-  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]',
-    'Seat 2: Revealed [Relic] from the library']);
+  players: [seat(0), seat(1, { hand_count: 4, library_count: 39 })] });
+  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]']);
 });
 test('a move the host says was replaced reads where it would have gone and why', () => {
   const exile: Zone = { zone: 'exile' };

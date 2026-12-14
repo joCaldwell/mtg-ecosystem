@@ -165,14 +165,14 @@ const stackName = (card: PlayCard) => card.onStack?.name ?? card.face.name;
 function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
   const info = card.onStack;
   return <div className={styles.facts}>
-    {banner && card.face.text && <span className={styles.text}>{card.face.text}</span>}
+    {banner && card.face.text && <span className={styles.text}><PlayManaText text={card.face.text} /></span>}
     {info?.targets?.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
       {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
       {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
       {target.gone && <span className={styles.hidden}> (gone)</span>}
     </span>)}
     {info?.lines?.map((line, i) => <span key={i} className={styles.line}><PlayManaText text={line} /></span>)}
-    {info?.casting && <span className={styles.line}>Being cast</span>}
+    {info?.casting && <span className={styles.line}>{info.casting}</span>}
   </div>;
 }
 
@@ -548,7 +548,7 @@ export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle 
   const drop = useDrop({ zone: zone.id }, false);
   const play = usePlay();
   const top = zone.cards.at(-1) ?? order?.cards[0];
-  const name = top ? top.onStack?.name ?? top.face.name : null;
+  const name = top ? `${stackName(top)}${top.onStack?.copy ? ' · copy' : ''}` : null;
   const count = zone.cards.length + (order?.cards.length ?? 0);
   const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
   return <div ref={drop.ref} className={styles.peek} {...drop.state} {...drop.handlers} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>

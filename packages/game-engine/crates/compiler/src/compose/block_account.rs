@@ -133,6 +133,7 @@ use crate::resolution::{
 };
 use crate::rules::{each_other_player, listed_player_group};
 
+mod copy_retarget;
 mod discourse;
 mod groups;
 use groups::{SpellMention, spell_mentions};
@@ -202,9 +203,10 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     if !face.ok || face.lines.iter().any(|line| !line.ok) {
         return Ok(Err(no("face:unparsed")));
     }
-    let Ok(typed) = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities") else {
+    let Ok(mut typed) = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities") else {
         return Ok(Err(no("face:abilities")));
     };
+    copy_retarget::join_copy_retargets(&mut typed);
     kept_unit_rule(&typed)?;
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
@@ -655,6 +657,24 @@ fn adds_types(sentence: &ast::Sentence) -> bool {
 /// The one step of a sentence that creates a token.
 fn created_token(sentence: &ast::Sentence) -> Option<usize> {
     one_step(sentence, |step| matches!(step, ast::Effect::CreateToken(_)))
+}
+
+/// CR 707.10c: a trailing retarget sentence continues the copy, even
+/// when that instruction ends the body of a delayed trigger.
+fn optional_retarget(mut sentence: &ast::Sentence) -> bool {
+    while let [ast::Effect::CreateDelayedTrigger(delayed)] = sentence.steps.as_slice() {
+        let Some(last) = delayed.effects.last() else {
+            return false;
+        };
+        sentence = last;
+    }
+    one_step(sentence, |step| {
+        matches!(step, ast::Effect::CopyStackObject(copy)
+        if copy.retarget.as_ref().is_some_and(|choice| {
+            choice.optional.is_some() && matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
+        }))
+    })
+    .is_some()
 }
 
 fn one_step(sentence: &ast::Sentence, predicate: impl Fn(&ast::Effect) -> bool) -> Option<usize> {
@@ -1689,6 +1709,8 @@ struct Walker<'a> {
     kind: &'a str,
     /// The trigger, whose discriminant is the role of its event object.
     trigger: Option<&'a ast::Trigger>,
+    /// False in a quoted grant or a reflexive trigger's own scope.
+    printed_block: bool,
     /// The trigger matches one or more objects at once.
     grouped: bool,
     /// CR 608.2c: each accounted node's printed start (`None` when the
@@ -2283,6 +2305,7 @@ fn refs(
         tree,
         kind,
         trigger,
+        printed_block: printed,
         grouped: trigger.is_some_and(ast::Trigger::grouped),
         starts,
         player_rows: match typed {
@@ -2858,6 +2881,7 @@ impl<'a> Walker<'a> {
                 return Err(no("scope:nested-ability"));
             }
             let mut body = self.clone();
+            body.printed_block = false;
             body.slots.clear();
             body.player_rows.clear();
             body.player_anaphors.clear();
@@ -3363,14 +3387,36 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// The object named directly by this trigger, outside any nested event.
+    fn trigger_subject_role(&self) -> Option<EventObjectRole> {
+        Self::subject_role(&self.event_objects)
+    }
+
+    fn subject_role(mentions: &[(String, EventObjectRole)]) -> Option<EventObjectRole> {
+        mentions
+            .iter()
+            .find(|(path, _)| path == "/trigger/what")
+            .map(|(_, role)| *role)
+    }
+
+    /// CR 603.7: the innermost delayed event shadows the printed trigger.
+    fn cast_subject(&self, path: &str) -> bool {
+        let delayed;
+        let (trigger, mentions) = if let Some((_, body)) = self.delayed_body(path) {
+            delayed = trigger_object_mentions(&body.trigger, "/trigger");
+            (Some(body.trigger.as_ref()), &delayed)
+        } else {
+            (self.trigger, &self.event_objects)
+        };
+        matches!(trigger, Some(ast::Trigger::Cast(_)))
+            && Self::subject_role(mentions) == Some(EventObjectRole::CastSpell)
+    }
+
     fn source_event_role(&self) -> Option<EventObjectRole> {
         if !self.source_event {
             return None;
         }
-        self.event_objects
-            .iter()
-            .find(|(path, _)| path == "/trigger/what")
-            .map(|(_, role)| *role)
+        self.trigger_subject_role()
     }
 
     fn is_event_source(&self, event: &ResolvedRefEventObject) -> bool {
@@ -3658,19 +3704,13 @@ impl<'a> Walker<'a> {
                         self.refer(path.to_owned(), source());
                     }
                 }
-                // CR 601.2i, 707.10: the explicit cast-event operand of
-                // "copy it" names this spell's stack invocation. Permanent
-                // spells have separate copy resolution rules (CR 707.10f).
+                // CR 601.2i, 603.7, 707.10f: the cast event names the spell
+                // on the stack, including a permanent spell. A delayed
+                // trigger's body has its own event.
                 Reference::Object(ObjectRef::TriggerEventObject(object))
-                    if !self.permanent
-                        && object.event == ast::ObjectRefTriggerEventObjectEvent::Cast
-                        && matches!(self.trigger, Some(ast::Trigger::Cast(_)))
-                        && self.source_event_role() == Some(EventObjectRole::CastSpell)
-                        && matches!(
-                            path.strip_suffix("/what")
-                                .and_then(|step| self.paths.effect(step)),
-                            Some(ast::Effect::CopyStackObject(_))
-                        ) =>
+                    if object.event == ast::ObjectRefTriggerEventObjectEvent::Cast
+                        && self.printed_block
+                        && self.cast_subject(path) =>
                 {
                     self.refer(path.to_owned(), event_object(EventObjectRole::CastSpell));
                 }
@@ -4907,16 +4947,7 @@ fn spans(
                         "You may choose new targets for the copy."
                             | "You may choose new targets for the copies."
                             | "You may choose a new target for the copy."
-                    ) && effects.get(kept_len - 1).is_some_and(|before| {
-                        one_step(before, |step| {
-                            matches!(step, ast::Effect::CopyStackObject(copy)
-                            if copy.retarget.as_ref().is_some_and(|choice| {
-                                choice.optional.is_some()
-                                    && matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
-                            }))
-                        })
-                        .is_some()
-                    })
+                    ) && effects.get(kept_len - 1).is_some_and(optional_retarget)
                 }) {
                     // CR 707.10c: a printed retarget sentence can continue
                     // the preceding instruction's copy.
