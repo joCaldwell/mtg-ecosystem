@@ -180,7 +180,7 @@ fn core_cost_mechanics_table() {
             ],
             "empty; 0H Ghave, Guru of Spores; 0B Power Conduit; 0B Plains; 0B Swamp; 0B Forest*4; 0B Grizzly Bears; 0B Power Conduit; 0H Protection Magic; 0B Plains*2",
             "cast 0; pay 2..=6; settle; act 0; pay 7; req; chk offer_objs=0; pickc 0; settle; act 1; mode 1; t 8; req; chk offer_objs=0; pickc 0; settle; \
-             play 10 t=0 pay=11,12; chk ctr 0:+1=3; chk ctr 0:shield=1; act 9; mode 1; t 8; req; pickc 0; req; chk reason=ChooseValue; recover; pick 1; settle",
+             play 10 t=0 pay=11,12; chk ctr 0:+1=3; chk ctr 0:shield=1; act 9; mode 1; t 8; req; pickc 0; req; chk reason=ChooseValue; chk title 0=Power Conduit; recover; pick 1; settle",
             "ctr 0:+1=3; ctr 0:shield=0; tok 0=1; ctr 8:+1=2",
         ),
         (
@@ -413,7 +413,11 @@ fn cycling_flashback_and_concession_during_announcement() {
     let mut abandoned = g.fork();
     exec(&mut abandoned, "cast 0; pay -; restore");
     check(&abandoned, "stack=0; zone 0=G0");
-    exec(&mut g, "play 0 pay=3,4,5 check");
+    // CR 400.2, 702.34a: a cast from the graveyard publishes its move to every seat.
+    let moves = g.capture_moves(|g| exec(g, "play 0 pay=3,4,5 check"));
+    let yard = Zone::Graveyard { owner: PlayerId(0) };
+    let want = [(yard, Zone::Stack, true, true)];
+    assert!(moves[..2].iter().all(|m| m == &want), "{moves:?}");
     check(&g, "zone 0=E; hand 0=1; life 1=38; can_cast 0=n");
 
     // Corrosive Gale: concession during X or hybrid finishes validly; forged hybrid-before-X rejected.

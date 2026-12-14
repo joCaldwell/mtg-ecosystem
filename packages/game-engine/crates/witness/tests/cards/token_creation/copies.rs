@@ -103,13 +103,20 @@ fn copies_for_each_opponent() {
         "atk 0->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; to PostcombatMain",
         "life 2=36; life 3=36; tok 0=0",
     );
-    // CR 603.7e: granted myriad's delayed trigger exiles the copies.
-    run(
+    // CR 603.7e: granted myriad's delayed trigger exiles the copies; its
+    // Effects row reads the reminder's own sentence (CR 603.7, 207.2).
+    let mut g = setup(
         &[LEGION_LOYALTY, GRAVECRAWLER],
         "0B Legion Loyalty; 0B Gravecrawler",
-        "atk 1->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; to PostcombatMain",
-        "life 2=38; life 3=38; tok 0=0",
     );
+    exec(
+        &mut g,
+        "atk 1->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; settle",
+    );
+    assert!(g.visible_effects(PlayerId(0)).unwrap().iter().any(|e| matches!(e,
+        VisibleEffect::DelayedTrigger { text: Some(t), .. } if t == "Exile the tokens at end of combat.")));
+    exec(&mut g, "to PostcombatMain");
+    check(&g, "life 2=38; life 3=38; tok 0=0");
     // CR 113.7: the granted trigger's choice reads its granting line.
     run(
         &[LEGION_LOYALTY, GRAVECRAWLER],

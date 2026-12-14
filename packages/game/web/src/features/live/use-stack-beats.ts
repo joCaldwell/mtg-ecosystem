@@ -1,21 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { decodeHandles, departPeek, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
-import type { DecisionRequest } from '../../decisions/controls.ts';
 import type { TrailStep } from '../../session/read-state.ts';
-import { beatLength, beatPhases, decisionBudget, owedBy, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
-import { seatHandle, type View } from '../../presentation/live-play.ts';
+import { beatLength, beatPhases, decisionBudget, enqueue, owedBy, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
+import { counterName, seatHandle, type View } from '../../presentation/live-play.ts';
 import styles from './StackBeats.module.css';
 
-type Counter = Extract<DecisionRequest['reason'], { reason: 'counter_removal_cost' }>['counter'];
-function counterName(counter: Counter): string {
-  switch (counter.counter) {
-    case 'plus_one_plus_one': return '+1/+1';
-    case 'minus_one_minus_one': return '-1/-1';
-    case 'keyword': return counter.keyword.replaceAll('_', ' ');
-    case 'named': return counter.name;
-    default: return counter.counter;
-  }
-}
 
 /** What the stack section shows while beats play: a stack and dots behind
  * the latest view, which everything else on the table already shows. */
@@ -72,17 +61,20 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     // A gap (a resume read) has no events: the table snaps to it, and so
     // does Instant.
     const snap = from < 0 || speed === 'instant';
-    const beats = snap ? [] : trail.slice(from + 1).flatMap((step, i) => {
+    // A step can resize a hand with no beat of its own (a cast from a hidden hand).
+    let all: StackBeat[] = [...state.queue];
+    if (!snap) trail.slice(from + 1).forEach((step, i) => {
       const prev = trail[from + i]!, before = stackAt(prev), after = stackAt(step);
-      return before && after && step.events.length + (step.observation.view.passed?.length ?? 0) > 0
-        ? stepBeats(step.cursor, { view: prev.observation.view, stack: before }, { view: step.observation.view, stack: after }, step.events) : [];
+      all = enqueue(all, prev.observation.view, step.observation.view, before && after && step.events.length + (step.observation.view.passed?.length ?? 0) > 0
+        ? stepBeats(step.cursor, { view: prev.observation.view, stack: before }, { view: step.observation.view, stack: after }, step.events) : []);
     });
+    const queued = all.slice(0, state.queue.length), beats = all.slice(state.queue.length);
     const onScreen = state.queue.at(-1)?.settled ?? (from < 0 ? null : stackAt(trail[from]!)) ?? [];
     const arriving = withArrivals(onScreen, beats);
     // What leaves the board is gone once this view commits: keep a copy now.
     if (arriving.length && scope.current) fx.current.capture(scope.current, arriving);
     now = snap ? { seen: last, queue: [], shown: null, fresh: [], ...(state.queue.length ? { dropped: true as const } : {}) }
-      : { seen: last, queue: [...state.queue, ...arriving], shown: state.shown ?? (arriving[0] ? opening(arriving[0]) : null), fresh: arriving };
+      : { seen: last, queue: [...queued, ...arriving], shown: state.shown ?? (arriving[0] ? opening(arriving[0]) : null), fresh: arriving };
     setState(now);
   }
   // New objects wait hidden for their landing, from the first paint.

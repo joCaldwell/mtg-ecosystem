@@ -716,9 +716,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     wasListed.current = Boolean(listed);
   }, [listed]);
-  // While triggers are ordered only the peek or Esc closes the list: a press
-  // on the bar must not move the bar from under it.
-  useOverlayDismiss(asideRef, Boolean(listed), closeList, peekButton, ordering);
+  // A press on the bar or the stage leaves the list open: closing it under
+  // the press recentres them, and the click lands beside its button or card.
+  // While triggers are ordered only the peek or Esc closes it.
+  const listKept = useMemo(() => [peekButton, promptRef, stageBarRef, stageRef], []);
+  useOverlayDismiss(asideRef, Boolean(listed), closeList, listKept, ordering);
   // The list hangs under the peek, over the board's right side; opened from
   // the keyboard, focus moves to its first object.
   const [listTop, setListTop] = useState(0);

@@ -1118,8 +1118,9 @@ fn check_one(g: &Game, raw: &str) {
             let obj = g.current(resolve_obj(g, arg)).unwrap();
             assert_eq!(obj.phased_out.is_some(), parse_bool(rhs), "{raw}");
         }
-        // `instr S=T`: seat S's pending decision shows instruction text T.
+        // `instr S=T` / `title S=T`: seat S's pending decision shows instruction text / title T.
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
+        "title" => assert_eq!(context().name, rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
         // `choosing V=C,M,N`: seat V sees C choose for M, N picks shown; `-` if none.
         "choosing" => {

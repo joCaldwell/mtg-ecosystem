@@ -8695,6 +8695,80 @@
           }
         ]
       },
+      "ClauseAt": {
+        "description": "Where a clause belongs on its face: a block's delayed or reflexive\ntrigger, or one grant change of a static ability or of a grant step\n(`Definition::grant_steps`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "block": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "followup",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "block"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "static",
+                "type": "string"
+              },
+              "static_ability": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "static_ability",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "step",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "step",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Cmp": {
         "enum": [
           "at_least",
@@ -16769,6 +16843,23 @@
         ],
         "type": "string"
       },
+      "SourceClause": {
+        "additionalProperties": false,
+        "description": "The printed text of one ability within its block.",
+        "properties": {
+          "at": {
+            "$ref": "#/definitions/ClauseAt"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
       "SourceLabels": {
         "additionalProperties": false,
         "description": "CR702.3: defender is a static prohibition on declaring this creature as\nan attacker. Power and continuous-control eligibility do not override it.\nExact normalized source blocks and compiler index bindings, never executable text.",
@@ -16784,6 +16875,13 @@
           "blocks": {
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "clauses": {
+            "description": "CR 603.7, 603.12, 113.10: a block's own printed clause for a\nfollow-up trigger or a quoted grant, sorted by `at`; a block with\nnone shows its line.",
+            "items": {
+              "$ref": "#/definitions/SourceClause"
             },
             "type": "array"
           },
@@ -45425,6 +45523,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "quiet": {
+            "description": "CR 111.3, 111.10, 613.1f: a face-up battlefield recipe token\nwhose printed abilities still match and have no static or triggered\nrows. Keywords are separate (`keywords`), as are granted abilities.\nAbsence gives no proof.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -64694,6 +64796,32 @@
         ],
         "type": "object"
       },
+      "VisibleAttack": {
+        "additionalProperties": false,
+        "description": "One declared attacker and what it attacks (CR 508.1b).",
+        "properties": {
+          "attacker": {
+            "type": "string"
+          },
+          "defender": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "planeswalker": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "attacker",
+          "defender"
+        ],
+        "type": "object"
+      },
       "VisibleAttacker": {
         "additionalProperties": false,
         "properties": {
@@ -64730,6 +64858,23 @@
           "defender",
           "blocked",
           "blockers"
+        ],
+        "type": "object"
+      },
+      "VisibleBlock": {
+        "additionalProperties": false,
+        "description": "One declared blocker and one attacker it blocks (CR 509.1a).",
+        "properties": {
+          "attacker": {
+            "type": "string"
+          },
+          "blocker": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "blocker",
+          "attacker"
         ],
         "type": "object"
       },
@@ -67243,6 +67388,48 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 508.1: the attack declaration, in declaration order, before any\ntrigger it causes. Creatures put onto the battlefield attacking never\n\"attacked\" (CR 508.4) and appear in none. `combat` in the view stays\nthe authority; this event only places and attributes log lines.",
+            "properties": {
+              "attacks": {
+                "items": {
+                  "$ref": "#/definitions/VisibleAttack"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "attackers_declared",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "attacks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 509.1: one block declaration, one row per blocker and attacker it\nblocks. Blocks by effect are not declared (CR 509.4) and appear in\nnone. `combat` in the view stays the authority.",
+            "properties": {
+              "blocks": {
+                "items": {
+                  "$ref": "#/definitions/VisibleBlock"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "blockers_declared",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "blocks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone (`looked`, 701.20e). A player's own\nprivate looks emit nothing. Like every event it is absent from resume\nreads, from seats whose view did not change, from replayed rows and\nfrom a view too large to carry it, so no reveal is guaranteed here.",
             "properties": {
               "cards": {
@@ -67337,6 +67524,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "quiet": {
+            "description": "CR 111.3, 111.10, 613.1f: a face-up battlefield recipe token\nwhose printed abilities still match and have no static or triggered\nrows. Keywords are separate (`keywords`), as are granted abilities.\nAbsence gives no proof.",
+            "type": "boolean"
           }
         },
         "required": [
