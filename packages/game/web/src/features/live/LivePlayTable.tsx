@@ -449,11 +449,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (opened?.identity === identity) return;
       pickOpened.current = { identity, board: pickBoard };
       setFocus(pickBoard);
-    } else if (opened && opened.identity !== identity) {
+    } else if (opened && splitBoard === undefined && (opened.identity !== identity || (!current && request?.player !== view.viewer))) {
+      // Moved on: a new decision, or another seat's turn to decide.
       pickOpened.current = null;
       setFocus((focus) => (focus === opened.board ? null : focus));
     }
-  }, [identity, pickBoard]);
+  }, [identity, pickBoard, splitBoard, current, request?.player, view.viewer]);
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
