@@ -107,7 +107,8 @@ impl RulesTxn {
         &self,
         object: ObjectId,
         sources: Option<&[CardId]>,
-    ) -> Result<impl Iterator<Item = CombatRequirement<PlayerId>>, String> {
+    ) -> Result<impl Iterator<Item = (RequirementSource, CombatRequirement<PlayerId>)>, String>
+    {
         combat_requirements(self, object, sources)
     }
 
@@ -428,7 +429,10 @@ fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<Ob
         {
             continue;
         }
-        let requirements: Vec<_> = txn.combat_requirements(object.id, None)?.collect();
+        let requirements: Vec<_> = txn
+            .combat_requirements(object.id, None)?
+            .map(|(_, rule)| rule)
+            .collect();
         if requirements.iter().any(|rule| match rule {
             CombatRequirement::CantAttackOrBlock => true,
             CombatRequirement::CantAttack => attacking,
@@ -462,13 +466,24 @@ fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<Ob
     }
     Ok(creatures)
 }
+/// Who imposes a combat requirement: a static ability's source, or the
+/// resolved effect's source and the face whose program created it.
+#[derive(Clone, Copy)]
+pub(super) enum RequirementSource {
+    Static(ObjectId),
+    Effect(ObjectId, copiable_identity::ValuesKey),
+}
 fn combat_requirements(
     txn: &RulesTxn,
     object: ObjectId,
     sources: Option<&[CardId]>,
-) -> Result<impl Iterator<Item = CombatRequirement<PlayerId>>, String> {
+) -> Result<impl Iterator<Item = (RequirementSource, CombatRequirement<PlayerId>)>, String> {
     use CombatProhibitionScope as S;
-    let mut requirements = txn.combat_statics(object, sources)?;
+    let mut requirements: Vec<_> = txn
+        .combat_statics(object, sources)?
+        .into_iter()
+        .map(|(source, rule)| (RequirementSource::Static(source), rule))
+        .collect();
     let mut creature = None;
     let mut values = None;
     for effect in &txn.state.rules.effects {
@@ -519,7 +534,10 @@ fn combat_requirements(
                 }
             }
         {
-            requirements.push(*restriction);
+            requirements.push((
+                RequirementSource::Effect(effect.origin.source, effect.origin.source_key),
+                *restriction,
+            ));
         }
     }
     Ok(requirements.into_iter())
@@ -528,7 +546,7 @@ fn block_capacity(txn: &RulesTxn, blocker: ObjectId) -> Result<u32, String> {
     Ok(txn
         .combat_statics(blocker, None)?
         .into_iter()
-        .fold(1u32, |count, rule| match rule {
+        .fold(1u32, |count, (_, rule)| match rule {
             CombatRequirement::AdditionalBlocks(extra) => count.saturating_add(extra),
             CombatRequirement::UnlimitedBlocks => u32::MAX,
             _ => count,
@@ -740,7 +758,7 @@ fn attack_requirements(
 ) -> Result<(u32, BTreeMap<PlayerId, u32>), String> {
     let mut ordinary = 0;
     let mut directed = BTreeMap::new();
-    for requirement in txn.combat_requirements(object, None)? {
+    for (_, requirement) in txn.combat_requirements(object, None)? {
         match requirement {
             CombatRequirement::AttackEachCombat => ordinary += 1,
             // CR 508.1d, 800.4a: a departed seat has no candidate edge.
@@ -866,20 +884,24 @@ fn require_best_attacks(slots: &mut [Slot], rules: &mut Vec<JointRule>, edges: V
         for e in edges {
             weights[e.slot as usize] = e.weight;
         }
-        if weights.iter().copied().map(i64::from).sum::<i64>() == least {
-            for (slot, weight) in slots.iter_mut().zip(weights) {
-                slot.min = u32::from(weight > 0);
-            }
-        } else {
+        let every = weights.iter().copied().map(i64::from).sum::<i64>() == least;
+        // A weight above one also keeps the count of requirements beside
+        // `slot.min`, for the shortfall a rejected draft reports.
+        if !every || weights.iter().any(|w| *w > 1) {
             rules.push(JointRule::Filled {
                 slots: weights
-                    .into_iter()
+                    .iter()
                     .enumerate()
-                    .flat_map(|(i, w)| std::iter::repeat_n(i as u32, w as usize))
+                    .flat_map(|(i, w)| std::iter::repeat_n(i as u32, *w as usize))
                     .collect(),
                 min: least as u32,
                 max: u32::MAX,
             });
+        }
+        if every {
+            for (slot, weight) in slots.iter_mut().zip(weights) {
+                slot.min = u32::from(weight > 0);
+            }
         }
     }
 }
@@ -906,7 +928,8 @@ fn combat_damage_amount(txn: &RulesTxn, source: ObjectId) -> Result<Quantity, St
 fn assigns_with_toughness(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
     Ok(txn
         .combat_statics(source, None)?
-        .contains(&CombatRequirement::AssignCombatDamageWithToughness))
+        .iter()
+        .any(|(_, rule)| *rule == CombatRequirement::AssignCombatDamageWithToughness))
 }
 fn recipients(txn: &RulesTxn, source: ObjectId) -> Vec<ObjectId> {
     let combat = &txn.state.rules.combat;
@@ -1107,6 +1130,14 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                             .max()
                             .unwrap_or(0);
                         min = u32::from(best > 0);
+                        // As in `require_best_attacks`: the slot's weight.
+                        if best > 1 {
+                            rules.push(JointRule::Filled {
+                                slots: vec![slots.len() as u32; best as usize],
+                                min: best,
+                                max: u32::MAX,
+                            });
+                        }
                         allowed = row
                             .into_iter()
                             .filter(|e| e.weight >= best)
