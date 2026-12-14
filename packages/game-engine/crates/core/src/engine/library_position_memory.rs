@@ -17,6 +17,14 @@ impl RulesTxn {
         remember_revealed_library_top(self, object)
     }
 
+    /// CR 401.4: cards that enter one library together from other zones
+    /// take an order no other seat sees, so none of their positions stay
+    /// known.
+    #[inline]
+    pub(super) fn forget_batched_library_entrants(&mut self, occurrences: &[OccurrenceResult]) {
+        forget_batched_library_entrants(self, occurrences)
+    }
+
     #[inline]
     pub(crate) fn known_library_positions(
         &self,
@@ -132,6 +140,32 @@ fn forget_straddled_library_positions(
 fn remember_revealed_library_top(txn: &mut RulesTxn, object: ObjectId) {
     for knowledge in &mut txn.state.knowledge.visibility {
         knowledge.public_tucked_cards.insert(object);
+    }
+}
+fn forget_batched_library_entrants(txn: &mut RulesTxn, occurrences: &[OccurrenceResult]) {
+    let mut entrants: BTreeMap<PlayerId, BTreeSet<ObjectId>> = BTreeMap::new();
+    let moves = occurrences
+        .iter()
+        .flat_map(|o| o.actual.movement.iter().chain(&o.actual.movements));
+    for m in moves {
+        if let (Zone::Library { owner }, false) =
+            (m.destination, matches!(m.from, Zone::Library { .. }))
+        {
+            entrants.entry(owner).or_default().insert(m.successor);
+        }
+    }
+    let forgotten: BTreeSet<_> = entrants
+        .into_values()
+        .filter(|e| e.len() > 1)
+        .flatten()
+        .collect();
+    for knowledge in &mut txn.state.knowledge.visibility {
+        knowledge
+            .public_tucked_cards
+            .retain(|id| !forgotten.contains(id));
+        knowledge
+            .looked_library
+            .retain(|id| !forgotten.contains(id));
     }
 }
 fn known_library_positions(
