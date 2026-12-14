@@ -1509,8 +1509,9 @@ fn validate_trigger_branch(
                     EventPattern::LeavesBattlefield {
                         object: pred,
                         without_dying,
+                        to,
                     } => {
-                        witness.leaves()
+                        witness.leaves_to(*to, controller)
                             && !(*without_dying && witness.dies())
                             && identity_holds(pred, subject, &identity(subject))
                     }

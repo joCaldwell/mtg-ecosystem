@@ -12126,6 +12126,17 @@
               "object": {
                 "$ref": "#/definitions/Pred"
               },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 603.6c: \"is put into [zone] from the battlefield\": the zone\nthe permanent's card moved to; none is any zone. A face-down\nexile still fires the trigger, but the exiled card is a new\nhidden object, so the effect finds no successor and does\nnothing (CR 400.7e, 406.3a; as for a milled face-down card)."
+              },
               "without_dying": {
                 "description": "\"Leaves the battlefield without dying\": not put into a graveyard\nfrom the battlefield (CR 700.4).",
                 "type": "boolean"
@@ -32200,6 +32211,17 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 603.6c: \"is put into [zone] from the battlefield\": the zone\nthe permanent's card moved to; none is any zone. A face-down\nexile still fires the trigger, but the exiled card is a new\nhidden object, so the effect finds no successor and does\nnothing (CR 400.7e, 406.3a; as for a milled face-down card)."
               },
               "without_dying": {
                 "description": "\"Leaves the battlefield without dying\": not put into a graveyard\nfrom the battlefield (CR 700.4).",
@@ -53451,6 +53473,17 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 603.6c: \"is put into [zone] from the battlefield\": the zone\nthe permanent's card moved to; none is any zone. A face-down\nexile still fires the trigger, but the exiled card is a new\nhidden object, so the effect finds no successor and does\nnothing (CR 400.7e, 406.3a; as for a milled face-down card)."
               },
               "without_dying": {
                 "description": "\"Leaves the battlefield without dying\": not put into a graveyard\nfrom the battlefield (CR 700.4).",

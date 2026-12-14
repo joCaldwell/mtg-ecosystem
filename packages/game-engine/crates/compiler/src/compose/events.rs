@@ -140,6 +140,11 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&enters.what)?;
         }
+        T::PutIntoZone(put) => {
+            reads(&["what", "from", "to"])?;
+            leave_destination(put).ok_or_else(|| trigger_field(name, "to"))?;
+            object(&put.what)?;
+        }
         T::Dies(dies) => {
             reads(&["what"])?;
             object(&dies.what)?;
@@ -367,6 +372,8 @@ enum Kind {
     Attacks,
     Leaves,
     LeavesWithoutDying,
+    /// CR 603.6c: "is put into [zone] from the battlefield".
+    LeavesTo(kir::HistoryZone),
     Blocks,
 }
 
@@ -382,10 +389,17 @@ impl Kind {
             Self::Leaves => EventPattern::LeavesBattlefield {
                 object,
                 without_dying: false,
+                to: None,
             },
             Self::LeavesWithoutDying => EventPattern::LeavesBattlefield {
                 object,
                 without_dying: true,
+                to: None,
+            },
+            Self::LeavesTo(zone) => EventPattern::LeavesBattlefield {
+                object,
+                without_dying: false,
+                to: Some(zone),
             },
             Self::Blocks => EventPattern::Blocks { blocker: object },
         }
@@ -591,6 +605,12 @@ pub(super) fn pattern(
             }
             T::Leaves(leaves) if only(event, &["what"]) => (Kind::Leaves, &leaves.what),
             T::Blocks(blocks) if only(event, &["what"]) => (Kind::Blocks, &blocks.what),
+            T::PutIntoZone(put) if only(event, &["what", "from", "to"]) => {
+                let Some(zone) = leave_destination(put) else {
+                    return Ok(None);
+                };
+                (Kind::LeavesTo(zone), &put.what)
+            }
             T::PutIntoGraveyard(put) if only(event, &["what", "from", "to"]) => {
                 let to_any_graveyard = matches!(
                     &*put.to,
@@ -962,6 +982,7 @@ pub(super) fn pattern(
             })
         }
         T::PutIntoGraveyard(_) => tiers(None, Err(unbound()), &|| single(trigger)),
+        T::PutIntoZone(_) => tiers(None, Err(unbound()), &|| single(trigger)),
         // CR 603.10a: "a card leaves your graveyard".
         T::LeavesZone(leaves) => tiers(None, Err(unbound()), &|| {
             let from = rules::cast_origin(&leaves.from).filter(|from| from.is_graveyard());
@@ -1114,6 +1135,7 @@ pub(super) fn pattern(
             Ok(Some(EventPattern::LeavesBattlefield {
                 object: subject(card, &leaves.what)?,
                 without_dying: leaves.without_dying.is_some(),
+                to: None,
             }))
         }),
         // CR 509.3a, 509.3b: a block or a blocking pair.
@@ -1920,4 +1942,27 @@ fn names_permanent(filter: &ast::ObjectFilter) -> bool {
         && all
             .iter()
             .any(|f| f.cls.is_some() || f.types.is_some() || f.subtypes.is_some())
+}
+
+/// CR 603.6c, 109.2: "[a permanent] is put into exile [from the
+/// battlefield]": the destination of a leaves-the-battlefield event, exile
+/// only. Without "from", the subject must be a permanent: no "card" class
+/// and no zone in its filter.
+pub(super) fn leave_destination(put: &ast::TriggerPutIntoZone) -> Option<kir::HistoryZone> {
+    use ast::ObjectFilterZoneChangeHistoryFrom as From;
+    let permanent = match put.what.as_ref() {
+        ast::ObjectRef::Filter(f) => f.filter.cls.is_none() && f.filter.zone.is_none(),
+        _ => true,
+    };
+    let from_battlefield = match put.from.as_deref() {
+        Some(From::ZoneRef(zone)) => {
+            zone.zone == ast::Zone::Battlefield && zone.owner.is_none() && zone.position.is_none()
+        }
+        Some(From::Anywhere) => false,
+        None => permanent,
+    };
+    if !from_battlefield || put.from_any_of.is_some() {
+        return None;
+    }
+    crate::rules::cast_origin(&put.to).filter(|zone| *zone == kir::HistoryZone::Exile)
 }
