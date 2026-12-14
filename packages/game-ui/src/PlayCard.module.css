@@ -229,6 +229,10 @@
    clear of the type line and text box; a text-only face keeps it low. */
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges,
 .card:not([data-text]) > .badges { inset-block-end: calc(var(--game-h) * .45); }
+/* A split's amount (PlayAmount) holds a band low on the card; the column
+   starts above it. On art the column already sits higher (above). */
+.slot:has(> [data-play-amount]) > .badges { inset-block-end: calc(var(--game-h) * .2 + 1.5 * clamp(.6875rem, calc(var(--game-w) * .13), .9375rem) + .4375rem); }
+.slot[data-tapped]:has(> [data-play-amount]) > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .3 + 1.5 * clamp(.6875rem, calc(var(--game-w) * .13), .9375rem) + .4375rem); }
 /* The untapped part of a partly tapped stack shows only its top under the
    tapped part (PlayTable.module.css .split): its column sits under the title. */
 [data-play-slot]:not([data-play-ids]) > .slot:not([data-tapped]) > .badges { inset-block-end: auto; inset-block-start: calc(var(--game-h) * .12); }

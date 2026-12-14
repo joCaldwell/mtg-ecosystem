@@ -1,0 +1,47 @@
+/* On a card: centred over its lower half, clear of the name line, the
+   badge column (lower-left, from 45% up) and the power/toughness corner. */
+.amount {
+  --amount-pad: .125rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .0625rem;
+  padding: var(--amount-pad);
+  border-radius: 999px;
+  background: rgb(10 10 10 / .92);
+  box-shadow: 0 0 0 1.5px var(--game-good), 0 .25rem .75rem rgb(0 0 0 / .5);
+  color: var(--game-text);
+  font: 700 .875rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  position: absolute;
+  z-index: 4;
+  inset-block-end: calc(var(--game-h) * .2);
+  inset-inline: 0;
+  inline-size: max-content;
+  margin-inline: auto;
+  font-size: clamp(.6875rem, calc(var(--game-w) * .13), .9375rem);
+}
+[data-tapped] > .amount { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .3); }
+.amount > button {
+  display: grid;
+  place-items: center;
+  inline-size: 1.5em;
+  block-size: 1.5em;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+.amount > button:hover:not(:disabled) { background: rgb(255 255 255 / .14); }
+.amount > button:disabled { color: var(--game-disabled, #6b6b6b); cursor: default; }
+.value {
+  min-inline-size: 1.4em;
+  padding-inline: .125em;
+  border-radius: .375em;
+  text-align: center;
+  outline: none;
+}
+.amount[data-zero] .value { color: var(--game-muted, #b0b0b0); }
+.value:focus-visible { box-shadow: 0 0 0 2px var(--game-text); }
