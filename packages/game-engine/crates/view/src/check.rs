@@ -267,6 +267,26 @@ impl Shape {
             changed
         };
         let fits = |p: &[Vec<u32>]| check_picks(&relaxed, &others, p).is_ok();
+        // The optimum keeping the most draft picks; the slots it fills
+        // differently from the draft (joint by construction).
+        let optimum = |open: Vec<WeightedPick>| -> Vec<u32> {
+            let n = slots.len() as u32 + 1;
+            let kept: Vec<WeightedPick> = open
+                .into_iter()
+                .map(|e| WeightedPick {
+                    weight: e.weight * n + u32::from(picks[e.slot as usize].contains(&e.candidate)),
+                    free: true,
+                    ..e
+                })
+                .collect();
+            let (_, optimum) = crate::free_assignment(&kept, &others, slots.len());
+            (0..slots.len() as u32)
+                .filter(|&i| {
+                    let at = &optimum[i as usize];
+                    !at.is_empty() && *at != picks[i as usize]
+                })
+                .collect()
+        };
         let mut unmet = Unmet::default();
         // Each rule's slots are joint on their own; the union is joint only
         // when every rule's is (a per-slot `min` always is).
@@ -308,8 +328,25 @@ impl Shape {
                                 && slots[s as usize].allowed.iter().any(|c| fits(&with(s, *c)))
                         })
                         .collect();
-                    joint &= open.len() <= deficit as usize;
-                    unmet.slots.extend(open);
+                    if open.len() < deficit as usize {
+                        // Closing it needs a swap: list the joint optimum.
+                        let distinct: BTreeSet<u32> = listed.iter().copied().collect();
+                        let edges = distinct.into_iter().flat_map(|slot| {
+                            let weight = listed.iter().filter(|l| **l == slot).count() as u32;
+                            slots[slot as usize].allowed.iter().map(move |&candidate| {
+                                WeightedPick {
+                                    slot,
+                                    candidate,
+                                    weight,
+                                    free: true,
+                                }
+                            })
+                        });
+                        unmet.slots.extend(optimum(edges.collect()));
+                    } else {
+                        joint &= open.len() <= deficit as usize;
+                        unmet.slots.extend(open);
+                    }
                 }
                 // One joint optimum under the other rules; a paid edge
                 // counts only if the draft elected it, and is never proposed.
@@ -346,20 +383,7 @@ impl Shape {
                         || !fits(&together)
                         || weight(&together) != best
                     {
-                        // The optimum keeping the most draft picks.
-                        let n = slots.len() as u32 + 1;
-                        let kept: Vec<WeightedPick> = open()
-                            .map(|e| WeightedPick {
-                                weight: e.weight * n + u32::from(chosen(e)),
-                                free: true,
-                                ..*e
-                            })
-                            .collect();
-                        let (_, optimum) = crate::free_assignment(&kept, &others, slots.len());
-                        unmet.slots.extend((0..slots.len()).filter_map(|i| {
-                            let gained = !optimum[i].is_empty() && optimum[i] != picks[i];
-                            gained.then_some(i as u32)
-                        }));
+                        unmet.slots.extend(optimum(open().copied().collect()));
                     } else {
                         unmet.slots.extend(single.iter().map(|e| e.slot));
                     }
