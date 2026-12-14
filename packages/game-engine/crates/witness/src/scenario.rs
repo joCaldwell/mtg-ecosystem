@@ -1123,6 +1123,8 @@ fn check_one(g: &Game, raw: &str) {
         // `instr S=T`: seat S's pending decision shows instruction text T.
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
+        // `title S=T`: seat S's pending decision is titled T.
+        "title" => assert_eq!(context().name, rhs, "{raw}"),
         // `seen V,O=N`: seat V identifies N cards in seat O's hand.
         "seen" => {
             let (viewer, owner) = arg.split_once(',').expect("seen V,O=N");

@@ -624,12 +624,11 @@ fn cost_candidate(
                 && (cost.action != Tap || !object.tapped)
         }
     };
-    // A returned token would cease to exist in the hand (CR 111.7), and
-    // a cost's payment receipt could not be checked; a token cannot pay a
-    // receipted return cost, so it is not offered there.
+    // CR 111.7, 704.5d: a token pays as a permanent before the next
+    // state-based actions make it cease to exist outside the battlefield.
     matches_zone
         && (!receipt
-            || matches!(cost.action, Tap | Sacrifice)
+            || cost.action.takes_permanents()
             || !txn.state.rules.tokens.contains_key(&object.id.card))
         && {
             let facts = txn.object_facts(object);
@@ -1493,10 +1492,11 @@ fn validate_paid_object(
                     }
                     // A resolving ability can retain its receipt after
                     // its controller and all cards they own have left. A
-                    // sacrificed token ceases to exist (CR 111.7).
+                    // sacrificed or returned token ceases to exist (CR 111.7).
                     None => {
                         !txn.is_live(player)
-                            || action == Sacrifice && txn.state.rules.tokens.contains_key(&id.card)
+                            || matches!(action, Sacrifice | ReturnToHand)
+                                && txn.state.rules.tokens.contains_key(&id.card)
                     }
                 }
         }
