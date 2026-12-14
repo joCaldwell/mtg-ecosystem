@@ -690,6 +690,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (ordering && !listOpen) { orderOpened.current = true; setListOpen(true); }
     else if (!ordering && orderOpened.current) { orderOpened.current = false; setListOpen(false); }
   }, [ordering]);
+  // So does a choice among stack objects alone (PlayAdapter.stackChoice);
+  // a list the player opened stays theirs.
+  const aiming = peeking && busy && Boolean(adapter.stackChoice);
+  const aimOpened = useRef(false);
+  useLayoutEffect(() => {
+    if (aiming && !listOpen) { aimOpened.current = true; setListOpen(true); }
+    else if (!aiming && aimOpened.current) { aimOpened.current = false; setListOpen(false); }
+  }, [aiming]);
   const peekButton = useRef<HTMLButtonElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const listId = useId();
@@ -723,7 +731,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     focusList.current = false;
   }, [listed, box, fit]);
   const peek = peeking && stack ? <PlayStackPeek key="peek" zone={stack} order={stackOrder} busy={busy} open={Boolean(listed)} list={listId} button={peekButton}
-    onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} /> : null;
+    onToggle={(keyboard) => { focusList.current = keyboard && !listed; aimOpened.current = false; setListOpen(!listed); }} /> : null;
   // The peek closes the band's first row: one keyed list with the seats, so
   // a row that reflows moves it without remounting it.
   const firstBreak = fit?.seatBreaks.indexOf(true) ?? -1;
