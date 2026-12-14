@@ -236,7 +236,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   const preset = presetName(stops);
   const chip = passed && (passed.running !== null || passed.last) ? <>
     <TableBarChip {...passedMenu.trigger}
-      aria-label={`Passed for you: ${passed.running ?? passed.last!.times}`} title={passed.running === null ? passed.last!.title : 'Passed for you'}
+      aria-label={`Passed for you: ${passed.running ?? `${passed.last!.name}${passed.last!.times > 1 ? ` ×${passed.last!.times}` : ''}`}`} title={passed.running === null ? passed.last!.title : 'Passed for you'}
       media={passed.running === null ? passed.last!.media : undefined} className={styles.passedChip}>
       {flash > 0 && <span key={flash} className={styles.flash} aria-hidden="true" />}
       <span aria-hidden="true">↷</span>
