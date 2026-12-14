@@ -209,7 +209,8 @@ function RowBody({ card, count }: { card: PlayCard; count: number }) {
   const [failed, setFailed] = useState(false);
   const retry = useRetry(() => setFailed(true));
   const art = failed || play.settings.textCards ? null : card.face.art;
-  const name = count > 1 ? `${stackName(card)} · ${card.onStack?.copy ? 'copy ' : ''}×${count}` : stackName(card);
+  const copy = card.onStack?.copy;
+  const name = `${stackName(card)}${count > 1 ? ` · ${copy ? 'copy ' : ''}×${count}` : copy ? ' · copy' : ''}`;
   return <span className={styles.row} style={seatStyle(card.onStack?.tone)}>
     <span className={styles.edge} aria-hidden="true" />
     <PlayEffectArt key={art ? retry.attempt : 'face'} image={art ?? card.face.image} onError={art ? retry.error : undefined}
@@ -548,7 +549,7 @@ export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle 
   const drop = useDrop({ zone: zone.id }, false);
   const play = usePlay();
   const top = zone.cards.at(-1) ?? order?.cards[0];
-  const name = top ? top.onStack?.name ?? top.face.name : null;
+  const name = top ? `${stackName(top)}${top.onStack?.copy ? ' · copy' : ''}` : null;
   const count = zone.cards.length + (order?.cards.length ?? 0);
   const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
   return <div ref={drop.ref} className={styles.peek} {...drop.state} {...drop.handlers} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>

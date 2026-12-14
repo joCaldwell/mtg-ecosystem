@@ -142,7 +142,7 @@ const list = (objects: readonly VisibleObject[]): LogPart[] => {
 
 const turnOf = (view: View) => (view.setup ? 0 : view.turn.number);
 const castingIn = (view: View): LiveLog['casting'] =>
-  Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete ? [[entry.spell, null]] : []));
+  Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete && !entry.spell_copy ? [[entry.spell, null]] : []));
 const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).map((outcome) => outcome.id));
 
 function advance(log: LiveLog, cursor: string, view: View, events: readonly VisibleTableEvent[]): LiveLog {
