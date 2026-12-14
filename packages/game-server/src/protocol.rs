@@ -358,7 +358,6 @@ pub struct PaymentActivation {
     pub output: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<mtg_contracts::Color>,
-    pub pool_after: mtg_core::ManaPool,
 }
 
 /// Core's whole-payment advice for the entry on the stack.
@@ -368,8 +367,11 @@ pub enum PaymentAdvice {
     None,
     Plan {
         stack: mtg_core::StackHandle,
-        #[schemars(length(min = 1, max = 32))]
+        #[schemars(length(max = 32))]
         activations: Vec<PaymentActivation>,
+        /// Explicit replacement reservations, at most one per cost symbol.
+        /// At least one activation or tap is required for a plan.
+        taps: Vec<mtg_core::TapPick>,
     },
     Answer {
         stack: mtg_core::StackHandle,
@@ -406,7 +408,12 @@ impl PaymentAdviceResponse {
         let advice = match payment_advice(catalog, &observation) {
             None => PaymentAdvice::None,
             Some(Core::Answer { stack, answer }) => PaymentAdvice::Answer { stack, answer },
-            Some(Core::Plan { stack, activations }) => PaymentAdvice::Plan {
+            Some(Core::Plan {
+                stack,
+                activations,
+                taps,
+            }) => PaymentAdvice::Plan {
+                taps,
                 stack,
                 activations: activations
                     .into_iter()
@@ -415,25 +422,29 @@ impl PaymentAdviceResponse {
                         option: row.option,
                         output: row.output,
                         color: row.color,
-                        pool_after: row.pool_after,
                     })
                     .collect(),
             },
         };
-        let suggested = match &advice {
-            PaymentAdvice::Plan { activations, .. } => activations
-                .iter()
-                .map(|row| PlannedMana {
-                    source: row.source.clone(),
-                    option: row.option,
-                    output: row.output,
-                })
-                .collect(),
-            _ => vec![],
+        let (suggested, taps) = match &advice {
+            PaymentAdvice::Plan {
+                activations, taps, ..
+            } => (
+                activations
+                    .iter()
+                    .map(|row| PlannedMana {
+                        source: row.source.clone(),
+                        option: row.option,
+                        output: row.output,
+                    })
+                    .collect::<Vec<_>>(),
+                taps.as_slice(),
+            ),
+            _ => (vec![], &[][..]),
         };
         let own = decision.player == observation.view.viewer;
         let staged = own
-            .then(|| mtg_core::staged_payment(decision, &request.staged, &suggested))
+            .then(|| mtg_core::staged_payment(decision, &request.staged, &suggested, taps))
             .flatten();
         Some(Self {
             protocol_version: PROTOCOL_VERSION,
@@ -478,6 +489,9 @@ pub struct AutoPay {
     /// Activations the server runs in order; absent means the server plans.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Vec<PlannedMana>>,
+    /// Explicit reservations for this plan. Empty keeps the current choices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taps: Vec<mtg_core::TapPick>,
 }
 pub use mtg_core::PlannedMana;
 /// The seat's priority stops: the steps it keeps priority at with an empty

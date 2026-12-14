@@ -14,7 +14,7 @@ use mtg_contracts::{
 };
 use mtg_view::{
     GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, ResolvedChange,
-    VisibleEffect, VisibleObject, Zone,
+    TapPick, TapSymbol, VisibleEffect, VisibleObject, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,6 +70,10 @@ struct Source<'a> {
     land: bool,
     taps: bool,
     sacrifices: bool,
+    /// CR 106.6, 702.51a, 702.126a: credit only the outer purchase.
+    scoped: bool,
+    /// Object candidate for a tap payment, sharing the mana source's used bit.
+    payer: Option<u32>,
     stable_after_departure: bool,
     tap_other: Option<mtg_contracts::ChosenObjectCost>,
     amount: Quantity,
@@ -98,7 +102,7 @@ struct Planner<'a> {
     pool: BTreeMap<Color, Quantity>,
     scoped_mana: BTreeMap<Color, Quantity>,
     plan: Vec<PlannedMana>,
-    pools_after: Option<Vec<BTreeMap<Color, Quantity>>>,
+    taps: Vec<TapPick>,
 }
 pub fn repeated_amount(
     operand: &Amount,
@@ -287,7 +291,6 @@ impl Planner<'_> {
             let deficit = needed.keys().next().copied();
             work.charge(self.sources.len())?;
             if work.remaining.is_some() {
-                // The live screen admits no priced or board-dependent source.
                 // Account for each surviving source's output probes here.
                 for (index, source) in self.sources.iter().enumerate() {
                     if !self.used[source.object_index] && !skipped[index] {
@@ -303,6 +306,14 @@ impl Planner<'_> {
                 .iter()
                 .enumerate()
                 .filter(|(index, source)| !self.used[source.object_index] && !skipped[*index])
+                .filter(|(_, source)| !nested || !source.scoped)
+                .filter(|(_, source)| {
+                    // CR 702.51a: a coloured tap pays only an outstanding
+                    // symbol of its colour. Generic is a separate offer.
+                    source.payer.is_none()
+                        || source.colors[0] == Color::C
+                        || needed.contains_key(&source.colors[0])
+                })
                 .filter(|(_, source)| source.energy <= self.energy && self.can_use(source))
                 .filter(|(_, source)| {
                     source.tap_other.is_none() || self.tap_helper(source).is_some()
@@ -328,6 +339,7 @@ impl Planner<'_> {
                     }
                     (
                         source.sacrifices,
+                        source.payer.is_some(),
                         source.cost.is_some(),
                         source
                             .cost
@@ -351,6 +363,7 @@ impl Planner<'_> {
                 self.pool.clone(),
                 self.plan.len(),
                 self.energy.clone(),
+                self.scoped_mana.clone(),
             );
             // CR 118.3, 605.3a. Reserve before recursively paying for this source.
             self.energy.subtract(&self.sources[i].energy);
@@ -368,9 +381,7 @@ impl Planner<'_> {
                     (saved.0, saved.1, saved.2, saved.3);
                 self.energy = saved.5;
                 self.plan.truncate(saved.4);
-                if let Some(pools) = &mut self.pools_after {
-                    pools.truncate(saved.4);
-                }
+                self.scoped_mana = saved.6;
                 skipped[i] = true;
                 continue;
             }
@@ -413,8 +424,25 @@ impl Planner<'_> {
                 self.tapped[helper] = true;
                 self.used[helper] = true;
             }
+            let pool = if source.scoped {
+                &mut self.scoped_mana
+            } else {
+                &mut self.pool
+            };
             for &c in symbols {
-                self.pool.entry(c).or_default().add(&amount);
+                pool.entry(c).or_default().add(&amount);
+            }
+            if let Some(candidate) = source.payer {
+                let symbol = match symbols {
+                    [Color::C] => TapSymbol::Generic,
+                    [color] => TapSymbol::Color(*color),
+                    _ => return None,
+                };
+                self.taps.push(TapPick {
+                    candidate,
+                    symbol: Some(symbol),
+                });
+                continue;
             }
             self.plan.push(PlannedMana {
                 source: source.handle.clone(),
@@ -425,9 +453,6 @@ impl Planner<'_> {
                 bundle: source.choose_bundle.then(|| symbols.to_vec()),
                 hybrid: source.hybrid.clone(),
             });
-            if let Some(pools) = &mut self.pools_after {
-                pools.push(self.pool.clone());
-            }
         }
     }
 
@@ -1379,6 +1404,8 @@ fn plan_quote(
                         energy: ability.costs.energy().cloned().unwrap_or_default(),
                         ability: Some(identity.clone()),
                         offer: None,
+                        scoped: false,
+                        payer: None,
                         handle: &o.handle,
                         amount: amount.clone(),
                         land,
@@ -1408,6 +1435,8 @@ fn plan_quote(
                     energy: Quantity::zero(),
                     ability: Some(ManaAbilityIdentity::Intrinsic { color }),
                     offer: None,
+                    scoped: false,
+                    payer: None,
                     handle: &o.handle,
                     amount: 1.into(),
                     land,
@@ -1444,7 +1473,7 @@ fn plan_quote(
         pool,
         scoped_mana,
         plan: vec![],
-        pools_after: None,
+        taps: vec![],
     };
     planner
         .fund(cost, false, &mut Work::default())?

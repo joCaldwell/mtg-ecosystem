@@ -4,7 +4,7 @@
 //! commits. CR 106.6, 601.2g-h, 602.2b, 605.3.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
-use crate::{ManaSource, ObjectHandle};
+use crate::{ManaSource, ObjectHandle, TapPick, TapSymbol};
 use mtg_contracts::mana_spend::{PAYMENT_ORDER, spend};
 use mtg_contracts::{Color, ManaCost, Quantity};
 use schemars::JsonSchema;
@@ -53,7 +53,10 @@ pub struct StagedPayment {
     /// Core's suggested activations after the staged ones: the advised plan
     /// minus staged sources, pruned to what the cost still needs.
     pub fill: Vec<PlannedMana>,
-    /// The staged activations followed by `fill`, when `fill` is not empty.
+    /// Full replacement reservations for this fill, including existing taps.
+    /// Empty leaves reservations unchanged.
+    pub taps: Vec<TapPick>,
+    /// The staged activations followed by the proposed fill and taps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projected: Option<PaymentProgress>,
     /// Per offered source not yet staged: the one activation a click
@@ -68,11 +71,14 @@ pub fn staged_payment(
     decision: &Decision<Viewer>,
     staged: &[PlannedMana],
     advice: &[PlannedMana],
+    advised_taps: &[TapPick],
 ) -> Option<StagedPayment> {
     let Shape::Pay {
         cost,
         pool,
-        step: PayStep::Produce { sources, .. },
+        step: PayStep::Produce {
+            sources, tapped, ..
+        },
     } = &decision.shape
     else {
         return None;
@@ -89,30 +95,47 @@ pub fn staged_payment(
         )
         .collect::<Vec<_>>();
     let payment = Payment { cost, pool, offers };
-    let paid = payment.progress(staged)?;
-    let mut plan = staged.to_vec();
-    for step in advice {
-        if payment.progress(&plan)?.covered {
-            break;
-        }
-        if !plan.iter().any(|p| p.source == step.source) {
-            plan.push(step.clone());
+    let paid = payment.progress(staged, &[])?;
+    // The decision cost already reflects the reserved prefix. A staged
+    // activation takes precedence over using that same permanent to tap.
+    let mut extra = advised_taps
+        .strip_prefix(tapped.as_slice())
+        .unwrap_or_default()
+        .to_vec();
+    extra.retain(|pick| {
+        matches!(
+            decision.candidates.get(pick.candidate as usize),
+            Some(Candidate::Object { object }) if !staged.iter().any(|step| step.source == *object)
+        )
+    });
+    let mut plan = payment.fill(staged, advice, &extra)?;
+    if !extra.is_empty() {
+        if payment.progress(&plan, &extra)?.covered {
+            for i in (0..extra.len()).rev() {
+                let pick = extra.remove(i);
+                if !payment.progress(&plan, &extra)?.covered {
+                    extra.insert(i, pick);
+                }
+            }
+        } else {
+            // Never suggest a partial tap reservation with an unrelated fill.
+            extra.clear();
+            plan = payment.fill(staged, advice, &extra)?;
         }
     }
-    for i in (staged.len()..plan.len()).rev() {
-        let mut without = plan.clone();
-        without.remove(i);
-        if payment.progress(&without)?.covered {
-            plan = without;
-        }
-    }
-    let projected = match plan.len() > staged.len() {
-        true => Some(payment.progress(&plan)?),
+    let projected = match plan.len() > staged.len() || !extra.is_empty() {
+        true => Some(payment.progress(&plan, &extra)?),
         false => None,
+    };
+    let taps = if advised_taps.starts_with(tapped) && projected.as_ref().unwrap_or(&paid).covered {
+        [tapped.as_slice(), &extra].concat()
+    } else {
+        vec![]
     };
     let recommended = payment.recommended(staged, &paid);
     Some(StagedPayment {
         fill: plan.split_off(staged.len()),
+        taps,
         paid,
         projected,
         recommended,
@@ -191,13 +214,46 @@ impl<'a> Payment<'a> {
         Some(Production { option, mana })
     }
 
+    fn fill(
+        &self,
+        staged: &[PlannedMana],
+        advice: &[PlannedMana],
+        taps: &[TapPick],
+    ) -> Option<Vec<PlannedMana>> {
+        let mut plan = staged.to_vec();
+        for step in advice {
+            if self.progress(&plan, taps)?.covered {
+                break;
+            }
+            if !plan.iter().any(|p| p.source == step.source) {
+                plan.push(step.clone());
+            }
+        }
+        for i in (staged.len()..plan.len()).rev() {
+            let removed = plan.remove(i);
+            if !self.progress(&plan, taps)?.covered {
+                plan.insert(i, removed);
+            }
+        }
+        Some(plan)
+    }
+
     /// Runs the plan in order. A source whose own mana cost the pool can't
     /// pay waits, and later mana funds it first (CR 605.3a). Only
     /// unrestricted mana funds those nested costs; restricted mana pays the
     /// decision's cost when this purchase may spend it (CR 106.6).
-    fn progress(&self, plan: &[PlannedMana]) -> Option<PaymentProgress> {
+    fn progress(&self, plan: &[PlannedMana], taps: &[TapPick]) -> Option<PaymentProgress> {
         let mut general = self.pool.unrestricted.clone();
         let mut scoped = BTreeMap::<Color, Quantity>::new();
+        // CR 702.51a, 702.126a: taps pay only the outer cost. Credit
+        // matching symbols in place to keep the original colored indices.
+        let mut due = self.cost.generic.clone();
+        for tap in taps {
+            match tap.symbol? {
+                TapSymbol::Generic => due.subtract(&1.into()),
+                TapSymbol::Color(c) => scoped.entry(c).or_default().add(&1.into()),
+            }
+        }
         for bucket in &self.pool.restricted {
             scoped.entry(bucket.color).or_default().add(&bucket.amount);
         }
@@ -243,7 +299,6 @@ impl<'a> Payment<'a> {
                 paid
             })
             .collect();
-        let mut due = self.cost.generic.clone();
         let mut generic = vec![];
         for color in PAYMENT_ORDER {
             let amount = general

@@ -304,8 +304,19 @@ fn project_effect<
 ) -> Result<VisibleEffect<H, O>, String> {
     let handle = H::from(txn.effect_handle_id(viewer, key)?);
     if let EffectKey::Delayed { creator, cursor } = *key {
-        let (controller, source, event, turn) =
+        let (controller, source, event, turn, members) =
             txn.delayed_trigger_row(ResolutionTriggerKey { creator, cursor })?;
+        // CR 603.7c: the objects it will act on, as the seat's handles; one
+        // the seat has no handle for is left out.
+        let targets = members
+            .into_iter()
+            .filter_map(|member| txn.object_handle_id(viewer, member).ok())
+            .map(|id| VisibleTarget {
+                legal: None,
+                announced: O::from(id),
+                current: Some(O::from(id)),
+            })
+            .collect();
         return Ok(VisibleEffect::DelayedTrigger {
             handle,
             controller,
@@ -325,6 +336,7 @@ fn project_effect<
                 .map(Into::into),
             event: event.clone(),
             turn,
+            targets,
         });
     }
     let origin = txn.effect_origin_view(viewer, key)?;

@@ -8,7 +8,7 @@ export type PaymentProgress = StagedPayment['paid'];
  * host's status. */
 export interface AutopilotAsk {
   readonly stops?: PassStops;
-  readonly pay?: { readonly revision: string; readonly token: string; readonly plan?: PlannedMana[] };
+  readonly pay?: { readonly revision: string; readonly token: string; readonly plan?: PlannedMana[]; readonly taps?: StagedPayment['taps'] };
   readonly answer?: string;
 }
 
@@ -132,6 +132,7 @@ export interface AutoPayRun {
   readonly resolving: boolean;
   readonly token: string;
   readonly plan: readonly PlannedMana[];
+  readonly taps: StagedPayment['taps'];
 }
 
 /** A run from advice for the current decision at `revision`, or null when
@@ -140,7 +141,8 @@ export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, de
   const advised = advice && advice !== 'failed' ? advice.advice : null;
   if (!advice || advice === 'failed' || !advised || advised.kind === 'none' || !decision || revision === null || advice.token !== decision.token
     || advice.revision !== revision || decision.shape.shape !== 'pay' || paymentStack(decision, view) !== advised.stack) return null;
-  return { stack: advised.stack, resolving: !!view.stack.at(-1)?.cast_complete, token: decision.token, plan: advised.kind === 'plan' ? advised.activations : [] };
+  return { stack: advised.stack, resolving: !!view.stack.at(-1)?.cast_complete, token: decision.token, plan: advised.kind === 'plan' ? advised.activations : [],
+    taps: advised.kind === 'plan' ? advised.taps : [] };
 }
 
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';

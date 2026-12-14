@@ -395,10 +395,12 @@ pub(super) fn successor(
     if !departed(role) {
         return Ok(None);
     }
-    if role != kir::EventObjectRole::Died
-        || !cx
-            .event
-            .supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
+    if !matches!(
+        role,
+        kir::EventObjectRole::Died | kir::EventObjectRole::LeftBattlefield
+    ) || !cx
+        .event
+        .supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
     {
         return Err(operand("object", "successor:event"));
     }
