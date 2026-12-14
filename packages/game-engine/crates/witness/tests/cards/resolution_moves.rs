@@ -105,7 +105,7 @@ fn resolution_moves_privacy_commander_aura_and_random_selection() {
         exec(&mut g, "play 0 pay=1 prio; choice");
         check(
             &g,
-            "reason=0:ResolveEntityChoice; offer_objs=4,3; offer_slot 0=0..1",
+            "reason=0:ResolveEntityChoice; offer_objs=4,3; offer_slot 0=0..1; prompt 0=Put a card into hand",
         );
         exec(&mut g, "pickc 4; settle");
         check(
