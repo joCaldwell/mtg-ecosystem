@@ -1607,7 +1607,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // draft binds, so a card kept for one slot does not read as fresh for the
     // next. Every other view marks them in the colour of the player whose set
     // it is, and never guesses a fate core does not name.
-    const keeping = view.choosing?.chooser === view.viewer && request?.player === view.viewer && request.reason.reason === 'choose_for_each';
+    const keeping = view.choosing?.fate === 'kept' && view.choosing.chooser === view.viewer && request?.player === view.viewer;
     const fate = view.choosing?.fate === 'kept' ? 'Kept' : view.choosing?.fate === 'sacrificed' ? 'Sacrificed' : 'Chosen';
     for (const [member, handle] of view.choosing?.picks ?? []) {
       const whose = member === view.viewer ? 'you' : chipNames.get(seatHandle(member)) ?? `Seat ${member + 1}`;
