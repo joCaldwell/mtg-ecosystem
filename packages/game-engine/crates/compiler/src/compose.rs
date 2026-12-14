@@ -513,9 +513,9 @@ fn quoted_trigger(
     );
     env.granted = true;
     control::admitted(&peeled, &lowered.program.instructions, &env)?;
-    // CR 603.7, 603.12: a delayed or reflexive trigger's creator is read
-    // from a printed ability; a granted creator has no such row.
-    if mtg_contracts::kir::granted_program_creates_trigger(&lowered.program) {
+    // CR 603.7c, 603.12: a granted creator makes only a delayed trigger
+    // that captures nothing or its own tokens.
+    if mtg_contracts::kir::granted_creator_refused(&lowered.program) {
         return Err(reject("delayed"));
     }
     Ok(lowered)
