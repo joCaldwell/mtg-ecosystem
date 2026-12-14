@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { float } from './FloatPanel.tsx';
-import { PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
+import { PlayIcon } from './PlayIcon.tsx';
+import { MANA_NAMES, PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayManaOrbit } from './PlayManaOrbit.tsx';
 import type { PlayManaColor } from './play-model.ts';
 import styles from './PlayMana.module.css';
@@ -44,5 +45,72 @@ export function PlayManaChooser({ choices, amount }: { choices: readonly PlayMan
           <span className={`${float.label} ${styles.chooserLabel}`}><PlayManaText text={choice.label} /></span>{key && <kbd className={float.kbd}>{key}</kbd>}
         </button>;
       })}
+  </div>;
+}
+
+/** "Any combination of colours" (CR 106.1a) in the same overlay: a count per
+ * offered colour, what is left of the host's total, and Confirm once nothing
+ * is. The host owns the total, the colours and each cap; this only adds up.
+ * Letters add one, Shift+letter takes one back, Enter confirms when complete;
+ * while it is open no other table key acts. */
+export function PlayManaSplit({ title, total, colors, counts, max, onCount, onConfirm, disabled }: {
+  title: string;
+  total: number;
+  colors: readonly PlayManaColor[];
+  counts: readonly number[];
+  /** Each colour's cap; the total when absent. */
+  max?: readonly (number | undefined)[] | undefined;
+  onCount: (index: number, count: number) => void;
+  onConfirm: () => void;
+  disabled?: boolean | undefined;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const left = total - counts.reduce((n, c) => n + c, 0);
+  const cap = (i: number) => Math.min(max?.[i] ?? total, counts[i]! + left);
+  const step = (i: number, by: 1 | -1) => {
+    const next = counts[i]! + by;
+    if (!disabled && next >= 0 && next <= cap(i)) onCount(i, next);
+  };
+  const complete = left === 0 && !disabled;
+  const live = useRef({ step, complete, onConfirm });
+  live.current = { step, complete, onConfirm };
+  useEffect(() => {
+    const owner = panel.current!.ownerDocument;
+    // Capture, ahead of the table's own keys: a letter here never also acts there.
+    const key = (e: KeyboardEvent) => {
+      const target = e.target as Element | null;
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || owner.querySelector('dialog[open]')
+        || target?.closest?.('input, textarea, [contenteditable]')) return;
+      const at = e.key.length === 1 ? colors.indexOf(e.key.toUpperCase() as PlayManaColor) : -1;
+      const inside = !!target && panel.current!.contains(target);
+      if (at >= 0) live.current.step(at, e.shiftKey ? -1 : 1);
+      else if (e.key === 'Enter' && live.current.complete) live.current.onConfirm();
+      else if (!(e.key.length === 1 && e.key !== ' ') && !(e.key === 'Enter' && !inside)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    owner.addEventListener('keydown', key, true);
+    return () => owner.removeEventListener('keydown', key, true);
+  }, [colors]);
+  return <div ref={panel} className={`${float.surface} ${styles.chooser} ${styles.split}`} role="group" aria-label={title}>
+    <div className={styles.splitHead}><span className={styles.splitTitle}>{title}</span>
+      <span className={styles.splitLeft} role="status">{left} left</span></div>
+    {colors.map((color, i) => {
+      const count = counts[i] ?? 0, name = MANA_NAMES[color];
+      return <div key={color} className={`${float.line} ${styles.splitRow}`}>
+        <button type="button" className={styles.splitColor} autoFocus={!i} aria-keyshortcuts={color} aria-label={`Add one ${name}`}
+          disabled={disabled || count >= cap(i)} onClick={() => step(i, 1)}>
+          <PlayManaSymbol symbol={color} state={count ? 'on' : 'owed'} /><kbd className={float.kbd}>{color}</kbd>
+        </button>
+        <span className={float.stepper}>
+          <button type="button" aria-label={`Remove one ${name}`} aria-keyshortcuts={`Shift+${color}`} disabled={disabled || count <= 0}
+            onClick={() => step(i, -1)}><PlayIcon name="minus" /></button>
+          <span className={float.value} aria-label={`${name}: ${count}`}>{count}</span>
+          <button type="button" aria-label={`Add one ${name}`} disabled={disabled || count >= cap(i)}
+            onClick={() => step(i, 1)}><PlayIcon name="plus" /></button>
+        </span>
+      </div>;
+    })}
+    <button type="button" className={`${float.go} ${styles.splitGo}`} aria-keyshortcuts="Enter" disabled={!complete} onClick={onConfirm}>Confirm</button>
   </div>;
 }

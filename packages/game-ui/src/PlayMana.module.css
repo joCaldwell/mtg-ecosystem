@@ -145,3 +145,26 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
 }
 .chooserMana { display: inline-flex; align-items: center; gap: .125rem; flex: none; }
 .chooser .chooserLabel { --game-mana-size: 1em; white-space: normal; overflow-wrap: anywhere; }
+/* A combination split: rows of symbol, key and count at fixed widths, so
+ * counts and what is left change in place. */
+.split { --game-mana-size: 1.5rem; inline-size: 13.5rem; gap: .125rem; }
+.splitHead { display: flex; align-items: baseline; gap: .5rem; padding: .25rem .5rem .375rem .625rem; }
+.splitTitle { flex: 1; min-inline-size: 0; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.splitLeft { flex: none; min-inline-size: 4.5ch; color: var(--game-muted, #b8bab6); text-align: end; font-variant-numeric: tabular-nums; }
+.splitRow { padding-inline-start: .25rem; }
+.splitColor {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-block-size: 2rem;
+  padding: .125rem .5rem .125rem .25rem;
+  border: 0;
+  border-radius: var(--game-float-row-radius, .4375rem);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.splitColor:hover:not(:disabled), .splitColor:focus-visible { background: rgb(255 255 255 / .086); outline: none; }
+.splitColor:disabled { cursor: default; }
+.splitGo { margin-block-start: .375rem; inline-size: 100%; }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CenterStage, CountPrompt, PlayManaChooser, departPeek, effectBoard, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departPeek, effectBoard, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
@@ -32,6 +32,8 @@ const BOTTOM: LibraryRow = { id: "bottom", label: "Bottom of library", short: "B
 const HAND: LibraryRow = { id: "hand", label: "Hand", short: "Hand", key: "h", ordered: false };
 const GRAVEYARD: LibraryRow = { id: "graveyard", label: "Graveyard", short: "Graveyard", key: "g", ordered: false, put: "Put in graveyard" };
 const EXILE: LibraryRow = { id: "exile", label: "Exile", short: "Exile", key: "e", ordered: false };
+/** The colours a combination splits among (CR 106.1a). */
+const COMBINED = PLAY_MANA.filter((c) => c !== "C");
 /** The verbs that place cards on the centred stage, each with its rows and
  * title: the library's top cards, or hand cards put back on it; a lone card
  * goes straight from the bar when every row has a move. */
@@ -103,7 +105,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // The stack object whose targets are being picked on the table.
     [targetingId, setTargeting] = useState<string | null>(null),
     // The permanent whose mana chooser is open.
-    [manaFor, setManaFor] = useState<string | null>(null);
+    [manaFor, setManaFor] = useState<string | null>(null),
+    // Its combination being split: the count, the cost and each colour's share so far.
+    [combining, setCombining] = useState<{ total: number; cost: string; counts: number[] } | null>(null);
   // A focused seat that plays a deck shows its own side: its hand, piles and
   // panel in place of yours (you play every seat). A focused board-only seat
   // shows its board in place of yours.
@@ -298,7 +302,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     addMana: setManaFor }, boardShown ? focusSeat : side, side);
   const mana = manaFor && f.zones.battlefield.includes(manaFor) ? manaFor : null;
   // The chooser closes for good once its permanent leaves: a redo never reopens it.
-  useEffect(() => { if (manaFor && !mana) setManaFor(null); }, [manaFor, mana]);
+  const closeMana = () => { setManaFor(null); setCombining(null); };
+  useEffect(() => { if (manaFor && !mana) closeMana(); }, [manaFor, mana]);
   /** Shows a seat by its number, or yours with 0. */
   const showSeat = (seat: number) => () => {
     if (seat === 0) setFocus(null);
@@ -540,8 +545,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onFocusChange={(id) => setFocus(id === PLAYER_SEAT ? null : id)}
           overlayAnchor={mana ? mana : splitting ? seatId(splitting.seat) : token !== null ? seatId(token) : counting ? "library" : null}
           overlayPlacement={mana ? "card" : token !== null || counting || splitting ? "popover" : "pile"}
-          onOverlayDismiss={mana ? () => setManaFor(null) : undefined}
-          overlay={mana ? <PlayManaChooser key={mana} choices={play.manaChoices(mana, () => setManaFor(null))} /> : splitting ? (
+          onOverlayDismiss={mana ? closeMana : undefined}
+          overlay={mana && combining ? <PlayManaSplit key={mana} title={`Add ${combining.total} mana`} total={combining.total} colors={COMBINED}
+            counts={combining.counts} onCount={(i, n) => setCombining({ ...combining, counts: combining.counts.with(i, n) })}
+            onConfirm={() => { play.recordMana(mana, Object.fromEntries(COMBINED.flatMap((c, i) => combining.counts[i] ? [[c, combining.counts[i]]] : [])), combining.cost); closeMana(); }} />
+          : mana ? <PlayManaChooser key={mana} choices={play.manaChoices(mana, closeMana, (total, cost) => setCombining({ total, cost, counts: COMBINED.map(() => 0) }))} /> : splitting ? (
             <CountPrompt stepper key={`attack ${splitting.seat}`} title={splitting.seat ? `Attack ${seatName(v, splitting.seat)}` : "Attack you"} verb="Attack"
               field="Number of attackers" max={splitting.ids.length} value={splitting.value} disabled={busy}
               onChange={(value) => setSplitting({ ...splitting, value })}

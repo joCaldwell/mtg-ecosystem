@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -56,16 +56,19 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     // 4 damage divided over two creatures and a player, at least 1 each.
     : mode === 'divide' ? {...base,reason:{reason:'divide'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1}],
       shape:{shape:'distribute',total:'4',default_amounts:['1','1','1'],buckets:[0,1,2].map(candidate=>({candidate,min:'1',max:'4'})),gates:[]}}
+    // Axebane Guardian's three in any combination of colours, as core splits it.
+    : mode === 'split' ? {...base,cancel:true,reason:{reason:'mana_color',source:hand[0]!.handle,amount:'3'},candidates:(['W','U','B','R','G'] as const).map(color=>({candidate:'color' as const,color})),
+      shape:{shape:'distribute',total:'3',buckets:[0,1,2,3,4].map(candidate=>({candidate,min:'0',max:'3'})),default_amounts:['3','0','0','0','0'],gates:[]}}
     : announce;
   if (mode === 'search' || mode === 'scry' || mode === 'inspected') for (const object of hand.slice(1)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
-  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide') {
+  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide' || mode === 'split') {
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
   // The first attacker stands on the battlefield, where its attack requirement's mark shows.
-  if (mode === 'attack') hand[0]!.zone = { zone: 'battlefield' } as never;
+  if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   // Another seat's triggered ability on top of the stack, from a hand object's card.
   // `aimed`: it targets the viewer, so the safety valve stops for it.
@@ -599,6 +602,14 @@ test('a library search submits the card chosen in the library panel', async ({ p
   await cards.nth(1).click();
   await bar.getByRole('button', { name: 'Find', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+});
+
+test('a combination of colours splits on its source from nothing: letters add, Shift+letter takes back, Enter confirms once none is left', async ({ page }) => {
+  const proof = await host(page, 'split');
+  const split = page.locator('[data-play-overlay]');
+  await expect(split.getByRole('status')).toHaveText('3 left');
+  for (const key of ['g', 'g', 'g', 'Shift+G', 'u', 'Enter']) await page.keyboard.press(key);
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'distribute', amounts: ['0', '1', '0', '0', '2'] }]);
 });
 
 test('Scry 1 puts its card on the bottom at once, with no confirm', async ({ page }) => {
