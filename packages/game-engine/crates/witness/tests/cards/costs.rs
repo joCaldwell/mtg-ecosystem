@@ -36,6 +36,8 @@ const LAY_WASTE: &str = record!("04cc9d99-69a9-499b-91bc-f2f30d217bdd");
 const OTAWARA: &str = record!("e9b6a394-691c-425a-9307-76d8edc7375e");
 const TWINSHOT_SNIPER: &str = record!("b72fd535-0051-4f59-9d99-75895f751006");
 const TOLARIAN_GEYSER: &str = record!("d2240ce8-0bd6-4c4f-a73e-fb0a2af5bfac");
+const RITE_OF_REPLICATION: &str = record!("fb60739e-1dc3-481d-a056-ad72e665c680");
+const AGONIZING_DEMISE: &str = record!("41681a1f-0777-4b96-8c7e-d6a5d1b1c8fc");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const BONE_SPLINTERS: &str = record!("0c936582-d4c0-4da8-bc7e-49da5a433939");
 const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
@@ -72,6 +74,34 @@ fn offered_objects(d: &Decision<Rules>) -> Vec<ObjectId> {
 #[test]
 fn core_cost_mechanics_table() {
     run_cases(&[
+        (
+            "rite of replication unkicked: CR 601.2c both branches read the target",
+            &[RITE_OF_REPLICATION],
+            "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
+            "cast 0; add_cost -; t 10; pay 1..=4; settle",
+            "tok 0=1; zone 10=B",
+        ),
+        (
+            "rite of replication kicked: CR 601.2c both branches read the target",
+            &[RITE_OF_REPLICATION],
+            "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
+            "cast 0; add_cost 0; t 10; pay 1..=9; settle",
+            "tok 0=5; zone 10=B",
+        ),
+        (
+            "agonizing demise unkicked: CR 608.2h the destroyed target's power",
+            &[AGONIZING_DEMISE],
+            "empty; 0H Agonizing Demise; 0B Swamp*4; 0B Mountain*2; 1B Colossal Dreadmaw",
+            "cast 0; add_cost -; t 7; pay 1..=4; settle",
+            "zone 7=G1; life 1=40",
+        ),
+        (
+            "agonizing demise kicked: CR 608.2h the destroyed target's power",
+            &[AGONIZING_DEMISE],
+            "empty; 0H Agonizing Demise; 0B Swamp*4; 0B Mountain*2; 1B Colossal Dreadmaw",
+            "cast 0; add_cost 0; t 7; pay 1..=6; settle",
+            "zone 7=G1; life 1=34",
+        ),
         (
             "disaster radius reveals Dreadmaw to all and deals its mana value",
             &[DISASTER_RADIUS],
