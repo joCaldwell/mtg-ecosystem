@@ -51,6 +51,16 @@ fn delayed_and_reflexive_resolution_triggers() {
     assert_eq!(g.req().objects_offered(), [g.obj(1)]);
     exec(&mut g, "t 1; pay 4,5; settle");
     check(&g, "zone 1=E");
+    // CR 603.7d: the waiting return is one Effects row; Liberate has moved.
+    assert!(matches!(
+        &g.visible_effects(PlayerId(1)).unwrap()[..],
+        [VisibleEffect::DelayedTrigger {
+            controller: PlayerId(0),
+            source: None,
+            text: Some(_),
+            ..
+        }]
+    ));
     drive(&mut g, &[], triggered);
     check(&g, "step=End");
     exec(&mut g, "settle");

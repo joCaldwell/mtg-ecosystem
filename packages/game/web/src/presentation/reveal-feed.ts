@@ -6,10 +6,12 @@ type Revealed = Extract<VisibleTableEvent, { kind: 'revealed' }>;
 type VisibleObject = View['objects'][number];
 
 /** One reveal or look core published (CR 701.20a, 701.20e, 708.9), on the
- * delta of each seat that saw it: its player's cards, the zone as sent and
- * the source object as this step or the one before it showed it. */
+ * step of each seat that saw it: its player's cards, the zone as sent and
+ * the source object as this step or the one before it showed it. A look
+ * (`looked`) is this seat's own, at `player`'s cards. */
 export interface Reveal {
   readonly player: number;
+  readonly looked: boolean;
   readonly from: Revealed['from']['zone'];
   readonly cards: readonly string[];
   readonly source: VisibleObject | null;
@@ -19,7 +21,7 @@ export interface Reveal {
 export function revealsIn(events: readonly VisibleTableEvent[], view: View, before: View | null): Reveal[] {
   const object = (handle: string) => view.objects.find((o) => o.handle === handle) ?? before?.objects.find((o) => o.handle === handle) ?? null;
   return events.flatMap((e) => e.kind === 'revealed'
-    ? [{ player: e.player, from: e.from.zone, cards: e.cards, source: e.source ? object(e.source) : null }] : []);
+    ? [{ player: e.player, looked: e.looked, from: e.from.zone, cards: e.cards, source: e.source ? object(e.source) : null }] : []);
 }
 
 /** A reveal the table shows beside its player for a beat; `id` orders them. */

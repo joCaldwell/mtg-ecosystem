@@ -1,12 +1,100 @@
 //! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
 use super::*;
 use mtg_contracts::kir::{
-    Atom, ChoiceDomain, CounterKind, Destination, LibraryPartitionDestination, Node, Pred, SetExpr,
-    ValueKind, Verb,
+    Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, LibraryPartitionDestination, Node,
+    Pred, SetExpr, ValueKind, Verb,
 };
 mod events;
 mod offers;
 pub(super) use offers::{activation, cost_name, mode};
+
+/// CR 608.2c, 614.1a: where a pending search or inspected pick is
+/// instructed to go, never the result after replacements (CR 903.9b's
+/// commander choice stays its own decision). A partial route (entry
+/// counters or effects, attacking, face down, another controller) is absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickRoute<'a> {
+    To(&'a Destination),
+    /// CR 701.23a: the split's chosen land enters tapped, the other goes to hand.
+    TappedRestHand,
+}
+
+impl RulesTxn {
+    #[inline]
+    pub(crate) fn pick_route<S: Space>(&self, reason: &Reason<S>) -> Option<PickRoute<'_>> {
+        pick_route_impl(self, reason)
+    }
+}
+
+fn pick_route_impl<'txn, S: Space>(
+    txn: &'txn RulesTxn,
+    reason: &Reason<S>,
+) -> Option<PickRoute<'txn>> {
+    pick_route(pending_node(txn), reason)
+}
+
+fn pending_node(txn: &RulesTxn) -> Option<&Node> {
+    match &txn.state.rules.frame {
+        Frame::Kernel { task } => txn.node_at(task).ok().map(|(n, _)| n),
+        Frame::ResolutionChoice { frame, .. } => txn.resolving_node(frame).ok().map(|(n, _)| n),
+        _ => None,
+    }
+}
+
+fn pick_route<'a, S: Space>(node: Option<&'a Node>, reason: &Reason<S>) -> Option<PickRoute<'a>> {
+    use Destination::*;
+    let node = node?;
+    let chooser = match (reason, node) {
+        (Reason::SearchLibrary, _) => None,
+        (Reason::SearchSplitBattlefield, _) => {
+            let split = offers::movement(node)? == &OneTappedRestOwnerHand;
+            return split.then_some(PickRoute::TappedRestHand);
+        }
+        (
+            Reason::ChooseInspected,
+            Node::Choose {
+                chooser: ChoiceBy::Decision { player },
+                ..
+            },
+        ) => Some(player),
+        _ => return None,
+    };
+    let to = offers::movement(node)?;
+    let whole = match to {
+        OwnerHand
+        | OwnerGraveyard
+        | OwnerLibraryTop
+        | OwnerLibraryBottom
+        | OwnerLibraryBottomRandom
+        | OwnerLibraryShuffled
+        | OneTappedRestOwnerHand
+        | Exile { .. }
+        | ExileUntilSourceLeaves
+        | ExileLinkedToSource { .. } => true,
+        // A search's entrant is always the searcher's (check/library.rs).
+        Battlefield {
+            controller,
+            counters,
+            attacking,
+            face_down,
+            ..
+        } => {
+            counters.is_empty()
+                && attacking.is_none()
+                && !face_down
+                && chooser.is_none_or(|p| p == controller)
+        }
+        BattlefieldWithEffects { .. } => false,
+    };
+    whole.then_some(PickRoute::To(to))
+}
+
+fn route_text(route: Option<PickRoute>) -> Option<&'static str> {
+    match route? {
+        PickRoute::To(to) => Some(offers::destination(to)),
+        PickRoute::TappedRestHand => Some("Put the other land into your hand."),
+    }
+}
 
 fn counted(verb: &str, n: u32, noun: &str) -> String {
     let plural = if n == 1 { "" } else { "s" };
@@ -311,11 +399,15 @@ fn distinguish(txn: &RulesTxn, d: &Decision<Viewer>, labels: &mut [CandidateLabe
     }
 }
 
-/// Payment publishes its own funding-dependent actions. Direct picks submit on click.
-fn needs_commit(shape: &Shape, pairing: bool) -> bool {
+/// Payment publishes its own funding-dependent actions. Direct picks submit
+/// on click; picks among cards off the table stage in a panel and always commit.
+fn needs_commit(shape: &Shape, pairing: bool, library: bool) -> bool {
     match shape {
         Shape::Pick { slots, .. } => {
-            pairing || slots.len() > 1 || slots.iter().any(|s| s.max > 1 || s.min < s.max)
+            pairing
+                || library
+                || slots.len() > 1
+                || slots.iter().any(|s| s.max != 1 || s.min < s.max)
         }
         Shape::Pay { .. } => false,
         Shape::Number { .. }
@@ -333,11 +425,8 @@ pub(super) fn describe(
     use Reason::*;
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
-    let node = match frame {
-        Frame::Kernel { task } => txn.node_at(task).ok().map(|(n, _)| n),
-        Frame::ResolutionChoice { frame, .. } => txn.resolving_node(frame).ok().map(|(n, _)| n),
-        _ => None,
-    };
+    let node = pending_node(txn);
+    let caption = route_text(pick_route(node, &d.reason));
     let slots: &[Slot] = match &d.shape {
         Shape::Pick { slots, .. } => slots,
         _ => &[],
@@ -553,11 +642,10 @@ pub(super) fn describe(
             commit = Some("Find");
             empty = Some("Find nothing");
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
-                let to = offers::destination(&search.to);
-                ctx.detail = Some(
-                    offers::reveal_types(&search.filter)
-                        .map_or_else(|| to.into(), |types| format!("{types} · {to}")),
-                );
+                ctx.detail = match (offers::reveal_types(&search.filter), caption) {
+                    (Some(types), Some(to)) => Some(format!("{types} · {to}")),
+                    (types, to) => types.or(to.map(Into::into)),
+                };
                 offers::noun(&search.filter, "card")
             } else {
                 "card"
@@ -573,7 +661,8 @@ pub(super) fn describe(
         }
         SearchSplitBattlefield => {
             verb = Some("Put into play");
-            ctx.detail = Some("Put the other land into your hand.".into());
+            commit = verb;
+            ctx.detail = caption.map(Into::into);
             ("Library", "Which land enters tapped?".into())
         }
         Targets { specs } => {
@@ -688,6 +777,9 @@ pub(super) fn describe(
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected => {
             let (prompt, action, none) =
                 offers::selection(node, matches!(d.reason, ChooseInspected), n);
+            if let Some(to) = caption {
+                ctx.detail = Some(to.into());
+            }
             commit = Some(action);
             empty = Some(none);
             ("Selection", prompt.into())
@@ -924,7 +1016,23 @@ pub(super) fn describe(
     // A choice about a card is still direct.
     let pairing = one.is_some_and(|s| s.subject.is_some())
         && !subject.is_some_and(|i| matches!(d.candidates[i as usize], Candidate::Object { .. }));
-    if needs_commit(&d.shape, pairing) {
+    // A pick among cards off the viewer's table (a library, another player's
+    // hand, or cards looked at, CR 701.20e) is staged in a panel, so its
+    // commit word is published.
+    let library = matches!(d.reason, ChooseInspected)
+        || (!d.candidates.is_empty()
+            && d.candidates.iter().all(|c| {
+                matches!(c, Candidate::Object { object } if txn
+                .resolve_handle(viewer, object)
+                .ok()
+                .and_then(|id| identified_candidate_object(txn, viewer, id))
+                .is_some_and(|o| match o.zone {
+                    Zone::Library { .. } => true,
+                    Zone::Hand { owner } => owner != viewer,
+                    _ => false,
+                }))
+            }));
+    if needs_commit(&d.shape, pairing, library) {
         let label = commit
             .filter(|word| !word.trim().is_empty())
             .ok_or(QueryRejection::Invariant)?;

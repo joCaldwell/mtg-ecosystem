@@ -422,6 +422,7 @@ fn damage_application(
     let mut qualification = None;
     let mut recipient_after = None;
     let (after, prevented) = match &pair.effect {
+        EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
         EffectKey::IntrinsicProtectionFromEverything { source } => {
             if d.recipient != (DamageRecipient::Permanent { object: *source })
                 || !txn

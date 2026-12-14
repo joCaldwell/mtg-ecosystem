@@ -615,11 +615,7 @@ fn apply_entry_replacements(
     // CR 400.7d, 707.10: only the cast spell that became this permanent
     // supplies its choices and riders. A spell copy has neither.
     if let Some(spell) = resolving_cast(txn, previous, modifiers)? {
-        if txn.stack_entry_complete(spell)
-            && spell
-                .selected_additional_costs
-                .as_ref()
-                .is_some_and(|costs| !costs.is_empty())
+        if txn.stack_entry_complete(spell) && !history_query::paid_identities(txn, spell).is_empty()
         {
             entrant.completion_costs = Some(Box::new(
                 history_query::CompletedSpell::from_entry(txn, spell)?.costs,

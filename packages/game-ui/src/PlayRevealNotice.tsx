@@ -6,12 +6,15 @@ import roll from './PlayRollNotice.module.css';
 import styles from './PlayRevealNotice.module.css';
 
 /** A player's cards revealed or looked at, shown to each seat the host sent
- * them to, with no verb: the zone and source name it as sent. */
+ * them to: "Seat 2 revealed from hand", or the viewer's own look, "You
+ * looked at Seat 2's hand". */
 export interface PlayReveal {
   readonly id: number;
   /** The player's seat id; the notice sits under its chip. */
   readonly seat: string;
   readonly player: string;
+  /** The viewer looked at the player's cards; otherwise the player revealed them. */
+  readonly looked?: boolean | undefined;
   /** The zone's label, e.g. "Hand". */
   readonly zone: string;
   /** The source's name, when one was sent. */
@@ -36,11 +39,13 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone }: {
   const [focused, setFocused] = useState(false);
   const [expired, setExpired] = useState(false);
   const fading = expired && !pointer && !focused;
-  const { id, seat, player, zone, source, cards } = reveal;
+  const { id, seat, player, looked, zone, source, cards } = reveal;
   const position = useNoticePlacement(frame, panel, null, seat, true);
-  const from = `${zone}${source ? ` · ${source}` : ''}`;
-  const heading = `${player} · ${from}`;
-  const message = `${player} · ${zone}: ${cards.map((card) => card.name).join(', ')}${source ? ` · ${source}` : ''}`;
+  const who = looked ? 'You' : player;
+  const what = looked ? `looked at ${player === 'You' ? 'your' : `${player}'s`} ${zone.toLowerCase()}` : `revealed from ${zone.toLowerCase()}`;
+  const from = `${what}${source ? ` · ${source}` : ''}`;
+  const heading = `${who} ${from}`;
+  const message = `${who} ${what}: ${cards.map((card) => card.name).join(', ')}${source ? ` · ${source}` : ''}`;
 
   useEffect(() => announce(`reveal:${id}`, message), [announce, id, message]);
   useEffect(() => {
@@ -64,7 +69,7 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone }: {
       onFocus={() => setFocused(true)}
       // A click's focus is dropped (TableActions), but the pointer still rests on the card.
       onBlur={() => { setFocused(false); if (!pointer) play.hover(null, null); }}>
-      <div className={roll.source}><span><b>{player}</b> · {from}</span></div>
+      <div className={roll.source}><span><b>{who}</b> {from}</span></div>
       <div className={styles.cards}>
         {cards.map((card, i) => {
           // The preview's id on its element keeps the preview through table updates.

@@ -2326,7 +2326,7 @@ mod tests {
             let page = worker.stream_page(0, cursor, 32).unwrap().decode().unwrap();
             for entry in page.entries {
                 match entry.publication {
-                    Publication::ViewReplaced { observation } => {
+                    Publication::ViewReplaced { observation, .. } => {
                         turns.push(observation.view.turn.number);
                         view = Some(serde_json::to_value(observation).unwrap());
                     }
@@ -3347,6 +3347,7 @@ mod tests {
                     cursor: Counter::new(1),
                     publication: Publication::ViewReplaced {
                         observation: observation.clone(),
+                        events: Vec::new(),
                     },
                 }],
                 next: Counter::new(1),

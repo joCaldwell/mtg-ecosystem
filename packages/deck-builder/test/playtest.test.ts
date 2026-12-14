@@ -197,6 +197,10 @@ test("library tools: draw from the bottom, mill, reveal and the revealed top car
   assert.equal(shown(t)[0].position, "bottom");
   t.act({ type: "undo" });
   assert.equal(t.view.session.frame.player.top_revealed, false);
+  const drawn = ids(t).hand.slice(-1);
+  assert.throws(() => t.act({ type: "reveal", ids: [ids(t).library[0]!] }), /from your hand/);
+  t.act({ type: "reveal", ids: drawn });
+  assert.deepEqual([shown(t).at(-1)!.from, shown(t).at(-1)!.cards, ids(t).hand.slice(-1)], ["hand", [cards(drawn[0]!)], drawn]);
 });
 test("phasing by hand: battlefield only, saved until phased in or moved off, logged each way", () => {
   const t = table();
@@ -851,10 +855,26 @@ test("an ability goes on the stack with its source's card, and is gone once it l
   t.act({ type: "ability", source: hawk, kind: "triggered", text: "Search for a card." });
   t.act({ type: "ability", source: ids(t).stack[0]!, kind: "triggered", text: "Search for a card." });
   const copy = reload(t).frame.zones.stack[1]!;
+  assert.deepEqual([reload(t).frame.objects[ids(t).stack[0]!]!.ability!.copy, reload(t).frame.objects[copy]!.ability!.copy], [undefined, true]);
   assert.throws(() => t.act({ type: "token", copy_id: copy }), /onto the stack/);
   t.act({ type: "move", ids: [copy], zone: "graveyard", intent: "resolve" });
   t.act({ type: "move", ids: [ids(t).stack[0]!], zone: "battlefield" });
   assert.deepEqual([ids(t).stack, ids(t).graveyard, ids(t).battlefield], [[], [], [hawk]]);
   assert.deepEqual(shown(t).slice(-4).map((e) => [e.kind, e.on, e.from]),
     [["ability", true, undefined], ["ability", true, "stack"], ["resolve", undefined, undefined], ["ability", false, undefined]]);
+});
+test("a copied spell keeps its targets and is gone once it leaves the stack; mana and a tap are one step", () => {
+  const t = table(["id-squadron-hawk"]);
+  const [hawk] = field(t, "id-squadron-hawk");
+  t.act({ type: "move", ids: [hawk], zone: "stack", intent: "cast" });
+  t.act({ type: "targets", id: hawk, targets: [{ seat: 0 }] });
+  t.act({ type: "copy", id: hawk });
+  const copy = reload(t).frame.objects[ids(t).stack[1]!]!;
+  assert.deepEqual([copy.copy, copy.token, copy.targets], [true, true, [{ seat: 0 }]]);
+  t.act({ type: "move", ids: [copy.id], zone: "graveyard" });
+  t.act({ type: "move", ids: [hawk], zone: "battlefield", intent: "resolve" });
+  assert.deepEqual([ids(t).stack, ids(t).graveyard], [[], []]);
+  const steps = t.view.session.past.length;
+  t.act({ type: "batch", actions: [{ type: "mana", delta: { G: 2 } }, { type: "tap", ids: [hawk], tapped: true }] });
+  assert.deepEqual([t.view.session.frame.player.mana, t.view.session.frame.objects[hawk]!.tapped, t.view.session.past.length], [{ G: 2 }, true, steps + 1]);
 });

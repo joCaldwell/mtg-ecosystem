@@ -305,12 +305,17 @@ fn capture_unit(
             *held = (*held).max(*looked);
         }
     }
-    let looked: BTreeSet<_> = seat.looked_library.iter().map(|id| id.card).collect();
+    // CR 400.2, 701.20e: what this seat remembers, not a live look grant
+    // (CR 401.5), which the sampled world derives again.
+    let looked: BTreeSet<_> = seat
+        .looked_library
+        .union(&seat.public_tucked_cards)
+        .map(|id| id.card)
+        .collect();
     data.known_library_tops = txn
         .known_library_positions(w.viewer)
         .map_err(invariant)?
         .into_iter()
-        .filter(|row| row.library_owner != w.viewer)
         .filter(|row| {
             txn.state
                 .rules

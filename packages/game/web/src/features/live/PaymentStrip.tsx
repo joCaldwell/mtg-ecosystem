@@ -75,15 +75,9 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   </span>;
 }
 
-/** One label shown in a slot as wide as the widest of `labels`, so a
- * slot that changes its words never changes its width. */
-const Swap = ({ shown, labels }: { shown: string; labels: readonly string[] }) => <span className={styles.swap}>
-  {[...new Set([shown, ...labels])].map(l => <span key={l} aria-hidden={l === shown ? undefined : true}>{l}</span>)}
-</span>;
-
-/** The strip's two zones keep still for the whole payment: the spell on the
- * left, and on the right the same buttons from the first frame on, each
- * disabled until it applies (Undo is an icon, so the name keeps its room). */
+/** The strip's two zones: the spell on the left, and on the right the same
+ * buttons from the first frame on, each disabled until it applies (Undo is
+ * an icon, so the name keeps its room). It hugs them as the bar does. */
 export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto, undo, cancel, busy, alert, insufficient, alternative, proceed, retry, ...cost }: CostProps & {
   insufficient: boolean;
   name: string; prompt: string; cancelLabel: string | null | undefined; plan: readonly Production[]; pool: PlayManaPool | undefined;
@@ -98,8 +92,8 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
 }) {
   const effects = plan.map(p => p.effect).filter(Boolean).join(', ');
   const label = effects ? `Pay · ${effects}` : 'Pay';
-  // Without an alternative, Continue and Pay never apply together, so they
-  // share a slot as wide as either; with one, Continue is the alternative's.
+  // Without an alternative, Continue and Pay never apply together, so
+  // Continue stands in Pay's place; with one, Continue is the alternative's.
   const continues = !alternative && proceed;
   return <TableActions className={insufficient ? styles.short + " " + styles.strip : styles.strip} label={prompt} busy={busy} backdrop>
     <div className={styles.info} data-zone="l">
@@ -112,12 +106,10 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
     {alert && <span role="alert">{alert}</span>}
     {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}
     <div className={styles.actions} data-zone="r">
-      {alternative && proceed && <TableAction disabled={busy || proceed.disabled} onClick={proceed.onSelect}>
-        <Swap shown={proceed.label} labels={[alternative, 'Continue']} /></TableAction>}
-      {continues ? <TableAction disabled={busy || continues.disabled} onClick={continues.onSelect} keys={['Space']} keysIdle className={styles.keyless}>
-        <Swap shown={continues.label} labels={['Pay']} /></TableAction>
-        : <TableAction tone="go" className={effects ? styles.long : undefined} disabled={busy || !pay} onClick={pay ?? undefined} aria-label={label} title={label}
-          keys={['Space']} keysIdle={!pay}><Swap shown={label} labels={alternative ? [] : ['Continue']} /></TableAction>}
+      {alternative && proceed && <TableAction disabled={busy || proceed.disabled} onClick={proceed.onSelect}>{proceed.label}</TableAction>}
+      {continues ? <TableAction disabled={busy || continues.disabled} onClick={continues.onSelect} className={styles.next}>{continues.label}</TableAction>
+        : <TableAction tone="go" disabled={busy || !pay} onClick={pay ?? undefined} aria-label={label} title={label}
+          keys={['Space']} keysIdle={!pay}><span>{label}</span></TableAction>}
       <TableAction disabled={busy || !auto} onClick={auto ?? undefined}>Auto</TableAction>
       <TableAction className={styles.icon} disabled={busy || !undo} onClick={undo ?? undefined} aria-label="Undo" title="Undo · Esc" aria-keyshortcuts="Escape Control+Z Meta+Z">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
