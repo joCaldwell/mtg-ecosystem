@@ -1255,8 +1255,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const cardsListed = new Set(matching.flatMap((option) => option.handle ? [option.handle] : [])).size > 1;
     const offTable = (handle: string) => OFF_TABLE.has(view.objects.find((o) => o.handle === handle)?.zone.zone ?? '');
     const named = (option: TableOption): TableOption => {
-      const said = explanation.candidates?.[option.index]?.text, card = option.handle ? cardAt(option.handle)?.face.name : undefined;
-      if (!said || !card || !(cardsListed || offTable(option.handle!)) || said.includes(card) || !option.label.startsWith(said)) return option;
+      const said = explanation.candidates?.[option.index]?.text, held = option.handle ? cardAt(option.handle) : undefined, card = held?.face.name;
+      // A label that already names either face (a play or cast names its card) keeps its words.
+      const says = (name?: string) => !!name && said!.includes(name);
+      if (!said || !card || !(cardsListed || offTable(option.handle!)) || says(card) || says(held?.otherFace?.name) || !option.label.startsWith(said)) return option;
       const words = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : `${said} ${card}`;
       return { ...option, label: words + option.label.slice(said.length) };
     };
