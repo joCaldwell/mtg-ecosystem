@@ -2344,7 +2344,6 @@ pub enum KeywordAbility {
     ProtectionFromBlack,
     ProtectionFromRed,
     ProtectionFromGreen,
-    ProtectionFromEachColor,
     // CR 702.16j: intrinsic battlefield protection from every source.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     ProtectionFromEverything,
@@ -2394,7 +2393,6 @@ impl<'de> Deserialize<'de> for KeywordAbility {
             "protection_from_black" => Ok(Self::ProtectionFromBlack),
             "protection_from_red" => Ok(Self::ProtectionFromRed),
             "protection_from_green" => Ok(Self::ProtectionFromGreen),
-            "protection_from_each_color" => Ok(Self::ProtectionFromEachColor),
             "protection_from_everything" => Ok(Self::ProtectionFromEverything),
             "hexproof" => Ok(Self::Hexproof),
             "shroud" => Ok(Self::Shroud),
@@ -2434,7 +2432,6 @@ impl<'de> Deserialize<'de> for KeywordAbility {
                     "protection_from_black",
                     "protection_from_red",
                     "protection_from_green",
-                    "protection_from_each_color",
                     "protection_from_everything",
                     "hexproof",
                     "shroud",
@@ -3614,7 +3611,6 @@ fn has_controller_discard(program: &SpellProgram) -> bool {
 // Intrinsic keyword capability closure is shared by Rust and exported schema.
 pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Capability> {
     Some(match keyword {
-        KeywordAbility::ProtectionFromEachColor => return None,
         KeywordAbility::ProtectionFromEverything => Capability::ProtectionFromEverythingV1,
         KeywordAbility::ProtectionFromWhite
         | KeywordAbility::ProtectionFromBlue

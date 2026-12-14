@@ -611,7 +611,6 @@ function damageKind(kind: Arm<'prevent_damage'>['kind']): string {
 }
 
 function keyword(name: Keyword): string {
-  if (name === 'protection_from_each_color') return 'protection from each color';
   if (name === 'protection_from_everything') return 'protection from everything';
   return name.replaceAll('_', ' ');
 }
