@@ -21,27 +21,6 @@ fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
         .collect()
 }
 
-fn pass_until(g: &mut Game, stop: impl Fn(&Game) -> bool) -> Option<PlayerId> {
-    for _ in 0..400 {
-        let d = match Driver::settle(g, u64::MAX) {
-            Advance::Finished { winner } => return Some(winner),
-            Advance::AwaitingDecision(d) => d,
-            other => panic!("{other:?}"),
-        };
-        if d.reason == Reason::Priority && stop(g) {
-            return None;
-        }
-        let ans = match &d.reason {
-            Reason::Priority => default_answer(&d),
-            Reason::Attackers => d.attack(vec![]),
-            Reason::Blockers => d.block(vec![]),
-            r => panic!("{r:?}"),
-        };
-        g.reply(&d, ans);
-    }
-    panic!("stop never held");
-}
-
 /// CR 101.2, 104.2-3, 119.7-8, 702.15b, 704.5a, 800.4a: Platinum Emperion, Erebos, Platinum Angel,
 /// Felidar Sovereign win, and Door to Nothingness loss (self/opponent/last player).
 #[test]
@@ -139,7 +118,16 @@ fn player_life_win_and_loss_restrictions() {
                     .collect()
             })
             .collect();
-        let events = g.capture_table_events(|g| exec(g, "play 4 t=p0 pay=0 check"));
+        // Even when seat 0 loses, play must continue for the other three seats.
+        let target = TargetEntity::Player {
+            player: PlayerId(0),
+        };
+        let events = g.capture_table_events(|g| {
+            g.play_spell(4)
+                .targets(vec![target])
+                .pay(&[0])
+                .resolve_checked();
+        });
         // CR 800.4a, 104.5: every other seat reads the life loss, then one
         // departure naming the four lands, and no move of them.
         for (seat, lands) in events[1..].iter().zip(&lands).filter(|_| !angel) {
@@ -182,11 +170,14 @@ fn player_life_win_and_loss_restrictions() {
                 if angel { "; 2B Platinum Angel" } else { "" }
             ),
         );
-        assert_eq!(
-            pass_until(&mut g, |g| g.state.rules.active == Some(PlayerId(1))
-                && g.state.rules.turn.step == TurnStep::Draw),
-            (!angel).then_some(PlayerId(1))
-        );
+        exec(&mut g, "to Draw");
+        if angel {
+            assert_eq!(g.state.rules.active, Some(PlayerId(1)));
+            check(&g, "step=Draw; reason=Priority");
+        } else {
+            let winner = PlayerId(1);
+            assert_eq!(Driver::settle(&mut g, 1), Advance::Finished { winner });
+        }
         check(
             &g,
             &format!(
@@ -204,7 +195,7 @@ fn player_life_win_and_loss_restrictions() {
             &format!("{door}{}", if angel { "; 1B Platinum Angel" } else { "" }),
         );
         exec(&mut g, "use 0 t=p1 pay=1,2,3,4,5,6,7,8,9,10 prio");
-        assert_eq!(pass_until(&mut g, |g| g.state.rules.stack.is_empty()), None);
+        exec(&mut g, "settle_stack; chk stack=0; chk reason=Priority");
         check(
             &g,
             &format!(
@@ -223,7 +214,7 @@ fn player_life_win_and_loss_restrictions() {
         "pass; play 12 t=p2 pay=11 prio; pass 3; use 0 t=p0 pay=1,2,3,4,5,6,7,8,9,10 prio",
     );
     check(&g, "stack=2");
-    assert_eq!(pass_until(&mut g, |g| g.state.rules.stack.is_empty()), None);
+    exec(&mut g, "settle_stack; chk stack=0; chk reason=Priority");
     check(&g, "live 0=n; live 1=y; live 2=y; live 3=y; life 2=37");
 
     let mut g = setup(&[DOOR_TO_NOTHINGNESS], door);
@@ -231,12 +222,8 @@ fn player_life_win_and_loss_restrictions() {
         &mut g,
         "concede 2; concede 3; use 0 t=p1 pay=1,2,3,4,5,6,7,8,9,10 prio; settle_stack; recover",
     );
-    assert!(matches!(
-        Driver::settle(&mut g, 1),
-        Advance::Finished {
-            winner: PlayerId(0)
-        }
-    ));
+    let winner = PlayerId(0);
+    assert_eq!(Driver::settle(&mut g, 1), Advance::Finished { winner });
     check(&g, "live 1=n");
 }
 
