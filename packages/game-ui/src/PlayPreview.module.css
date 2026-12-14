@@ -87,6 +87,7 @@
   border-block-start: 1px solid rgb(255 255 255 / .1);
   font-size: .75rem;
   font-weight: 600;
+  --game-mana-size: 1em;
 }
 .offers > li { position: relative; padding-inline-start: .75rem; overflow-wrap: anywhere; }
 .offers > li::before {
