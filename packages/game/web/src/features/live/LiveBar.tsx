@@ -44,6 +44,9 @@ export type LivePrimary =
     /** The viewer's own decision, answered in the row above the hand. */
     readonly move?: string | undefined };
 
+/** The ↷ chip's word when the passed object's name does not fit. */
+const PASSED_SHORT = 'Passed';
+
 /** What the client passed for the viewer: the ↷ chip and its list. */
 export interface LivePassed {
   /** Passes under the running yield, or null with none. */
@@ -236,11 +239,13 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   }, [passed?.total]);
   const preset = presetName(stops);
   const lastPassed = passed?.last ? `${passed.last.name}${passed.last.times > 1 ? ` ×${passed.last.times}` : ''}` : '';
-  // A ↷ name the notes can't hold whole shows only the chip's mark and
-  // image, never a cut word; the name stays in its title and label.
+  const passedName = String(passed?.running ?? lastPassed);
+  // The ↷ chip's words, as they fit beside the notice: the name, else a
+  // short word, else only its mark and image, never a cut word; the name
+  // stays in its title and label.
   const notesRef = useRef<HTMLSpanElement>(null);
-  const [bare, setBare] = useState(false);
-  const need = useRef({ name: '', width: 0 });
+  const [form, setForm] = useState<'name' | 'short' | 'bare'>('name');
+  const need = useRef({ name: '', width: 0, short: 0 });
   useLayoutEffect(() => {
     const notes = notesRef.current;
     if (!notes) return;
@@ -248,26 +253,31 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       const chip = notes.querySelector<HTMLElement>(`.${styles.passedChip}`), label = chip?.querySelector<HTMLElement>('[data-passed-name]');
       if (!chip || !label) return;
       const notice = notes.querySelector<HTMLElement>(`.${styles.notice}`);
-      // The whole chip's width is measured while its name shows; a new name
-      // shows again to be measured.
-      if (label.dataset.bare === undefined) need.current = { name: label.textContent ?? '', width: chip.offsetWidth - label.clientWidth + label.scrollWidth };
-      else if (need.current.name !== label.textContent) return setBare(false);
+      // The whole chip's width is measured while its name shows, and with
+      // the short word in its place (a probe); a new name shows again to be measured.
+      if (label.dataset.form === 'name') {
+        const base = chip.offsetWidth - label.clientWidth, probe = label.cloneNode() as HTMLElement;
+        probe.textContent = PASSED_SHORT;
+        chip.append(probe);
+        need.current = { name: label.textContent ?? '', width: base + label.scrollWidth, short: base + probe.scrollWidth };
+        probe.remove();
+      } else if (need.current.name !== passedName) return setForm('name');
       const cap = parseFloat(getComputedStyle(chip).maxInlineSize);
-      const room = Math.min(notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0), Number.isNaN(cap) ? Infinity : cap);
-      setBare(need.current.width > room + 0.5);
+      const room = Math.min(notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0), Number.isNaN(cap) ? Infinity : cap) + 0.5;
+      setForm(need.current.width <= room ? 'name' : need.current.short <= room ? 'short' : 'bare');
     };
     fit();
     const watch = new ResizeObserver(fit);
     watch.observe(notes);
     return () => watch.disconnect();
-  }, [notice?.text, passed?.running, lastPassed, bare]);
+  }, [notice?.text, passed?.running, lastPassed, form]);
   const chip = passed && (passed.running !== null || passed.last) ? <>
     <TableBarChip {...passedMenu.trigger}
-      aria-label={`Passed for you: ${passed.running ?? lastPassed}`} title={passed.running !== null ? 'Passed for you' : bare ? `${lastPassed}: ${passed.last!.title}` : passed.last!.title}
+      aria-label={`Passed for you: ${passedName}`} title={passed.running !== null ? 'Passed for you' : form !== 'name' ? `${lastPassed}: ${passed.last!.title}` : passed.last!.title}
       media={passed.running === null ? passed.last!.media : undefined} className={styles.passedChip}>
       {flash > 0 && <span key={flash} className={styles.flash} aria-hidden="true" />}
       <span aria-hidden="true">↷</span>
-      <span className={styles.clip} data-passed-name="" data-bare={bare || undefined}>{passed.running ?? lastPassed}</span>
+      <span className={styles.clip} data-passed-name="" data-form={form}>{form === 'short' ? PASSED_SHORT : passedName}</span>
     </TableBarChip>
     <TableMenu label="Passed for you" {...passedMenu.menu} items={passed.entries.length ? [
       { kind: 'heading', id: 'passed', label: 'Passed for you this turn' },

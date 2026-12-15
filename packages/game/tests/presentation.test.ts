@@ -155,7 +155,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   // CR 707.9: a copy shows the copied card as its exceptions change it.
   const legend = metadata.cards.find(c => c.faces.length === 1 && c.faces[0]!.type_line?.startsWith('Legendary Creature — '))!;
   Object.assign(obj, { face_down: false, copied_oracle_id: legend.oracle_id, copy_exceptions: [
-    { exception: 'types', add: ['artifact'], remove_supertypes: ['legendary'] }, { exception: 'keywords', keywords: ['haste'] }] });
+    { exception: 'types', add: ['artifact'], remove_supertypes: ['legendary'] }, { exception: 'keywords', keywords: ['haste'] }, { exception: 'no_mana_cost' }] });
   obj.gained_abilities = [{ oracle_id: obj.oracle_id, index: 0 }];
   fd.state.observation.view.objects.push({ ...obj, handle: 'linked', zone: { zone: 'exile' }, exiled_by: obj.handle, face_down: true, gained_abilities: [] });
   obj.keywords = ['haste', 'first strike'];
@@ -168,6 +168,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(linked.objects.get('linked')?.facts?.includes(`Exiled by ${copy.name}`));
   assert.equal(copy.typeLine, legend.faces[0]!.type_line!.replace('Legendary Creature', 'Artifact Creature'));
   assert.ok(copy.text?.endsWith('Haste'));
+  assert.equal(copy.manaCost, null, 'CR 202.3a: a copy with no mana cost shows none');
   // A token from a recipe reads its keywords as text; a phased-out one is a ghost (CR 702.26b).
   Object.assign(obj, { oracle_id: '', copied_oracle_id: null, token: { name: 'Spirit', keywords: ['flying', 'first_strike'] }, keywords: ['flying', 'first_strike', 'haste'], phased_out: true });
   const spirit = findCard(livePlayModel(fd, metadata, route)!);

@@ -221,10 +221,10 @@ test('a trigger the host and bots pass in one page arrives and resolves at speed
   assert.equal(decisionBudget(beats, new Set(['k9']), 'normal', false), 250);
 });
 
-test('on another seat\'s turn, each player\'s losses read under their own name, yours under You', () => {
+test('on another seat\'s turn, its player\'s first losses read under the turn\'s label, other players\' under their own name, yours under You', () => {
   const players = [0, 1, 2, 3].map((p) => seat(p)), at = { players, turn_owner: 1, active: 1 };
   const log = read(view({ ...at, objects: [card('p', 'alpha', field, 1), card('q', 'bravo', field, 3), card('m', 'bear', field)] }), view(at));
-  assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.flatMap((r) => r.turns ?? [r]).flatMap((t) => t.runs().map((run) => run.name)), ['Seat 2', 'Seat 4', 'You']);
+  assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.flatMap((r) => r.turns ?? [r]).flatMap((t) => t.runs().map((run) => run.name)), ['', 'Seat 4', 'You']);
 });
 test('deaths, discards, mills and tokens read by where a card came from; one view\'s like deaths read as one whatever their order', () => {
   // A token seen in a graveyard ceases to exist there (CR 704.5d): no line.

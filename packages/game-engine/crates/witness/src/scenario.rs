@@ -1209,13 +1209,8 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(got, want.as_slice(), "{raw}");
         }
         "exile" => {
-            let count = g
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == Zone::Exile)
-                .count();
+            let objects = g.state.rules.objects.values();
+            let count = objects.filter(|o| o.zone == Zone::Exile).count();
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
         "stack" => {
@@ -1271,6 +1266,12 @@ fn check_one(g: &Game, raw: &str) {
                 items(rhs).map(parse_color).collect()
             };
             assert_eq!(got, want, "{raw}");
+        }
+        // `mv O=N`: O's mana value (CR 202.3).
+        "mv" => {
+            let got = g.characteristics(resolve_obj(g, arg)).unwrap();
+            let want = Quantity::from(parse_i64(rhs));
+            assert_eq!(got.printed_mana_value(), want, "{raw}");
         }
         "mana" => {
             let mut want = BTreeMap::new();

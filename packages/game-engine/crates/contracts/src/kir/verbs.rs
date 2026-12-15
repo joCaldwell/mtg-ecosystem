@@ -645,6 +645,13 @@ pub enum CopyException {
         power: Quantity,
         toughness: Quantity,
     },
+    /// CR 707.9b, 105.1: the copy is exactly these colors; a color the
+    /// original's characteristic-defining ability set is not copied
+    /// (CR 707.9d).
+    Colors { colors: Vec<Color> },
+    /// CR 707.9b, 202.3a: the copy has no mana cost, so its mana value
+    /// is 0.
+    NoManaCost {},
 }
 
 impl CopyException {
@@ -674,6 +681,14 @@ impl CopyException {
             Self::BasePowerToughness { power, toughness } => {
                 !power.is_negative() && !toughness.is_negative()
             }
+            Self::Colors { colors } => {
+                !colors.is_empty()
+                    && colors
+                        .iter()
+                        .enumerate()
+                        .all(|(i, color)| *color != Color::C && !colors[..i].contains(color))
+            }
+            Self::NoManaCost {} => true,
         }
     }
 

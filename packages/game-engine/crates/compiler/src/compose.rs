@@ -1839,6 +1839,21 @@ fn compose_face(
                                 .push(keywords::encore(one, label, text)?);
                             labels.activated.push(label);
                         }
+                        // CR 702.128a, 702.129a: a creature card's graveyard
+                        // token copy with the keyword's exceptions.
+                        [one] if let Some(copy) = keywords::graveyard_copy_kind(&one.keyword) => {
+                            if card.kind != CardKind::Creature || word.is_some() {
+                                let name = one.keyword.as_str();
+                                return Err(unsupported(
+                                    "keyword",
+                                    format!("keyword:{name}:source"),
+                                ));
+                            }
+                            definition
+                                .activated
+                                .push(keywords::graveyard_copy(one, copy, label, text)?);
+                            labels.activated.push(label);
+                        }
                         // CR 702.84a: unearth is a graveyard ability of a
                         // permanent card.
                         [one] if one.keyword == "unearth" => {

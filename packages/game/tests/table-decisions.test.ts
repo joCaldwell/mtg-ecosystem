@@ -391,12 +391,13 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.equal(poolText({ unrestricted: { G: '9007199254740993', U: '0' } }), '9007199254740993 G');
 });
 
-test('the felt follows the turn once the viewer is out, shows the winner at the end, and a pick lasts its turn', () => {
+test('the felt follows the turn once the viewer is out (the next seat in while it is still theirs), shows the winner at the end, and a pick lasts its turn', () => {
   const at = { turn: 7, active: 0, viewer: 0, out: false, ended: false };
   const pick = { key: '7:false', seat: 'seat:1' };
   assert.equal(shownBoard(pick, at), 'seat:1');
   assert.equal(shownBoard(pick, { ...at, turn: 8, active: 1 }), null);
   assert.equal(shownBoard(null, { ...at, turn: 8, active: 2, out: true }), 'seat:2');
+  assert.equal(shownBoard(null, { ...at, out: true, next: 1 }), 'seat:1');
   assert.equal(shownBoard({ key: '8:false', seat: 'seat:1' }, { ...at, turn: 8, active: 2, out: true, ended: true, winner: 3 }), 'seat:3');
   assert.equal(shownBoard(null, { ...at, turn: 8, active: 2, out: true, ended: true }), 'seat:2');
 });

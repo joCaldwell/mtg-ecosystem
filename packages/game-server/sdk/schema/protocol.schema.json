@@ -9368,6 +9368,11 @@
             "type": "object"
           },
           {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
+          },
+          {
             "additionalProperties": false,
             "properties": {
               "additional_blocks": {
@@ -9824,6 +9829,41 @@
               "exception",
               "power",
               "toughness"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 105.1: the copy is exactly these colors; a color the\noriginal's characteristic-defining ability set is not copied\n(CR 707.9d).",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "colors",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 202.3a: the copy has no mana cost, so its mana value\nis 0.",
+            "properties": {
+              "exception": {
+                "const": "no_mana_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception"
             ],
             "type": "object"
           }
@@ -29457,6 +29497,11 @@
             "type": "object"
           },
           {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
+          },
+          {
             "additionalProperties": false,
             "properties": {
               "additional_blocks": {
@@ -29529,6 +29574,11 @@
               "designated"
             ],
             "type": "object"
+          },
+          {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
           },
           {
             "additionalProperties": false,
@@ -30034,6 +30084,41 @@
               "exception",
               "power",
               "toughness"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 105.1: the copy is exactly these colors; a color the\noriginal's characteristic-defining ability set is not copied\n(CR 707.9d).",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "colors",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 202.3a: the copy has no mana cost, so its mana value\nis 0.",
+            "properties": {
+              "exception": {
+                "const": "no_mana_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception"
             ],
             "type": "object"
           }
@@ -51193,6 +51278,11 @@
             "type": "object"
           },
           {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
+          },
+          {
             "additionalProperties": false,
             "properties": {
               "additional_blocks": {
@@ -51265,6 +51355,11 @@
               "designated"
             ],
             "type": "object"
+          },
+          {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
           },
           {
             "additionalProperties": false,
@@ -51770,6 +51865,41 @@
               "exception",
               "power",
               "toughness"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 105.1: the copy is exactly these colors; a color the\noriginal's characteristic-defining ability set is not copied\n(CR 707.9d).",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "colors",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 202.3a: the copy has no mana cost, so its mana value\nis 0.",
+            "properties": {
+              "exception": {
+                "const": "no_mana_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception"
             ],
             "type": "object"
           }

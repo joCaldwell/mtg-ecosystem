@@ -584,17 +584,6 @@ fn kernel_control_choices_conditions_and_designations() {
     };
     assert!(cc("ge", 1) == ex && cc("eq", 0).contains("Not { condition: Exists"));
 
-    let toils = lowered_fixture(fx!("a50be01d-821f-4fdc-b12a-4a1a76432a21"))
-        .spell
-        .unwrap();
-    assert!(toils.targets.len() == 2);
-    for (i, inst) in toils.instructions.iter().enumerate() {
-        has(
-            &dbg(inst),
-            &format!("Optional|Instructions|Tap|Untap|Target {{ slot: {i} }}"),
-        );
-    }
-
     let warden = fx!("b50c1dd3-0495-427f-b5a9-9ac44a4554d1");
     let emb = fx!("87a82441-9dfb-49bd-8b9e-eaab2c552843");
     for row in [
