@@ -67,14 +67,13 @@ test("a drawer beside the board keeps the hand's size, so its row stays put, and
 
 test("with the drawer open at 1024, 17 permanents, mostly tapped lands, keep their joined back row on one line", () => {
   const box = { width: 1024 - 308, handWidth: 1024, height: 596, prompt: 76, hand: 7, opening: false };
-  const fit = fitCards({ ...box, rows: [[lane(6)], [lane(5, 1)], [lane(6, 5)]] });
-  assert.equal(fit.rows, 2);
-  // As PlayTable.module.css lays it out: a slot after a tapped card shifts RATIO times as far.
-  const [gap] = fit.gaps[1], after = gap < 0 ? gap * RATIO : gap;
-  const drawn = (l) => FIT.laneInline + (l.slots - l.tapped) * fit.card + l.tapped * fit.card * RATIO
-    + (l.slots - l.tapped) * gap + (l.tapped - 1) * after;
-  const field = box.width - FIT.pad * 3 - FIT.rail;
-  assert.ok(drawn(lane(5, 1)) + drawn(lane(6, 5)) + FIT.laneGap <= field);
+  // A tapped card first in each lane; a slot after a tapped card shifts RATIO times as far.
+  const back = [{ ...lane(4, 1), afterTapped: 1 }, { ...lane(7, 6), afterTapped: 6 }];
+  const fit = fitCards({ ...box, rows: [[lane(6)], [back[0]], [back[1]]] });
+  const [gap] = fit.gaps[1], drawn = (l) => FIT.laneInline + (l.slots - l.tapped) * fit.card
+    + l.tapped * fit.card * RATIO + (l.slots - 1) * gap + l.afterTapped * gap * (RATIO - 1);
+  assert.ok(fit.rows === 2 && gap < 0 && !fit.wraps[1]);
+  assert.ok(drawn(back[0]) + drawn(back[1]) + FIT.laneGap <= box.width - FIT.pad * 3 - FIT.rail);
 });
 
 test("the opening hand fills the board's width in one row, fits with its choice and clearly outsizes the hand in play", () => {
