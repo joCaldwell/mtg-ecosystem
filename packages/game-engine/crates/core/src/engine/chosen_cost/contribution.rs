@@ -175,13 +175,16 @@ impl TotalPowerPayment {
         id: StackId,
         payer: PlayerId,
     ) -> Result<bool, String> {
+        // CR 113.7a: `key` is the program's values: the source's own for a
+        // printed ability, the grantor's for a granted one (CR 113.10a),
+        // whose face-down holder has none (CR 708.2a).
         let program = match (self.ability, self.grantor) {
             (ActivatedAbilityIdentity::Printed { index }, None) => txn
                 .face_definition(self.key)?
                 .activated
                 .get(index as usize)
                 .ok_or("missing contribution ability")?,
-            (ActivatedAbilityIdentity::Granted { grant }, Some(key)) => {
+            (ActivatedAbilityIdentity::Granted { grant }, Some(key)) if key == self.key => {
                 ability_layers::granted_activated(txn.face_definition(key)?, grant)?
             }
             _ => return Ok(false),
@@ -189,7 +192,7 @@ impl TotalPowerPayment {
         txn.validate_fact_identity(&self.source)?;
         if self.source.zone != Zone::Battlefield
             || self.source.controller != payer
-            || txn.fact_key(&self.source)? != Some(self.key)
+            || (self.grantor.is_none() && txn.fact_key(&self.source)? != Some(self.key))
             || self.label != ActivationKeyword::Crew
             || program.keyword != Some(self.label)
             || program.cost.0.len() != 1
