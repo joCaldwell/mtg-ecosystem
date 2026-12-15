@@ -133,6 +133,12 @@ fn fixed_resolved_change(
             },
             None => return Ok(None),
         },
+        Change::RemoveKeywords { keywords } => ResolvedChange::RemoveKeywords {
+            keywords: keywords.clone(),
+        },
+        Change::ForbidKeywords { keywords } => ResolvedChange::ForbidKeywords {
+            keywords: keywords.clone(),
+        },
         Change::RemoveAllAbilities { except_own_grants } => ResolvedChange::RemoveAllAbilities {
             except_own_grants: *except_own_grants,
         },
@@ -158,9 +164,7 @@ fn fixed_resolved_change(
         },
         Change::AllCreatureTypes => ResolvedChange::AllCreatureTypes,
         Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
-        Change::RemoveKeywords { .. }
-        | Change::ForbidKeywords { .. }
-        | Change::GrantAbility { .. }
+        Change::GrantAbility { .. }
         | Change::AddSupertype { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. } => {

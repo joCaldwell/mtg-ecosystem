@@ -43847,6 +43847,48 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.",
+            "properties": {
+              "change": {
+                "const": "remove_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 113.11): the object loses these keywords and cannot gain them.",
+            "properties": {
+              "change": {
+                "const": "forbid_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6 (CR 113.10, 613.1f).",
             "properties": {
               "change": {
@@ -65514,6 +65556,48 @@
             "properties": {
               "change": {
                 "const": "add_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.",
+            "properties": {
+              "change": {
+                "const": "remove_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 113.11): the object loses these keywords and cannot gain them.",
+            "properties": {
+              "change": {
+                "const": "forbid_keywords",
                 "type": "string"
               },
               "keywords": {

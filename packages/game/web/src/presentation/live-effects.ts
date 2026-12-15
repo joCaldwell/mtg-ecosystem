@@ -178,6 +178,8 @@ function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
     }
     case 'add_keywords': return change.keywords.length ? 'up' : 'other';
     case 'grant_ability': return 'up';
+    case 'remove_keywords':
+    case 'forbid_keywords':
     case 'remove_all_abilities': return 'down';
     case 'controller': case 'owners': return 'control';
     default: return 'other';
@@ -480,6 +482,10 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     }
     case 'add_keywords':
       return change.keywords.length ? `${verb('gains', 'gain')} ${list(granted(change.keywords))}` : null;
+    case 'remove_keywords':
+      return change.keywords.length ? `${verb('loses', 'lose')} ${list(change.keywords.map(keyword))}` : null;
+    case 'forbid_keywords':
+      return change.keywords.length ? `can’t have ${alternatives(change.keywords.map(keyword))}` : null;
     case 'grant_ability':
       return `${verb('gains', 'gain')} an ability`;
     case 'remove_all_abilities':

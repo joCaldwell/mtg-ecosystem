@@ -1108,6 +1108,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::GetCounters(_)
                 | E::LookAt(_)
                 | E::LoseAbilities(_)
+                | E::CantHaveAbilities(_)
                 | E::Mill(_)
                 | E::Modal(_)
                 | E::ModifyCharacteristics(_)
