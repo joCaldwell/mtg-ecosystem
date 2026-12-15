@@ -659,9 +659,21 @@ pub struct VisibleCostChange<O = ObjectHandle> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleBound")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub struct VisibleBound<O = ObjectHandle> {
+    pub objects: Vec<VisibleTarget<O>>,
+    pub amount: Option<Quantity>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleStackEntry")]
 #[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
+    /// CR 601.2h, 603.2, 608.2h: what this item bound before it resolves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound: Option<VisibleBound<O>>,
     /// CR 601.2f, 602.2b: changes to the spell or activation in lock order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cost_changes: Vec<VisibleCostChange<O>>,
@@ -731,6 +743,10 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             name: object.name,
         };
         VisibleStackEntry {
+            bound: self.bound.map(|bound| VisibleBound {
+                objects: bound.objects.into_iter().map(|t| t.convert()).collect(),
+                amount: bound.amount,
+            }),
             cost_changes: self
                 .cost_changes
                 .into_iter()

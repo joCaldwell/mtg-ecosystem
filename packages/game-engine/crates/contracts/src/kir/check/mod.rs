@@ -19,6 +19,7 @@ mod move_zone;
 mod movement;
 mod play;
 mod player;
+mod reads;
 mod tap;
 mod tokens;
 pub(crate) use counters::counter_capabilities;
@@ -27,6 +28,7 @@ pub(crate) use mana::{
     mana_production_supported,
 };
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
+pub use reads::{CostRead, EventReads, cost_reads, event_reads, reads_event_subject};
 pub(crate) use tokens::copy_capabilities;
 
 // ---------------------------------------------------------------------------
@@ -618,37 +620,6 @@ pub(super) fn names_object(filter: &Pred) -> bool {
     })
 }
 
-/// Whether a program can distinguish the subjects of a grouped trigger
-/// (CR 603.2c). If an operand could not be inspected, the fold has no proof.
-pub fn reads_event_subject(program: &SpellProgram) -> bool {
-    let env = scan_env();
-    let mut walk = Walk::scan(&env, Some(false));
-    walk.program(program).is_err() || walk.event_subject == Some(true)
-}
-
-/// Event operands the resolution program reads (CR 608.2c).
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct EventReads {
-    pub objects: BTreeSet<EventObjectRole>,
-    pub members: BTreeSet<EventObjectRole>,
-    pub players: BTreeSet<EventPlayerRole>,
-    pub amount: bool,
-    pub stack: bool,
-}
-
-/// Delayed and reflexive children get their own invocation's operands. Reads
-/// in those bodies do not distinguish options for the enclosing trigger.
-pub fn event_reads(program: &SpellProgram) -> Result<EventReads, KirError> {
-    let env = Env {
-        context: Context::Triggered,
-        ..scan_env()
-    };
-    let mut walk = Walk::scan(&env, None);
-    walk.event_reads = Some(EventReads::default());
-    walk.program(program)?;
-    Ok(walk.event_reads.expect("event read scan initialized"))
-}
-
 /// Whether a zone-changing verb explicitly names this reference (CR 400.7).
 /// Delayed and reflexive bodies also count for compiler antecedent admission.
 pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool {
@@ -744,6 +715,7 @@ struct Walk<'a, 'e> {
     /// When scanning event subjects, whether any reference was found.
     event_subject: Option<bool>,
     event_reads: Option<EventReads>,
+    cost_reads: Option<&'a mut Vec<CostRead>>,
     /// When scanning, every step index read ([`step_reads`]).
     step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
@@ -1039,6 +1011,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             nested_trigger: false,
             event_subject: None,
             event_reads: None,
+            cost_reads: None,
             bound: vec![],
             divided_hit: None,
             bound_reads: BTreeSet::new(),
@@ -1080,6 +1053,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             nested_trigger: false,
             event_subject,
             event_reads: None,
+            cost_reads: None,
             bound: vec![],
             divided_hit: None,
             bound_reads: BTreeSet::new(),
@@ -2107,6 +2081,18 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn amount(&mut self, amount: &Amount) -> Result<(), KirError> {
+        if let Some(reads) = &mut self.cost_reads {
+            match amount {
+                Amount::StatOf {
+                    object: Ref::CostResult { .. },
+                    stat,
+                } => reads.push(CostRead::Stat(*stat)),
+                Amount::Var {
+                    of: Ref::CostResult { .. },
+                } => reads.push(CostRead::Amount),
+                _ => {}
+            }
+        }
         if matches!(
             amount,
             Amount::Sum { .. }

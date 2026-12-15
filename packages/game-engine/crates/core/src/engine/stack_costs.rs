@@ -650,6 +650,7 @@ fn announce_ability(
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],
+        bound: None,
         paid_costs: None,
         effect_source_handles: vec![],
         source_facts: Some(source_facts),

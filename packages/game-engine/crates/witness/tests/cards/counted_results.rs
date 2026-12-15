@@ -85,6 +85,7 @@ fn tolarian_winds_and_victimize_counted_and_conditional_results() {
     exec(&mut g, "use 0 t=1 pay=2,3; atk 1->1; blk -");
     drive_until(&mut g, |g, _| !g.state.rules.stack.is_empty());
     let v = g.observe_seat(1).view;
+    assert_eq!(v.stack[0].bound.as_ref().unwrap().amount, Some(2.into()));
     let fist = "Granted by Power Fist: Whenever this creature deals combat damage to a player, put that many +1/+1 counters on it.";
     assert_eq!(
         v.stack[0].triggered.as_ref().unwrap().text.as_deref(),

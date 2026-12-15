@@ -1164,6 +1164,12 @@ fn complete_stack_payment(
         .last_mut()
         .ok_or("missing paid invocation")?
         .paid = Some(stack.total_cost.clone());
+    let bound = chosen_cost::payment_reads(txn, txn.top()?)?;
+    txn.rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing paid invocation")?
+        .bound = bound;
     match stack.kind {
         StackKind::Activated { ability, .. } => {
             txn.record_ability_activated(stack.id, stack.source_id()?, stack.controller, ability)?;
