@@ -226,9 +226,9 @@
    apart (PlayTable.tsx HandView); a hand card held there leaves its place. */
 .hand > [data-play-gap] { inline-size: var(--game-hand-step, calc(var(--game-hand-w) + .375rem)); }
 .hand > [data-play-slot][data-lifted] { inline-size: 0; margin-inline-end: 0; visibility: hidden; }
-/* After a drop the held card takes its place at once, so no neighbour slides back and forth
-   (play-drag.tsx); `:hover:where(:not([data-drag-quiet] *))` likewise waits for the pointer to move. */
-[data-drag-quiet] .hand > [data-play-slot] { transition: none; }
+/* While a dropped card lands it takes its place at once, so no neighbour slides back and forth
+   (play-drag.tsx); `:hover:where(:not([data-drag-quiet] *))` waits for the pointer to move. */
+[data-drag-settling] .hand > [data-play-slot] { transition: none; }
 /* In play the hand is held in a gentle fan: each card turns about its foot
    (6° at the ends of seven, the arc's own spacing for fewer) and the ends sit
    3.5% of a card lower. The cards rise over the rim onto the felt by at most

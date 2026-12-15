@@ -339,17 +339,19 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     return best?.card ?? null;
   }
 
-  /** The drop's preview leaves the table. */
+  /** The drop's preview leaves the table. A commit that changes nothing
+   * runs no effect: the next frame shows the card where it is then. */
   function clear(l: Landing) {
     l.s.over?.target.leave();
     deps.current.setOver(null);
     deps.current.setDragging(null);
+    requestAnimationFrame(() => { if (landing.current === l && l.phase === 'show') show(l); });
   }
 
   /** A fade where the copy fell: a menu, or a card the table does not show. */
   function fade(l: Landing) {
     const { fly, dimmed } = l.s.lift!;
-    if (landing.current === l) { landing.current = null; wake(); }
+    if (landing.current === l) end();
     clearTimeout(l.timer);
     for (const el of dimmed) el.removeAttribute('data-drag-source');
     if (still()) { fly.remove(); return; }
@@ -360,7 +362,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
 
   /** The copy is down: the card shows in its place. `now`: cut short, by a new grab. */
   function done(l: Landing, now = false) {
-    if (landing.current === l) { landing.current = null; wake(); }
+    if (landing.current === l) end();
     clearTimeout(l.timer);
     if (now && l.phase !== 'fly') clear(l);
     l.motion?.cancel();
@@ -375,6 +377,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     const table = root.current, win = s.source.ownerDocument.defaultView;
     if (!table || !win) return;
     table.setAttribute('data-drag-quiet', '');
+    table.setAttribute('data-drag-settling', '');
     woke.current = false;
     const moved = (ev: PointerEvent) => {
       if (ev.type === 'pointermove' && Math.hypot(ev.clientX - s.x, ev.clientY - s.y) < QUIET_FROM) return;
@@ -386,6 +389,13 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     };
     win.addEventListener('pointermove', moved, true);
     win.addEventListener('pointerdown', moved, true);
+  }
+
+  /** The landing is over: hand slides come back, and hover once the pointer has moved. */
+  function end() {
+    landing.current = null;
+    root.current?.removeAttribute('data-drag-settling');
+    wake();
   }
 
   function wake() {
@@ -404,13 +414,14 @@ function swallowClick(win: Window) {
   setTimeout(() => win.removeEventListener('click', swallow, true), 0);
 }
 
-/** Card `id`'s element under `scope`: its own, a pile's top card, or the top
- * card of the stack it joined. */
 /** Every card id shown under `scope`, grouped ones included. */
 function ids(scope: ParentNode): string[] {
   return [...Array.from(scope.querySelectorAll<HTMLElement>('[data-play-card][data-play-id]'), (el) => el.dataset.playId!),
     ...Array.from(scope.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]'), (el) => decodeHandles(el.dataset.playIds)).flat()];
 }
+
+/** Card `id`'s element under `scope`: its own, a pile's top card, or the top
+ * card of the stack it joined. */
 
 function find(scope: ParentNode | null, id: string): HTMLElement | null {
   if (!scope) return null;

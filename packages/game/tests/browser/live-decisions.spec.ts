@@ -499,8 +499,8 @@ test('A hand card drags by pointer: Esc glides it home, a drop reorders the hand
   await drag(proof.handle, field, () => page.mouse.up());
   await expect.poll(() => proof.commands.length).toBe(1);
   await expect(page.getByRole('group', { name: 'Lands', exact: true }).locator(`[data-play-id="${proof.handle}"]`)).toBeVisible();
-  // This host never answers: the copy still comes down on the projected land.
-  await expect.poll(flying).toBe(0);
+  // This host never answers: the copy still comes down on the projected land, well before it would go home (1.2 s).
+  await expect.poll(flying, { timeout: 800 }).toBe(0);
 });
 
 test('Space as the first input after opening the table passes priority, once', async ({ page }) => {
