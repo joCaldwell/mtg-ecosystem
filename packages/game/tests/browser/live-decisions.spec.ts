@@ -139,8 +139,19 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   let stops: { full: boolean; own: string[]; yields?: { until: { kind: string } }[]; rules?: { key: unknown; whose: string }[] } | null = null;
   let answered = false;
   const passed: unknown[] = [];
-  // `late`: the first command's reply waits for `release`; Main 2's priority is already published.
+  // `late`: the first answer (a command, or a plan the host pays) waits for `release`; the next view is already published.
   let release = () => {}; const released = new Promise<void>(resolve => { release = resolve; });
+  // The first answer commits the next view: Main 2's priority, or with
+  // `announce` core asking for X, a decision of another kind.
+  let moved = false;
+  const commit = async (command?: string) => {
+    if (moved || read.state.status !== 'available') return;
+    if (command) consumed.add(command);
+    moved = true; read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
+    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
+    if (options.announce && read.state.status === 'available') read.state.observation.decision_context!.candidates = [];
+    await released;
+  };
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
@@ -153,6 +164,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     if (path.endsWith('/autopilot')) {
       const { pay, stops: sent, answer } = incoming.postDataJSON();
       if (pay) payments.push(pay);
+      // A paid plan the host runs to its end answers the payment.
+      if (pay && options.late) await commit();
       stops = sent ?? stops;
       if (read.state.status !== 'available') throw Error('fixture');
       // This host's verdicts: a turn yield, an Always pass rule for the top trigger, or
@@ -195,13 +208,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
       if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
-      if (options.late && commands.length === 1 && read.state.status === 'available') {
-        consumed.add(command.command_id); read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
-        // `announce`: core asks for X next, a decision of another kind.
-        if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
-        if (options.announce && read.state.status === 'available') read.state.observation.decision_context!.candidates = [];
-        await released;
-      }
+      if (options.late && commands.length === 1) await commit(command.command_id);
       await route.fulfill({ json: { status: 'accepted', command_id: command.command_id } }); return;
     }
     if (/\/commands\/[a-f0-9]{32}$/.test(path)) { const id = path.split('/').at(-1)!; await route.fulfill({ json: { command_id: id, status: { status: consumed.has(id) ? 'consumed_by_rules' : 'pending' } } }); return; }
@@ -334,7 +341,7 @@ test('the bar resizes and its controls glide as a pick changes it', async ({ pag
 test('a decision of another kind grows the bar from the last one', async ({ page }) => {
   const proof = await host(page, 'produce', { late: true, announce: true });
   proof.release();
-  // The payment strip's finish answers it; core's X announcement replaces the strip.
+  // The strip's Pay hands the plan to the host; core's X announcement replaces the strip.
   expect(await glide(page, page.getByRole('button', { name: 'Pay', exact: true }).first())).toBeGreaterThan(8);
   await expect(page.getByRole('textbox', { name: 'Choose', exact: true })).toHaveValue('1');
 });
@@ -465,6 +472,35 @@ test('a played land shows on the battlefield before core answers', async ({ page
   await expect(page.getByRole('group', { name: /^Hand, / }).locator(`[data-play-id="${proof.handle}"]`)).toHaveCount(0);
 });
 
+test('A hand card drags by pointer: Esc glides it home, a drop reorders the hand, the land drops onto the field', async ({ page }) => {
+  const proof = await host(page, 'land');
+  const hand = page.getByRole('group', { name: /^Hand, / });
+  const order = () => hand.locator(':scope > [data-play-slot]').evaluateAll((all) => all.map((e) => e.getAttribute('data-play-first')!));
+  const flying = () => page.evaluate(() => document.querySelectorAll('[inert][popover]').length);
+  const drag = async (id: string, to: Locator, end: () => Promise<void>) => {
+    const [from, at] = [(await hand.locator(`[data-play-id="${id}"][data-drag]`).boundingBox())!, (await to.boundingBox())!];
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width - 4, at.y + at.height / 2, { steps: 10 });
+    await end();
+  };
+  const before = await order(), [moved] = before.filter((id) => id !== proof.handle);
+  await drag(moved!, hand.locator(`[data-play-id="${before.at(-1)}"]`), async () => {
+    await expect(hand.locator('[data-play-gap]')).toHaveCount(1);
+    expect(await flying()).toBe(1);
+    await page.mouse.up();
+  });
+  await expect.poll(order).toEqual([...before.filter((id) => id !== moved), moved]);
+  // Esc cancels: the land glides home, and its release is no click that plays it.
+  const field = page.locator('[data-play-field]').last();
+  await drag(proof.handle, field, async () => { await page.keyboard.press('Escape'); await page.mouse.up(); });
+  await expect.poll(flying).toBe(0);
+  expect(proof.commands).toHaveLength(0);
+  await drag(proof.handle, field, () => page.mouse.up());
+  await expect.poll(() => proof.commands.length).toBe(1);
+  await expect(page.getByRole('group', { name: 'Lands', exact: true }).locator(`[data-play-id="${proof.handle}"]`)).toBeVisible();
+});
+
 test('Space as the first input after opening the table passes priority, once', async ({ page }) => {
   const proof = await host(page, 'priority');
   await page.keyboard.press('Space');
@@ -510,6 +546,13 @@ test('Settings edits every stop in one dialog: presets, cells and stop rules', a
   await expect(dialog.getByText('Custom', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(dialog).toHaveCount(0);
+});
+
+test('pointing at a stack row previews its card, though the row is wider than the preview', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page, 'aim');
+  await page.locator('[data-stack-rows] [data-play-card]').first().hover();
+  await expect(page.locator('[data-play-popup][aria-hidden="true"]')).toBeVisible();
 });
 
 test('another seat\'s trigger stops; Always pass from its menu passes it now and lists it', async ({ page }) => {

@@ -18,6 +18,7 @@ const CUSTODI: &str = record!("c7a8daff-9913-4970-8765-52ba9d9d01db");
 const ZEGANA: &str = record!("311e9368-696a-47e7-aa2f-3ef1b1a92e2b");
 const SPECTRAL_DELUGE: &str = record!("bb9bb65e-504f-4edd-8d47-d0efa03e7d17");
 const GUILDGATE: &str = record!("ad1712d8-809f-410c-8b91-ffe6fb8a69a1");
+const MERCURIAL_CHEMISTER: &str = record!("4243baf6-9ac2-4f87-988d-3ebf5e177f3b");
 
 fn eval_tokens(d: &Definition) -> bool {
     crate::has_verb(
@@ -89,15 +90,15 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
             "pt 1=4/2",
         ),
         (
-            // CR 608.2h: X reads the sacrificed creature's and the cast spell's stats.
-            "Dina and Erratic Cyclops read the sacrificed creature and the cast spell",
+            // CR 608.2h, 701.9a: the amount reads the discarded card's and the cast spell's stats.
+            "Mercurial Chemister and Erratic Cyclops read the discarded card and the cast spell",
             &[
-                record!("2121bcb4-f5fe-447f-9112-c7e5b5c45baf"),
+                MERCURIAL_CHEMISTER,
                 record!("19a11c33-269a-45d3-86c7-827965053f26"),
             ],
-            "0B Dina, Soul Steeper; 0B Erratic Cyclops; 0B Colossal Dreadmaw; 0H Murder; 0B Swamp*4; 1B Grizzly Bears",
-            "act 0; pay 7; req; pickc 2; settle_order; play 3 t=8 pay=4..=6 check",
-            "zone 2=G0; zone 8=G1; pt 0=7/3; pt 1=3/8",
+            "0B Mercurial Chemister; 0B Erratic Cyclops; 0H Colossal Dreadmaw; 0H Murder; 0B Swamp*3; 0B Mountain; 1B Colossal Dreadmaw; 1B Grizzly Bears",
+            "act 0.1; t 8; pay 7; pickc 2; settle; play 3 t=9 pay=4..=6 check",
+            "zone 2=G0; zone 8=G1; zone 9=G1; pt 1=3/8",
         ),
         (
             "Gatekeeper Gargoyle counts only its controller's Gates",

@@ -73,7 +73,7 @@
 .switch::after { content: ''; position: absolute; inset-block-start: 3px; inset-inline-start: 3px; inline-size: 12px; block-size: 12px; border-radius: 50%; background: var(--game-muted); transition: inset-inline-start var(--game-fast); }
 [aria-checked='true'] > .switch { background: var(--game-text); }
 [aria-checked='true'] > .switch::after { inset-inline-start: 15px; background: var(--game-ink); }
-.remove { flex: none; inline-size: 26px; block-size: 26px; min-block-size: 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--game-muted); cursor: pointer; }
+.remove { flex: none; inline-size: 26px; block-size: 26px; min-block-size: 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--game-muted); font-size: 1.125rem; line-height: 1; cursor: pointer; }
 .remove:hover { background: rgb(255 255 255 / .07); color: var(--game-text); }
 
 .foot { display: flex; align-items: center; justify-content: space-between; margin-block-start: 1rem; }

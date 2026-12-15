@@ -1,7 +1,7 @@
 //! Spell total cost counting announced targets, variable target bounds, and KIR rejections.
 //! CR 115.3, 115.6, 400.7, 601.2b/c/f, 608.2b/d, 611.2c, 118.7.
 use super::*;
-use mtg_contracts::kir::{Amount, SpellCostChange, StaticEffect, StaticRule};
+use mtg_contracts::kir::{Amount, StaticEffect, StaticRule};
 use mtg_witness::{check, exec, run_cases, setup};
 
 const KIORAS_DISMISSAL: &str = record!("6f866b14-dcdd-4c7d-b935-6db431d83b86");
@@ -17,6 +17,8 @@ const HEARTS_ON_FIRE: &str = record!("c7502366-1a13-473a-b952-a26ce2e21cf2");
 const WAVE_OF_INDIFFERENCE: &str = record!("932a47fa-9b78-4c7b-8df8-65e0309d663c");
 const BLINDING_FLARE: &str = record!("3c8b0a8a-8f80-4c3e-8f27-fb1df94aa0d4");
 const RUNED_ARCH: &str = record!("32717625-46c6-45c5-ad0a-fb6a91f9878c");
+const PRICE_OF_FAME: &str = record!("45d5cd4c-7285-4507-8cbf-eace7a734f41");
+const RAFT_SECURITY_OFFICER: &str = record!("60754d4b-2add-4928-8d30-8ce9c0f54f91");
 
 fn mana(generic: i64, colored: &[Color]) -> ManaCost {
     ManaCost {
@@ -85,11 +87,18 @@ fn target_count_cost_locking_and_variable_target_set_scenarios() {
             "can_cast 0=n",
         ),
         (
-            "hearts on fire uncastable without creatures",
-            &[HEARTS_ON_FIRE],
-            "any; 0H Hearts on Fire; 0B Mountain*2; libs Island*2",
-            "",
-            "can_cast 0=n",
+            "price of fame costs 2 less once it targets a legendary creature",
+            &[PRICE_OF_FAME],
+            "any; 0H Price of Fame; 0B Swamp*2; 1B Kamahl, Pit Fighter; libs Island*4",
+            "cast 0; t 3; req; chk cost=1+B; pay 1,2; to_choice; pick -; order 0,1; settle",
+            "zone 3=G1; zone 0=G0",
+        ),
+        (
+            "raft security officer ability costs 1 less once it targets power 3 or less",
+            &[RAFT_SECURITY_OFFICER],
+            "any; 0B Raft Security Officer; 0B Plains; 1B Grizzly Bears; libs Island*2",
+            "act 0; t 2; req; chk cost=1; pay 1; settle",
+            "tap 2=y; tap 1=y",
         ),
     ]);
 }
@@ -209,53 +218,19 @@ fn simulator_target_count_reduction_and_hybrid_bound() {
         }
         let e = g.state.rules.stack.last().unwrap();
         assert_eq!((&e.total_cost, &e.paid), (&total, &Some(total.clone())));
-        g.settle_and_recover();
     };
 
-    let mut def = mtg_witness::lower(KIORAS_DISMISSAL);
-    def.characteristics.mana_cost = mana(3, &[Color::U]);
-    let Some(StaticEffect::Rule {
-        rule: StaticRule::SpellCost {
-            change, multiplier, ..
-        },
-        ..
-    }) = def.static_abilities.iter_mut().find_map(|a| {
-        matches!(
-            a.effect,
-            StaticEffect::Rule {
-                rule: StaticRule::SpellCost { .. },
-                ..
-            }
-        )
-        .then_some(&mut a.effect)
-    })
-    else {
-        panic!("spell cost")
-    };
-    *change = SpellCostChange::Reduce {
-        mana: mana(1, &[]),
-        floor: false,
-    };
-    *multiplier = Some(Amount::SpellTargets { beyond: 0 });
-    assert!(definition_tiers(&def).is_ok());
-    let mut g = mtg_witness::board_defs([def])
-        .hand(0, "Kiora's Dismissal")
-        .battlefield_n(0, "Island", 2)
-        .battlefield(1, "Glorious Anthem")
-        .battlefield(2, "Dega Sanctuary")
-        .libraries("Island", 2)
-        .game(TraceMode::Detailed);
-    let h = hand_handle(&g, 0);
-    assert_eq!(
-        g.quote_cast_cost(PlayerId(0), &h, None).unwrap(),
-        mana(3, &[Color::U])
+    let mut g = setup(
+        &[PRICE_OF_FAME],
+        "any; 0H Price of Fame; 0B Swamp*2; 1B Kamahl, Pit Fighter; libs Island*4",
     );
     assert!(
-        g.cast_cost_reduced_by_targets(PlayerId(0), &h, CardFace::Front)
+        g.cast_cost_reduced_by_targets(PlayerId(0), &hand_handle(&g, 0), CardFace::Front)
             .unwrap()
     );
-    sim_pay(&mut g, mana(1, &[Color::U]));
-    check(&g, "zone 3=H1; zone 4=H2");
+    sim_pay(&mut g, mana(1, &[Color::B]));
+    exec(&mut g, "to_choice; pick -; order 0,1; settle");
+    check(&g, "zone 3=G1");
 
     let mut g = setup(
         &[HINATA_DAWN_CROWNED, SHATTERING_BLOW],
@@ -266,6 +241,7 @@ fn simulator_target_count_reduction_and_hybrid_bound() {
             .unwrap()
     );
     sim_pay(&mut g, mana(0, &[Color::R]));
+    g.settle_and_recover();
     check(&g, "zone 3=E");
 }
 

@@ -6,6 +6,7 @@ mod printed;
 mod schema5;
 pub(crate) use schema5::{
     CurrentEvidence, Schema5Evidence, VerifiedRow, current_manifest, verify_current_fixture,
+    verify_pinned_fixture,
 };
 
 #[derive(Clone, Debug, Deserialize)]
@@ -60,9 +61,35 @@ pub(crate) struct SourceLine {
     /// CR 207.2: the block's removed reminder texts, as printed.
     #[serde(skip)]
     pub(crate) reminders: Vec<String>,
+    /// CR 201.5c: each self-name and pronoun edit in `text`, by its range
+    /// there, with its printed spelling; in order, empty without evidence.
+    #[serde(skip)]
+    pub(crate) printed_names: Vec<(std::ops::Range<usize>, String)>,
     pub(crate) text: String,
     pub(crate) ok: bool,
     pub(crate) ability: serde_json::Value,
+}
+
+impl SourceLine {
+    /// CR 201.5, 201.5c: `range` of `text` as printed, its self-name and
+    /// pronoun edits undone; `None` when an edit straddles the range.
+    pub(crate) fn printed(&self, range: std::ops::Range<usize>) -> Option<String> {
+        let mut out = String::with_capacity(range.len());
+        let mut at = range.start;
+        for (edit, spelling) in &self.printed_names {
+            if edit.end <= range.start || range.end <= edit.start {
+                continue;
+            }
+            if edit.start < range.start || range.end < edit.end {
+                return None;
+            }
+            out.push_str(self.text.get(at..edit.start)?);
+            out.push_str(spelling);
+            at = edit.end;
+        }
+        out.push_str(self.text.get(at..range.end)?);
+        Some(out)
+    }
 }
 
 // Unconsumed Scryfall metadata stays in the original RawValue. Additional

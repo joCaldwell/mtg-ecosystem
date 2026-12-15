@@ -148,13 +148,50 @@ export function hostYield({ at, ...y }: PriorityYield): NonNullable<PassStops['y
   return at ? { until, at } : { until };
 }
 
-/** What the host's autopilot gets: the stops with the yields and rules
- * (protocol.rs `PassStops`); `full` (Full control) passes nothing. */
-export function hostPassStops(stops: PriorityStops, yields: readonly PriorityYield[], rules: readonly PassRule[], full: boolean): PassStops {
+/** What the host's autopilot gets: the stops with the yields, rules and
+ * mutes (protocol.rs `PassStops`); `full` (Full control) passes nothing. */
+export function hostPassStops(stops: PriorityStops, yields: readonly PriorityYield[], rules: readonly PassRule[], full: boolean,
+  mutes: readonly AbilityMute[] = []): PassStops {
   return {
     ...stops, own: [...stops.own], others: [...stops.others], full, yields: yields.map(hostYield),
     rules: rules.map((r) => ({ key: r.key, whose: r.whose, stop_if_targeted: r.stopIfTargeted })),
+    ...(mutes.length ? { mutes: mutes.map((m) => m.key) } : {}),
   };
+}
+
+/** One activated ability across the game, by card, as the host keys it
+ * (protocol.rs `AbilityKey`). */
+export type AbilityKey = NonNullable<PassStops['mutes']>[number];
+/** "Don't stop for this ability", for the rest of this game: the host
+ * counts its activation as nothing to play. */
+export interface AbilityMute {
+  readonly key: AbilityKey;
+  /** The keyed card's name as it was saved, for the list. */
+  readonly name: string;
+  /** The ability's card-menu label as it was saved, for the list only. */
+  readonly label: string;
+}
+export function abilityId(key: AbilityKey): string {
+  return key.origin === 'printed' ? `printed:${key.oracle}:${key.index}`
+    : key.origin === 'granted' ? `granted:${key.oracle}:${key.static}:${key.change}` : `effect:${key.oracle}:${key.step}:${key.change}`;
+}
+/** Mutes the ability, or unmutes it if it is muted. */
+export function toggleMute(mutes: readonly AbilityMute[], mute: AbilityMute): AbilityMute[] {
+  const id = abilityId(mute.key);
+  return mutes.some((m) => abilityId(m.key) === id) ? mutes.filter((m) => abilityId(m.key) !== id) : [...mutes, mute];
+}
+const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
+/** Reads saved mutes: a bad entry drops only that mute. */
+export function parseMutes(value: unknown): AbilityMute[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const r = record(item), k = record(r?.key);
+    if (!r || !k || typeof r.name !== 'string' || typeof r.label !== 'string' || typeof k.oracle !== 'string' || !k.oracle) return [];
+    const key: AbilityKey | null = k.origin === 'printed' && count(k.index) ? { origin: 'printed', oracle: k.oracle, index: k.index }
+      : k.origin === 'granted' && count(k.static) && count(k.change) ? { origin: 'granted', oracle: k.oracle, static: k.static, change: k.change }
+        : k.origin === 'effect' && count(k.step) && count(k.change) ? { origin: 'effect', oracle: k.oracle, step: k.step, change: k.change } : null;
+    return key ? [{ key, name: r.name, label: r.label }] : [];
+  });
 }
 
 export function toggleStop(stops: PriorityStops, side: 'own' | 'others', step: StopStep): PriorityStops {

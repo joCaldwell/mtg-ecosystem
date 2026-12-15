@@ -820,8 +820,10 @@ macro_rules! may_fields {
             E::DeclareTarget($effect) => $fields,
             E::Exile($effect) => $fields,
             E::GainAbilities($effect) => $fields,
+            E::MoveCounters($effect) => $fields,
             E::MoveZone($effect) => $fields,
             E::PutCounters($effect) => $fields,
+            E::RemoveCounters($effect) => $fields,
             E::ReturnToHand($effect) => $fields,
             E::Sacrifice($effect) => $fields,
             E::Search($effect) => $fields,
@@ -1110,7 +1112,13 @@ impl Site<'_> {
                 moved_before,
                 read: std::cell::Cell::new(None),
             };
-            let condition = self.condition(path, condition, None, Some(&own), true)?;
+            let condition = self.condition(
+                path,
+                condition,
+                None,
+                Some(&own),
+                (true, !moved_before, false),
+            )?;
             if let Some(slot) = own.read.get() {
                 // CR 608.2b: an illegal target "fails to determine any such
                 // information", which the read reports as false. Under a
@@ -1286,7 +1294,7 @@ impl Site<'_> {
                     condition,
                     Some((siblings, uses_result)),
                     own.as_ref(),
-                    source_moved,
+                    (source_moved, !moved_before, *unless),
                 )?;
                 if let Some(slot) = own.and_then(|own| own.read.get())
                     && (*unless
@@ -1421,15 +1429,18 @@ impl Site<'_> {
     /// `result` is the instruction's earlier steps, where a printed count
     /// may read an earlier card result, and whether it does. `own` is an
     /// "instead" condition's, which may read its announced target now.
+    /// `unmoved`: no earlier unit may have moved anything; `unless`: the
+    /// site applies its body when the condition is false.
     fn condition(
         &self,
         path: &str,
         printed: &ast::Condition,
         result: Option<(&[Node], &mut bool)>,
         own: Option<&OwnRead>,
-        source_moved: bool,
+        (source_moved, unmoved, unless): (bool, bool, bool),
     ) -> Result<Cond, Failure> {
         let used = std::cell::Cell::new(false);
+        let now_read = std::cell::Cell::new(None::<u32>);
         let siblings = result.as_ref().map(|(siblings, _)| *siblings);
         let leaf = |at: &str, clause: &ast::Condition| {
             if let Some(read) =
@@ -1477,6 +1488,14 @@ impl Site<'_> {
         // provided nothing earlier in this resolution may have moved it
         // (CR 400.7). `node` checks what the read may decide (CR 608.2b).
         let object = |at: &str, what: &ast::ObjectRef, previous: bool| -> Result<Ref, Failure> {
+            if let Some(found) = self.mention_now(at, own, source_moved, unmoved && !previous)?
+                && (!previous || matches!(found, Ref::EventObject { .. }))
+            {
+                if let Ref::Target { slot } = found {
+                    now_read.set(Some(slot));
+                }
+                return Ok(found);
+            }
             let named = match what {
                 ast::ObjectRef::It(_) => true,
                 ast::ObjectRef::That(_) => own.is_some(),
@@ -1529,10 +1548,56 @@ impl Site<'_> {
             vars: self.vars,
         };
         let condition = super::condition::lower(&site, path, printed)?;
+        // CR 608.2b: an illegal target reads false; under a negation,
+        // printed or an "unless", that false would choose the branch.
+        if let Some(slot) = now_read.get()
+            && negates_target(&condition, slot, unless)
+        {
+            return reject("condition:negated_target_read");
+        }
         if let Some((_, uses_result)) = result {
             *uses_result |= used.get();
         }
         Ok(condition)
+    }
+
+    /// CR 608.2h: the object a resolving condition's mention names, read as
+    /// it is now. An announced target only while no
+    /// earlier instruction may have moved anything (CR 400.7); the source's
+    /// host and a trigger's event object through their 608.2h readers; the
+    /// source only while it has not moved. `None` leaves the mention to the
+    /// existing reads.
+    fn mention_now(
+        &self,
+        at: &str,
+        own: Option<&OwnRead>,
+        source_moved: bool,
+        unmoved: bool,
+    ) -> Result<Option<Ref>, Failure> {
+        let refs = self.resolution.block_refs(self.index)?;
+        Ok(match super::turn_facts::reference(refs, at) {
+            Some(ResolvedRef::Target(_)) if own.is_none() && unmoved => self
+                .resolution
+                .target_slot_at(self.index, at)?
+                .map(|slot| Ref::Target { slot }),
+            Some(ResolvedRef::AttachedTo(_)) if self.context != Context::Spell && unmoved => {
+                Some(Ref::AttachedTo)
+            }
+            Some(ResolvedRef::EventObject(row)) => self.trigger.and_then(|trigger| {
+                resolution::object_role(&row.role)
+                    .filter(|&role| trigger.roles.supplies_object(role))
+                    .map(|role| Ref::EventObject { role })
+            }),
+            Some(ResolvedRef::Source(_))
+                if !source_moved
+                    && self
+                        .trigger
+                        .is_some_and(|t| t.zone == mtg_contracts::FunctioningZone::Battlefield) =>
+            {
+                Some(Ref::Source)
+            }
+            _ => None,
+        })
     }
 
     /// CR 113.7a, 122.1, 608.2c/h: read this triggered source's power or
@@ -2385,8 +2450,13 @@ fn repeat(
                 .iter()
                 .any(|Instruction::Kernel { node, .. }| may_move(node))
                 || members.iter().any(may_move);
-            let condition =
-                site.condition(path, printed, Some((&members, &mut used)), None, moved)?;
+            let condition = site.condition(
+                path,
+                printed,
+                Some((&members, &mut used)),
+                None,
+                (moved, !moved, *unless),
+            )?;
             if *unless {
                 Cond::Not {
                     condition: Box::new(condition),

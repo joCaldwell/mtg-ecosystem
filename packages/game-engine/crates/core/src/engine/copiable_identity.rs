@@ -368,9 +368,16 @@ impl ValuesKey {
 }
 
 impl StackInstance {
-    /// CR 113.7a: the values whose program this spell or ability runs: an
-    /// ability's saved key, or the spell's own (CR 601.2a).
+    /// CR 113.7a: the values whose program this spell or ability runs: a
+    /// granted trigger's grantor values (CR 113.10a), which a face-down
+    /// source never replaces (CR 708.2); another ability's saved key; or the
+    /// spell's own (CR 601.2a).
     pub(crate) fn program_key(&self) -> Result<ValuesKey, String> {
+        if let StackKind::Triggered { ability, .. } = self.kind
+            && let Some(key) = ability.grantor_key()
+        {
+            return Ok(key);
+        }
         if !self.kind.is_spell() {
             return self
                 .source_key
@@ -664,9 +671,9 @@ fn token_creator_oracle_id<'t>(
                 else {
                     return Ok(None);
                 };
-                // CR 113.10a: a granted ability's key is its holder's, whose
-                // card does not print the recipe; only the printing program
-                // names a creator.
+                // CR 113.10a: a granted ability's key is its grantor's or
+                // holder's, whose printed programs do not hold the granted
+                // recipe; only the printing program names a creator.
                 if !tokens::creator_program_holds(txn, Some(origin), &mut |program| {
                     tokens::matches_origin_recipe(program, origin, &recipe)
                 })? {

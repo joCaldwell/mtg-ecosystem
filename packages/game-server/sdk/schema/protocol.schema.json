@@ -3,6 +3,92 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false,
     "definitions": {
+      "AbilityKey": {
+        "description": "What identifies one activated ability across the game (CR 602.1), by\ncard rather than object (CR 400.7): a printed ability by card and index\n(a copy's gained ability as the printed ability of the card it copies,\nCR 707.9a), a static's grant by grantor card, static ability and change,\nan effect's grant by installer card, step and change.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "printed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "index"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "granted",
+                "type": "string"
+              },
+              "static": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "static",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "effect",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "step",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "DeclareWhy": {
         "description": "An empty declaration: nothing can attack or block, no combat stop on\nthe seat's turn, or a turn-long yield.",
         "enum": [
@@ -28,6 +114,24 @@
         },
         "required": [
           "until"
+        ],
+        "type": "object"
+      },
+      "PilotAbility": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key": {
+            "$ref": "#/definitions/AbilityKey"
+          }
+        },
+        "required": [
+          "candidate",
+          "key"
         ],
         "type": "object"
       },
@@ -107,6 +211,13 @@
         "additionalProperties": false,
         "description": "What the host's autopilot holds and decided for the seat, from the\nseat's own view only.",
         "properties": {
+          "abilities": {
+            "description": "The open priority decision's keyable activated abilities, by\ncandidate index: what the seat may mute.",
+            "items": {
+              "$ref": "#/definitions/PilotAbility"
+            },
+            "type": "array"
+          },
           "open": {
             "anyOf": [
               {
@@ -719,6 +830,92 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false,
     "definitions": {
+      "AbilityKey": {
+        "description": "What identifies one activated ability across the game (CR 602.1), by\ncard rather than object (CR 400.7): a printed ability by card and index\n(a copy's gained ability as the printed ability of the card it copies,\nCR 707.9a), a static's grant by grantor card, static ability and change,\nan effect's grant by installer card, step and change.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "printed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "index"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "granted",
+                "type": "string"
+              },
+              "static": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "static",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "effect",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "step",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "AutoPay": {
         "additionalProperties": false,
         "properties": {
@@ -791,7 +988,7 @@
       },
       "PassStops": {
         "additionalProperties": false,
-        "description": "The seat's priority stops: the steps it keeps priority at with an empty\nstack on its own and others' turns, the stack rule, whether others'\nblocks and damage stop only when it is attacked, whether an idle stop\npasses, and Full control (nothing passes but an empty declaration with\nnothing to declare). With its yields and Always pass rules.",
+        "description": "The seat's priority stops: the steps it keeps priority at with an empty\nstack on its own and others' turns, the stack rule, whether others'\nblocks and damage stop only when it is attacked, whether an idle stop\npasses, and Full control (nothing passes but an empty declaration with\nnothing to declare). With its yields, Always pass rules and this game's\nmuted abilities (an idle stop treats their activations as nothing to play).",
         "properties": {
           "attacked": {
             "type": "boolean"
@@ -801,6 +998,12 @@
           },
           "idle": {
             "type": "boolean"
+          },
+          "mutes": {
+            "items": {
+              "$ref": "#/definitions/AbilityKey"
+            },
+            "type": "array"
           },
           "others": {
             "items": {
@@ -5884,6 +6087,17 @@
                 "type": "null"
               }
             ]
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Scope"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2c, 602.2b: the change applies only when some object target\nthe activation chose is in this scope."
           }
         },
         "required": [
@@ -11702,6 +11916,17 @@
                 "const": "attack_declaration",
                 "type": "string"
               },
+              "including": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Pred"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.3a, 603.2c: an attacker required in addition to the counted attackers."
+              },
               "per_defender": {
                 "type": "boolean"
               },
@@ -16954,7 +17179,7 @@
       },
       "SourceLabels": {
         "additionalProperties": false,
-        "description": "CR702.3: defender is a static prohibition on declaring this creature as\nan attacker. Power and continuous-control eligibility do not override it.\nExact normalized source blocks and compiler index bindings, never executable text.",
+        "description": "Exact printed source blocks and compiler index bindings, never executable text.",
         "properties": {
           "activated": {
             "items": {
@@ -17695,6 +17920,17 @@
               "rule": {
                 "const": "spell_cost",
                 "type": "string"
+              },
+              "targets": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 601.2c, 601.2f: the change applies only when some object\ntarget the spell announced is in this scope."
               }
             },
             "required": [
@@ -25489,6 +25725,17 @@
                 "type": "null"
               }
             ]
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Scope"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2c, 602.2b: the change applies only when some object target\nthe activation chose is in this scope."
           }
         },
         "required": [
@@ -31757,6 +32004,17 @@
               "event": {
                 "const": "attack_declaration",
                 "type": "string"
+              },
+              "including": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Pred"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.3a, 603.2c: an attacker required in addition to the counted attackers."
               },
               "per_defender": {
                 "type": "boolean"
@@ -40584,6 +40842,17 @@
               "rule": {
                 "const": "spell_cost",
                 "type": "string"
+              },
+              "targets": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 601.2c, 601.2f: the change applies only when some object\ntarget the spell announced is in this scope."
               }
             },
             "required": [
@@ -44691,6 +44960,12 @@
                   "null"
                 ]
               },
+              "targets": {
+                "items": {
+                  "$ref": "#/definitions/VisibleTarget"
+                },
+                "type": "array"
+              },
               "text": {
                 "type": [
                   "string",
@@ -44710,7 +44985,8 @@
               "controller",
               "source",
               "event",
-              "turn"
+              "turn",
+              "targets"
             ],
             "type": "object"
           }
@@ -46751,6 +47027,17 @@
                 "type": "null"
               }
             ]
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Scope"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2c, 602.2b: the change applies only when some object target\nthe activation chose is in this scope."
           }
         },
         "required": [
@@ -53019,6 +53306,17 @@
               "event": {
                 "const": "attack_declaration",
                 "type": "string"
+              },
+              "including": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Pred"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.3a, 603.2c: an attacker required in addition to the counted attackers."
               },
               "per_defender": {
                 "type": "boolean"
@@ -61907,6 +62205,17 @@
               "rule": {
                 "const": "spell_cost",
                 "type": "string"
+              },
+              "targets": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 601.2c, 601.2f: the change applies only when some object\ntarget the spell announced is in this scope."
               }
             },
             "required": [
@@ -66335,6 +66644,12 @@
                   "null"
                 ]
               },
+              "targets": {
+                "items": {
+                  "$ref": "#/definitions/VisibleTarget"
+                },
+                "type": "array"
+              },
               "text": {
                 "type": [
                   "string",
@@ -66354,7 +66669,8 @@
               "controller",
               "source",
               "event",
-              "turn"
+              "turn",
+              "targets"
             ],
             "type": "object"
           }

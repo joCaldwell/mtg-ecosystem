@@ -1,15 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
-import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
-import { useDrop } from './play-drop.tsx';
-import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace, type PlayManaColor } from './play-model.ts';
+import { usePlay } from './play-context.ts';
+import { LONG_PRESS_MS, useDrop } from './play-drag.tsx';
+import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayAmount } from './PlayAmount.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import styles from './PlayCard.module.css';
-
-const LONG_PRESS_MS = 500;
 
 /** How long a face shows only its blank card before falling back to text
  * while its art loads. Art that arrives sooner replaces the blank with no
@@ -132,14 +130,14 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
 }
 
 export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks: readonly PlayAttackCount[] = [], candidate: PlayCandidate | null = null,
-  spent = 0, suggest: readonly PlayManaColor[] = []): string {
+  spent = 0, suggest: readonly string[] = []): string {
   return [
     candidate ? `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
     selected ? 'Selected' : null,
     count > 1 ? `${count} × ${card.face.name}` : seenFaceDown(card) ? `${seenFaceDown(card)!.name}, face down` : card.face.name,
     card.onStack ? `controlled by ${card.onStack.controller}` : null,
     spent ? (count > 1 ? `${count - spent} of ${count} untapped` : 'tapped for the cost') : null,
-    suggest.length ? `auto-pay would use it for ${suggest.join(' ')}` : null,
+    suggest.length ? `auto-pay would use it for ${suggest.map((s) => s === '1' ? 'generic' : s).join(' ')}` : null,
     card.tapped ? 'tapped' : null,
     card.token ? 'token' : null,
     attacks.length > 1 ? attacks.map(({ attack, count: n }) => `${n} ${attack.label.toLowerCase()}`).join(', ')
@@ -414,28 +412,25 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {offerList && <span id={offersId} hidden>{offerList}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
       data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet ? '' : undefined} data-suggested={suggest.length ? '' : undefined}
-      data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={cardRef}
-      {...drop.state} {...drop.handlers}
+      data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={(el) => { cardRef.current = el; drop.ref.current = el; }}
+      {...drop.state}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest)}
       aria-describedby={offerList ? offersId : undefined}
-      draggable={draggable}
+      data-drag={draggable || undefined}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
       onPointerLeave={() => play.hover(null, null)}
       onFocus={(e) => play.hover(card, e.currentTarget)}
       onBlur={() => play.hover(null, null)}
-      onPointerDown={pointerDown} onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()} onPointerMove={cancelPress}
-      onDragStart={(e) => {
-        cancelPress();
+      onPointerDown={(e) => {
+        pointerDown(e);
+        if (!draggable) return;
         // Only cards the viewer may act on travel, whatever the selection holds.
         const moving = (play.selected.has(card.id) && play.selected.size > 1 ? [...play.selected] : [card.id]).filter(play.actable);
-        e.dataTransfer.setData(PLAY_DRAG_TYPE, JSON.stringify(moving));
-        e.dataTransfer.effectAllowed = 'move';
-        play.hover(null, null);
-        play.setDragging(moving, moving.length === 1 && ids.length > 1 ? ids : null);
+        play.beginDrag(e, moving, moving.length === 1 && ids.length > 1 ? ids : null);
       }}
-      onDragEnd={() => play.setDragging(null)}>
+      onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()} onPointerMove={cancelPress}>
       {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} />}
       {card.faceDown && (peek ? <FaceDownMark /> : <span className={styles.back} aria-hidden="true" />)}
       {size === 'hand' && overlays}

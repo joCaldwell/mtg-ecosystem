@@ -9,16 +9,17 @@
 //! the stops again. Every answer goes through the seat's own validated
 //! command path.
 use crate::protocol::{
-    DeclareWhy, PassRule, PassStops, PilotPass, PilotStackEntry, PilotStatus, PilotVerdict,
-    PilotWhy, PlannedMana, RuleWhose, StackRule, StopWhy, TriggerKey, Verdict, YieldUntil,
+    AbilityKey, DeclareWhy, PassRule, PassStops, PilotAbility, PilotPass, PilotStackEntry,
+    PilotStatus, PilotVerdict, PilotWhy, PlannedMana, RuleWhose, StackRule, StopWhy, TriggerKey,
+    Verdict, YieldUntil,
 };
 use mtg_contracts::Color;
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
-    Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ManaHint, ManaPool,
-    ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, PlayerId, Reason, Shape,
-    StackHandle, TapPick, TurnStep, Viewer, VisibleEntityTarget, VisibleStackEntry,
-    VisibleTriggerAbility,
+    Action, ActivatedAbilityIdentity, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId,
+    ManaHint, ManaPool, ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, PlayerId,
+    Reason, Shape, StackHandle, TapPick, TurnStep, Viewer, VisibleEffect, VisibleEntityTarget,
+    VisibleStackEntry, VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 
@@ -226,6 +227,7 @@ impl Autopilot {
                 stack: vec![],
                 run: None,
                 open: None,
+                abilities: vec![],
                 passed: self.passed.clone(),
             });
         };
@@ -249,6 +251,7 @@ impl Autopilot {
                 .collect(),
             run,
             open,
+            abilities: abilities(observation),
             passed: (self.passed.iter())
                 .filter(|p| p.turn == view.turn.number)
                 .cloned()
@@ -552,7 +555,7 @@ fn priority(
         return Err(StopWhy::Always);
     }
     let stop_or_idle = |why| {
-        if stops.idle && only_pass_offered(decision) {
+        if stops.idle && only_pass_offered(decision, view, &stops.mutes) {
             Ok(PilotWhy::Idle)
         } else {
             Err(why)
@@ -625,9 +628,14 @@ fn priority(
     stop_or_idle(StopWhy::Stop)
 }
 
-/// Only passing, mana abilities, or casts and activations marked short
-/// by core (`ManaHint::ShortCasts`, read as sent) are offered.
-fn only_pass_offered(decision: &Decision<Viewer>) -> bool {
+/// Only passing, mana abilities, casts and activations marked short by
+/// core (`ManaHint::ShortCasts`, read as sent), or activations of abilities
+/// the seat muted are offered.
+fn only_pass_offered(
+    decision: &Decision<Viewer>,
+    view: &PermittedView,
+    mutes: &[AbilityKey],
+) -> bool {
     let short = match &decision.mana_hint {
         Some(ManaHint::ShortCasts { candidates }) => candidates.as_slice(),
         _ => &[],
@@ -641,7 +649,88 @@ fn only_pass_offered(decision: &Decision<Viewer>) -> bool {
                         action: Action::Pass | Action::ActivateMana { .. }
                     }
             )
+            || candidate_key(c, view).is_some_and(|key| mutes.contains(&key))
     })
+}
+
+/// The seat's open priority decision's keyable activations, by candidate.
+fn abilities(observation: &Observation) -> Vec<PilotAbility> {
+    let view = &observation.view;
+    let Some(decision) = (observation.decision.as_ref())
+        .filter(|d| d.player == view.viewer && matches!(d.reason, Reason::Priority))
+    else {
+        return vec![];
+    };
+    (decision.candidates.iter().enumerate())
+        .filter_map(|(i, c)| {
+            Some(PilotAbility {
+                candidate: i as u32,
+                key: candidate_key(c, view)?,
+            })
+        })
+        .collect()
+}
+
+/// An activation's ability key, read from the seat's view: a copy keys as
+/// the card it copies (CR 707.2); none when the card, grantor or installer
+/// has no card id shown (a token, a hidden object).
+fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<AbilityKey> {
+    let Candidate::Action {
+        action: Action::ActivateAbility { object, ability },
+    } = candidate
+    else {
+        return None;
+    };
+    let find = |handle: &ObjectHandle| view.objects.iter().find(|o| o.handle == *handle);
+    let card = |handle: &ObjectHandle| {
+        find(handle).map(|o| (o.copied_oracle_id.clone()).unwrap_or_else(|| o.oracle_id.clone()))
+    };
+    let key = match ability {
+        ActivatedAbilityIdentity::Printed { index } => AbilityKey::Printed {
+            oracle: card(object)?,
+            index: *index,
+        },
+        ActivatedAbilityIdentity::Gained { index } => {
+            let gained = find(object)?.gained_abilities.get(*index as usize)?;
+            AbilityKey::Printed {
+                oracle: gained.oracle_id.clone(),
+                index: gained.index,
+            }
+        }
+        ActivatedAbilityIdentity::Granted {
+            grant:
+                GrantedAbilityId::Static {
+                    grantor,
+                    static_ability,
+                    change,
+                },
+        } => AbilityKey::Granted {
+            oracle: card(grantor)?,
+            static_ability: *static_ability,
+            change: *change,
+        },
+        ActivatedAbilityIdentity::Granted {
+            grant:
+                GrantedAbilityId::Effect {
+                    effect,
+                    step,
+                    change,
+                },
+        } => AbilityKey::Effect {
+            oracle: view.effects.iter().find_map(|e| match e {
+                VisibleEffect::Continuous { handle, origin, .. } if handle == effect => {
+                    Some(origin.oracle_id.clone())
+                }
+                _ => None,
+            })?,
+            step: *step,
+            change: *change,
+        },
+    };
+    let (AbilityKey::Printed { oracle, .. }
+    | AbilityKey::Granted { oracle, .. }
+    | AbilityKey::Effect { oracle, .. }) = &key;
+    (!oracle.is_empty()).then_some(key)
 }
 
 /// CR 601.2b: outside Full control, announce the one cost outcome core
@@ -894,6 +983,7 @@ mod tests {
             stops.idle = case["idle"] == true;
             stops.yields = serde_json::from_value(case["yields"].clone()).unwrap_or_default();
             stops.rules = serde_json::from_value(case["rules"].clone()).unwrap_or_default();
+            stops.mutes = serde_json::from_value(case["mutes"].clone()).unwrap_or_default();
             let pass = case["pass"].as_bool().unwrap();
             // A cast in hand core marks short (CR 601.2g-h) is nothing to play.
             let opened = observation.decision.as_mut().unwrap();
@@ -908,11 +998,23 @@ mod tests {
                     },
                 });
             }
+            if case["activation"] == true {
+                opened.candidates.push(Candidate::Action {
+                    action: Action::ActivateAbility {
+                        object: ObjectHandle("v0-o1".into()),
+                        ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                    },
+                });
+            }
             let mut pilot = Autopilot {
                 stops: Some(stops),
                 ..Autopilot::default()
             };
             let status = pilot.status(Some(&observation)).unwrap();
+            // The host offers the key it matches mutes against.
+            let mutes = &pilot.stops.as_ref().unwrap().mutes;
+            let offered: Vec<_> = status.abilities.iter().map(|a| a.key.clone()).collect();
+            assert_eq!(&offered, mutes, "{name}");
             let verdict = status.open.unwrap();
             assert_eq!(verdict.token, token, "{name}");
             let passes = matches!(

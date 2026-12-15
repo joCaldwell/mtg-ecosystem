@@ -1988,6 +1988,10 @@ pub struct ActivationCostChange {
     pub multiplier: Option<kir::Amount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<kir::Cond>,
+    /// CR 601.2c, 602.2b: the change applies only when some object target
+    /// the activation chose is in this scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<kir::Scope>,
 }
 impl ActivationRestriction {
     /// CR 602.5b: how many times each turn one object may activate the
@@ -2285,9 +2289,7 @@ pub struct SourceProvenance {
     pub source_json: String,
     pub abilities_json: String,
 }
-/// CR702.3: defender is a static prohibition on declaring this creature as
-/// an attacker. Power and continuous-control eligibility do not override it.
-/// Exact normalized source blocks and compiler index bindings, never executable text.
+/// Exact printed source blocks and compiler index bindings, never executable text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceLabels {

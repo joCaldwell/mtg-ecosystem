@@ -1,6 +1,6 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent, type ReactNode } from 'react';
-import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
-import { useDrop } from './play-drop.tsx';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
+import { useDragControl, useDrop } from './play-drag.tsx';
 import { attachmentTree, bandSeats, boardSeats, candidateSplit, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
 import { PlayRevealNotice, type PlayReveal } from './PlayRevealNotice.tsx';
@@ -229,21 +229,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // A menu choice that moves its card: once the table updates, focus follows
   // the card, or rests on the table when the card left it.
   const root = useRef<HTMLDivElement>(null);
-  // A drop ends the drag here too: a host that applies the move at once
-  // unmounts the dragged card, and dragend on a detached card never reaches
-  // React. Capture runs before the target's onDrop, which still reads the drag.
-  const isDragging = drag !== null;
-  useEffect(() => {
-    const doc = root.current?.ownerDocument;
-    if (!isDragging || !doc) return;
-    const end = () => setDrag(null);
-    doc.addEventListener('drop', end, true);
-    doc.addEventListener('dragend', end, true);
-    return () => {
-      doc.removeEventListener('drop', end, true);
-      doc.removeEventListener('dragend', end, true);
-    };
-  }, [isDragging]);
+  const { begin: beginDrag, register: registerDrop } = useDragControl(root, { setDragging, setOver, hover });
   const refocus = useRef<string | null>(null);
   useLayoutEffect(() => {
     const id = refocus.current, table = root.current;
@@ -334,9 +320,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   }, [tip, marks]);
   const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
-    adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, setDragging, over, setOver, openCounters,
+    adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
     counting: counters?.id ?? null, renderText, actable, lit: effectLit, marks, tip: showTip,
-  }), [adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, setDragging, over, openCounters, counters, renderText, actable, effectLit, marks, showTip]);
+  }), [adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, marks, showTip]);
   // The tip sits above its mark (below, without room), inside the table.
   const tipRef = useRef<HTMLDivElement>(null);
   const [tipBox, setTipBox] = useState<CSSProperties | null>(null);
@@ -482,8 +468,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
     // ongoing effects, attachments, a face-down card's face the viewer may see or, with
-    // Shift, its other face. A reference shows no card, so always gets one.
-    const adds = Boolean(shown.reference || cut || live.counters?.length || live.marks?.length || live.facts?.length
+    // Shift, its other face. A reference, or a stack banner, row or order row
+    // (its art or a thumb, never the card), shows no card, so always gets one.
+    const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
@@ -1027,7 +1014,7 @@ function Battlefield({ children, seat }: { children: ReactNode; seat?: PlaySeat 
   }
   // Another player's board lies on their mat (the felt takes their colour).
   return <div ref={field} className={styles.field} data-play-field="" role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
-    {...drop.state} {...drop.handlers}
+    {...drop.state}
     onPointerDown={down} onPointerMove={move} onPointerUp={up}
     onPointerCancel={() => { start.current = null; setBox(null); }}
     // Lanes overlap rather than scroll; a corner button at the edge must not
@@ -1065,7 +1052,7 @@ function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, seat }: {
   const shift = Math.min(0, gap - FIT.slotGap);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
     data-overlap={shift < 0 || undefined}
-    style={shift < 0 ? { '--game-lane-shift': `${shift}px` } as CSSProperties : undefined} {...drop.state} {...drop.handlers}
+    style={shift < 0 ? { '--game-lane-shift': `${shift}px` } as CSSProperties : undefined} {...drop.state}
     onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null; }}
     onBlur={(e) => {
       // A real blur leaves the card in place; a node React removed does not count.
@@ -1215,7 +1202,7 @@ function ZoneView({ zone }: { zone: PlayZone }) {
   const count = zone.cards.length + emblems.length;
   const label = `${zone.label}, ${zone.cards.length} ${zone.cards.length === 1 ? 'card' : 'cards'}`;
   return <div ref={drop.ref} className={styles.stack} role="group" aria-label={emblems.length ? `${label}, ${emblems.length} ${emblems.length === 1 ? 'emblem' : 'emblems'}` : label}
-    data-empty={count === 0 || undefined} {...drop.state} {...drop.handlers}>
+    data-empty={count === 0 || undefined} {...drop.state}>
     <StackHead label={zone.label} count={count} />
     {zone.cards.length > 0 && <div className={styles.cascade} data-play-cascade="">
       {zone.cards.map((card) => <PlayCardView key={card.id} card={card} zone={zone.id} size="mini" />)}
@@ -1242,9 +1229,8 @@ function EmblemView({ emblem, zone }: { emblem: NonNullable<PlayZone['emblems']>
 const FAN_FLAT = 12;
 
 /** Reordering the hand reads like the battlefield: while a card is held
- * over the hand it leaves its place, the cards beside the pointer slide
- * apart to open a card-wide gap, and a dropped card glides from the pointer
- * into that gap (none of it under reduced motion). */
+ * over the hand it leaves its place and the cards beside the pointer slide
+ * apart to open a card-wide gap (no slide under reduced motion). */
 function HandView({ hand, scroll, inPlay }: { hand: PlayZone; scroll: boolean; inPlay: boolean }) {
   const { dragging } = usePlay();
   const drop = useDrop({ zone: hand.id }, true);
@@ -1253,27 +1239,9 @@ function HandView({ hand, scroll, inPlay }: { hand: PlayZone; scroll: boolean; i
   const over = drop.before !== undefined;
   const lifted = (id: string) => over && Boolean(dragging?.includes(id));
   useSlide(drop.ref, `${hand.cards.map((card) => lifted(card.id) ? `(${card.id})` : card.id).join(' ')}|${String(drop.before)}`);
-  const landing = useRef<{ ids: readonly string[]; x: number; y: number; at: number } | null>(null);
-  const onDrop = (e: DragEvent<HTMLDivElement>) => {
-    landing.current = { ids: dragging ?? [], x: e.clientX, y: e.clientY, at: Date.now() };
-    drop.handlers.onDrop(e);
-  };
-  useLayoutEffect(() => {
-    const land = landing.current, element = drop.ref.current;
-    if (!land || !element) return;
-    if (Date.now() - land.at > 1500) { landing.current = null; return; }
-    const slot = Array.from(element.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'))
-      .find((el) => land.ids.includes(el.dataset.playFirst ?? '') && !el.hasAttribute('data-lifted'));
-    if (!slot || over) return;
-    landing.current = null;
-    if (typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const box = slot.getBoundingClientRect();
-    const dx = land.x - (box.left + box.width / 2), dy = land.y - (box.top + box.height / 2);
-    slot.animate?.([{ transform: `translate(${dx}px, ${dy}px) scale(.9)` }, { transform: 'none' }], { duration: 200, easing: 'ease-out' });
-  });
   return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${n} cards`}
     data-scroll={scroll || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': n } as CSSProperties}
-    {...drop.state} {...drop.handlers} onDrop={onDrop}>
+    {...drop.state}>
     {hand.cards.map((card, i) => <Fragment key={card.id}>
       {drop.before === card.id && drop.gap}
       <PlayCardView card={card} zone={hand.id} size="hand" lifted={lifted(card.id)} style={{ '--game-fan-i': i } as CSSProperties} />
@@ -1296,12 +1264,13 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
   const choices = pileCandidates([pile], play.adapter);
   return <div ref={drop.ref} className={`${styles.stack} ${styles.pile}`} data-play-pile={pile.id} data-empty={empty || undefined}
-    data-open={open || undefined} data-candidates={choices || undefined} {...drop.state} {...drop.handlers}>
+    data-open={open || undefined} data-candidates={choices || undefined} {...drop.state}>
     <StackHead label={pile.label} count={pile.count} />
     <button type="button" className={styles.pileCard} data-play-id={top?.id}
       aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${seenFaceDown(top) ? `${seenFaceDown(top)!.name}, face down` : top.face.name}`.replace(',  ', ', ') : ''}${choices ? `, ${choices} to choose` : ''}. ${open ? 'Close' : 'Open'}`}
       disabled={!play.adapter.openPile}
-      draggable={Boolean(pile.dragId)}
+      data-drag={pile.dragId ? '' : undefined}
+      onPointerDown={(e) => { if (pile.dragId) play.beginDrag(e, [pile.dragId]); }}
       onClick={() => { play.hover(null, null); play.adapter.openPile?.(pile.id); }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -1316,15 +1285,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         play.openPileMenu(pile.id, box.left + box.width / 2, box.top + box.height / 2, e.currentTarget);
       }}
       onPointerEnter={(e) => { if (top && e.pointerType !== 'touch') play.hover(top, e.currentTarget); }}
-      onPointerLeave={() => { if (top) play.hover(null, null); }}
-      onDragStart={(e) => {
-        if (!pile.dragId) return;
-        e.dataTransfer.setData(PLAY_DRAG_TYPE, JSON.stringify([pile.dragId]));
-        e.dataTransfer.effectAllowed = 'move';
-        play.hover(null, null);
-        play.setDragging([pile.dragId]);
-      }}
-      onDragEnd={() => play.setDragging(null)}>
+      onPointerLeave={() => { if (top) play.hover(null, null); }}>
       {empty ? null
         : top && pile.revealed ? <>
           <PlayFaceView face={top.face} textOnly={text} />

@@ -438,12 +438,9 @@ fn copy_effect(
                     gained.push(ability);
                 }
             }
-            CopyException::Types { .. }
-            | CopyException::Keywords { .. }
-            | CopyException::Subtypes { .. }
-            | CopyException::BasePowerToughness { .. } => {
-                return Err("a resolved copy changes no characteristics".into());
-            }
+            // CR 707.9b, 708.2: after the original's own changes, so a
+            // copy of this copy keeps them; face-down values take them too.
+            change => values.change(std::slice::from_ref(change)),
         }
     }
     Ok(Some(ResolvedEffectKind::Copy {

@@ -1,8 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
+import type { BeginDrag, RegisterDrop } from './play-drag.tsx';
 import type { PlayAdapter, PlayCard, PlayEffect, PlayFace, PlayMenuTarget, PlaySettings } from './play-model.ts';
-
-/** The drag payload type for table objects: a JSON array of handles. */
-export const PLAY_DRAG_TYPE = 'application/x-play-objects';
 
 export interface PlayContextValue {
   readonly adapter: PlayAdapter;
@@ -23,10 +21,11 @@ export interface PlayContextValue {
   readonly dragging: readonly string[] | null;
   /** Every card in the dragged card's stack, when one stacked card is dragged. */
   readonly draggingStack: readonly string[] | null;
-  readonly setDragging: (dragging: readonly string[] | null, stack?: readonly string[] | null) => void;
+  /** Starts a press that drags `ids` once it moves (play-drag.tsx). */
+  readonly beginDrag: BeginDrag;
+  readonly registerDrop: RegisterDrop;
   /** The drop target under the pointer during a drag, so only it highlights. */
   readonly over: string | null;
-  readonly setOver: (key: string | null) => void;
   /** Opens the counter panel for a battlefield card. */
   readonly openCounters: (id: string, element: HTMLElement) => void;
   /** The card whose counter panel is open: it keeps an outline. */
@@ -58,17 +57,4 @@ export function usePlay(): PlayContextValue {
   const value = useContext(PlayContext);
   if (!value) throw new Error('Play table parts render inside PlayTable');
   return value;
-}
-
-export function readDrag(data: DataTransfer): string[] {
-  try {
-    const ids: unknown = JSON.parse(data.getData(PLAY_DRAG_TYPE));
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-export function carriesPlay(data: DataTransfer): boolean {
-  return Array.from(data.types).includes(PLAY_DRAG_TYPE);
 }

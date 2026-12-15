@@ -305,8 +305,27 @@ fn lower_clause(
                 // CR 208.1, 107.4: "if this creature's power is N or greater".
                 ast::Amount::Attribute(attribute) => {
                     let ast::AmountAttribute { of, attribute } = attribute.as_ref();
-                    require(site, crate::references::names_source(of), "attribute")?;
                     let value = kir::Amount::fixed(n);
+                    // CR 608.2h: a mentioned object's power or toughness,
+                    // read through the object the resolution binds.
+                    if !crate::references::names_source(of)
+                        && site.at == ReadAt::Resolution
+                        && let Some(object) = site.object
+                    {
+                        return Ok(Cond::Satisfies {
+                            object: object(&format!("{path}/value/of"), of, false)?,
+                            filter: kir::Pred(vec![match attribute {
+                                ast::PropertyConstraintProperty::Power => {
+                                    Atom::Power { cmp, value }
+                                }
+                                ast::PropertyConstraintProperty::Toughness => {
+                                    Atom::Toughness { cmp, value }
+                                }
+                                _ => return Err(reject("attribute")),
+                            }]),
+                        });
+                    }
+                    require(site, crate::references::names_source(of), "attribute")?;
                     source(kir::Pred(vec![match attribute {
                         ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value },
                         ast::PropertyConstraintProperty::Toughness => {
@@ -542,6 +561,20 @@ fn lower_clause(
                 && crate::compose::attachment_status(&status.status).is_some() =>
         {
             attached(site, path, status)?
+        }
+        // CR 110.5, 608.2h: a mentioned object's tap or combat status.
+        C::Status(status)
+            if site.at == ReadAt::Resolution
+                && status.time.is_none()
+                && !crate::references::names_source(&status.what)
+                && let Some(object) = site.object =>
+        {
+            Cond::Satisfies {
+                object: object(&format!("{path}/what"), &status.what, false)?,
+                filter: kir::Pred(vec![
+                    status_atom(&status.status).ok_or_else(|| reject("status"))?,
+                ]),
+            }
         }
         // CR 110.5, 506.4: the source's tap or combat status.
         C::Status(status) => source(kir::Pred(vec![
@@ -962,7 +995,11 @@ fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
     if !crate::references::names_source(what) {
         return None;
     }
-    match status.as_str() {
+    status_atom(status)
+}
+
+fn status_atom(status: &str) -> Option<Atom> {
+    match status {
         "monstrous" => Some(Atom::Designated {
             designation: kir::ObjectDesignation::Monstrous,
         }),

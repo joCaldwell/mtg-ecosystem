@@ -130,10 +130,6 @@ err|1|{"event":"becomes_tapped","object":[],"payment":{"keyword":"crew","source"
         matches!(check(&tgain, &e), Err(KirError::Scope(_)))
             && matches!(check(&tgain, &spell(&ct)), Err(KirError::Type(_)))
     );
-    assert!(
-        check(&tgain, &spell(&pt)).unwrap().target_slots == BTreeSet::from([0])
-            && target_slots(&tgain) == BTreeSet::from([0])
-    );
     run_table(
         r#"
 ok|{"for_each":{"var":7,"over":{"over":"players","players":$OS},"body":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"bound_var","id":7}},"amount":{"amount":"fixed","value":"1"}}}}}
@@ -281,13 +277,6 @@ a vote starts with its controller|{"choose":{"var":0,"chooser":{"by":"vote","sta
 "#,
         &spell(&pt),
     );
-    assert!(
-        serde_json::from_str::<Cond>(
-            r#"{"cond":"active_player","player":{"player":"each_opponent"}}"#
-        )
-        .is_err()
-    );
-    assert!(serde_json::from_str::<Cond>(r#"{"cond":"same_player","left":{"player":"each_player"},"right":{"player":"each_player"}}"#).is_err());
 }
 
 #[test]

@@ -46,16 +46,19 @@ fn revalidate_transfer_departure(txn: &mut RulesTxn) -> Result<(), String> {
 }
 
 impl Task {
-    fn transfers(&self, txn: &RulesTxn) -> Result<Vec<CounterTransfer>, String> {
-        let (
-            Node::Do(Verb::TransferCounters {
-                from,
-                to,
-                counter,
-                amount,
-            }),
-            _,
-        ) = txn.node_at(self)?
+    /// CR 122.5: the live ends of `verb` and the kinds it can move now,
+    /// read from its operands so an optional can ask before it runs.
+    fn transfer_kinds(
+        &self,
+        txn: &RulesTxn,
+        verb: &Verb,
+    ) -> Result<Option<(ObjectId, ObjectId, Vec<CounterKind>)>, String> {
+        let Verb::TransferCounters {
+            from,
+            to,
+            counter,
+            amount,
+        } = verb
         else {
             return Err("missing counter transfer verb".into());
         };
@@ -70,14 +73,13 @@ impl Task {
             })
         };
         let (Some(from), Some(object)) = (resolve(from)?, resolve(to)?) else {
-            return Ok(vec![]);
+            return Ok(None);
         };
         if from == object {
-            return Ok(vec![]);
+            return Ok(None);
         }
         let source = txn.current(from)?;
-        let origin = txn.step_instance(self)?;
-        Ok(source
+        let kinds = source
             .counter_kinds()
             .filter(|kind| {
                 source.counter_count(kind) >= *amount
@@ -86,6 +88,27 @@ impl Task {
                         CounterSelection::Chosen { .. } => true,
                     }
             })
+            .collect();
+        Ok(Some((from, object, kinds)))
+    }
+
+    /// CR 122.5, 608.2d: whether `verb` can move a counter now.
+    pub(super) fn transfer_possible(&self, txn: &RulesTxn, verb: &Verb) -> Result<bool, String> {
+        Ok(self
+            .transfer_kinds(txn, verb)?
+            .is_some_and(|(_, _, kinds)| !kinds.is_empty()))
+    }
+
+    fn transfers(&self, txn: &RulesTxn) -> Result<Vec<CounterTransfer>, String> {
+        let (Node::Do(verb @ Verb::TransferCounters { amount, .. }), _) = txn.node_at(self)? else {
+            return Err("missing counter transfer verb".into());
+        };
+        let Some((from, object, kinds)) = self.transfer_kinds(txn, verb)? else {
+            return Ok(vec![]);
+        };
+        let origin = txn.step_instance(self)?;
+        Ok(kinds
+            .into_iter()
             .map(|counter| CounterTransfer {
                 origin: origin.clone(),
                 from,
@@ -180,8 +203,23 @@ impl Task {
         let [removed, placed] = occurrences else {
             return Err("expected both transfer occurrences".into());
         };
-        let [application] = placed.quantities.as_slice() else {
-            return Err("missing transfer application".into());
+        // CR 122.5, 614.1: with no replacement the credit settles at the
+        // moved amount, so the batch keeps no quantity row for it.
+        let unreplaced;
+        let application = match placed.quantities.as_slice() {
+            [application] => application,
+            [] => {
+                unreplaced = replacement::QuantityApplication {
+                    holder: Some(transfer.credit.object),
+                    player: None,
+                    counter: Some(transfer.credit.counter.clone()),
+                    original: transfer.credit.amount.clone(),
+                    amount: transfer.credit.amount.clone(),
+                    applied: vec![],
+                };
+                &unreplaced
+            }
+            _ => return Err("missing transfer application".into()),
         };
         let debit = actuals.next().ok_or("missing transfer debit")?;
         let credit = actuals.next();

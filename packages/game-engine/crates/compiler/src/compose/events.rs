@@ -51,7 +51,7 @@ use super::*;
 /// | Trigger | Fields read |
 /// | --- | --- |
 /// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
-/// | `attacks` | `what`, at most one of `whom`, `alone`, `grouping` |
+/// | `attacks` | `what`, at most one of `whom`, `alone`, `grouping`, `alongside` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `you-attack` | (none) |
@@ -88,6 +88,12 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         T::Attacks(attack) if attack.grouping.is_some() => {
             reads(&["what", "grouping"])?;
             grouped_attackers(&attack.what)?;
+        }
+        T::Attacks(attack) if attack.alongside.is_some() => {
+            reads(&["what", "alongside"])?;
+            if !crate::references::names_source(&attack.what) {
+                return Err(trigger_field(name, "what"));
+            }
         }
         T::Attacks(attack) => {
             if attack.alone == Some(true) {
@@ -259,6 +265,7 @@ fn attacked(attack: &ast::TriggerIsAttacked) -> Result<EventPattern, Failure> {
     Ok(EventPattern::AttackDeclaration {
         player: PlayerExpr::EachPlayer,
         attackers: Pred::default(),
+        including: None,
         cmp: kir::Cmp::AtLeast,
         count: 1,
         defender: Some(kir::AttackDefenderTest {
@@ -357,6 +364,7 @@ fn attack_declaration(attack: &ast::TriggerPlayerAttacks) -> Result<EventPattern
     Ok(EventPattern::AttackDeclaration {
         player,
         attackers,
+        including: None,
         cmp,
         count,
         per_defender: defender.is_some() && attack.whom_grouping.is_none(),
@@ -816,14 +824,31 @@ pub(super) fn pattern(
                 }))
             })
         }
-        // CR 508.2a, 508.4: only declared attackers, across all destinations.
-        T::Attacks(attack) if attack.grouping.is_some() => {
+        // CR 508.3a, 603.2c: one declaration across all destinations.
+        // An explicitly required source is separate from the other attackers.
+        T::Attacks(attack) if attack.grouping.is_some() || attack.alongside.is_some() => {
             typed_fields(trigger)?;
+            let (filter, count, including) = if let Some(others) = &attack.alongside {
+                let reject = || trigger_field(name, "alongside");
+                let mut shape = (*others.filter).clone();
+                if shape.other.take() != Some(true)
+                    || !Shape::Attacker.holds(&shape)
+                    || others.count.op != ast::ComparisonOp::Ge
+                {
+                    return Err(reject());
+                }
+                let (_, value) = control::compare_fixed(&others.count)?;
+                let count = value.to_u32().filter(|n| *n > 0).ok_or_else(reject)?;
+                (others.filter.as_ref(), count, Some(Pred::source()))
+            } else {
+                (grouped_attackers(&attack.what)?, 1, None)
+            };
             Ok(EventPattern::AttackDeclaration {
                 player: PlayerExpr::EachPlayer,
-                attackers: crate::operands::lower_event_filter(grouped_attackers(&attack.what)?)?,
+                attackers: lower_event_filter(filter)?,
+                including,
                 cmp: kir::Cmp::AtLeast,
-                count: 1,
+                count,
                 defender: None,
                 per_defender: false,
             })
@@ -875,6 +900,7 @@ pub(super) fn pattern(
             Ok(EventPattern::AttackDeclaration {
                 player: you(),
                 attackers: Pred::default(),
+                including: None,
                 cmp: kir::Cmp::AtLeast,
                 count: 1,
                 defender: None,

@@ -40,6 +40,8 @@ export interface EffectNames {
   player(player: number): string;
   /** A visible object's name, or null when it is gone or unseen. */
   object(handle: string): string | null;
+  /** A visible object's zone (`battlefield`, `exile`, …), or null when unseen. */
+  zone(handle: string): string | null;
   /** A printed card's name by `oracle_id`, or null when it is unknown. */
   oracle(oracleId: string): string | null;
   /** An effect's source as the table shows it. */
@@ -83,16 +85,21 @@ export const byOther = (controller: number, names: EffectNames) => controller ==
 
 /** CR 603.7, 603.7d-e: a delayed trigger waits for its event; it applies
  * nothing until then. Its text is the creating line, else its event as core
- * states it; never a guessed firing time. */
+ * states it; never a guessed firing time. It lights the objects it will act
+ * on (CR 603.7c): permanents only when all are on the battlefield, since a
+ * token is no card (CR 110.1, 111.1). */
 function delayedTrigger(effect: Delayed, names: EffectNames): PlayEffect {
   const source = names.source({ source: { current: effect.source }, oracle_id: effect.oracle_id ?? null });
   const label = 'When it triggers';
+  const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
+  const noun = cards.every((card) => names.zone(card) === 'battlefield') ? 'permanents' : 'cards';
   return {
     id: effect.handle,
     text: effect.text ?? delayedEvent(effect, names),
     source,
     by: byOther(effect.controller, names),
-    affects: null,
+    cards,
+    affects: cards.length === 1 ? names.object(cards[0]!) : cards.length ? `${cards.length} ${noun}` : null,
     ends: 'until',
     endsLabel: label,
     duration: lower(label),

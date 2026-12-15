@@ -316,7 +316,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     if txn.cost_reduced_by_targets(source, entry.controller)? {
         return Ok(true);
     }
-    let lock = txn.cost_lock_inputs(source, entry.controller, entry.cast_from, 0, None)?;
+    let lock = txn.cost_lock_inputs(source, entry.controller, entry.cast_from, 0, &[], None)?;
     let mana = txn.construct_spell_cost(
         source,
         entry.cast_from,
@@ -525,10 +525,6 @@ fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         }),
     ))
 }
-/// CR 700.2: a mode's printed line, the card named where it says `~`.
-pub(super) fn mode_label(modal: &ModalSpell, definition: &Definition, index: usize) -> String {
-    modal.labels[index].replace('~', &definition.name)
-}
 fn announced_modes(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -539,14 +535,13 @@ fn announced_modes(
     let modal = txn
         .modal_declaration(entry)?
         .ok_or("missing modal declaration")?;
-    let definition = txn.stack_definition(entry)?;
     let mut choices = modal.announced_choices();
     let indices = choices
         .remove(&key)
         .ok_or("missing announced mode selection")?;
     let labels = indices
         .iter()
-        .map(|&index| mode_label(modal, definition, index))
+        .map(|&index| modal.labels[index].clone())
         .collect();
     Ok(Some((
         indices.into_iter().map(|index| index as u8).collect(),

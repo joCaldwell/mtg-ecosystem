@@ -1,18 +1,20 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { PlayImg } from '@multiverse/game-ui';
+import { PlayImg, PlayManaText } from '@multiverse/game-ui';
 import {
   COMBAT_STEPS, CONDITION_LABELS, PRESET_NAMES, STOP_PRESETS, STOP_STEPS, stepName, stopConditionOf, stopPreset, toggleStop,
-  type PassRule, type PriorityStops, type RuleWhose, type StopPreset, type StopStep, type TurnStep,
+  type AbilityMute, type PassRule, type PriorityStops, type RuleWhose, type StopPreset, type StopStep, type TurnStep,
 } from '../../decisions/priority-stops.ts';
 import styles from './StopsDialog.module.css';
 
-/** The trigger rules the dialog lists: every game's and this game's, with
- * the change to keep and each rule's picture. */
+/** The trigger rules the dialog lists, every game's and this game's, and
+ * this game's ability mutes, with the change to keep and a card's picture
+ * by oracle id. */
 export interface StopsRules {
   readonly every: readonly PassRule[];
   readonly game: readonly PassRule[];
-  readonly onChange: (next: { readonly every: readonly PassRule[]; readonly game: readonly PassRule[] }) => void;
-  readonly image: (rule: PassRule) => string | null;
+  readonly mutes: readonly AbilityMute[];
+  readonly onChange: (next: { readonly every: readonly PassRule[]; readonly game: readonly PassRule[]; readonly mutes: readonly AbilityMute[] }) => void;
+  readonly image: (oracle: string) => string | null;
 }
 
 const COLUMNS: Record<StopStep, string> = {
@@ -60,7 +62,7 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
   const list = (keep: 'game' | 'every') => rules[keep].map((rule) => ({ rule, keep }));
   const all = [...list('every'), ...list('game')];
   const change = (rule: PassRule, keep: 'game' | 'every', next: PassRule | null, nextKeep = keep) => {
-    const out = { every: rules.every.filter((r) => r !== rule), game: rules.game.filter((r) => r !== rule) };
+    const out = { every: rules.every.filter((r) => r !== rule), game: rules.game.filter((r) => r !== rule), mutes: rules.mutes };
     if (next) out[nextKeep] = keep === nextKeep ? rules[keep].map((r) => r === rule ? next : r) : [...out[nextKeep], next];
     rules.onChange(out);
   };
@@ -104,7 +106,7 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
       <h3 className={styles.section}>Always pass</h3>
       <ul className={styles.rules}>
         {all.map(({ rule, keep }) => {
-          const image = rules.image(rule);
+          const image = rule.key.origin === 'rule' ? null : rules.image(rule.key.oracle);
           const name = rule.key.origin === 'rule' ? rule.name : <>{rule.name} <span className={styles.quiet}>trigger</span></>;
           return <li key={`${keep}:${JSON.stringify(rule.key)}`} className={styles.rule}>
             <span className={styles.art}><PlayImg src={image} alt="" referrerPolicy="no-referrer" decoding="async" /></span>
@@ -115,9 +117,20 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
               onToggle={() => change(rule, keep, { ...rule, stopIfTargeted: !rule.stopIfTargeted })} />
             <Segments label={`Keep ${rule.name} for`} value={keep} options={[{ value: 'game', label: 'This game' }, { value: 'every', label: 'Every game' }]}
               onChange={(v) => change(rule, keep, rule, v as 'game' | 'every')} />
-            <button type="button" className={styles.remove} aria-label={`Remove ${rule.name}`} title="Remove" onClick={() => change(rule, keep, null)}>✕</button>
+            <button type="button" className={styles.remove} aria-label={`Remove ${rule.name}`} title="Remove" onClick={() => change(rule, keep, null)}>×</button>
           </li>;
         })}
+      </ul>
+    </>}
+    {rules.mutes.length > 0 && <>
+      <h3 className={styles.section}>Don't stop for</h3>
+      <ul className={styles.rules}>
+        {rules.mutes.map((mute) => <li key={JSON.stringify(mute.key)} className={styles.rule}>
+          <span className={styles.art}><PlayImg src={rules.image(mute.key.oracle)} alt="" referrerPolicy="no-referrer" decoding="async" /></span>
+          <span className={styles.name}>{mute.name} <span className={styles.quiet}>· <PlayManaText text={mute.label} /></span></span>
+          <button type="button" className={styles.remove} aria-label={`Remove ${mute.name}, ${mute.label}`} title="Remove"
+            onClick={() => rules.onChange({ every: rules.every, game: rules.game, mutes: rules.mutes.filter((m) => m !== mute) })}>×</button>
+        </li>)}
       </ul>
     </>}
     <footer className={styles.foot}>

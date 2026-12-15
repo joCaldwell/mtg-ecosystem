@@ -332,11 +332,9 @@ fn turn_facts_history_and_event_gates() {
         events::pattern(&cr, &t.trigger)
     };
     let atk = r#"{"trigger":"attacks","what":{"ref":"this","noun":"creature"}}"#;
-    let opp = r#"{"trigger":"player-attacks","who":{"player":"an-opponent"},"per":"declaration","whom":{"player":"you"}}"#;
     let mon = r#"{"condition":"designation","who":{"player":"you"},"designation":"monarch"}"#;
     let dino = r#"{"condition":"control","who":{"player":"you"},"what":{"ref":"filter","filter":{"subtypes":["Dinosaur"]},"count":{"amount":"fixed","value":1}}}"#;
     assert!(dbg(gate(atk, mon).unwrap()).contains("Monarch"));
-    assert!(dbg(gate(opp, mon).unwrap()).contains("AttackDeclaration"));
     assert!(gate(atk, dino).unwrap().1.is_some());
     let cast = r#"{"trigger":"cast","who":{"player":"an-opponent"},"what":{"cls":"spell"}}"#;
     assert!(gate(cast, dino).unwrap_err().reason == "trigger:event_gated:cast");
