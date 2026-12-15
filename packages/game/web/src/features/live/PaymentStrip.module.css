@@ -35,10 +35,6 @@
 .actions > .icon { inline-size: 2.5rem; padding: 0; }
 .actions > .icon svg { inline-size: 1.125rem; block-size: 1.125rem; }
 
-/* Beside the drawer on a narrow table the spell's name keeps the room: a reduction reads as its count ("−3 →"). */
-@container not (min-width: 80rem) {
-  :global([data-drawer]) .word { display: none; }
-}
 @container (max-width: 46rem) {
   .strip.short > [data-flow] { gap: .25rem; }
   .strip.short { padding-inline: .625rem var(--game-bar-inset); }

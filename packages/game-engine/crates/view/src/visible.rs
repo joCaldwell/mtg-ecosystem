@@ -646,9 +646,28 @@ pub struct VisibleChosenCost {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleCostChange")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub struct VisibleCostChange<O = ObjectHandle> {
+    /// CR 400.2: the maker's handle disclosed to this viewer at lock time, if any.
+    pub source: Option<O>,
+    /// CR 400.7: the maker has since left its zone.
+    pub gone: bool,
+    /// CR 601.2f, 602.2b: the full change before applying any floor.
+    pub change: mtg_contracts::kir::SpellCostChange,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleStackEntry")]
 #[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
+    /// CR 601.2f, 602.2b: changes to the spell or activation in lock order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cost_changes: Vec<VisibleCostChange<O>>,
+    /// CR 903.8: commander tax included in the locked cost before reductions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paid_costs: Option<VisiblePaidCosts<O>>,
     /// Union of chosen modes. Bit zero is the first printed mode.
@@ -712,6 +731,16 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             name: object.name,
         };
         VisibleStackEntry {
+            cost_changes: self
+                .cost_changes
+                .into_iter()
+                .map(|row| VisibleCostChange {
+                    source: row.source.as_ref().map(P::from),
+                    gone: row.gone,
+                    change: row.change,
+                })
+                .collect(),
+            tax: self.tax,
             paid_costs: self.paid_costs.map(|costs| VisiblePaidCosts {
                 convoked_by: costs.convoked_by.into_iter().map(paid).collect(),
                 sacrificed: costs.sacrificed.into_iter().map(paid).collect(),

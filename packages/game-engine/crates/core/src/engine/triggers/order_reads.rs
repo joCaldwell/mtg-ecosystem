@@ -48,10 +48,7 @@ impl ObjectRead {
     fn capture(txn: &RulesTxn, object: ObjectId) -> Self {
         Self {
             object,
-            handles: std::array::from_fn(|viewer| {
-                txn.disclosed_trigger_object(PlayerId(viewer as u8), object)
-                    .cloned()
-            }),
+            handles: publish::visibility::disclosed_object_handles(txn, object),
         }
     }
 
