@@ -1233,7 +1233,11 @@ impl Site<'_> {
                 let x = crate::references::payment_x_var(path);
                 let payment = match step {
                     PaymentStep::Pay(pay) => {
-                        self.implicit_payer(&format!("{path}/costs/0/payer"), &payer)?;
+                        self.implicit_payer(
+                            &format!("{path}/who"),
+                            &format!("{path}/costs/0/payer"),
+                            &payer,
+                        )?;
                         if x.is_none() && reads_x(&pay.costs) {
                             return reject("payment:x_unread");
                         }
@@ -1425,14 +1429,17 @@ impl Site<'_> {
             return Ok(PlayerExpr::ControllerOf { object: *object });
         }
         let payer = self.player(&who)?;
-        self.implicit_payer(&implicit, &payer)?;
+        self.implicit_payer(&who, &implicit, &payer)?;
         Ok(payer)
     }
 
     /// A cost's implicit payer, when the resolution binds one, is exactly
-    /// the explicit payer; any other binding contradicts it.
-    fn implicit_payer(&self, path: &str, payer: &PlayerExpr) -> Result<(), Failure> {
+    /// the explicit payer at `who`: the same reference repeated (CR
+    /// 118.12a), or a binding that resolves to that player; any other
+    /// binding contradicts it.
+    fn implicit_payer(&self, who: &str, path: &str, payer: &PlayerExpr) -> Result<(), Failure> {
         if self.resolution.binds(self.index, path)?
+            && !self.resolution.repeats_ref(self.index, who, path)?
             && self
                 .resolution
                 .control_player(self.index, self.typed, path, self.context)?
