@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { float } from './FloatPanel.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
-import { MANA_NAMES, PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
+import { PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayManaOrbit } from './PlayManaOrbit.tsx';
-import type { PlayManaColor } from './play-model.ts';
+import { MANA_NAMES, spokenMana, type PlayManaColor } from './play-model.ts';
 import styles from './PlayMana.module.css';
 
 export interface PlayManaChoice {
@@ -40,7 +40,7 @@ export function PlayManaChooser({ choices, amount }: { choices: readonly PlayMan
       : choices.map((choice, i) => {
         const key = shortcut(choice);
         return <button type="button" key={i} className={float.row} autoFocus={!i} aria-keyshortcuts={key}
-          aria-label={[count, ...choice.mana, choice.label].filter(Boolean).join(' ')} onClick={choice.choose}>
+          aria-label={spokenMana([count, ...choice.mana.map((color) => `{${color}}`), choice.label].filter(Boolean).join(' '))} onClick={choice.choose}>
           {choice.mana.length > 0 && <span className={styles.chooserMana}>{count}{choice.mana.map((color, j) => <PlayManaSymbol key={j} symbol={color} />)}</span>}
           <span className={`${float.label} ${styles.chooserLabel}`}><PlayManaText text={choice.label} /></span>{key && <kbd className={float.kbd}>{key}</kbd>}
         </button>;

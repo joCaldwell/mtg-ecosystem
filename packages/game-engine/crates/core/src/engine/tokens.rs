@@ -1148,6 +1148,39 @@ fn apply_token_cessation(
         ..Default::default()
     })
 }
+/// CR 614.1a, 614.6: a token a creation replacement substituted or added
+/// is made by the replacement's recipe, a static of some card of this game.
+fn replacement_made(txn: &RulesTxn, created: &TokenSpec) -> Result<bool, String> {
+    use mtg_contracts::kir::{StaticEffect, StaticRule, TokenChange};
+    let TokenSpec::Recipe(created) = created else {
+        return Ok(false);
+    };
+    for card in &txn.prepared.config.cards {
+        let definition = txn.card_definition(card.id)?;
+        let made =
+            [CardFace::Front, CardFace::Back]
+                .into_iter()
+                .filter_map(|face| definition.face(face))
+                .flat_map(|face| &face.static_abilities)
+                .any(|ability| match &ability.effect {
+                    StaticEffect::Rule {
+                        rule:
+                            StaticRule::ModifyTokens {
+                                change:
+                                    TokenChange::Substitute { recipe }
+                                    | TokenChange::Augment { recipe, .. },
+                                ..
+                            },
+                        ..
+                    } => recipe.made(created),
+                    _ => false,
+                });
+        if made {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
     if txn.allocated_capacity_count() > txn.token_capacity() as usize
         || txn.state.rules.tokens.len() > capacities::TOKEN_HISTORY_LIMIT
@@ -1216,6 +1249,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     if !creator_program_holds(txn, origin, &mut |program| creates(program))?
                         && !txn.resolution_trigger_created_token(t.source, origin, recipe)?
                         && !granted_creates(&creates)?
+                        && !replacement_made(txn, recipe)?
                     {
                         return Err("snapshot token differs from creating instruction".into());
                     }

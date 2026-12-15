@@ -645,6 +645,13 @@ pub enum CopyException {
         power: Quantity,
         toughness: Quantity,
     },
+    /// CR 707.9b, 105.1: the copy is exactly these colors; a color the
+    /// original's characteristic-defining ability set is not copied
+    /// (CR 707.9d).
+    Colors { colors: Vec<Color> },
+    /// CR 707.9b, 202.3a: the copy has no mana cost, so its mana value
+    /// is 0.
+    NoManaCost {},
 }
 
 impl CopyException {
@@ -674,6 +681,14 @@ impl CopyException {
             Self::BasePowerToughness { power, toughness } => {
                 !power.is_negative() && !toughness.is_negative()
             }
+            Self::Colors { colors } => {
+                !colors.is_empty()
+                    && colors
+                        .iter()
+                        .enumerate()
+                        .all(|(i, color)| *color != Color::C && !colors[..i].contains(color))
+            }
+            Self::NoManaCost {} => true,
         }
     }
 
@@ -1167,9 +1182,8 @@ impl ContinuousKind {
                 Self::PoolSubtypes => "bound characteristic setter type or duration",
             });
         }
-        // CR 205.3d, 613.1d,f: two setters keep no end-less form until a
-        // whole card consumes it: creature subtypes alone ("becomes a
-        // Vampire in addition to its other types") and losing all abilities.
+        // CR 205.3d, 611.2a, 613.1d,f: resolving creature subtypes alone,
+        // ability loss and ability prohibition require a printed duration.
         if kind == Self::Setter && *until == Until::Indefinite {
             if !changes.is_empty()
                 && changes
@@ -1178,10 +1192,14 @@ impl ContinuousKind {
             {
                 return Some("creature subtypes duration");
             }
-            if changes
-                .iter()
-                .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
-            {
+            if changes.iter().any(|c| {
+                matches!(
+                    c,
+                    Change::RemoveAllAbilities { .. }
+                        | Change::RemoveKeywords { .. }
+                        | Change::ForbidKeywords { .. }
+                )
+            }) {
                 return Some("ability loss duration");
             }
         }
@@ -1614,12 +1632,13 @@ pub enum Verb {
         on: SetExpr,
         designation: ObjectDesignation,
     },
-    /// CR 122.5: remove and place in one action.
+    /// CR 122.5, 608.2f: remove from `from` and place on each of `to` in
+    /// one action; `amount` is fixed or each recipient's divided share.
     TransferCounters {
         from: Ref,
-        to: Ref,
+        to: SetExpr,
         counter: CounterSelection,
-        amount: Quantity,
+        amount: Amount,
     },
     /// CR 122.1, 609.3: remove up to the specified count from a legal target.
     /// `counter: None` is every kind; `amount: None` is all of them. Over

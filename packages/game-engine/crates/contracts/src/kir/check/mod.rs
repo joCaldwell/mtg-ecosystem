@@ -6,6 +6,7 @@ use crate::{
     PermanentFilter, SpellProgram, SpellResolution, SpellTiming,
 };
 
+mod choose;
 mod counter;
 mod counters;
 mod damage;
@@ -18,6 +19,7 @@ mod move_zone;
 mod movement;
 mod play;
 mod player;
+mod reads;
 mod tap;
 mod tokens;
 pub(crate) use counters::counter_capabilities;
@@ -26,6 +28,7 @@ pub(crate) use mana::{
     mana_production_supported,
 };
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
+pub use reads::{CostRead, EventReads, cost_reads, event_reads, reads_event_subject};
 pub(crate) use tokens::copy_capabilities;
 
 // ---------------------------------------------------------------------------
@@ -617,37 +620,6 @@ pub(super) fn names_object(filter: &Pred) -> bool {
     })
 }
 
-/// Whether a program can distinguish the subjects of a grouped trigger
-/// (CR 603.2c). If an operand could not be inspected, the fold has no proof.
-pub fn reads_event_subject(program: &SpellProgram) -> bool {
-    let env = scan_env();
-    let mut walk = Walk::scan(&env, Some(false));
-    walk.program(program).is_err() || walk.event_subject == Some(true)
-}
-
-/// Event operands the resolution program reads (CR 608.2c).
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct EventReads {
-    pub objects: BTreeSet<EventObjectRole>,
-    pub members: BTreeSet<EventObjectRole>,
-    pub players: BTreeSet<EventPlayerRole>,
-    pub amount: bool,
-    pub stack: bool,
-}
-
-/// Delayed and reflexive children get their own invocation's operands. Reads
-/// in those bodies do not distinguish options for the enclosing trigger.
-pub fn event_reads(program: &SpellProgram) -> Result<EventReads, KirError> {
-    let env = Env {
-        context: Context::Triggered,
-        ..scan_env()
-    };
-    let mut walk = Walk::scan(&env, None);
-    walk.event_reads = Some(EventReads::default());
-    walk.program(program)?;
-    Ok(walk.event_reads.expect("event read scan initialized"))
-}
-
 /// Whether a zone-changing verb explicitly names this reference (CR 400.7).
 /// Delayed and reflexive bodies also count for compiler antecedent admission.
 pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool {
@@ -743,6 +715,7 @@ struct Walk<'a, 'e> {
     /// When scanning event subjects, whether any reference was found.
     event_subject: Option<bool>,
     event_reads: Option<EventReads>,
+    cost_reads: Option<&'a mut Vec<CostRead>>,
     /// When scanning, every step index read ([`step_reads`]).
     step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
@@ -775,6 +748,11 @@ struct Walk<'a, 'e> {
     /// cards: an inspection of their library's top, or a choice among one.
     /// The controller is then the owner who orders them (CR 401.4).
     own_library: Vec<u32>,
+    /// CR 700.3: public prefix and the partition in scope (pool, subset).
+    public_prefix: Option<(u32, u32)>,
+    partition: Option<(u32, u32)>,
+    /// CR 608.2d: single member bound by a choice of one opponent.
+    chosen_opponent: Option<u32>,
     /// CR 701.40a, 701.40e: the member variables of an unshown library
     /// prefix being manifested one at a time, with the manifesting player.
     manifested: Vec<(u32, PlayerExpr)>,
@@ -813,6 +791,9 @@ struct Walk<'a, 'e> {
     /// `Node::performed_once_at`); a durable result there is admitted only
     /// when it saves the chosen colors ([`ColorsValue::Chosen`]).
     value_choice: Option<u32>,
+    /// CR 608.2d: the variable of the innermost resolution division whose
+    /// body places (or moves) each chosen member's share.
+    division: Option<u32>,
     out: DerivedRequirements,
 }
 
@@ -1035,6 +1016,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             nested_trigger: false,
             event_subject: None,
             event_reads: None,
+            cost_reads: None,
             bound: vec![],
             divided_hit: None,
             bound_reads: BTreeSet::new(),
@@ -1048,6 +1030,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             counted_pool: None,
             attachment_choices: vec![],
             own_library: vec![],
+            public_prefix: None,
+            partition: None,
+            chosen_opponent: None,
             manifested: vec![],
             dread: None,
             player_filter: false,
@@ -1059,6 +1044,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             iterated: false,
             random_value: false,
             value_choice: None,
+            division: None,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -1075,6 +1061,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             nested_trigger: false,
             event_subject,
             event_reads: None,
+            cost_reads: None,
             bound: vec![],
             divided_hit: None,
             bound_reads: BTreeSet::new(),
@@ -1088,6 +1075,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             counted_pool: None,
             attachment_choices: vec![],
             own_library: vec![],
+            public_prefix: None,
+            partition: None,
+            chosen_opponent: None,
             manifested: vec![],
             dread: None,
             player_filter: false,
@@ -1099,6 +1089,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             iterated: false,
             random_value: false,
             value_choice: None,
+            division: None,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -2101,6 +2092,18 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn amount(&mut self, amount: &Amount) -> Result<(), KirError> {
+        if let Some(reads) = &mut self.cost_reads {
+            match amount {
+                Amount::StatOf {
+                    object: Ref::CostResult { .. },
+                    stat,
+                } => reads.push(CostRead::Stat(*stat)),
+                Amount::Var {
+                    of: Ref::CostResult { .. },
+                } => reads.push(CostRead::Amount),
+                _ => {}
+            }
+        }
         if matches!(
             amount,
             Amount::Sum { .. }
@@ -2144,6 +2147,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            // CR 608.2d: read only as a division's per-recipient counter
+            // amount (`Counters::operands`).
+            Amount::Share { .. } => scope("divided share outside its division's placement"),
             Amount::Count { set } => {
                 // CR 400.2, 402.3, 401.2: the size of a hand or library is
                 // public, which cards it holds is not. A filtered count of a
@@ -2235,7 +2241,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 105.2, 608.2h: an effect reads the colours of one public
             // event object, or of the permanents a battlefield set matches,
             // as it is applied; every object it reads is public (CR 400.2).
-            // CR 404.2: card types are read only across all graveyards.
+            // CR 404.2: card types are read only across all graveyards or
+            // in your graveyard.
             Amount::Distinct { set, .. } if amount.counts_graveyard_types() => self.set(set),
             Amount::Distinct {
                 set,
@@ -2506,6 +2513,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.audited_relative_filter(filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
+            // CR 205.2a, 404.2: the card types among the public cards of
+            // every graveyard or of yours, read as the condition is checked.
+            Amount::Distinct { .. } if amount.counts_graveyard_types() => Ok(()),
             // CR 208.3, 608.2h: total power or toughness of the matching
             // permanents, read as the condition is checked.
             Amount::Total {
@@ -3382,7 +3392,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                         self.player_member_body(body, false)
                     }
                     (Domain::Players { .. }, _) => {
-                        distributable = false;
+                        // CR 608.2d: a single chosen opponent makes one
+                        // decision. No action is distributed across players.
+                        distributable = self.chosen_opponent == Some(*var)
+                            && (body.pile_partition().is_some() || body.pile_pair().is_some());
                         self.nested(body, true)
                     }
                     // CR 120.3, 608.2f, 608.2h: every member deals its damage,
@@ -3492,15 +3505,27 @@ impl<'a, 'e> Walk<'a, 'e> {
                 action,
                 body,
             } => {
-                if *action == KeywordAction::Surveil
-                    || !matches!(
-                        object,
-                        Ref::Source
-                            | Ref::EventObject {
-                                role: EventObjectRole::Entered
-                            }
-                    )
-                {
+                // CR 701.44c, 701.50b: the participant is a permanent the
+                // ability names: its source, a permanent target, or the
+                // battlefield object its trigger event supplies (CR 510.1:
+                // combat damage is dealt by a permanent).
+                let participant = match object {
+                    Ref::Source => true,
+                    Ref::Target { slot } => self.scan || self.permanent_target(*slot)?,
+                    Ref::EventObject {
+                        role:
+                            role @ (EventObjectRole::Entered
+                            | EventObjectRole::Attacked
+                            | EventObjectRole::DealtDamage),
+                    } => {
+                        self.scan
+                            || self.env.event.is_some_and(|event| {
+                                event.pattern().supplies_battlefield_object(*role)
+                            })
+                    }
+                    _ => false,
+                };
+                if *action == KeywordAction::Surveil || !participant {
                     return unaudited("keyword action participant");
                 }
                 self.expect(object, &[RefKind::Object], "keyword action object")?;
@@ -3599,7 +3624,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.own_library.push(*var);
                     self.own_library.extend(until.map(|until| until.found));
                 }
+                let previous = self.public_prefix;
+                if own
+                    && *visibility == InspectVisibility::Public
+                    && let InspectSource::LibraryTop {
+                        count, until: None, ..
+                    } = source
+                {
+                    self.public_prefix = Some((*var, *count));
+                }
                 let result = self.nested(body, true);
+                self.public_prefix = previous;
                 if own {
                     self.own_library
                         .truncate(self.own_library.len() - 1 - usize::from(until.is_some()));
@@ -3610,493 +3645,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bound.pop();
                 result
             }
-            // CR 705.1-705.2, 706.1a, 608.2d: a random outcome asks nobody.
-            // The controller flips a coin, rolls a die (CAP-10 slices
-            // 5.5-5.6), or picks objects at random from a public set. A
-            // flip or roll reads as a number, never as a value an object
-            // has; a pick binds the objects it took.
-            Node::Choose {
-                var,
-                chooser: ChoiceBy::Random { player },
-                domain,
-                body,
-            } => {
-                self.control_player(player, true)?;
-                let bound = match domain {
-                    ChoiceDomain::Value {
-                        kind: ValueDomain::Coin { .. },
-                    } => RefKind::Number,
-                    ChoiceDomain::Value {
-                        kind: ValueDomain::Die { sides, modifier },
-                    } => {
-                        if let Some(amount) = modifier {
-                            if !matches!(amount, Amount::Count {set: SetExpr::Pool {pool: Ref::BoundVar { id }}} if Some(*id) == self.counted_pool)
-                            {
-                                return unaudited("die modifier must count its bound set");
-                            }
-                            self.amount(amount)?;
-                        }
-                        if *sides < 2 {
-                            return kind("a die has two or more sides");
-                        }
-                        RefKind::Number
-                    }
-                    ChoiceDomain::Objects {
-                        set,
-                        minimum,
-                        maximum,
-                    } => {
-                        self.set(set)?;
-                        self.nonnegative_control_amount(minimum)?;
-                        self.nonnegative_control_amount(maximum)?;
-                        if !self.scan {
-                            self.audit_random_pick(set, minimum, maximum)?;
-                        }
-                        RefKind::Pool
-                    }
-                    _ => return unaudited("random choice domain"),
-                };
-                if !player.is_you() {
-                    return unaudited("random outcome needs its controller");
-                }
-                let graveyard = matches!(
-                    domain,
-                    ChoiceDomain::Objects {
-                        set: SetExpr::Matching {
-                            zone: ZoneExpr::Graveyard { .. },
-                            ..
-                        },
-                        ..
-                    }
-                );
-                self.bind(*var, bound)?;
-                if graveyard {
-                    self.graveyard_pools.push(*var);
-                }
-                // CR 705.1, 706.1: one flip or roll performs its body once.
-                let result = if matches!(domain, ChoiceDomain::Value { .. }) {
-                    let outer = std::mem::replace(&mut self.random_value, true);
-                    let result = self.nested_with(body, true, false);
-                    self.random_value = outer;
-                    result
-                } else {
-                    self.nested(body, true)
-                };
-                if graveyard {
-                    self.graveyard_pools.pop();
-                }
-                self.bound.pop();
-                result
-            }
-            // CR 701.38a-b: each player still in the game votes for one of
-            // two named words, in turn order from the controller (every
-            // admitted "starting with" text says "you"). The tally is bound
-            // for the body, which is performed once and reads it only
-            // through `Amount::Votes`.
-            Node::Choose {
-                var,
-                chooser: ChoiceBy::Vote { starting },
-                domain: ChoiceDomain::Words { words },
-                body,
-            } => {
-                self.control_player(starting, true)?;
-                if !self.scan {
-                    if !starting.is_you() {
-                        return unaudited("a vote starts with its controller");
-                    }
-                    let distinct: BTreeSet<_> = words.iter().collect();
-                    if words.len() != VOTE_WORDS as usize
-                        || distinct.len() != words.len()
-                        || words.iter().any(String::is_empty)
-                    {
-                        return kind("a vote is between two distinct named words");
-                    }
-                }
-                self.bind(*var, RefKind::Votes)?;
-                let outer = std::mem::replace(&mut self.random_value, true);
-                let result = self.nested_with(body, true, false);
-                self.random_value = outer;
-                self.bound.pop();
-                result
-            }
-            // CR 101.4, 101.4b: one public choice of battlefield objects
-            // for each player, in APNAP order, bound together for a body
-            // performed once. A member's choice reads that member as
-            // `member`; the body never does.
-            Node::Choose {
-                var,
-                chooser:
-                    ChoiceBy::Each {
-                        member,
-                        players,
-                        decider,
-                    },
-                domain,
-                body,
-            } => {
-                self.control_player(players, false)?;
-                if let Some(decider) = decider {
-                    self.control_player(decider, true)?;
-                }
-                if !self.scan && decider.as_ref().is_some_and(|decider| !decider.is_you()) {
-                    return unaudited("one chooser for each player needs its controller");
-                }
-                self.bind(*member, RefKind::Player)?;
-                let set = match domain {
-                    ChoiceDomain::Objects {
-                        set,
-                        minimum,
-                        maximum,
-                    } => {
-                        let result = self
-                            .nonnegative_control_amount(minimum)
-                            .and_then(|()| self.nonnegative_control_amount(maximum));
-                        if let Err(error) = result {
-                            self.bound.pop();
-                            return Err(error);
-                        }
-                        set
-                    }
-                    // CR 110.4: each listed type once, each a permanent type.
-                    ChoiceDomain::PerType { set, types } => {
-                        if types.is_empty()
-                            || types.iter().collect::<BTreeSet<_>>().len() != types.len()
-                            || types.iter().any(|t| !CardTypeName::PERMANENT.contains(t))
-                        {
-                            self.bound.pop();
-                            return kind("a per-type choice needs distinct permanent types");
-                        }
-                        set
-                    }
-                    _ => {
-                        self.bound.pop();
-                        return unaudited("choice for each player domain");
-                    }
-                };
-                let result = match set {
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        filter,
-                    } if filter.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if id == member)) => {
-                        // CR 608.2d: each member's choice is among the
-                        // permanents that member controls, read as it is made.
-                        self.set(set).and_then(|()| {
-                            if self.scan {
-                                Ok(())
-                            } else {
-                                self.resolving_board_filter(filter, false, &self.bound)
-                            }
-                        })
-                    }
-                    _ => Err(KirError::Unaudited("a choice for each player is among that player's permanents".into())),
-                };
-                self.bound.pop();
-                result?;
-                if !self.scan {
-                    self.out
-                        .capabilities
-                        .insert(Capability::ResolutionObjectChoiceV1);
-                }
-                self.bind(*var, RefKind::Pool)?;
-                let result = self.nested(body, true);
-                self.bound.pop();
-                result
-            }
-            Node::Choose {
-                domain: ChoiceDomain::PerType { .. },
-                ..
-            } => kind("a per-type choice is made for each player"),
-            Node::Choose {
-                chooser: ChoiceBy::Vote { .. },
-                ..
-            }
-            | Node::Choose {
-                domain: ChoiceDomain::Words { .. },
-                ..
-            } => kind("only a vote casts ballots over named words"),
-            Node::Choose {
-                domain:
-                    ChoiceDomain::Value {
-                        kind: ValueDomain::Coin { .. } | ValueDomain::Die { .. },
-                    },
-                ..
-            } => kind("a coin is flipped and a die rolled, not chosen"),
-            Node::Choose {
-                var,
-                chooser: ChoiceBy::Decision { player: chooser },
-                domain: ChoiceDomain::Value { kind: value },
-                body,
-            } => {
-                self.control_player(chooser, true)?;
-                // CR 608.2d: the controller names the value; another
-                // chooser waits for its consumer (CAP-10 slice 5).
-                if !chooser.is_you() {
-                    return unaudited("value choice needs its controller");
-                }
-                if let ValueDomain::CardType { among } = value
-                    && (among.is_empty()
-                        || among
-                            .iter()
-                            .collect::<std::collections::BTreeSet<_>>()
-                            .len()
-                            != among.len())
-                {
-                    return kind("card type choice needs distinct types");
-                }
-                // CR 105.4: one to five distinct colors.
-                if let &ValueDomain::Colors { minimum, maximum } = value
-                    && !(1 <= minimum && minimum <= maximum && maximum <= 5)
-                {
-                    return kind("color choice needs one to five colors");
-                }
-                if matches!(value, ValueDomain::CounterKind)
-                    && !matches!(body.as_ref(),Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{var:read},..}) if read==var)
-                {
-                    return unaudited("counter kind needs one transfer");
-                }
-                let bound = match value {
-                    ValueDomain::CounterKind => RefKind::CounterKind,
-                    ValueDomain::Colors { .. } => RefKind::ChosenColors,
-                    _ => RefKind::ChosenValue,
-                };
-                self.bind(*var, bound)?;
-                // CR 608.2d: one decision performs its body once.
-                let outer = self.value_choice.replace(*var);
-                let result = self.nested_with(body, true, false);
-                self.value_choice = outer;
-                self.bound.pop();
-                result
-            }
-            Node::Choose {
-                chooser: ChoiceBy::Decision { player: chooser },
-                domain: ChoiceDomain::Instructions { options },
-                body,
-                ..
-            } => {
-                self.control_player(chooser, true)?;
-                // Every option is walked, so a scan sees each option's
-                // targets and step reads.
-                for option in options {
-                    self.nested(option, true)?;
-                }
-                if self.scan {
-                    return Ok(());
-                }
-                // CR 608.2d: the controller chooses; another chooser waits
-                // for its consumer (CAP-10 slice 5).
-                if !chooser.is_you() {
-                    return unaudited("instruction choice needs its controller");
-                }
-                if options.len() < 2 || options.len() > usize::from(u8::MAX) {
-                    return kind("instruction choice needs two to 255 options");
-                }
-                // The choice binds nothing a body could read.
-                if !matches!(&**body, Node::Seq(nodes) if nodes.is_empty()) {
-                    return kind("instruction choice has no body");
-                }
-                // CR 608.2d: an option that is impossible now cannot be
-                // chosen, so each option is a verb whose possibility the
-                // resolving evaluator reads (`optional_feasible`).
-                if !options.iter().all(|option| {
-                    matches!(option, Node::Do(verb) if verb.is_evaluated()
-                        || matches!(verb, Verb::RemoveCounters { from: SetExpr::One { .. }, counter: Some(_), amount: Some(_) }))
-                        && super::optional_feasible(option)
-                }) {
-                    return unaudited("instruction choice option without evaluated feasibility");
-                }
-                Ok(())
-            }
-            Node::Choose {
-                var,
-                chooser: ChoiceBy::Decision { player: chooser },
-                domain:
-                    ChoiceDomain::Objects {
-                        set: from,
-                        minimum,
-                        maximum,
-                    },
-                body,
-            } => {
-                let attachment = node.attachment_operands();
-                if let Some((what, to)) = attachment {
-                    self.attachment_choice(*var, chooser, from, what, to)?;
-                } else {
-                    self.control_player(chooser, true)?;
-                }
-                // CR 608.2c: an earlier step's live result is read as the
-                // choice is offered (core `live_result`); a spell's own
-                // steps have no source permanent to act for. CR 701.17c: a
-                // mill's public cards need none, in a spell too.
-                if let SetExpr::LiveResult { step, zone, .. } = from {
-                    self.set(from)?;
-                    // CR 701.17c: only the milling player picks among the
-                    // cards their mill moved.
-                    if !self.scan
-                        && *zone == ResultZone::MillDestination
-                        && self.steps[*step as usize]
-                            .as_ref()
-                            .and_then(|producer| producer.miller.as_ref())
-                            != Some(chooser)
-                    {
-                        return unaudited("mill result chooser");
-                    }
-                    if !self.scan
-                        && *zone != ResultZone::MillDestination
-                        && (*zone != ResultZone::Battlefield || self.env.context == Context::Spell)
-                    {
-                        return unaudited("live result choice");
-                    }
-                } else if let SetExpr::Union { parts } = from {
-                    // CR 701.56a, 406.3: one selection across different
-                    // public zones. Only its own size supplies the bound.
-                    self.set(from)?;
-                    if !self.scan {
-                        for part in parts {
-                            match part {
-                                SetExpr::Matching {
-                                    zone: ZoneExpr::Battlefield,
-                                    ..
-                                } => self.audit_control_set(part)?,
-                                SetExpr::Matching {
-                                    zone: zone @ ZoneExpr::Exile,
-                                    filter,
-                                } => Self::audited_filter(zone, filter)?,
-                                _ => return unaudited("choice union needs public object sets"),
-                            }
-                        }
-                    }
-                } else if let SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                } = from
-                    && (chooser.is_target() || self.supplies_event_player(chooser))
-                    && filter.0.iter().any(
-                        |atom| matches!(atom, Atom::ControlledBy { player } if player == chooser),
-                    )
-                {
-                    // CR 608.2d: the named player chooses among permanents
-                    // they control, read in the same frame as the choice.
-                    self.set(from)?;
-                    if !self.scan {
-                        self.resolving_board_filter(filter, false, &self.bound)?;
-                    }
-                } else {
-                    self.control_set(from)?;
-                }
-                self.nonnegative_control_amount(minimum)?;
-                if matches!(from, SetExpr::Union { .. })
-                    && matches!(maximum, Amount::Count { set } if set == from)
-                {
-                    self.amount(maximum)?;
-                } else {
-                    self.nonnegative_control_amount(maximum)?;
-                }
-                let revealed = matches!(from, SetExpr::Revealed { .. });
-                if !self.scan {
-                    if revealed && !chooser.is_you() && !self.dread_actor(chooser) {
-                        return unaudited("revealed library choice needs its controller");
-                    }
-                    Self::audit_choice(from, minimum, maximum)?;
-                    if !revealed {
-                        self.out
-                            .capabilities
-                            .insert(Capability::ResolutionObjectChoiceV1);
-                    }
-                }
-                self.bind(
-                    *var,
-                    if revealed {
-                        RefKind::Inspected
-                    } else {
-                        RefKind::Pool
-                    },
-                )?;
-                let permanents = matches!(
-                    from,
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    }
-                );
-                if permanents {
-                    let single =
-                        minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
-                    self.permanent_choices.push((*var, from.clone(), single));
-                }
-                let binding_attachment = attachment.is_some();
-                if binding_attachment {
-                    self.attachment_choices.push(*var);
-                }
-                let own = matches!(from, SetExpr::Revealed { var: pool, .. }
-                    if self.own_library.contains(pool));
-                if own {
-                    self.own_library.push(*var);
-                }
-                // A single attachment choice only binds an operand of
-                // this action. Its host can read the enclosing token step.
-                let result = if binding_attachment {
-                    self.control_body(body, true)
-                } else {
-                    self.nested(body, true)
-                };
-                if own {
-                    self.own_library.pop();
-                }
-                if binding_attachment {
-                    self.attachment_choices.pop();
-                }
-                if permanents {
-                    self.permanent_choices.pop();
-                }
-                self.bound.pop();
-                result
-            }
-            // CR 608.2d: players chosen together as the instruction
-            // resolves, bound as one set the body reads by `var`.
-            Node::Choose {
-                var,
-                chooser: ChoiceBy::Decision { player: chooser },
-                domain:
-                    ChoiceDomain::Players {
-                        players,
-                        minimum,
-                        maximum,
-                    },
-                body,
-            } => {
-                self.control_player(chooser, true)?;
-                self.control_player(players, false)?;
-                self.nonnegative_control_amount(minimum)?;
-                // The maximum is the audited domain's count (below).
-                self.amount(maximum)?;
-                if !self.scan {
-                    // CR 608.2d: the controller chooses; another chooser
-                    // waits for its consumer.
-                    if !chooser.is_you() {
-                        return unaudited("player choice needs its controller");
-                    }
-                    // CR 800.4a: a player who leaves is no longer offered,
-                    // so only "any number" stays satisfiable, or exactly one
-                    // opponent, since one remains while the game continues (CR 104.2a).
-                    let one_opponent = players.is_opponents_of_you()
-                        && minimum.as_fixed() == Some(&Quantity::from(1))
-                        && maximum.as_fixed() == Some(&Quantity::from(1));
-                    if !one_opponent
-                        && (minimum.as_fixed() != Some(&Quantity::zero())
-                            || !matches!(maximum, Amount::CountPlayers { players: counted } if counted == players))
-                    {
-                        return unaudited("player choice needs any number");
-                    }
-                }
-                self.bind(*var, RefKind::Players)?;
-                let result = if !in_control && node.distributes_selection() {
-                    self.node(body, false)
-                } else {
-                    self.nested(body, true)
-                };
-                self.bound.pop();
-                result
-            }
+            Node::Choose { .. } => self.choose(node, in_control),
             Node::UnlessPays {
                 payer,
                 payment,
@@ -4260,16 +3809,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         {
                             return unaudited("unsupported resolution object payment");
                         }
-                        // A hand payment by another player is not yet
-                        // witnessed; the payer's own hand is offered only
-                        // to them.
-                        if action.takes_hand_cards() {
-                            if !payer.is_you() {
-                                return unaudited("unsupported resolution object payment");
-                            }
-                        } else {
-                            self.decider(payer)?
-                        }
+                        // CR 400.2: a hand payment offers the payer's own
+                        // hand, privately, to them.
+                        self.decider(payer)?
                     }
                     _ => return unaudited("unsupported resolution payment"),
                 }
@@ -5417,7 +4959,8 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }
-                (ChoiceBy::Each { .. }, _) => {
+                (ChoiceBy::Each { .. }, _)
+                | (ChoiceBy::Decision { .. }, ChoiceDomain::Division { .. }) => {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }
                 (

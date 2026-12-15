@@ -2,7 +2,7 @@
 //! controller when choosing its position. These aliases grant no permission.
 use super::*;
 use kir::EventPlayerRole;
-use publish::{HandleId, StoredObjectHandle};
+use publish::{AmountRead, BoundReads, HandleId, ObjectRead};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,62 +23,16 @@ pub(super) struct OrderReads {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ObjectRead {
-    object: ObjectId,
-    handles: [Option<StoredObjectHandle>; 4],
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AmountRead {
-    value: Quantity,
-    /// If the recipient is a player, its seat is public. A permanent's
-    /// event is disclosed only to a seat that knows that incarnation.
-    objects: Vec<ObjectRead>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct StackRead {
     id: StackId,
     handles: [Option<HandleId<b's'>>; 4],
 }
 
-impl ObjectRead {
-    fn capture(txn: &RulesTxn, object: ObjectId) -> Self {
-        Self {
-            object,
-            handles: std::array::from_fn(|viewer| {
-                txn.disclosed_trigger_object(PlayerId(viewer as u8), object)
-                    .cloned()
-            }),
-        }
-    }
-
-    fn fill(&mut self, txn: &RulesTxn, viewer: PlayerId) {
-        let alias = &mut self.handles[usize::from(viewer.0)];
-        if alias.is_none() {
-            *alias = txn.disclosed_trigger_object(viewer, self.object).cloned();
-        }
-    }
-
-    fn known(&self, viewer: PlayerId) -> bool {
-        self.handles[usize::from(viewer.0)].is_some()
-    }
-
-    fn project(&self, txn: &RulesTxn, viewer: PlayerId) -> Option<TriggerSourceRef> {
-        let handle = self.handles[usize::from(viewer.0)].as_ref()?;
-        Some(TriggerSourceRef {
-            object: handle.into(),
-            gone: !txn
-                .current(self.object)
-                .is_ok_and(|o| txn.visible_to(viewer, o))
-                || txn.object_handle_id(viewer, self.object).as_ref() != Ok(&handle),
-        })
-    }
-}
-
 impl OrderReads {
+    pub(super) fn into_bound(self) -> Option<Box<BoundReads>> {
+        BoundReads::new(vec![], self.amount)
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -207,19 +161,8 @@ impl OrderReads {
     }
 
     fn check_witness(&mut self, txn: &RulesTxn) -> bool {
-        for read in self.object_reads_mut() {
-            for (viewer, handle) in read.handles.iter_mut().enumerate() {
-                let Some(handle) = handle.take() else {
-                    continue;
-                };
-                if !handle.issued_to(viewer as u8)
-                    || txn
-                        .resolve_handle(PlayerId(viewer as u8), &(&handle).into())
-                        .is_ok_and(|object| object != read.object)
-                {
-                    return false;
-                }
-            }
+        if !self.object_reads_mut().all(|read| read.check_witness(txn)) {
+            return false;
         }
         if let Some(stack) = &mut self.stack {
             for (viewer, handle) in stack.handles.iter_mut().enumerate() {
@@ -294,12 +237,8 @@ impl OrderReads {
                     .push(TriggerEventRead::Player { role, player });
             }
         }
-        if let Some(amount) = &self.amount
-            && amount.objects.iter().all(|object| object.known(viewer))
-        {
-            label.event_reads.push(TriggerEventRead::Amount {
-                amount: amount.value.clone(),
-            });
+        if let Some(amount) = self.amount.as_ref().and_then(|read| read.project(viewer)) {
+            label.event_reads.push(TriggerEventRead::Amount { amount });
         }
         if let Some(stack) = &self.stack
             && let Some(handle) = &stack.handles[usize::from(viewer.0)]

@@ -1,4 +1,4 @@
-import { PlayManaChips, PlayCostPip, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
+import { PlayManaChips, PlayCostPip, PlayManaText, spokenMana, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
 import { costText, costWithTaps, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-play.ts';
 import styles from './PaymentStrip.module.css';
@@ -10,10 +10,6 @@ interface CostProps {
   paid: Preview;
   committed: Preview;
   projected: Preview;
-  spell?: View['stack'][number] | null;
-  base?: View['objects'][number]['characteristics'] | undefined;
-  printed?: string | null | undefined;
-  tax?: bigint;
   /** Core's staged convoke or improvise taps, each with the symbol core
    * assigned: paid, not a reduction. */
   tapped?: Extract<PayShape['step'], { step: 'produce' }>['tapped'];
@@ -37,17 +33,39 @@ function genericPip(amount: bigint, offset: bigint, committed: Preview, projecte
   return <PlayCostPip symbol={String(amount)} fill={fill} dotted={!!advised} />;
 }
 
-/** Printed symbols explain the announced total. Tax is already in the
- * host's generic amount, so split it out exactly once. */
-export function PaymentCost({ shape, paid, committed, projected, spell, base, printed, tax = 0n, tapped = [] }: CostProps) {
+interface StackCostProps extends CostProps {
+  entry: View['stack'][number] | undefined;
+  view: View;
+  cardAt: (id: string) => PlayCard | undefined;
+  makers: ReadonlyMap<string, string> | undefined;
+}
+
+/** CR 601.2f, 602.2b: a locked change keeps its full amount even when
+ * the final cost hits a floor. Only spells have printed mana symbols. */
+function StackPaymentCost({ entry, view, cardAt, makers, ...cost }: StackCostProps) {
+  const changes = entry?.cost_changes?.map(({ source, gone, change }) => {
+    const amount = 'reduce' in change ? `−${costText(change.reduce.mana)}` : `+${costText(change.increase.mana)}`;
+    const name = source ? makers?.get(source) ?? (gone ? undefined : cardAt(source)?.face.name) : undefined;
+    return `${amount} from ${name ?? (gone ? 'former source' : 'source')}`;
+  }) ?? [];
+  const spell = entry?.spell ? entry : undefined;
+  return <PaymentCost {...cost} spell={spell} changes={changes} tax={BigInt(entry?.tax ?? 0)}
+    base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
+    printed={entry?.spell ? cardAt(entry.spell)?.face.manaCost : null} />;
+}
+
+/** Tax is already in the host's generic amount, so split it out exactly once. */
+export function PaymentCost({ shape, paid, committed, projected, spell, base, printed, tax = 0n, changes = [], tapped = [] }: CostProps & {
+  spell?: View['stack'][number] | undefined;
+  base?: View['objects'][number]['characteristics'] | undefined;
+  printed?: string | null | undefined;
+  tax?: bigint;
+  changes?: readonly string[];
+}) {
   const total = BigInt(shape.cost.generic);
   const choices = spell?.hybrid_colors ?? [];
   const life = choices.filter(c => c === 'pay_two_life').length * 2;
-  const hybrid = choices.reduce((sum, c) => sum + (c === 'pay_two_life' ? 0n : c === 'pay_two_generic' ? 2n : 1n), 0n);
   const hasChosenCosts = !!spell?.selected_additional_costs?.length;
-  const before = base && !hasChosenCosts && !spell?.flashback
-    ? BigInt(base.mana_cost.generic) + BigInt(base.mana_cost.colored.length) + hybrid + BigInt(base.mana_cost_x ?? 0) * BigInt(spell?.x ?? 0) : null;
-  const reduction = before === null ? 0n : before + tax - total - BigInt(shape.cost.colored.length) - BigInt(tapped.length);
   const symbols = printed?.match(/[^{}]+(?=})/g) ?? (base ? [
     ...Array.from({ length: base.mana_cost_x ?? 0 }, () => 'X'),
     ...(base.mana_cost.generic === '0' ? [] : [base.mana_cost.generic]),
@@ -58,14 +76,16 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   const full = costWithTaps(shape.cost, tapped, symbols);
   // Taps pay the generic due, tax included, the base pip first.
   const all = total + full.generic, taxDue = tax < all ? tax : all, generic = all - taxDue, baseTaps = full.generic < generic ? full.generic : generic;
-  const tapText = [...full.colored.filter(c => c.at === null).map(c => c.color), full.generic > 0n && `${full.generic} generic`].filter(Boolean).join(', ');
-  const showPrinted = symbols.length > 0 && (choices.length > 0 || !!base?.mana_cost_x || reduction > 0n || !!spell?.flashback || hasChosenCosts);
-  const remaining = paid && [due(paid) > 0n && `${due(paid)} generic`, ...paid.remaining.colored, paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
-  const description = [showPrinted && symbols.map(s => `{${s}}`).join(''), costText(shape.cost), tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
-    life && `${life} life`, !paid ? 'checking' : paid.covered ? !committed?.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', ');
+  const tapText = [...full.colored.filter(c => c.at === null).map(c => `{${c.color}}`), full.generic > 0n && `{${full.generic}}`].filter(Boolean).join(', ');
+  const showPrinted = symbols.length > 0 && (choices.length > 0 || !!base?.mana_cost_x || changes.length > 0 || !!spell?.flashback || hasChosenCosts);
+  const remaining = paid && [due(paid) > 0n && `{${due(paid)}}`, ...paid.remaining.colored.map(c => `{${c}}`), paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
+  // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
+  const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...changes, costText(shape.cost), tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
+    life && `${life} life`, !paid ? 'checking' : paid.covered ? !committed?.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', '));
   return <span className={styles.cost} role="img" aria-label={description}>
-    {showPrinted && <>{symbols.map((symbol, i) => <PlayCostPip key={i} symbol={symbol} />)}
-      {reduction > 0n && <span>−{String(reduction)} reduction</span>} →</>}
+    {showPrinted && symbols.map((symbol, i) => <PlayCostPip key={i} symbol={symbol} />)}
+    {changes.map((text, i) => <PlayManaText key={i} text={text} />)}
+    {(showPrinted || changes.length > 0) && '→'}
     {genericPip(generic, 0n, committed, projected, baseTaps)}
     {full.colored.map(({ color, at }, i) => <PlayCostPip key={i} symbol={color}
       fill={at === null || committed?.colored[at] ? [{ color, percent: 100 }] : []}
@@ -78,7 +98,7 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
 /** The strip's two zones: the spell on the left, and on the right the same
  * buttons from the first frame on, each disabled until it applies (Undo is
  * an icon, so the name keeps its room). It hugs them as the bar does. */
-export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto, undo, cancel, busy, alert, insufficient, alternative, proceed, retry, ...cost }: CostProps & {
+export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto, undo, cancel, busy, alert, insufficient, alternative, proceed, retry, ...cost }: StackCostProps & {
   insufficient: boolean;
   name: string; prompt: string; cancelLabel: string | null | undefined; plan: readonly Production[]; pool: PlayManaPool | undefined;
   pay: (() => void) | null; auto: (() => void) | null; undo: (() => void) | null;
@@ -95,10 +115,10 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
   // Without an alternative, Continue and Pay never apply together, so
   // Continue stands in Pay's place; with one, Continue is the alternative's.
   const continues = !alternative && proceed;
-  return <TableActions className={insufficient ? styles.short + " " + styles.strip : styles.strip} label={prompt} busy={busy} backdrop>
+  return <TableActions className={styles.strip} label={prompt} busy={busy} backdrop>
     <div className={styles.info} data-zone="l">
       <b title={prompt}>{name}</b>
-      <PaymentCost {...cost} />
+      <StackPaymentCost {...cost} />
       {cost.paid?.funding && <span>Needs {costText(cost.paid.funding)}</span>}
       <PlayManaChips pool={pool} owner="You" />
     </div>

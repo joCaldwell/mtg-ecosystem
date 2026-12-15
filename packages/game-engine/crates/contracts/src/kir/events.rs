@@ -160,6 +160,11 @@ pub enum EventPattern {
         object: Pred,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<HistoryZone>,
+        /// CR 111.1-2, 701.7a: only a token's creation. A resolving
+        /// permanent-spell copy becomes a token without being created
+        /// (CR 111.13).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        created: bool,
     },
     /// CR 700.4, 603.10a: a permanent is put into a graveyard from the
     /// battlefield. Its object is matched on the battlefield immediately
@@ -1032,6 +1037,7 @@ impl EventPattern {
     pub fn self_enters() -> Self {
         Self::Enters {
             from: None,
+            created: false,
             object: Pred::source(),
         }
     }
@@ -1039,6 +1045,7 @@ impl EventPattern {
     pub fn other_creature_enters() -> Self {
         Self::Enters {
             from: None,
+            created: false,
             object: Pred(vec![
                 Atom::Type {
                     kind: CardKind::Creature,
@@ -1053,6 +1060,7 @@ impl EventPattern {
     pub fn controlled_land_enters() -> Self {
         Self::Enters {
             from: None,
+            created: false,
             object: Pred::lands_you_control(Context::Triggered),
         }
     }
@@ -1140,7 +1148,8 @@ fn event_players(player: &PlayerExpr) -> bool {
 /// the event's frozen or current object facts without an invocation: card
 /// types, supertypes, subtypes, colors, keywords, fixed power, toughness,
 /// mana value and counter comparisons, tapped status, tokens, control by an event
-/// player expression and identity with the source or its host.
+/// player expression, a graveyard card's or created token's owner, and
+/// identity with the source or its host.
 fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
     let ok = match atom {
         Atom::Type { .. }
@@ -1165,7 +1174,8 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         }
         Atom::ControlledBy { player } => event_players(player),
         Atom::OwnedBy { player } => {
-            reads.graveyard_owner && *player == PlayerExpr::opponents(Context::Triggered)
+            (reads.graveyard_owner && *player == PlayerExpr::opponents(Context::Triggered))
+                || (reads.token_owner && *player == PlayerExpr::you(Context::Triggered))
         }
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
@@ -1240,6 +1250,8 @@ struct ObjectReads {
     linked_type: bool,
     /// CR 400.3: a graveyard destination identifies the card's owner.
     graveyard_owner: bool,
+    /// CR 111.2: a created token's owner is the player who created it.
+    token_owner: bool,
 }
 
 fn event_pred(pred: &Pred, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
@@ -1377,8 +1389,16 @@ fn check_event_branches(
             };
         }
         EventPattern::Enters {
+            from: Some(_),
+            created: true,
+            ..
+        } => {
+            return Err(KirError::Scope("created entry with an origin zone".into()));
+        }
+        EventPattern::Enters {
             object,
             from: Some(zone),
+            ..
         } => {
             if !zone.is_entry_origin() {
                 return Err(KirError::Unaudited("entry origin".into()));
@@ -1712,6 +1732,7 @@ fn check_event_branches(
                         ..
                     }
                 ),
+                token_owner: matches!(pattern, EventPattern::Enters { created: true, .. }),
             },
         )?;
         // CR 601.2i: a spell is never this permanent or its host.

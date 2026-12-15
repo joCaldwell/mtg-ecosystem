@@ -2420,32 +2420,38 @@ pub(crate) fn lower_token_recipe(
         ..PrintedAbilities::default()
     };
     // CR 113.10a, 605.1a: a quoted ability lowers in the resolving quoted
-    // frame, its source the token; a mana ability stays one.
+    // frame, its source the token; a mana ability stays one, and a static
+    // lowers as a printed static does (CR 111.4).
     for grant in abilities.iter().flatten() {
         let ast::GainedAbility::Quoted(quoted) = grant else {
             return Err(operand("token", "abilities:unquoted"));
         };
-        if let ast::Ability::Static(ability) = &*quoted.ability {
-            let ast::StaticEffect::CrewContribution(x) = &*ability.effect else {
-                return Err(operand("token", "abilities:static"));
-            };
-            let contribution = crate::rules::cost_contribution(x, true)?;
-            printed.static_abilities.push(mtg_contracts::StaticAbility {
-                functioning_zone: mtg_contracts::FunctioningZone::Battlefield,
-                effect: kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::CostContribution { contribution },
-                    condition: None,
-                },
-            });
-            continue;
-        }
         match crate::compose::resolving_quoted(&quoted.ability)? {
             QuotedAbility::Mana(ability) => printed.mana_abilities.push(ability),
             QuotedAbility::Activated(ability) => printed.activated.push(ability),
             QuotedAbility::Triggered(ability) => printed.triggered.push(ability),
-            QuotedAbility::Static(_) => return Err(operand("token", "abilities:static")),
+            QuotedAbility::Static(lowered) => printed.static_abilities.extend(lowered),
         }
     }
+    // CR 604.3a, 208.2a: the creating effect may grant one
+    // characteristic-defining ability, which defines both stats the recipe
+    // leaves unprinted, as a printed star (0) is defined.
+    let mut defined = printed
+        .static_abilities
+        .iter()
+        .filter_map(|a| match &a.effect {
+            kir::StaticEffect::DefinePowerToughness { power, toughness } => {
+                Some((power, toughness))
+            }
+            _ => None,
+        });
+    let (power, toughness) = match (defined.next(), defined.next(), power, toughness) {
+        (None, _, power, toughness) => (power, toughness),
+        (Some((Some(_), Some(_))), None, None, None) => {
+            (Some(kir::Amount::fixed(0)), Some(kir::Amount::fixed(0)))
+        }
+        _ => return Err(operand("token_stat", "characteristic_defined")),
+    };
     let recipe = TokenRecipe {
         name: name.clone(),
         legendary,
@@ -2918,27 +2924,10 @@ pub(crate) fn zone_change_history(
             }
             (HistoryZone::Any, HistoryZone::Battlefield)
         }
+        // The candidate sits in its owner's graveyard (CR 404.1), so a
+        // printed destination owner must be the set's own.
         (Event::Dies | Event::PutIntoZone, Some(set)) => {
-            let from_battlefield = matches!(
-                from.as_deref(),
-                Some(ast::ObjectFilterZoneChangeHistoryFrom::ZoneRef(zone))
-                    if zone.zone == ast::Zone::Battlefield
-                        && zone.position.is_none()
-                        && zone.depth.is_none()
-                        && zone.owner.is_none()
-            );
-            // The candidate sits in its owner's graveyard (CR 404.1), so a
-            // printed destination owner must be the set's own.
-            let to_graveyard = match to.as_deref() {
-                None => *event == Event::Dies,
-                Some(zone) => {
-                    zone.zone == ast::Zone::Graveyard
-                        && zone.position.is_none()
-                        && zone.depth.is_none()
-                        && (zone.owner.is_none() || zone.owner == set.owner)
-                }
-            };
-            if !from_battlefield || !to_graveyard {
+            if !crate::compose::departure(history, set.owner.as_deref()) {
                 return Err(unsupported("route"));
             }
             (HistoryZone::Battlefield, HistoryZone::Graveyard)
@@ -3666,6 +3655,9 @@ pub(crate) fn lower_count_with(
     lower: impl FnOnce(&ast::ObjectFilter) -> Result<Pred, Failure>,
 ) -> Result<Amount, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    if let Some(departures) = crate::compose::departures(of)? {
+        return Ok(departures);
+    }
     let mut filter = of.clone();
     let zone = match filter.zone.take().as_deref() {
         None
@@ -3754,29 +3746,32 @@ pub(crate) fn lower_each_filter(
         .zone
         .as_deref()
         .is_none_or(|zone| zone.zone == ast::Zone::Battlefield);
-    let count = lower_count_with(&filter, context, None, |filter| {
-        let mut pred = if board {
-            board_filter(filter, context, false)?
-        } else {
-            lower_filter(filter, context)?
-        };
-        if let Some(alternatives) = any {
-            if alternatives.is_empty()
-                || alternatives
-                    .iter()
-                    .any(|item| only_field(item) != Some("subtypes"))
-            {
-                return Err(operand("filter", "any_of"));
+    let count = match crate::compose::departures(printed)? {
+        Some(departures) => departures,
+        None => lower_count_with(&filter, context, None, |filter| {
+            let mut pred = if board {
+                board_filter(filter, context, false)?
+            } else {
+                lower_filter(filter, context)?
+            };
+            if let Some(alternatives) = any {
+                if alternatives.is_empty()
+                    || alternatives
+                        .iter()
+                        .any(|item| only_field(item) != Some("subtypes"))
+                {
+                    return Err(operand("filter", "any_of"));
+                }
+                pred.0.push(Atom::AnyOf {
+                    alternatives: alternatives
+                        .iter()
+                        .map(lower_card_filter)
+                        .collect::<Result<_, _>>()?,
+                });
             }
-            pred.0.push(Atom::AnyOf {
-                alternatives: alternatives
-                    .iter()
-                    .map(lower_card_filter)
-                    .collect::<Result<_, _>>()?,
-            });
-        }
-        Ok(pred)
-    })?;
+            Ok(pred)
+        })?,
+    };
     Ok(if factor == 1 {
         count
     } else {

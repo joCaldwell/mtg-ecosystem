@@ -8,6 +8,7 @@ import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTabl
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
+import { shownBoard } from '../web/src/features/live/board-focus.ts';
 import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey, type AbilityMute } from '../web/src/session/effects/priority-stops.ts';
 
 const labels = [{ handle: 'h-a', name: 'Card A' }, { handle: 'h-b', name: 'Card B' }, { handle: 'b-c', name: 'Card C' }];
@@ -144,7 +145,7 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
 });
 
 test('staged taps keep the printed order of the cost in the mana window', () => {
-  assert.deepEqual(costWithTaps({ generic: '2', colored: ['G'] }, [{ candidate: 4, symbol: { color: 'W' } }, { candidate: 3, symbol: 'generic' }], ['3', 'G', 'W']),
+  assert.deepEqual(costWithTaps({ generic: '2', colored: ['G'] }, [{ candidate: 4, pay: { via: 'convoke', symbol: { color: 'W' } } }, { candidate: 3, pay: { via: 'convoke', symbol: 'generic' } }], ['3', 'G', 'W']),
     { colored: [{ color: 'G', at: 0 }, { color: 'W', at: null }], generic: 1n });
 });
 
@@ -388,4 +389,15 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.equal(paymentStack(first, view(true)), 'stack-1');
   assert.equal(costText(cost), '{3}{G}');
   assert.equal(poolText({ unrestricted: { G: '9007199254740993', U: '0' } }), '9007199254740993 G');
+});
+
+test('the felt follows the turn once the viewer is out (the next seat in while it is still theirs), shows the winner at the end, and a pick lasts its turn', () => {
+  const at = { turn: 7, active: 0, viewer: 0, out: false, ended: false };
+  const pick = { key: '7:false', seat: 'seat:1' };
+  assert.equal(shownBoard(pick, at), 'seat:1');
+  assert.equal(shownBoard(pick, { ...at, turn: 8, active: 1 }), null);
+  assert.equal(shownBoard(null, { ...at, turn: 8, active: 2, out: true }), 'seat:2');
+  assert.equal(shownBoard(null, { ...at, out: true, next: 1 }), 'seat:1');
+  assert.equal(shownBoard({ key: '8:false', seat: 'seat:1' }, { ...at, turn: 8, active: 2, out: true, ended: true, winner: 3 }), 'seat:3');
+  assert.equal(shownBoard(null, { ...at, turn: 8, active: 2, out: true, ended: true }), 'seat:2');
 });

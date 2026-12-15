@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, commanderShort, effectBoard, groupEffects, candidateCount, pileCandidates, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, commanderShort, effectBoard, groupEffects, candidateCount, pileCandidates, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, spokenMana, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -38,7 +38,7 @@ test("a stack with some cards tapped stays one slot, its tapped and untapped par
   assert.equal(tappedParts(bear), null);
   assert.equal(tappedParts(groupCards([forest("f", true), forest("g", true)])[0]), null);
   // The slot is a tapped card wide, with a stack's edges and room for the tapped part's badges.
-  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1, split: 1 });
+  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1, split: 1, afterTapped: 0 });
 });
 
 const zone = (id, cards = []) => ({ id, label: id, cards });
@@ -163,7 +163,7 @@ test("Space takes the prompt's primary action only inside the table, bare and wi
   doc.open = true;
   assert.equal(takesPrimaryKey(press(el(true)), scope), false, "a native host dialog is open");
 });
-test("effects group by when they end, in a fixed order, and find the board that shows them", () => {
+test("effects group by when they end, in a fixed order, and find the board that shows them, a pile's too", () => {
   const fx = (id, ends, endsLabel, more = {}) => ({ id, text: id, source: { name: "S" }, ends, endsLabel, duration: endsLabel, ...more });
   const groups = groupEffects([fx("a", "ongoing", "Ongoing"), fx("b", "turn", "This turn"), fx("c", "until", "Until your next turn"),
     fx("d", "turn", "This turn"), fx("e", "turn", "Until end of turn 6")]);
@@ -171,14 +171,19 @@ test("effects group by when they end, in a fixed order, and find the board that 
     [["This turn", ["b", "d"]], ["Until end of turn 6", ["e"]], ["Until your next turn", ["c"]], ["Ongoing", ["a"]]]);
   const lane = (...cards) => [{ key: "l", cards }];
   const model = { player: { id: "seat:0" }, battlefield: [lane(card("mine", [card("aura")]))], opponents: [
-    { id: "seat:1", battlefield: [lane(card("theirs"))] }, { id: "seat:2", battlefield: [lane()], out: true }, { id: "seat:3" }] };
+    { id: "seat:1", battlefield: [lane(card("theirs"))], piles: [{ top: card("gone") }] }, { id: "seat:2", battlefield: [lane()], out: true }, { id: "seat:3" }] };
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { cards: ["theirs"] })), "seat:1");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { cards: ["aura"] })), null);
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { source: { name: "S", id: "theirs" } })), "seat:1");
+  assert.equal(effectBoard(model, fx("x", "turn", "This turn", { source: { name: "S", id: "gone" } })), "seat:1", "a source in an opponent's pile");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:2", "seat:1"] })), "seat:1");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:0"] })), null);
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:3"] })), undefined);
 });
 test("a commander's short name is each partner's name before its first comma", () => {
   assert.equal(commanderShort("Thrasios, Triton Hero & Tymna the Teacher"), "Thrasios & Tymna the Teacher");
+});
+test("mana symbols read as words in accessible names, never braces", () => {
+  assert.equal(spokenMana("{3}{B}, −{2} from Price of Fame, {1}{B}"), "3 generic, black, −2 generic from Price of Fame, 1 generic, black");
+  assert.equal(spokenMana("({T}: Add {G/W} or {B/P}.)"), "(tap: Add green or white or black or 2 life.)");
 });

@@ -248,6 +248,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         {
             txn.validate_moves(task, progress)
         }
+        (Stage::Ask(AskKind::Divide { .. }), node) => txn.validate_division(task, node),
         (Stage::Step(StepProgress::Transfer { .. }), Node::Do(Verb::TransferCounters { .. }))
             if txn.specialist_resumes(depth) =>
         {
@@ -287,7 +288,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             // counters and characteristics. Authenticate the original actor
             // and incarnation independently of those mutable facts.
             txn.validate_fact_identity(&binding.participant)?;
-            let current = task.participant(txn)?;
+            let current = task.participant(txn)?.ok_or("invalid suspended action")?;
             if binding.origin != current.origin
                 || binding.role != current.role
                 || binding.action != current.action
@@ -477,7 +478,8 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                     },
                 ..
             },
-        ) if minimum <= maximum
+        ) if node.pile_partition().is_none()
+            && minimum <= maximum
             && remaining
                 .iter()
                 .chain(selected)
@@ -543,7 +545,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             }
             Ok(())
         }
-        // CR 701.20e: one private choice over the inspected pool, with the
+        // CR 700.3, 701.20e: one choice over the inspected pool, with the
         // eligible cards and bounds the node gives now.
         (
             Stage::Ask(AskKind::PickInspected {
@@ -578,15 +580,10 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             // CR 800.4a: a concession may remove inspected cards after the
             // question was installed; the rest are still the eligible ones.
             let pool = txn.revealed_objects(task, *pool_var, &Pred::default(), *except)?;
-            if !matches!(
-                task.bindings.get(pool_var),
-                Some(Binding::Inspected {
-                    shown_to: Shown::Only(_),
-                    ..
-                })
-            ) || eligible
-                .iter()
-                .any(|object| txn.current(*object).is_ok() && !pool.contains(object))
+            if !inspected_pick(task, node, *pool_var)
+                || eligible
+                    .iter()
+                    .any(|object| txn.current(*object).is_ok() && !pool.contains(object))
                 || txn.control_objects(task, from)? != txn.inspected_offer(eligible)
                 || bound(txn.control_amount(task, admitted_minimum)?) != *minimum
                 || bound(txn.control_amount(task, admitted_maximum)?) != *maximum
@@ -868,6 +865,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         txn.install_kernel(child);
         return Ok(());
     }
+    if matches!(task.stage, Stage::Ask(AskKind::Divide { .. })) {
+        return txn.answer_division(task, &node);
+    }
     if let Stage::Ask(AskKind::Value { chooser }) = task.stage {
         let input = txn.rules_mut().pending.take();
         if !txn.is_live(chooser) {
@@ -1137,6 +1137,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             | Stage::Ask(AskKind::Vote { .. })
             | Stage::Ask(AskKind::Each { .. })
             | Stage::Ask(AskKind::PickPlayers { .. })
+            | Stage::Ask(AskKind::Divide { .. })
             | Stage::Ask(AskKind::PickInspected { .. })
             | Stage::Ask(AskKind::ScalarPayment { .. })
             | Stage::Ask(AskKind::ObjectPayment { .. }) => {
@@ -1146,9 +1147,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return Ok(());
     }
     match &node {
-        Node::Perform {
-            actor, participant, ..
-        } => {
+        Node::Perform { actor, action, .. } => {
             let (player, finish) = if let Some(player) = task.acting_player(txn)? {
                 (
                     player,
@@ -1157,12 +1156,17 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                         chosen: None,
                     },
                 )
-            } else if matches!(participant, Ref::Target { .. }) {
+            } else if *action == mtg_contracts::kir::KeywordAction::ManifestDread {
                 // CR 608.2b: a target with no controller to act leaves
                 // nothing to perform.
                 return txn.return_kernel(task.resume);
             } else {
-                let binding = Box::new(task.participant(txn)?);
+                // CR 608.2b: a target slot with no legal object leaves
+                // nothing to perform.
+                let Some(binding) = task.participant(txn)? else {
+                    return txn.return_kernel(task.resume);
+                };
+                let binding = Box::new(binding);
                 (
                     binding.participant.controller,
                     Stage::FinishAction { binding },
@@ -1469,18 +1473,12 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 return Err("invalid kernel choice bounds".into());
             }
             let (min, max) = (capped(&min, objects.len()), capped(&max, objects.len()));
-            // CR 701.20e: a choice among cards only the chooser looked at is
-            // one question whenever any were looked at, however many qualify.
+            // CR 700.3, 701.20e: one question forms a public pile or
+            // selects among privately seen cards, however many qualify.
             if let SetExpr::Revealed {
                 var: pool, except, ..
             } = from
-                && matches!(
-                    task.bindings.get(pool),
-                    Some(Binding::Inspected {
-                        shown_to: Shown::Only(_),
-                        ..
-                    })
-                )
+                && inspected_pick(&task, &node, *pool)
                 && !txn
                     .revealed_objects(&task, *pool, &Pred::default(), *except)?
                     .is_empty()
@@ -1555,6 +1553,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             });
             txn.install_kernel(task);
         }
+        Node::Choose {
+            domain: ChoiceDomain::Division { .. },
+            ..
+        } => return txn.start_division(task, &node),
         // `kir::check` admits a per-type domain only for each player.
         Node::Choose {
             domain: ChoiceDomain::PerType { .. },
@@ -1790,6 +1792,22 @@ fn repeat_after(
     repeat_pass(txn, task, next, more.map(|more| more - 1))
 }
 
+/// CR 700.3, 701.20e: one answer picks a subset, either privately
+/// looked at or an entire public pile. Recovery verifies the same scope.
+fn inspected_pick(task: &Task, node: &Node, pool: u32) -> bool {
+    match task.bindings.get(&pool) {
+        Some(Binding::Inspected {
+            shown_to: Shown::Only(_),
+            ..
+        }) => true,
+        Some(Binding::Inspected {
+            shown_to: Shown::All,
+            ..
+        }) => node.pile_partition().is_some(),
+        _ => false,
+    }
+}
+
 fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
     Ok(match node {
         Node::Seq(nodes) => {
@@ -1845,6 +1863,19 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             txn.performable(&child, body)?
         }
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
+        // CR 700.3, 701.20a: before the reveal only existence matters,
+        // never a hidden characteristic. Afterwards read the public set.
+        node if let Some(pool) = node.pile_source() => !txn
+            .revealed_objects(task, pool, &Pred::default(), None)?
+            .is_empty(),
+        Node::Inspect {
+            viewer,
+            source: source @ mtg_contracts::kir::InspectSource::LibraryTop { until: None, .. },
+            visibility: mtg_contracts::kir::InspectVisibility::Public,
+            ..
+        } if mtg_contracts::kir::optional_feasible(node) => txn
+            .inspected_cards(task, viewer, source)?
+            .is_some_and(|(_, cards, _, _)| !cards.is_empty()),
         // CR 701.20a: revealing cards already looked at is possible exactly
         // when what is done with them is; the body reads the looked-at
         // binding, which is live here.
@@ -1871,6 +1902,10 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             domain: ChoiceDomain::Value { .. },
             ..
         } => true,
+        Node::Choose {
+            domain: ChoiceDomain::Division { .. },
+            ..
+        } => txn.division_possible(task, node)?,
         Node::Choose {
             domain: ChoiceDomain::Instructions { options },
             ..

@@ -1615,6 +1615,8 @@ fn evaluated_amount(
         } => super::super::bound_number(task, *id)?,
         // CR 701.38a: the votes a finished vote's word received.
         Amount::Votes { var, word } => super::super::bound_votes(task, *var, *word)?,
+        // CR 608.2d: read only per recipient (`recipient_amount`).
+        Amount::Share { .. } => return Err("divided share outside its recipient".into()),
         Amount::Var {
             of: Ref::EventAmount,
         } => match txn
@@ -1927,9 +1929,9 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
     if let Evaluated::Counters { parts } = operands {
         let mut positive = vec![];
         for part in parts {
-            if part.amount.reads_recipient_balance(&part.counter) {
+            if part.amount.reads_per_recipient(&part.counter) {
                 for id in txn.counter_recipients(task, &part.on)? {
-                    if txn.current(id)?.counter_count(&part.counter) > Quantity::zero() {
+                    if super::perform::recipient_amount(txn, task, part, id)? > Quantity::zero() {
                         positive.push(part);
                         break;
                     }
@@ -2324,6 +2326,15 @@ fn commit_life_changes(
 }
 
 impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn stat_of(
+        &self,
+        facts: &ObjectBefore,
+        stat: mtg_contracts::kir::Stat,
+    ) -> Quantity {
+        stat_of(self, facts, stat)
+    }
+
     /// CR 608.2h: a resolving kernel amount's read of a referenced object's
     /// stat (the paid cost object, the event object), current in its expected
     /// zone, else last known, as the evaluated reader measures it. An event

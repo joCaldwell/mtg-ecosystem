@@ -1756,7 +1756,22 @@ impl TriggerEventWitness {
 
     /// CR 603.6a, 400.7: read the move's origin even for a face-down entry
     /// from exile. A permanent cast from a graveyard enters from the stack.
-    fn entry_from_holds(&self, from: Option<kir::HistoryZone>, you: PlayerId) -> bool {
+    /// CR 111.1, 111.13: a created token enters without a zone move; a
+    /// resolving permanent-spell copy moves from the stack, uncreated.
+    fn entry_from_holds(
+        &self,
+        from: Option<kir::HistoryZone>,
+        created: bool,
+        you: PlayerId,
+    ) -> bool {
+        if created
+            && !matches!(
+                self,
+                Self::TokenEntered { .. } | Self::Entered { movement: None, .. }
+            )
+        {
+            return false;
+        }
         let Some(zone) = from else { return true };
         let origin = match self {
             Self::ZoneChange { change, .. } => Some(change.from),
@@ -2366,9 +2381,30 @@ impl EffectiveTriggerAbility {
     }
 }
 
+impl TriggerEventWitness {
+    fn frozen_bound_charge(&self) -> usize {
+        match self {
+            Self::SpellCast { cast } => cast
+                .announcement
+                .as_ref()
+                .and_then(|a| a.bound.as_ref())
+                .map_or(0, stored_history::payload_charge),
+            _ => 0,
+        }
+    }
+}
+
 pub fn entry_history_charge(entry: &StackInstance) -> usize {
+    let charge = entry
+        .bound
+        .as_ref()
+        .map_or(0, stored_history::payload_charge);
     match &entry.kind {
-        StackKind::Triggered { binding, .. } => stored_history::payload_charge(binding),
-        _ => 0,
+        StackKind::Triggered {
+            binding, witness, ..
+        } => charge
+            .saturating_add(stored_history::payload_charge(binding))
+            .saturating_add(witness.frozen_bound_charge()),
+        _ => charge,
     }
 }

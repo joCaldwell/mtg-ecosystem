@@ -373,6 +373,15 @@ pub struct VisibleExilePermission {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct VisibleKeywordChanges {
+    /// CR 613.1f, 707.2: current keywords absent from copiable values, sorted.
+    pub gained: Vec<KeywordAbility>,
+    /// CR 613.1f, 707.2: copiable keywords absent from current values, sorted.
+    pub lost: Vec<KeywordAbility>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleObject")]
 #[serde(bound(deserialize = "H: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
@@ -402,6 +411,10 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
+    /// CR 613.1f, 707.2: net keyword changes on a battlefield permanent.
+    /// Absent when unchanged or in another zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword_changes: Option<VisibleKeywordChanges>,
     /// CR 113.10a, 613.1f: abilities battlefield statics and resolved
     /// effects grant this permanent now, in timestamp order; public like
     /// its keywords. Each names its grant and carries the granted ability.
@@ -502,6 +515,7 @@ impl<H, E> VisibleObject<H, E> {
             attached_player: self.attached_player,
             attachments: self.attachments.into_iter().map(&mut convert).collect(),
             keywords: self.keywords,
+            keyword_changes: self.keyword_changes,
             granted_abilities: self
                 .granted_abilities
                 .into_iter()
@@ -646,9 +660,40 @@ pub struct VisibleChosenCost {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleCostChange")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub struct VisibleCostChange<O = ObjectHandle> {
+    /// CR 400.2: the maker's handle disclosed to this viewer at lock time, if any.
+    pub source: Option<O>,
+    /// CR 400.7: the maker has since left its zone.
+    pub gone: bool,
+    /// CR 601.2f, 602.2b: the full change before applying any floor.
+    pub change: mtg_contracts::kir::SpellCostChange,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleBound")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub struct VisibleBound<O = ObjectHandle> {
+    pub objects: Vec<VisibleTarget<O>>,
+    pub amount: Option<Quantity>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleStackEntry")]
 #[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
+    /// CR 601.2h, 603.2, 608.2h: what this item bound before it resolves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound: Option<VisibleBound<O>>,
+    /// CR 601.2f, 602.2b: changes to the spell or activation in lock order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cost_changes: Vec<VisibleCostChange<O>>,
+    /// CR 903.8: commander tax included in the locked cost before reductions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paid_costs: Option<VisiblePaidCosts<O>>,
     /// Union of chosen modes. Bit zero is the first printed mode.
@@ -712,6 +757,20 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             name: object.name,
         };
         VisibleStackEntry {
+            bound: self.bound.map(|bound| VisibleBound {
+                objects: bound.objects.into_iter().map(|t| t.convert()).collect(),
+                amount: bound.amount,
+            }),
+            cost_changes: self
+                .cost_changes
+                .into_iter()
+                .map(|row| VisibleCostChange {
+                    source: row.source.as_ref().map(P::from),
+                    gone: row.gone,
+                    change: row.change,
+                })
+                .collect(),
+            tax: self.tax,
             paid_costs: self.paid_costs.map(|costs| VisiblePaidCosts {
                 convoked_by: costs.convoked_by.into_iter().map(paid).collect(),
                 sacrificed: costs.sacrificed.into_iter().map(paid).collect(),

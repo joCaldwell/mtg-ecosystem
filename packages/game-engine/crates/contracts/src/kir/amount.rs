@@ -76,6 +76,12 @@ pub enum Amount {
         var: u32,
         word: u32,
     },
+    /// CR 608.2d: the share the resolution division bound as `var` gave
+    /// the counter recipient being placed on (or moved to). Read only as
+    /// a per-recipient counter amount inside that division's body.
+    Share {
+        var: u32,
+    },
     /// CR 700.5: count matching mana symbols in permanents this player controls.
     Devotion {
         player: PlayerExpr,
@@ -175,12 +181,18 @@ pub enum DistinctCharacteristic {
 }
 
 impl Amount {
-    /// CR 205.2a, 404.2: the union of card types in all public graveyards.
+    /// CR 205.2a, 404.2: the card types among the cards in all graveyards,
+    /// or in the graveyard of the ability's controller. Both are public.
     pub fn counts_graveyard_types(&self) -> bool {
         matches!(self, Self::Distinct {
             characteristic: DistinctCharacteristic::CardType,
-            set: SetExpr::Matching { zone: ZoneExpr::Graveyards, filter },
-        } if filter.0.is_empty())
+            set: SetExpr::Matching { zone, filter },
+        } if filter.0.is_empty()
+            && match zone {
+                ZoneExpr::Graveyards => true,
+                ZoneExpr::Graveyard { of } => of.is_you(),
+                _ => false,
+            })
     }
 
     pub fn fixed(value: impl Into<Quantity>) -> Self {
@@ -366,9 +378,11 @@ impl Amount {
             }
         )
     }
-    /// CR 701.10e: number of these counters already on each placement recipient.
-    pub fn reads_recipient_balance(&self, kind: &CounterKind) -> bool {
-        matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
+    /// An amount read once for each placement recipient: the number of these
+    /// counters already on it (CR 701.10e) or its divided share (CR 608.2d).
+    pub fn reads_per_recipient(&self, kind: &CounterKind) -> bool {
+        matches!(self, Self::Share { .. })
+            || matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
     }
     /// The magnitude of a signed delta and whether it is negated.
     pub fn sign_split(&self) -> (bool, &Self) {

@@ -421,7 +421,7 @@
         "type": "string"
       },
       "StopWhy": {
-        "description": "Why a priority stops: Full control, a step that always stops, the safety\nvalve (another player's top object targets the seat or its objects;\n`broke`: it ended a yield or overrode a rule), the stack rule, or a stop.",
+        "description": "Why a priority stops: Full control, a step that always stops, the safety\nvalve (another player's top object targets the seat or its objects;\n`paused`: the yields it holds paused, oldest first, until the targeting\nobjects leave the stack), the stack rule, or a stop.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -452,9 +452,6 @@
           {
             "additionalProperties": false,
             "properties": {
-              "broke": {
-                "type": "boolean"
-              },
               "kind": {
                 "const": "valve",
                 "type": "string"
@@ -465,13 +462,19 @@
                 },
                 "type": "array"
               },
+              "paused": {
+                "items": {
+                  "$ref": "#/definitions/YieldUntil"
+                },
+                "type": "array"
+              },
               "player": {
                 "type": "boolean"
               }
             },
             "required": [
               "kind",
-              "broke",
+              "paused",
               "player",
               "objects"
             ],
@@ -1104,6 +1107,31 @@
         ],
         "type": "string"
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPick": {
         "additionalProperties": false,
         "properties": {
@@ -1112,10 +1140,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -1721,6 +1749,26 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -5475,6 +5523,31 @@
           }
         ]
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPick": {
         "additionalProperties": false,
         "properties": {
@@ -5483,10 +5556,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -6490,6 +6563,26 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -8928,6 +9021,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0\nto `total`) among any number of members of `among`, each chosen\nmember receiving at least one. The chosen members are bound as one\nset, each with its share, read through [`super::Amount::Share`].",
+            "properties": {
+              "among": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "domain": {
+                "const": "division",
+                "type": "string"
+              },
+              "total": {
+                "$ref": "#/definitions/Amount"
+              },
+              "up_to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "among",
+              "total"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.38b: one of two named words, cast as a ballot by each voter\nof a [`ChoiceBy::Vote`]. The tally is bound as `var` and read only\nthrough [`super::Amount::Votes`].",
             "properties": {
               "domain": {
@@ -9248,6 +9366,11 @@
               "designated"
             ],
             "type": "object"
+          },
+          {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
           },
           {
             "additionalProperties": false,
@@ -9706,6 +9829,41 @@
               "exception",
               "power",
               "toughness"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 105.1: the copy is exactly these colors; a color the\noriginal's characteristic-defining ability set is not copied\n(CR 707.9d).",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "colors",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 202.3a: the copy has no mana cost, so its mana value\nis 0.",
+            "properties": {
+              "exception": {
+                "const": "no_mana_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception"
             ],
             "type": "object"
           }
@@ -11753,6 +11911,10 @@
             "additionalProperties": false,
             "description": "CR 603.6a: a permanent enters the battlefield. Its object is matched\non the battlefield the event results in.",
             "properties": {
+              "created": {
+                "description": "CR 111.1-2, 701.7a: only a token's creation. A resolving\npermanent-spell copy becomes a token without being created\n(CR 111.13).",
+                "type": "boolean"
+              },
               "event": {
                 "const": "enters",
                 "type": "string"
@@ -16063,24 +16225,6 @@
           },
           {
             "additionalProperties": false,
-            "description": "Tokens created under the static's controller's control.",
-            "properties": {
-              "event": {
-                "const": "create_tokens",
-                "type": "string"
-              },
-              "origin": {
-                "$ref": "#/definitions/ReplacementOrigin"
-              }
-            },
-            "required": [
-              "event",
-              "origin"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "Counters put on a controlled permanent: one kind, or any kind when\n`counter` is absent. An entering permanent's counters count (CR 122.6).",
             "properties": {
               "counter": {
@@ -17445,6 +17589,24 @@
               "gift"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.51a, 702.126a: the spell has convoke or improvise while it is\non the stack, so tap payers pay its total cost as if printed. (D) An\ninstalled rule gives it only as `next` until a card needs a lasting one.",
+            "properties": {
+              "gift": {
+                "const": "tap_payment",
+                "type": "string"
+              },
+              "keyword": {
+                "$ref": "#/definitions/TapKeyword"
+              }
+            },
+            "required": [
+              "gift",
+              "keyword"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -18342,6 +18504,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 111.1, 614.1a, 614.16: \"If one or more [`tokens`] tokens would be\ncreated under your control, [change] instead.\" `tokens` admits only\n`Type`/`Subtype` atoms, read on the proposed token's copiable values;\nempty matches every token. Each instance applies once to each\ncreation (CR 614.5); the creator orders instances that don't commute\n(CR 616.1).",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/TokenChange"
+              },
+              "origin": {
+                "$ref": "#/definitions/ReplacementOrigin"
+              },
+              "rule": {
+                "const": "modify_tokens",
+                "type": "string"
+              },
+              "tokens": {
+                "items": {
+                  "$ref": "#/definitions/Atom"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rule",
+              "origin",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented. No admitted\nprevention effect has an additional effect, so none applies and no\nprevention shield is reduced.",
             "properties": {
               "event": {
@@ -18481,9 +18671,6 @@
             "additionalProperties": false,
             "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
             "properties": {
-              "ability": {
-                "$ref": "#/definitions/TriggeredAbility"
-              },
               "caster": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -18496,6 +18683,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "gives": {
+                "$ref": "#/definitions/SpellRuleGift"
               },
               "nth": {
                 "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
@@ -18518,7 +18708,7 @@
               "rule",
               "caster",
               "spells",
-              "ability"
+              "gives"
             ],
             "type": "object"
           },
@@ -18596,6 +18786,14 @@
           "legendary",
           "basic",
           "snow"
+        ],
+        "type": "string"
+      },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
         ],
         "type": "string"
       },
@@ -18810,6 +19008,105 @@
         ],
         "type": "string"
       },
+      "TokenAugmentCount": {
+        "description": "The number of tokens a [`TokenChange::Augment`] adds.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "count": {
+                "const": "fixed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many\": the number of matching tokens.",
+            "properties": {
+              "count": {
+                "const": "that_many",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TokenChange": {
+        "description": "CR 614.1a, 614.6: how a token replacement changes the matching tokens of\none creation.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "\"twice/three times that many of those tokens\"",
+            "properties": {
+              "change": {
+                "const": "multiply",
+                "type": "string"
+              },
+              "factor": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "change",
+              "factor"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many [recipe] are created instead\": each matching token becomes\none of the recipe, entering as the replaced one would (CR 614.6).",
+            "properties": {
+              "change": {
+                "const": "substitute",
+                "type": "string"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"those tokens plus [count] [recipe] are created instead\".",
+            "properties": {
+              "change": {
+                "const": "augment",
+                "type": "string"
+              },
+              "count": {
+                "$ref": "#/definitions/TokenAugmentCount"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TokenPart": {
         "additionalProperties": false,
         "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
@@ -18824,6 +19121,80 @@
         "required": [
           "count",
           "token"
+        ],
+        "type": "object"
+      },
+      "TokenRecipe": {
+        "additionalProperties": false,
+        "description": "CR 111.3–4, 111.10: the whole set of characteristics a token-creating\neffect defines, its \"text\". A token has nothing the recipe leaves out.",
+        "properties": {
+          "abilities": {
+            "$ref": "#/definitions/PrintedAbilities"
+          },
+          "additional_types": {
+            "items": {
+              "$ref": "#/definitions/CardKind"
+            },
+            "type": "array"
+          },
+          "all_creature_types": {
+            "description": "CR 702.73a: the token has changeling.",
+            "type": "boolean"
+          },
+          "colors": {
+            "items": {
+              "$ref": "#/definitions/Color"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/definitions/CardKind"
+          },
+          "legendary": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "CR 111.4: without a name, the token is named for its subtypes plus\n\"Token\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 608.2h: \"X/X ... where X is ...\" is read once, as the token is\ncreated; the created token's recipe holds the fixed result."
+          },
+          "snow": {
+            "type": "boolean"
+          },
+          "subtypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "toughness": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "subtypes",
+          "colors"
         ],
         "type": "object"
       },
@@ -19885,10 +20256,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.5: remove and place in one action.",
+            "description": "CR 122.5, 608.2f: remove from `from` and place on each of `to` in\none action; `amount` is fixed or each recipient's divided share.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "counter": {
                 "$ref": "#/definitions/CounterSelection"
@@ -19897,7 +20268,7 @@
                 "$ref": "#/definitions/Ref"
               },
               "to": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "transfer_counters",
@@ -20941,6 +21312,27 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -24957,6 +25349,31 @@
           }
         ]
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPick": {
         "additionalProperties": false,
         "properties": {
@@ -24966,10 +25383,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -26133,6 +26550,27 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -28649,6 +29087,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0\nto `total`) among any number of members of `among`, each chosen\nmember receiving at least one. The chosen members are bound as one\nset, each with its share, read through [`super::Amount::Share`].",
+            "properties": {
+              "among": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "domain": {
+                "const": "division",
+                "type": "string"
+              },
+              "total": {
+                "$ref": "#/definitions/Amount"
+              },
+              "up_to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "among",
+              "total"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.38b: one of two named words, cast as a ballot by each voter\nof a [`ChoiceBy::Vote`]. The tally is bound as `var` and read only\nthrough [`super::Amount::Votes`].",
             "properties": {
               "domain": {
@@ -29038,6 +29501,11 @@
             "type": "object"
           },
           {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
+          },
+          {
             "additionalProperties": false,
             "properties": {
               "additional_blocks": {
@@ -29110,6 +29578,11 @@
               "designated"
             ],
             "type": "object"
+          },
+          {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
           },
           {
             "additionalProperties": false,
@@ -29615,6 +30088,41 @@
               "exception",
               "power",
               "toughness"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 105.1: the copy is exactly these colors; a color the\noriginal's characteristic-defining ability set is not copied\n(CR 707.9d).",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "colors",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 202.3a: the copy has no mana cost, so its mana value\nis 0.",
+            "properties": {
+              "exception": {
+                "const": "no_mana_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception"
             ],
             "type": "object"
           }
@@ -31841,6 +32349,10 @@
             "additionalProperties": false,
             "description": "CR 603.6a: a permanent enters the battlefield. Its object is matched\non the battlefield the event results in.",
             "properties": {
+              "created": {
+                "description": "CR 111.1-2, 701.7a: only a token's creation. A resolving\npermanent-spell copy becomes a token without being created\n(CR 111.13).",
+                "type": "boolean"
+              },
               "event": {
                 "const": "enters",
                 "type": "string"
@@ -37618,24 +38130,6 @@
           },
           {
             "additionalProperties": false,
-            "description": "Tokens created under the static's controller's control.",
-            "properties": {
-              "event": {
-                "const": "create_tokens",
-                "type": "string"
-              },
-              "origin": {
-                "$ref": "#/definitions/ReplacementOrigin"
-              }
-            },
-            "required": [
-              "event",
-              "origin"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "Counters put on a controlled permanent: one kind, or any kind when\n`counter` is absent. An entering permanent's counters count (CR 122.6).",
             "properties": {
               "counter": {
@@ -40367,6 +40861,24 @@
               "gift"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.51a, 702.126a: the spell has convoke or improvise while it is\non the stack, so tap payers pay its total cost as if printed. (D) An\ninstalled rule gives it only as `next` until a card needs a lasting one.",
+            "properties": {
+              "gift": {
+                "const": "tap_payment",
+                "type": "string"
+              },
+              "keyword": {
+                "$ref": "#/definitions/TapKeyword"
+              }
+            },
+            "required": [
+              "gift",
+              "keyword"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -41266,6 +41778,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 111.1, 614.1a, 614.16: \"If one or more [`tokens`] tokens would be\ncreated under your control, [change] instead.\" `tokens` admits only\n`Type`/`Subtype` atoms, read on the proposed token's copiable values;\nempty matches every token. Each instance applies once to each\ncreation (CR 614.5); the creator orders instances that don't commute\n(CR 616.1).",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/TokenChange"
+              },
+              "origin": {
+                "$ref": "#/definitions/ReplacementOrigin"
+              },
+              "rule": {
+                "const": "modify_tokens",
+                "type": "string"
+              },
+              "tokens": {
+                "items": {
+                  "$ref": "#/definitions/Atom"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rule",
+              "origin",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented. No admitted\nprevention effect has an additional effect, so none applies and no\nprevention shield is reduced.",
             "properties": {
               "event": {
@@ -41405,9 +41945,6 @@
             "additionalProperties": false,
             "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
             "properties": {
-              "ability": {
-                "$ref": "#/definitions/TriggeredAbility"
-              },
               "caster": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -41420,6 +41957,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "gives": {
+                "$ref": "#/definitions/SpellRuleGift"
               },
               "nth": {
                 "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
@@ -41443,7 +41983,7 @@
               "rule",
               "caster",
               "spells",
-              "ability"
+              "gives"
             ],
             "type": "object"
           },
@@ -41524,9 +42064,34 @@
         ],
         "type": "string"
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPayer": {
         "additionalProperties": false,
-        "description": "A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).",
+        "description": "A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).",
         "properties": {
           "candidate": {
             "description": "Index of an object candidate, independent of its mana abilities.",
@@ -41537,7 +42102,7 @@
           },
           "pays": {
             "items": {
-              "$ref": "#/definitions/TapSymbol"
+              "$ref": "#/definitions/TapPay"
             },
             "type": "array"
           }
@@ -41574,10 +42139,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -41811,6 +42376,105 @@
         ],
         "type": "string"
       },
+      "TokenAugmentCount": {
+        "description": "The number of tokens a [`TokenChange::Augment`] adds.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "count": {
+                "const": "fixed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many\": the number of matching tokens.",
+            "properties": {
+              "count": {
+                "const": "that_many",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TokenChange": {
+        "description": "CR 614.1a, 614.6: how a token replacement changes the matching tokens of\none creation.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "\"twice/three times that many of those tokens\"",
+            "properties": {
+              "change": {
+                "const": "multiply",
+                "type": "string"
+              },
+              "factor": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "change",
+              "factor"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many [recipe] are created instead\": each matching token becomes\none of the recipe, entering as the replaced one would (CR 614.6).",
+            "properties": {
+              "change": {
+                "const": "substitute",
+                "type": "string"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"those tokens plus [count] [recipe] are created instead\".",
+            "properties": {
+              "change": {
+                "const": "augment",
+                "type": "string"
+              },
+              "count": {
+                "$ref": "#/definitions/TokenAugmentCount"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TokenPart": {
         "additionalProperties": false,
         "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
@@ -41825,6 +42489,80 @@
         "required": [
           "count",
           "token"
+        ],
+        "type": "object"
+      },
+      "TokenRecipe": {
+        "additionalProperties": false,
+        "description": "CR 111.3–4, 111.10: the whole set of characteristics a token-creating\neffect defines, its \"text\". A token has nothing the recipe leaves out.",
+        "properties": {
+          "abilities": {
+            "$ref": "#/definitions/PrintedAbilities"
+          },
+          "additional_types": {
+            "items": {
+              "$ref": "#/definitions/CardKind"
+            },
+            "type": "array"
+          },
+          "all_creature_types": {
+            "description": "CR 702.73a: the token has changeling.",
+            "type": "boolean"
+          },
+          "colors": {
+            "items": {
+              "$ref": "#/definitions/Color"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/definitions/CardKind"
+          },
+          "legendary": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "CR 111.4: without a name, the token is named for its subtypes plus\n\"Token\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 608.2h: \"X/X ... where X is ...\" is read once, as the token is\ncreated; the created token's recipe holds the fixed result."
+          },
+          "snow": {
+            "type": "boolean"
+          },
+          "subtypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "toughness": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "subtypes",
+          "colors"
         ],
         "type": "object"
       },
@@ -43094,10 +43832,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.5: remove and place in one action.",
+            "description": "CR 122.5, 608.2f: remove from `from` and place on each of `to` in\none action; `amount` is fixed or each recipient's divided share.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "counter": {
                 "$ref": "#/definitions/CounterSelection"
@@ -43106,7 +43844,7 @@
                 "$ref": "#/definitions/Ref"
               },
               "to": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "transfer_counters",
@@ -43766,6 +44504,32 @@
         ],
         "type": "object"
       },
+      "VisibleBound": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/definitions/VisibleTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "objects",
+          "amount"
+        ],
+        "type": "object"
+      },
       "VisibleChange": {
         "description": "CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the\nKIR `Change` it came from with each amount read once at resolution and\neach player fixed.",
         "oneOf": [
@@ -43830,6 +44594,48 @@
             "properties": {
               "change": {
                 "const": "add_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.",
+            "properties": {
+              "change": {
+                "const": "remove_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 113.11): the object loses these keywords and cannot gain them.",
+            "properties": {
+              "change": {
+                "const": "forbid_keywords",
                 "type": "string"
               },
               "keywords": {
@@ -44129,6 +44935,36 @@
           "designation",
           "owner",
           "to_command"
+        ],
+        "type": "object"
+      },
+      "VisibleCostChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/SpellCostChange"
+              }
+            ],
+            "description": "CR 601.2f, 602.2b: the full change before applying any floor."
+          },
+          "gone": {
+            "description": "CR 400.7: the maker has since left its zone.",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "CR 400.2: the maker's handle disclosed to this viewer at lock time, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "gone",
+          "change"
         ],
         "type": "object"
       },
@@ -45201,6 +46037,30 @@
         ],
         "type": "object"
       },
+      "VisibleKeywordChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "gained": {
+            "description": "CR 613.1f, 707.2: current keywords absent from copiable values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "lost": {
+            "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "gained",
+          "lost"
+        ],
+        "type": "object"
+      },
       "VisibleObject": {
         "additionalProperties": false,
         "properties": {
@@ -45338,6 +46198,17 @@
           },
           "handle": {
             "type": "string"
+          },
+          "keyword_changes": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleKeywordChanges"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 613.1f, 707.2: net keyword changes on a battlefield permanent.\nAbsent when unchanged or in another zone."
           },
           "keywords": {
             "items": {
@@ -45711,6 +46582,17 @@
               }
             ]
           },
+          "bound": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleBound"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2h, 603.2, 608.2h: what this item bound before it resolves."
+          },
           "cant_be_countered": {
             "description": "CR 101.2: a counter effect would leave this spell on the stack.",
             "type": "boolean"
@@ -45746,6 +46628,13 @@
           },
           "copy": {
             "type": "boolean"
+          },
+          "cost_changes": {
+            "description": "CR 601.2f, 602.2b: changes to the spell or activation in lock order.",
+            "items": {
+              "$ref": "#/definitions/VisibleCostChange"
+            },
+            "type": "array"
           },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
@@ -45848,6 +46737,17 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
+          },
+          "tax": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 903.8: commander tax included in the locked cost before reductions."
           },
           "triggered": {
             "anyOf": [
@@ -47435,6 +48335,27 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -49951,6 +50872,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0\nto `total`) among any number of members of `among`, each chosen\nmember receiving at least one. The chosen members are bound as one\nset, each with its share, read through [`super::Amount::Share`].",
+            "properties": {
+              "among": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "domain": {
+                "const": "division",
+                "type": "string"
+              },
+              "total": {
+                "$ref": "#/definitions/Amount"
+              },
+              "up_to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "among",
+              "total"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.38b: one of two named words, cast as a ballot by each voter\nof a [`ChoiceBy::Vote`]. The tally is bound as `var` and read only\nthrough [`super::Amount::Votes`].",
             "properties": {
               "domain": {
@@ -50340,6 +51286,11 @@
             "type": "object"
           },
           {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
+          },
+          {
             "additionalProperties": false,
             "properties": {
               "additional_blocks": {
@@ -50412,6 +51363,11 @@
               "designated"
             ],
             "type": "object"
+          },
+          {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
           },
           {
             "additionalProperties": false,
@@ -50917,6 +51873,41 @@
               "exception",
               "power",
               "toughness"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 105.1: the copy is exactly these colors; a color the\noriginal's characteristic-defining ability set is not copied\n(CR 707.9d).",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "colors",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 202.3a: the copy has no mana cost, so its mana value\nis 0.",
+            "properties": {
+              "exception": {
+                "const": "no_mana_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception"
             ],
             "type": "object"
           }
@@ -53143,6 +54134,10 @@
             "additionalProperties": false,
             "description": "CR 603.6a: a permanent enters the battlefield. Its object is matched\non the battlefield the event results in.",
             "properties": {
+              "created": {
+                "description": "CR 111.1-2, 701.7a: only a token's creation. A resolving\npermanent-spell copy becomes a token without being created\n(CR 111.13).",
+                "type": "boolean"
+              },
               "event": {
                 "const": "enters",
                 "type": "string"
@@ -58866,7 +59861,7 @@
             "description": "The seat's full view: its first, the first of each turn, a change no\nsmaller than it, or a resume read. Live, it carries the advance's\nevents like `ViewChanged`; a resume read carries none.",
             "properties": {
               "events": {
-                "description": "Best-effort animation facts. Never part of the view or its digest.",
+                "description": "Best-effort animation facts. Never part of the view or its digest.\nPresent (`[]` included) on a live view; absent where they are\nunknown: a resume, an older cursor, an entry replayed by recovery, or\na view too large for them.",
                 "items": {
                   "$ref": "#/definitions/VisibleTableEvent"
                 },
@@ -58900,7 +59895,7 @@
                 "type": "string"
               },
               "events": {
-                "description": "Best-effort animation facts. Never part of the base or its digest.",
+                "description": "Best-effort animation facts, as on `ViewReplaced`. Never part of\nthe base or its digest.",
                 "items": {
                   "$ref": "#/definitions/VisibleTableEvent"
                 },
@@ -59010,24 +60005,6 @@
             "required": [
               "event",
               "player"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Tokens created under the static's controller's control.",
-            "properties": {
-              "event": {
-                "const": "create_tokens",
-                "type": "string"
-              },
-              "origin": {
-                "$ref": "#/definitions/ReplacementOrigin"
-              }
-            },
-            "required": [
-              "event",
-              "origin"
             ],
             "type": "object"
           },
@@ -61730,6 +62707,24 @@
               "gift"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.51a, 702.126a: the spell has convoke or improvise while it is\non the stack, so tap payers pay its total cost as if printed. (D) An\ninstalled rule gives it only as `next` until a card needs a lasting one.",
+            "properties": {
+              "gift": {
+                "const": "tap_payment",
+                "type": "string"
+              },
+              "keyword": {
+                "$ref": "#/definitions/TapKeyword"
+              }
+            },
+            "required": [
+              "gift",
+              "keyword"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -62629,6 +63624,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 111.1, 614.1a, 614.16: \"If one or more [`tokens`] tokens would be\ncreated under your control, [change] instead.\" `tokens` admits only\n`Type`/`Subtype` atoms, read on the proposed token's copiable values;\nempty matches every token. Each instance applies once to each\ncreation (CR 614.5); the creator orders instances that don't commute\n(CR 616.1).",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/TokenChange"
+              },
+              "origin": {
+                "$ref": "#/definitions/ReplacementOrigin"
+              },
+              "rule": {
+                "const": "modify_tokens",
+                "type": "string"
+              },
+              "tokens": {
+                "items": {
+                  "$ref": "#/definitions/Atom"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rule",
+              "origin",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented. No admitted\nprevention effect has an additional effect, so none applies and no\nprevention shield is reduced.",
             "properties": {
               "event": {
@@ -62768,9 +63791,6 @@
             "additionalProperties": false,
             "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
             "properties": {
-              "ability": {
-                "$ref": "#/definitions/TriggeredAbility"
-              },
               "caster": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -62783,6 +63803,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "gives": {
+                "$ref": "#/definitions/SpellRuleGift"
               },
               "nth": {
                 "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
@@ -62806,7 +63829,7 @@
               "rule",
               "caster",
               "spells",
-              "ability"
+              "gives"
             ],
             "type": "object"
           },
@@ -62903,9 +63926,34 @@
         ],
         "type": "string"
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPayer": {
         "additionalProperties": false,
-        "description": "A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).",
+        "description": "A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).",
         "properties": {
           "candidate": {
             "description": "Index of an object candidate, independent of its mana abilities.",
@@ -62916,7 +63964,7 @@
           },
           "pays": {
             "items": {
-              "$ref": "#/definitions/TapSymbol"
+              "$ref": "#/definitions/TapPay"
             },
             "type": "array"
           }
@@ -62953,10 +64001,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -63190,6 +64238,105 @@
         ],
         "type": "string"
       },
+      "TokenAugmentCount": {
+        "description": "The number of tokens a [`TokenChange::Augment`] adds.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "count": {
+                "const": "fixed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many\": the number of matching tokens.",
+            "properties": {
+              "count": {
+                "const": "that_many",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TokenChange": {
+        "description": "CR 614.1a, 614.6: how a token replacement changes the matching tokens of\none creation.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "\"twice/three times that many of those tokens\"",
+            "properties": {
+              "change": {
+                "const": "multiply",
+                "type": "string"
+              },
+              "factor": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "change",
+              "factor"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many [recipe] are created instead\": each matching token becomes\none of the recipe, entering as the replaced one would (CR 614.6).",
+            "properties": {
+              "change": {
+                "const": "substitute",
+                "type": "string"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"those tokens plus [count] [recipe] are created instead\".",
+            "properties": {
+              "change": {
+                "const": "augment",
+                "type": "string"
+              },
+              "count": {
+                "$ref": "#/definitions/TokenAugmentCount"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TokenPart": {
         "additionalProperties": false,
         "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
@@ -63204,6 +64351,80 @@
         "required": [
           "count",
           "token"
+        ],
+        "type": "object"
+      },
+      "TokenRecipe": {
+        "additionalProperties": false,
+        "description": "CR 111.3–4, 111.10: the whole set of characteristics a token-creating\neffect defines, its \"text\". A token has nothing the recipe leaves out.",
+        "properties": {
+          "abilities": {
+            "$ref": "#/definitions/PrintedAbilities"
+          },
+          "additional_types": {
+            "items": {
+              "$ref": "#/definitions/CardKind"
+            },
+            "type": "array"
+          },
+          "all_creature_types": {
+            "description": "CR 702.73a: the token has changeling.",
+            "type": "boolean"
+          },
+          "colors": {
+            "items": {
+              "$ref": "#/definitions/Color"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/definitions/CardKind"
+          },
+          "legendary": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "CR 111.4: without a name, the token is named for its subtypes plus\n\"Token\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 608.2h: \"X/X ... where X is ...\" is read once, as the token is\ncreated; the created token's recipe holds the fixed result."
+          },
+          "snow": {
+            "type": "boolean"
+          },
+          "subtypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "toughness": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "subtypes",
+          "colors"
         ],
         "type": "object"
       },
@@ -64473,10 +65694,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.5: remove and place in one action.",
+            "description": "CR 122.5, 608.2f: remove from `from` and place on each of `to` in\none action; `amount` is fixed or each recipient's divided share.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "counter": {
                 "$ref": "#/definitions/CounterSelection"
@@ -64485,7 +65706,7 @@
                 "$ref": "#/definitions/Ref"
               },
               "to": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "transfer_counters",
@@ -65450,6 +66671,32 @@
         ],
         "type": "object"
       },
+      "VisibleBound": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/definitions/VisibleTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "objects",
+          "amount"
+        ],
+        "type": "object"
+      },
       "VisibleChange": {
         "description": "CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the\nKIR `Change` it came from with each amount read once at resolution and\neach player fixed.",
         "oneOf": [
@@ -65514,6 +66761,48 @@
             "properties": {
               "change": {
                 "const": "add_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.",
+            "properties": {
+              "change": {
+                "const": "remove_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 113.11): the object loses these keywords and cannot gain them.",
+            "properties": {
+              "change": {
+                "const": "forbid_keywords",
                 "type": "string"
               },
               "keywords": {
@@ -65813,6 +67102,36 @@
           "designation",
           "owner",
           "to_command"
+        ],
+        "type": "object"
+      },
+      "VisibleCostChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/SpellCostChange"
+              }
+            ],
+            "description": "CR 601.2f, 602.2b: the full change before applying any floor."
+          },
+          "gone": {
+            "description": "CR 400.7: the maker has since left its zone.",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "CR 400.2: the maker's handle disclosed to this viewer at lock time, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "gone",
+          "change"
         ],
         "type": "object"
       },
@@ -66885,6 +68204,30 @@
         ],
         "type": "object"
       },
+      "VisibleKeywordChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "gained": {
+            "description": "CR 613.1f, 707.2: current keywords absent from copiable values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "lost": {
+            "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "gained",
+          "lost"
+        ],
+        "type": "object"
+      },
       "VisibleMoveReason": {
         "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
         "oneOf": [
@@ -67105,6 +68448,17 @@
           },
           "handle": {
             "type": "string"
+          },
+          "keyword_changes": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleKeywordChanges"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 613.1f, 707.2: net keyword changes on a battlefield permanent.\nAbsent when unchanged or in another zone."
           },
           "keywords": {
             "items": {
@@ -67478,6 +68832,17 @@
               }
             ]
           },
+          "bound": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleBound"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2h, 603.2, 608.2h: what this item bound before it resolves."
+          },
           "cant_be_countered": {
             "description": "CR 101.2: a counter effect would leave this spell on the stack.",
             "type": "boolean"
@@ -67513,6 +68878,13 @@
           },
           "copy": {
             "type": "boolean"
+          },
+          "cost_changes": {
+            "description": "CR 601.2f, 602.2b: changes to the spell or activation in lock order.",
+            "items": {
+              "$ref": "#/definitions/VisibleCostChange"
+            },
+            "type": "array"
           },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
@@ -67615,6 +68987,17 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
+          },
+          "tax": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 903.8: commander tax included in the locked cost before reductions."
           },
           "triggered": {
             "anyOf": [

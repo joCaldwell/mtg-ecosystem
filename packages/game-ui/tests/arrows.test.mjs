@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chipSpan, LANE, riseAt, toBox, toSeat } from "../src/play-arrows.ts";
+import { LANE, riseAt, toBox, toSeat } from "../src/play-arrows.ts";
 
 const tip = (route) => route.head.match(/^M([-\d.]+),([-\d.]+)/).slice(1).map(Number);
 const ys = (route) => [...route.path.matchAll(/[ ,]([-\d.]+)(?= |$|[A-Z])|V([-\d.]+)/g)].map((m) => Number(m[1] ?? m[2]));
@@ -21,6 +21,4 @@ test("stack arrows meet the centre of the target's facing edge and pass under th
   const pile = toBox(start, { x: 1000, y: 500, width: 80, height: 110 }, { beside: true });
   assert.deepEqual(tip(pile), [1081, 555]);
   assert.ok([...pile.path.matchAll(/(?:^M| |C)([-\d.]+),/g)].every((m) => Number(m[1]) >= 1088));
-  // A chip under a narrow window's drawer gets no arrow.
-  assert.equal(chipSpan({ x: 740, y: 101 }, { x: 700, y: 17, width: 275, height: 60 }), null);
 });

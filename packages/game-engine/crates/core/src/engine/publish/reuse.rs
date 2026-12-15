@@ -173,6 +173,7 @@ impl Published {
             combat_declared,
             combat_entrants,
             combat_defenders,
+            assign_as_unblocked,
             damage_choices,
             defender_damage_choices,
             first_strike_participants,
@@ -247,6 +248,7 @@ impl Published {
             && *linked_exile == was.linked_exile
             && *match_state == was.match_state
             && *mana_ability_uses == was.mana_ability_uses
+            && *assign_as_unblocked == was.assign_as_unblocked
             && *damage_choices == was.damage_choices
             && *defender_damage_choices == was.defender_damage_choices
             && *first_strike_participants == was.first_strike_participants

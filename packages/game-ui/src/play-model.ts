@@ -25,6 +25,21 @@ export function amountIsZero(value: PlayAmount | undefined): boolean {
 /** The five colours and colourless, in the pool's fixed order (CR 106.1b). */
 export const PLAY_MANA = ['W', 'U', 'B', 'R', 'G', 'C'] as const;
 export type PlayManaColor = (typeof PLAY_MANA)[number];
+/** Each mana symbol's colour name. */
+export const MANA_NAMES: Record<PlayManaColor, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
+/** Spoken words for the symbols that are not colours (CR 107.4, 107.5, 107.14). */
+const SYMBOL_WORDS: Record<string, string> = { T: 'tap', Q: 'untap', S: 'snow', E: 'energy', P: '2 life' };
+
+/** Text with each `{…}` symbol in words, for an accessible name: "{3}{B}"
+ * reads "3 generic, black", "{T}: Add {G}." "tap: Add green.", a hybrid
+ * "{G/W}" "green or white", a Phyrexian "{B/P}" "black or 2 life". */
+export function spokenMana(text: string): string {
+  return text.replace(/(?:\{[^{}]+\})+/g, (run) => run.slice(1, -1).split('}{').map((symbol) => symbol.split('/').map((part) => {
+    const color = MANA_NAMES[part.toUpperCase() as PlayManaColor];
+    return color ? color.toLowerCase() : /^\d+$/.test(part) ? `${part} generic` : SYMBOL_WORDS[part.toUpperCase()] ?? part;
+  }).join(' or ')).join(', '));
+}
+
 /** A player's unspent mana; pools are public (CR 106.4). */
 export interface PlayManaPool {
   /** Mana spendable on anything, by colour; absent is none. */
@@ -198,8 +213,8 @@ export interface PlayPile {
   readonly dragId?: string | null;
   /** The seat the pile belongs to, when it is not the viewer's own. */
   readonly seat?: string;
-  /** Every card in the pile by handle, when the host can offer them as
-   * choices: the pile and its seat's chip count the host's candidates. */
+  /** Every card in the pile by handle, when the host knows them: the pile
+   * and its seat's chip count the host's candidates and light a lit one. */
   readonly ids?: readonly string[];
 }
 
@@ -285,9 +300,8 @@ export interface PlaySeat {
   /** This player takes the current turn. */
   readonly active?: boolean;
   /** The table waits on this player now, such as for a priority answer:
-   * the chip carries an Acting tag in its colour. `false` on a table that
-   * waits on players (the chip keeps room for the tag); left out where none
-   * ever shows, as in the playtester. */
+   * the chip carries an Acting tag in its colour at the end of its
+   * counters' line, which moves nothing else on the chip. */
   readonly acting?: boolean;
   /** The player's unspent mana: the chip shows it while there is any. */
   readonly pool?: PlayManaPool;
@@ -464,7 +478,7 @@ export interface PlayAdapter {
   /** `'menu'`: the card's choices open in its menu, at the card. */
   choose?(id: string): void | 'menu';
   /** The host's current choice offers only objects on the stack, such as a
-   * counterspell's target: a narrow table opens its stack peek for it and
+   * counterspell's target: the table opens its stack list for it and
    * closes it again once this is false, unless the player opened it. */
   readonly stackChoice?: boolean;
   /** An amount the viewer sets on this card for the host's current
@@ -570,13 +584,20 @@ export function groupEffects(effects: readonly PlayEffect[]): { readonly label: 
 }
 
 /** The board that shows an effect: the first battlefield holding a card it
- * applies to (or its source), else the first player it applies to. Null is
- * the viewer's own board; undefined, no board. */
+ * applies to (or its source), else the first seat whose piles or command
+ * zone hold one (the table lights the pile), else the first player it
+ * applies to. Null is the viewer's own board; undefined, no board. */
 export function effectBoard(model: PlayTableModel, effect: PlayEffect): string | null | undefined {
+  const ids = [...(effect.cards ?? []), ...(effect.source.id ? [effect.source.id] : [])];
+  const board = (seat: string) => seat === ownSeat(model) ? null : seat;
   const boards = boardSeats(model);
-  for (const id of [...(effect.cards ?? []), ...(effect.source.id ? [effect.source.id] : [])]) {
+  for (const id of ids) {
     const seat = boards.get(id);
-    if (seat !== undefined) return seat === ownSeat(model) ? null : seat;
+    if (seat !== undefined) return board(seat);
+  }
+  for (const seat of [{ id: ownSeat(model), piles: model.piles, zones: model.player.zones }, ...(model.opponents ?? []).filter((s) => s.battlefield && !s.out)]) {
+    const held = closedIds(seat);
+    if (ids.some((id) => held.includes(id))) return board(seat.id);
   }
   const seats = model.opponents ?? [];
   for (const id of effect.seats ?? []) {
@@ -585,6 +606,11 @@ export function effectBoard(model: PlayTableModel, effect: PlayEffect): string |
     if (seat?.battlefield && !seat.out) return seat.id;
   }
   return undefined;
+}
+
+/** The objects a seat holds off its battlefield: its piles' and command zone's. */
+export function closedIds(seat: { readonly piles?: readonly PlayPile[] | undefined; readonly zones?: readonly PlayZone[] | undefined }): (string | undefined)[] {
+  return [...(seat.piles ?? []).flatMap((pile) => [pile.top?.id, ...pile.ids ?? []]), ...(seat.zones ?? []).flatMap((zone) => zone.cards.map((card) => card.id))];
 }
 
 /** The player's own chip id in the band. */
@@ -876,6 +902,7 @@ export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): Fit
     attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
     stacked: groups.filter(({ ids }) => ids.length > 1).length,
     split: groups.filter((group) => tappedParts(group)).length,
+    afterTapped: groups.filter((_, i) => i > 0 && groups[i - 1]!.card.tapped && !tappedParts(groups[i - 1]!)).length,
   };
 }
 

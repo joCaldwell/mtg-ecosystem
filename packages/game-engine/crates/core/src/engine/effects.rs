@@ -90,7 +90,7 @@ pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedOrigin>,
     /// CR 113.7a, 712.15: the program key of the stack item that created the
-    /// effect: a granted trigger's grantor values, else its source's.
+    /// effect: a granted ability's grantor values, else its source's.
     pub source_key: copiable_identity::ValuesKey,
     /// CR 113.7a, 603.7: the face whose program created the effect, when it
     /// is neither the grantor's nor `source_key` (a follow-up a granted
@@ -408,6 +408,10 @@ pub enum SpellGift {
     Trigger { step: u32 },
     /// CR 101.2.
     CantBeCountered,
+    /// CR 702.51a, 702.126a.
+    TapPayment {
+        keyword: mtg_contracts::kir::TapKeyword,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -1394,8 +1394,8 @@ fn validate_trigger_branch(
                 .get(&object.card)
                 .is_some_and(|t| t.form() == tokens::IdentityForm::Token)
                 && object.incarnation == 0
-                && matches!(pattern, EventPattern::Enters { object: pred, from }
-                        if witness.entry_from_holds(*from, controller)
+                && matches!(pattern, EventPattern::Enters { object: pred, from, created }
+                        if witness.entry_from_holds(*from, *created, controller)
                             && !pred.reads_characteristics() && !binds_object
                             && identity_holds(pred, *object, &identity(*object)))
                 && death_controller.is_none()
@@ -1470,8 +1470,8 @@ fn validate_trigger_branch(
             death_controller.is_none()
                 && txn.valid_entry_subject(entrant, movement.as_ref())?
                 && entrant.zone == Zone::Battlefield
-                && matches!(pattern, EventPattern::Enters { object: pred, from }
-                        if witness.entry_from_holds(*from, controller)
+                && matches!(pattern, EventPattern::Enters { object: pred, from, created }
+                        if witness.entry_from_holds(*from, *created, controller)
                             && (pred.reads_characteristics() || binds_object)
                             && (Some(entrant.object) != source || entrant.controller == controller)
                             && holds(pred, Some(&frozen(entrant)), controller, entrant.object,
@@ -1555,9 +1555,13 @@ fn validate_trigger_branch(
                     }
                     // An entry whose pattern read characteristics
                     // retains them as `Entered`.
-                    EventPattern::Enters { object: pred, from } => {
+                    EventPattern::Enters {
+                        object: pred,
+                        from,
+                        created,
+                    } => {
                         witness.enters()
-                            && witness.entry_from_holds(*from, controller)
+                            && witness.entry_from_holds(*from, *created, controller)
                             && !pred.reads_characteristics()
                             && !binds_object
                             && identity_holds(pred, subject, &identity(subject))
@@ -2249,6 +2253,22 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .iter()
         .chain(txn.state.rules.detached.values())
     {
+        let expected = match &entry.kind {
+            StackKind::Triggered {
+                ability,
+                event,
+                witness,
+                binding,
+                ..
+            } => order_reads::OrderReads::capture(
+                txn,
+                (*ability, entry.source, entry.source_key),
+                (event, witness, binding),
+            )?
+            .into_bound(),
+            _ => chosen_cost::payment_reads(txn, entry)?,
+        };
+        publish::BoundReads::validate(txn, entry.bound.as_deref(), expected)?;
         let Some((id, checked)) = check_trigger_entry(txn, entry)? else {
             if entry.copy_of.is_some() && entry.kind.is_spell() {
                 return Err("snapshot copy of a spell records an ability's controller".into());
@@ -2481,7 +2501,9 @@ fn trigger_payload_charge(txn: &RulesTxn) -> usize {
     let mut charge = txn.resolution_trigger_history_charge();
     // Cascade/owned-child frames already charge their complete payload.
     for t in &txn.state.rules.pending_triggers {
-        charge = charge.saturating_add(stored_history::payload_charge(&t.binding));
+        charge = charge
+            .saturating_add(stored_history::payload_charge(&t.binding))
+            .saturating_add(t.witness.frozen_bound_charge());
         if !t.order_reads.is_empty() {
             charge = charge.saturating_add(stored_history::payload_charge(&t.order_reads));
         }

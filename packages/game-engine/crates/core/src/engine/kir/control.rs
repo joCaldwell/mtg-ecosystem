@@ -11,6 +11,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 mod attach;
+mod divide;
 mod each;
 mod execution;
 mod inspect;
@@ -60,6 +61,9 @@ enum Binding {
     /// CR 107.3f: the X a payer chose as they started a resolution
     /// payment, never negative.
     Number(Quantity),
+    /// CR 608.2d: a resolution division's chosen members, in offer order,
+    /// each with its share of at least one.
+    Shares(Vec<(ObjectId, Quantity)>),
 }
 
 /// CR 705.2: how a flipped coin came up and, for a called flip, the call
@@ -153,6 +157,18 @@ pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
         Some(Binding::Number(value)) => Ok(value.clone()),
         _ => Err("amount variable has no number binding".into()),
     }
+}
+
+/// CR 608.2d: the share the division bound to `id` gave `object`.
+pub(super) fn bound_share(task: &Task, id: u32, object: ObjectId) -> Result<Quantity, String> {
+    let Some(Binding::Shares(shares)) = task.bindings.get(&id) else {
+        return Err("amount variable has no division binding".into());
+    };
+    shares
+        .iter()
+        .find(|(member, _)| *member == object)
+        .map(|(_, share)| share.clone())
+        .ok_or_else(|| "recipient has no divided share".into())
 }
 
 /// CR 608.2h: the one member a player filter bound to `id`.
@@ -294,6 +310,16 @@ enum AskKind {
         payer: PlayerId,
         amount: Quantity,
     },
+    /// CR 608.2d: divide `total` among any number of the `candidates`,
+    /// each chosen one receiving at least one. With `up_to` the chooser
+    /// first names the total, from 0 to `total`.
+    Divide {
+        chooser: PlayerId,
+        candidates: Vec<ObjectId>,
+        total: Quantity,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        up_to: bool,
+    },
     /// CR 608.2d: any number of the live `candidates`, chosen together.
     #[serde(rename = "choose_players")]
     PickPlayers {
@@ -310,9 +336,8 @@ enum AskKind {
         minimum: usize,
         maximum: usize,
     },
-    /// CR 701.20e, 608.2d: one choice among cards only the chooser looked
-    /// at, asked whenever the inspected pool is not empty, so the number of
-    /// questions does not reveal how many cards qualify.
+    /// CR 700.3, 701.20e: one subset of a public reveal for a pile or of
+    /// a private look. Ask once even when no privately seen card qualifies.
     #[serde(rename = "choose_inspected")]
     PickInspected {
         chooser: PlayerId,
@@ -361,7 +386,10 @@ impl Task {
         }
     }
 
-    fn participant(&self, txn: &RulesTxn) -> Result<ActionBinding, String> {
+    /// CR 701.44c, 701.50b: the permanent performing this action, as last
+    /// known once it has left. `None` when its target slot holds no legal
+    /// object (CR 608.2b): nothing is performed.
+    fn participant(&self, txn: &RulesTxn) -> Result<Option<ActionBinding>, String> {
         let (
             Node::Perform {
                 participant: object,
@@ -373,7 +401,8 @@ impl Task {
         else {
             return Err("missing keyword action node".into());
         };
-        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let frame = txn.kernel_root()?;
+        let entry = txn.entry(frame.stack_id)?;
         let participant = match object {
             Ref::Source => txn.source_facts(entry)?,
             Ref::EventObject { role } => entry
@@ -381,17 +410,33 @@ impl Task {
                 .event_binding()?
                 .measured_object(txn, *role)
                 .ok_or("missing action participant")?,
+            Ref::Target { slot } => {
+                let Resolved::Present(target) = txn.evaluated_object(self, object)? else {
+                    return Ok(None);
+                };
+                if txn
+                    .current(target)
+                    .is_ok_and(|current| current.id == target && current.present_on_battlefield())
+                {
+                    txn.object_before(target)?
+                } else {
+                    txn.kernel_target_facts(frame, *slot)?
+                        .object()
+                        .ok_or("missing last-known action participant")?
+                        .clone()
+                }
+            }
             _ => return Err("unsupported action participant".into()),
         };
         if participant.zone != Zone::Battlefield {
             return Err("keyword action requires battlefield facts".into());
         }
-        Ok(ActionBinding {
+        Ok(Some(ActionBinding {
             origin: txn.step_instance(self)?,
             action: *action,
             role: *object,
             participant,
-        })
+        }))
     }
 
     /// CR 701.54a, 701.62a: the player a player action measures as it
@@ -790,7 +835,8 @@ impl Task {
             | Stage::Ask(AskKind::Value { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })
             | Stage::Ask(AskKind::PickInspected { chooser, .. })
-            | Stage::Ask(AskKind::PickPlayers { chooser, .. }) => Some(chooser),
+            | Stage::Ask(AskKind::PickPlayers { chooser, .. })
+            | Stage::Ask(AskKind::Divide { chooser, .. }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. })
             | Stage::Ask(AskKind::Vote { ref remaining, .. }) => remaining.first().copied(),
             Stage::Ask(AskKind::Each {
@@ -835,7 +881,7 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
-    let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
+    let (node @ Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
     };
     let options = match domain {
@@ -844,6 +890,23 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
         _ => return None,
     };
+    // CR 700.3d: label even an empty pile. Read only the already
+    // revealed cards in the group this option would put in hand.
+    if node.pile_pair().is_some()
+        && let Node::Seq(steps) = options.get(usize::from(index))?
+        && let Verb::Move { what, .. } = steps.first()?.verb()?
+    {
+        let cards = txn.control_objects(task, what).ok()?;
+        let names = cards
+            .iter()
+            .map(|id| Some(txn.card_definition(id.card).ok()?.name.as_str()))
+            .collect::<Option<Vec<_>>>()?;
+        return Some(if names.is_empty() {
+            "Hand: empty pile".into()
+        } else {
+            format!("Hand: {}", names.join(", "))
+        });
+    }
     if let Some(Verb::Move { to, .. }) = options.get(usize::from(index))?.verb() {
         match to {
             mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),

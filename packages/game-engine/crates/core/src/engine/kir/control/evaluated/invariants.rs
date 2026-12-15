@@ -603,6 +603,16 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 {
                     return Err("invalid random pick binding".into());
                 }
+                // CR 700.3a,c: the saved subset must be drawn entirely
+                // from the public reveal, including after a move has begun.
+                if let Some((pool, subset)) = node.pile_partition()
+                    && !matches!((task.bindings.get(&pool), task.bindings.get(&subset)),
+                        (Some(Binding::Inspected { cards, shown_to: Shown::All }),
+                         Some(Binding::Inspected { cards: chosen, shown_to: Shown::All }))
+                        if chosen.iter().all(|id| cards.contains(id)))
+                {
+                    return Err("pile outside the revealed set".into());
+                }
                 let kind = if matches!(from, SetExpr::Revealed { .. }) {
                     kir::RefKind::Inspected
                 } else {
@@ -627,6 +637,13 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 ..
             } => {
                 scope.insert(*var, kir::RefKind::Players);
+            }
+            Node::Choose {
+                var,
+                domain: ChoiceDomain::Division { .. },
+                ..
+            } => {
+                scope.insert(*var, kir::RefKind::Pool);
             }
             // CR 107.3f: a paid body reads the X its payer chose.
             Node::IfPays { x: Some(var), .. } => {
@@ -731,6 +748,17 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 kind == kir::RefKind::Number
             }
             Some(Binding::Ballots { .. }) => kind == kir::RefKind::Votes,
+            // CR 608.2d: distinct members, each given at least one.
+            Some(Binding::Shares(shares)) => {
+                kind == kir::RefKind::Pool
+                    && shares
+                        .iter()
+                        .map(|(object, _)| object)
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        == shares.len()
+                    && shares.iter().all(|(_, share)| *share >= Quantity::from(1))
+            }
             None => false,
         };
         if !valid {

@@ -8,7 +8,7 @@ type Outcome = Extract<VisibleTableEvent, { kind: 'departed' }>['outcome']['resu
 
 /** What lands as a beat ends, straight from the published events. */
 export type BeatLanding =
-  | { readonly kind: 'appear'; readonly id: string; readonly creator?: number }
+  | { readonly kind: 'appear'; readonly id: string; readonly creator?: number; readonly previous?: string }
   | { readonly kind: 'counter'; readonly object: string | null; readonly player: number | null; readonly delta: number; readonly counter: Counter }
   | { readonly kind: 'drawn'; readonly player: number; readonly count: number }
   | { readonly kind: 'hand'; readonly player: number; readonly delta: number }
@@ -104,7 +104,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
         for (const later of deferred.splice(0)) { close(); depart(later); }
         break;
       case 'moved':
-        if (e.to.zone === 'battlefield' && e.successor) land({ kind: 'appear', id: e.successor });
+        if (e.to.zone === 'battlefield' && e.successor) land({ kind: 'appear', id: e.successor, ...(e.previous ? { previous: e.previous } : {}) });
         else if (e.from.zone === 'battlefield' && e.previous) land({ kind: 'left', id: e.previous, to: e.to });
         if (e.from.zone === 'hand') land({ kind: 'hand', player: e.from.owner, delta: -1 });
         if (e.to.zone === 'hand') land({ kind: 'hand', player: e.to.owner, delta: 1 });

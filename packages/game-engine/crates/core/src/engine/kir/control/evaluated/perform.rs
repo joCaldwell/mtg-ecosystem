@@ -376,9 +376,9 @@ fn perform_step(
             let mut recipients = Vec::with_capacity(parts.len());
             for part in parts {
                 let objects = txn.counter_recipients(&task, &part.on)?;
-                if part.amount.reads_recipient_balance(&part.counter) {
+                if part.amount.reads_per_recipient(&part.counter) {
                     for &object in &objects {
-                        amounts.push(txn.current(object)?.counter_count(&part.counter));
+                        amounts.push(recipient_amount(txn, &task, part, object)?);
                     }
                     recipients.push(objects);
                     continue;
@@ -1454,6 +1454,19 @@ fn counter_recipients(txn: &RulesTxn, task: &Task, on: &SetExpr) -> Result<Vec<O
     }
     Ok(out)
 }
+/// CR 122.1, 608.2d: a per-recipient amount: the recipient's own balance
+/// of the kind, or the share its division gave it.
+pub(super) fn recipient_amount(
+    txn: &RulesTxn,
+    task: &Task,
+    part: &kir::CounterPart,
+    object: ObjectId,
+) -> Result<Quantity, String> {
+    match part.amount {
+        kir::Amount::Share { var } => super::super::bound_share(task, var, object),
+        _ => Ok(txn.current(object)?.counter_count(&part.counter)),
+    }
+}
 /// CR 122.6, 608.2c: the folded members of a placement whose parts read
 /// one amount per part or, for a balance, one per recipient in part order.
 fn counter_members(
@@ -1464,7 +1477,7 @@ fn counter_members(
     let mut amounts = amounts.iter();
     let mut rows = vec![];
     for (part, objects) in parts.iter().zip(recipients) {
-        if part.amount.reads_recipient_balance(&part.counter) {
+        if part.amount.reads_per_recipient(&part.counter) {
             for object in objects {
                 rows.push((
                     &part.counter,

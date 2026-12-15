@@ -1,5 +1,6 @@
 //! The public legality contract. Every index refers to this decision's ordered
 //! candidate table, except for slot and bucket references within joint rules.
+use mtg_contracts::kir::TapKeyword;
 use mtg_contracts::{Color, ManaCost, Quantity, RestrictedMana};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -307,13 +308,13 @@ pub enum PayStep {
     },
 }
 
-/// A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).
+/// A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPayer {
     /// Index of an object candidate, independent of its mana abilities.
     pub candidate: u32,
-    pub pays: Vec<TapSymbol>,
+    pub pays: Vec<TapPay>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -322,7 +323,18 @@ pub struct TapPick {
     pub candidate: u32,
     /// Omit to let the engine assign this pick jointly with the other open picks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub symbol: Option<TapSymbol>,
+    pub pay: Option<TapPay>,
+}
+
+/// One way a tap pays: the keyword it pays under (CR 702.51a convoke: a
+/// creature, for generic or one of its colours; CR 702.126a improvise: an
+/// artifact, for generic) and the symbol it pays. Only a convoke tap
+/// convokes the spell (CR 702.51c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TapPay {
+    pub via: TapKeyword,
+    pub symbol: TapSymbol,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

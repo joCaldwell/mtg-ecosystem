@@ -9,6 +9,10 @@ mod batch_two;
 const SOFIA: &str = record!("a3fdb633-7fe9-4e72-a3a3-aa17b6f17864");
 const PRIMAL_MIGHT: &str = record!("58d7b8b3-ac47-4805-8259-4ba8e70d7dc3");
 const BEAST_WITHIN: &str = record!("7735eeba-693b-47e2-bd51-414379cf1016");
+const LIGHTHOUSE: &str = record!("30ac68e6-160a-41f9-9f0f-0e0eef383150");
+const SILHANA: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559");
+const EXTERMINATUS: &str = record!("8d90ffb5-63da-48d5-a5a2-7b61062556f6");
+const DARKSTEEL_RELIC: &str = record!("2bda1fb1-528c-4e66-89f1-bb1a85e9181e");
 const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
 const HEROIC_INTERVENTION: &str = record!("24882fa2-3fe9-4c1b-aa3d-0e6488b9db27");
 const VISION_SKEINS: &str = record!("6d42dff5-97ec-4768-b112-84a3584d0b87");
@@ -66,13 +70,23 @@ fn verb_operands_controllers_grants_draws_stats_and_damage() {
         &format!("ctrl {0}=2; subtypes {0}=Beast; pt {0}=3/3", tok.0),
     );
 
-    // Swords to Plowshares, Heroic Intervention (cleanup expiry + Bolt fizzle), Vision Skeins (APNAP + SBA loss).
-    run(
-        &[SWORDS],
-        "0H Swords to Plowshares; 1>2B Grizzly Bears; 0B Plains; libs Forest*4",
-        "play 0 t=1 pay=2 check",
-        "zone 1=E; life 2=42",
-    );
+    // CR 113.10–11: only a prohibition stops later grants of the named keywords.
+    run_cases(&[
+        (
+            "Lighthouse keeps Silhana targetable through Heroic Intervention",
+            &[LIGHTHOUSE, SILHANA, SWORDS, HEROIC_INTERVENTION],
+            "any; 0B Arcane Lighthouse; 0B Plains*2; 0H Swords to Plowshares; 1B Silhana Ledgewalker; 1H Heroic Intervention; 1B Forest*2; libs Forest*4",
+            "use 0.0 pay=1; chk no_kw 4=hexproof; play 3 t=4 pay=2 prio; pass; play 5 pay=6,7 prio; pass 4; req; chk no_kw 4=hexproof; chk has_kw 4=indestructible; settle",
+            "zone 4=E; life 1=41",
+        ),
+        (
+            "Exterminatus removes indestructible only from the opponent's Relic before destroying",
+            &[EXTERMINATUS, DARKSTEEL_RELIC],
+            "any; 0H Exterminatus; 0B Darksteel Relic; 1B Darksteel Relic; 0B Plains*6; 0B Swamp",
+            "play 0 pay=3..=9",
+            "zone 1=B; zone 2=G1",
+        ),
+    ]);
 
     let mut g = run(
         &[HEROIC_INTERVENTION],

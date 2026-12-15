@@ -1665,6 +1665,20 @@ pub fn optional_feasible(node: &Node) -> bool {
                 }) if (*step as usize) < index
                     && nodes.get(*step as usize).is_some_and(optional_feasible))
         }),
+        // CR 700.3, 701.20a: an optional split or the reveal and
+        // split together depends only on a nonempty public prefix.
+        node if node.pile_source().is_some() => true,
+        Node::Inspect {
+            var,
+            source: InspectSource::LibraryTop { until: None, .. },
+            visibility: InspectVisibility::Public,
+            body,
+            ..
+        } if matches!(body.as_ref(), Node::Seq(steps)
+            if matches!(steps.as_slice(), [split] if split.pile_source() == Some(*var))) =>
+        {
+            true
+        }
         // CR 701.20a: revealing cards already looked at is possible
         // exactly when what is done with them is.
         Node::Inspect {
@@ -1718,6 +1732,12 @@ pub fn optional_feasible(node: &Node) -> bool {
         // nonempty, so the choice is always possible.
         Node::Choose {
             domain: ChoiceDomain::Value { .. },
+            ..
+        } => true,
+        // CR 608.2d: core offers a division only with a candidate and a
+        // positive total (and, for a move, its origin present).
+        Node::Choose {
+            domain: ChoiceDomain::Division { .. },
             ..
         } => true,
         // CR 608.2d: an instruction choice is possible when one of its

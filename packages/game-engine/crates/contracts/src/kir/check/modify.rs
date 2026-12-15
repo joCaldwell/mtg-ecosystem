@@ -349,7 +349,10 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
-            Change::AddKeywords { keywords } | Change::RemoveKeywords { keywords } => {
+            // CR 113.10–11, 613.1f: a grant, removal or prohibition names at least one ability.
+            Change::AddKeywords { keywords }
+            | Change::RemoveKeywords { keywords }
+            | Change::ForbidKeywords { keywords } => {
                 if keywords.is_empty() {
                     return kind("empty keyword change");
                 }
@@ -462,8 +465,6 @@ impl Walk<'_, '_> {
                 family: SubtypeFamily::Land,
                 ..
             } => kind("resolving type replacement"),
-            // CR 613.1f: resolving keyword prohibition is not admitted.
-            Change::ForbidKeywords { .. } => kind("resolving ability loss"),
             // CR 113.10a, 611.2c: a resolving grant gives the captured
             // recipients the quoted ability, checked as a static's grant is
             // (`kir::statics`). Its recipients are fixed, so no filter
@@ -913,8 +914,10 @@ impl Walk<'_, '_> {
                         GrantedAbility::Mana(_) => false,
                     }
                 }
-                // CR 113.10, 613.1f: a recipient loses every ability.
-                Change::RemoveAllAbilities {
+                // CR 113.10–11, 613.1f: remove all abilities or remove or forbid named keywords.
+                Change::RemoveKeywords { .. }
+                | Change::ForbidKeywords { .. }
+                | Change::RemoveAllAbilities {
                     except_own_grants: false,
                 } => {
                     removes = true;

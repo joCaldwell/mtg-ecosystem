@@ -886,6 +886,9 @@ pub(super) fn describe(
                     "Choose colours"
                 }
                 ValueKind::Colors => "Choose a colour",
+                ValueKind::Instruction if node.is_some_and(|n| n.pile_pair().is_some()) => {
+                    "Choose a pile"
+                }
                 ValueKind::Instruction => "Choose an outcome",
                 ValueKind::Vote => "Vote for an outcome",
             };
@@ -946,6 +949,17 @@ pub(super) fn describe(
                 prompt.push_str(" (repeats allowed)");
             }
             ("Modes", prompt)
+        }
+        // CR 608.2d: a resolving division is among candidates, not targets,
+        // and "any number" first names its total.
+        Divide if matches!(frame, Frame::Kernel { .. }) => {
+            if matches!(d.shape, Shape::Number { .. }) {
+                commit = Some("Set amount");
+                ("Choice", "Choose how many to divide".into())
+            } else {
+                commit = Some("Divide");
+                ("Choice", "Divide among any number".into())
+            }
         }
         Divide => {
             commit = Some("Divide");

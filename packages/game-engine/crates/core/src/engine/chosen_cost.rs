@@ -602,6 +602,16 @@ fn spell_cost_payable(txn: &RulesTxn, player: PlayerId, cost: &ChosenObjectCost)
         .nth(cost.least_count().saturating_sub(1))
         .is_some()
 }
+/// Whether the announcement under way reserved `object` to tap for its
+/// cost (`Casting::tap_payment`).
+fn tap_reserved(txn: &RulesTxn, object: ObjectId) -> bool {
+    txn.state
+        .rules
+        .frame
+        .announcement()
+        .and_then(|cast| cast.tap_payment.as_ref())
+        .is_some_and(|picks| picks.iter().any(|(id, _)| *id == object))
+}
 fn cost_candidate(
     txn: &RulesTxn,
     player: PlayerId,
@@ -618,10 +628,12 @@ fn cost_candidate(
         Exile {
             from: CostCardZone::Hand,
         } => object.zone == (Zone::Hand { owner: player }),
+        // CR 601.2h: a permanent reserved to tap for convoke or improvise
+        // can't also tap for this cost.
         Tap | Sacrifice | ReturnToHand => {
             object.present_on_battlefield()
                 && object.controller == player
-                && (cost.action != Tap || !object.tapped)
+                && (cost.action != Tap || !object.tapped && !tap_reserved(txn, object.id))
         }
     };
     // CR 111.7, 704.5d: a token pays as a permanent before the next
@@ -1073,11 +1085,29 @@ fn record_chosen_payment(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let revealed: Vec<_> = paid
+        .iter()
+        .filter(|p| p.outcome == CostOutcome::Revealed)
+        .map(|p| p.before.object)
+        .collect();
     txn.rules_mut()
         .stack
         .last_mut()
         .ok_or("missing chosen-cost activation")?
         .chosen_payment = paid;
+    // CR 701.20a: a cost-revealed card is revealed from announcement, so
+    // each seat that sees it gets now the alias publish keeps for it.
+    for object in revealed {
+        for seat in 0..4 {
+            let viewer = PlayerId(seat);
+            if txn
+                .current(object)
+                .is_ok_and(|o| txn.visible_to(viewer, o) && txn.object_identity_visible(viewer, o))
+            {
+                txn.reserve_object_handle(viewer, object)?;
+            }
+        }
+    }
     Ok(())
 }
 fn cost_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
@@ -1520,4 +1550,77 @@ pub(super) fn insert_chosen(selected: &mut Vec<ObjectId>, object: ObjectId) -> R
 pub(super) fn valid_selection_prefix(prefix: &[ObjectId], eligible: &[ObjectId]) -> bool {
     prefix.windows(2).all(|w| w[0] < w[1])
         && prefix.iter().all(|id| eligible.binary_search(id).is_ok())
+}
+
+/// CR 601.2h, 608.2h, 701.20a: disclose a single paid object. A moved or
+/// revealed object's stat is the payment-time value resolution reads; a
+/// tapped object's stat is not final.
+impl PaidObject {
+    pub(super) fn bound_reads(
+        &self,
+        txn: &RulesTxn,
+        program: &SpellProgram,
+        context: mtg_contracts::kir::Context,
+        action: ChosenCostAction,
+    ) -> Result<Option<Box<publish::BoundReads>>, String> {
+        use mtg_contracts::kir::{CostRead, cost_reads};
+        let (object, stat_final) = match &self.outcome {
+            CostOutcome::Moved(movement) => (movement.successor, true),
+            CostOutcome::Revealed => (self.before.object, true),
+            CostOutcome::Tapped { .. } => (self.before.object, false),
+        };
+        let reads = if stat_final {
+            Some(cost_reads(program, context, false).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let stat = match reads {
+            Some(Some(CostRead::Stat(stat))) => Some(txn.stat_of(&self.before, stat)),
+            _ => None,
+        };
+        Ok(publish::BoundReads::payment(
+            txn,
+            object,
+            action == Sacrifice,
+            stat,
+        ))
+    }
+}
+
+pub(super) fn payment_reads(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<Box<publish::BoundReads>>, String> {
+    use mtg_contracts::kir::{Context, CostRead, cost_reads};
+    use publish::{AmountRead, BoundReads};
+    if entry.counter_removal.is_some() && entry.paid.is_some() {
+        let read = cost_reads(txn.program_for(entry)?, Context::Activated, true)
+            .map_err(|e| e.to_string())?;
+        if matches!(read, Some(CostRead::Amount)) {
+            let value = txn.paid_cost_amount(entry)?;
+            return Ok(BoundReads::new(
+                vec![],
+                Some(AmountRead {
+                    value,
+                    objects: vec![],
+                }),
+            ));
+        }
+    }
+    if entry.chosen_payment.is_empty() {
+        return Ok(None);
+    }
+    let Some(paid) = paid_object(txn, entry) else {
+        return Ok(None);
+    };
+    let action = txn
+        .paid_object_cost(entry)?
+        .ok_or("missing paid object cost")?
+        .action;
+    let context = if entry.kind.is_spell() {
+        Context::Spell
+    } else {
+        Context::Activated
+    };
+    paid.bound_reads(txn, txn.program_for(entry)?, context, action)
 }

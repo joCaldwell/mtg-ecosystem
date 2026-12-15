@@ -24,7 +24,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:[...hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})), {candidate:'object',object:hand[2]!.handle}],
-      shape:{shape:'pay',cost:{generic:'2',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,pays:['generic']}],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
+      shape:{shape:'pay',cost:{generic:'2',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,pays:[{via:'convoke',symbol:'generic'}]}],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
     // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
     : mode === 'board' ? {...base,cancel:true,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
       shape:{shape:'pay',cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
@@ -109,7 +109,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     read.state.observation.view.players[0]!.hand_count = 0;
   }
   if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
-  const taps = mode === 'produce' ? [{ candidate: 2, symbol: 'generic' }] : [];
+  const taps = mode === 'produce' ? [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }] : [];
   const plan = { kind: 'plan', stack: 'synthetic-stack', taps, activations: [
     { source: hand[1]!.handle, option: 0, output: 0 },
     { source: hand[0]!.handle, option: 0, output: 0, color: 'C' }] };
@@ -295,6 +295,11 @@ test('the open event horizon holds still while reduced motion is on, and moves a
   await expect.poll(moving).toBe(true);
 });
 
+/** Waits for the table's entrance to finish: a retargeted transition (Firefox, as the entrance fit settles) cancels
+ * its predecessor, so until none runs (the decision void's ambient loops and the rules' scroll-driven fades never end
+ * and move nothing). */
+const settled = (page: Page) => page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity && a.timeline === document.timeline); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
+
 // A pick that changes the bar moves it smoothly: no control jumps from one frame to the next.
 /** Clicks `pick`, tracing a flowing box's edges and its controls every frame
  * until the motion ends (the decision bar, or the box `place` finds): fails on
@@ -376,14 +381,14 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // The advice read is bound to this decision's token and revision.
   await expect.poll(() => proof.advised.length).toBe(1);
   expect(proof.advised[0]).toMatchObject({ protocol_version: 2, token: 'synthetic-current-decision' });
-  // Planned sources are suggested, not chosen.
+  // Planned sources and the proposed tap are suggested, not chosen.
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
-  await expect(lit).toHaveCount(2);
-  await expect(page.getByRole('img', { name: /^\{2\}\{G\}, covered by advice/ })).toBeVisible();
+  await expect(lit).toHaveCount(3);
+  await expect(page.getByRole('img', { name: /^2 generic, green, covered by advice/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');
-  await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', taps: [{ candidate: 2, symbol: 'generic' }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
+  await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', taps: [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
   expect(proof.commands).toEqual([]);
 });
 test('equivalent payments start once without asking for a plan', async ({ page }) => {
@@ -398,9 +403,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × / });
   // The table's entrance has finished; from here nothing may move, mid-animation included.
   await expect(plains).toBeVisible();
-  // A retargeted transition (Firefox, as the entrance fit settles) cancels its predecessor, so wait until none runs
-  // (the decision void's ambient loops and the rules' scroll-driven fades never end and move nothing).
-  await page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity && a.timeline === document.timeline); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
+  await settled(page);
   const before = await boxes();
   await plains.click({ position: { x: 10, y: 20 } });
   // The tapped Plains stays in its stack, counted off.
@@ -408,7 +411,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   expect(await boxes()).toEqual(before);
   const talisman = page.locator('[data-play-id="' + proof.names[6] + '"]');
   await talisman.click();
-  await expect(page.getByRole('button', { name: 'B 1 damage' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'black 1 damage' })).toBeVisible();
   await page.keyboard.press('Escape');
   await talisman.click();
   await page.keyboard.press('b');
@@ -472,7 +475,7 @@ test('a played land shows on the battlefield before core answers', async ({ page
   await expect(page.getByRole('group', { name: /^Hand, / }).locator(`[data-play-id="${proof.handle}"]`)).toHaveCount(0);
 });
 
-test('A hand card drags by pointer: Esc glides it home, a drop reorders the hand, the land drops onto the field', async ({ page }) => {
+test('A hand card drags by pointer: Esc glides it home, a drop reorders the hand, the land drops onto the field before the host answers', async ({ page }) => {
   const proof = await host(page, 'land');
   const hand = page.getByRole('group', { name: /^Hand, / });
   const order = () => hand.locator(':scope > [data-play-slot]').evaluateAll((all) => all.map((e) => e.getAttribute('data-play-first')!));
@@ -484,6 +487,9 @@ test('A hand card drags by pointer: Esc glides it home, a drop reorders the hand
     await page.mouse.move(at.x + at.width - 4, at.y + at.height / 2, { steps: 10 });
     await end();
   };
+  // Boxes are read once the hand has stopped moving in.
+  await expect(hand.locator(`[data-play-id="${proof.handle}"][data-drag]`)).toBeVisible();
+  await settled(page);
   const before = await order(), [moved] = before.filter((id) => id !== proof.handle);
   await drag(moved!, hand.locator(`[data-play-id="${before.at(-1)}"]`), async () => {
     await expect(hand.locator('[data-play-gap]')).toHaveCount(1);
@@ -499,6 +505,8 @@ test('A hand card drags by pointer: Esc glides it home, a drop reorders the hand
   await drag(proof.handle, field, () => page.mouse.up());
   await expect.poll(() => proof.commands.length).toBe(1);
   await expect(page.getByRole('group', { name: 'Lands', exact: true }).locator(`[data-play-id="${proof.handle}"]`)).toBeVisible();
+  // This host never answers: the copy still comes down on the projected land, well before it would go home (1.2 s).
+  await expect.poll(flying, { timeout: 800 }).toBe(0);
 });
 
 test('Space as the first input after opening the table passes priority, once', async ({ page }) => {
@@ -560,6 +568,7 @@ test('another seat\'s trigger stops; Always pass from its menu passes it now and
   await page.waitForTimeout(200);
   expect(proof.commands).toEqual([]);
   await expect(page.getByRole('button', { name: 'Resolve Unidentified card trigger', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /^Stack, 1 object/ }).click();
   await page.locator('[data-play-id="synthetic-trigger"]').click({ button: 'right' });
   await expect(page.getByText('Always pass this trigger', { exact: true })).toBeVisible();
   await menuItem(page, 'Always pass').click();
@@ -670,7 +679,7 @@ test('a seat that watches another choice sees its announced pick and fate', asyn
   await expect(page.getByRole('button', { name: /Sacrificed for you/ })).toHaveCount(1);
 });
 
-test('a target only on the stack opens the narrow stack peek until it is picked', async ({ page }) => {
+test('a target only on the stack opens the stack list until it is picked', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   const proof = await host(page, 'aim');
   const peek = page.getByRole('button', { name: /^Stack, 2 objects/ });
@@ -706,16 +715,21 @@ test('Scry 3: keys and a drag reorder and move cards, View table and back keep t
   await expect.poll(order).toEqual([`T:${b}`, `T:${c}`, `B:${a}`]);
   // A card let go above the next slot takes it, sliding down from where it was let go.
   const face = (id?: string) => page.locator(`[data-stage-card="${id}"] [data-face]`);
-  const settled = () => page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.id === 'stage-flow').map((a) => a.finished)));
-  await settled();
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.id === 'stage-flow').map((a) => a.finished)));
   const [from, to] = [(await face(b).boundingBox())!, (await face(c).boundingBox())!];
   await page.mouse.move(from.x + 20, from.y + 20);
   await page.mouse.down();
   await page.mouse.move(to.x + 20, to.y - 40, { steps: 8 });
+  // The drop's slides hold their first frame, so the let-go point reads however late a loaded page runs.
+  type Held = { animate: Element['animate'] };
+  await page.evaluate(() => { const held = window as unknown as Held; held.animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) { const slide = held.animate.apply(this, args); if (slide.id === 'stage-flow') slide.pause(); return slide; }; });
   await page.mouse.up();
-  const let_go = await face(b).evaluate((e) => new Promise<number>((done) => requestAnimationFrame(() => done(e.getBoundingClientRect().top))));
+  await expect(page.locator('[data-ghost]')).toHaveCount(0);
   await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
-  await settled();
+  const let_go = (await face(b).boundingBox())!.y;
+  await page.evaluate(() => { Element.prototype.animate = (window as unknown as Held).animate;
+    for (const slide of document.getAnimations()) if (slide.id === 'stage-flow') slide.finish(); });
   expect(let_go).toBeLessThan((await face(b).boundingBox())!.y - 10);
   await page.getByRole('button', { name: 'View table', exact: true }).click();
   await page.keyboard.press('Escape');

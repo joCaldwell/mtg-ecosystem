@@ -852,7 +852,8 @@ fn spell_granted_triggers(
         else {
             continue;
         };
-        if txn.static_player(&grant.caster, source.controller, caster)
+        if let SpellRuleGift::Trigger { ability } = &grant.gives
+            && txn.static_player(&grant.caster, source.controller, caster)
             && grant
                 .from
                 .is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), caster))
@@ -867,7 +868,7 @@ fn spell_granted_triggers(
             )
             && nth_cast(txn, grant, entry.id, caster, source.controller)?
         {
-            grants.push((key.grant(0)?, &grant.ability));
+            grants.push((key.grant(0)?, ability));
         }
     }
     Ok(grants)
@@ -1062,7 +1063,10 @@ fn static_granted_triggered(
         mtg_contracts::kir::StaticEffect::Rule {
             rule: StaticRule::SpellAbility(grant),
             ..
-        } if change == 0 => Some(&grant.ability),
+        } if change == 0 => match &grant.gives {
+            SpellRuleGift::Trigger { ability } => Some(ability),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -1143,6 +1147,13 @@ fn ability_rows<'a>(
         match change {
             ResolvedChange::AddKeywords { keywords } => {
                 rows.push((order, AbilityRow::Grant(keywords)))
+            }
+            ResolvedChange::RemoveKeywords { keywords } => {
+                rows.push((order, AbilityRow::Remove(keywords)))
+            }
+            // CR 113.11: a prohibition applies even to later grants and counters.
+            ResolvedChange::ForbidKeywords { keywords } => {
+                forbidden.extend(keywords.iter().copied())
             }
             // `except_own_grants` needs no reading here: the effect's
             // own grants follow its removal in change order.

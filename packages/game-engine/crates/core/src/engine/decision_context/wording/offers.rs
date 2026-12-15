@@ -108,6 +108,13 @@ type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
     let effect = match node {
+        Some(split) if split.pile_partition().is_some() => {
+            return (
+                "Choose cards for the first pile",
+                "Make pile",
+                "Leave pile empty",
+            );
+        }
         Some(Node::Choose {
             domain: ChoiceDomain::Players { players, .. },
             body,
@@ -255,15 +262,15 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
 }
 
 pub(super) fn tap_payment(txn: &RulesTxn) -> &'static str {
-    if txn
+    let keywords = txn
         .top()
         .ok()
-        .and_then(|e| txn.stack_definition(e).ok())
-        .is_some_and(|d| d.convoke)
-    {
-        "Convoke"
-    } else {
-        "Improvise"
+        .and_then(|e| payments::spell_tap_keywords(txn, e).ok())
+        .unwrap_or_default();
+    match (keywords.convoke, keywords.improvise) {
+        (true, false) => "Convoke",
+        (false, true) => "Improvise",
+        _ => "Tap",
     }
 }
 
@@ -742,7 +749,13 @@ pub(super) fn optional(
 ) -> (String, String) {
     let frame = &txn.state.rules.frame;
     let mut mana = None;
-    let (prompt, yes, no) = if let Some((choice, forced)) =
+    let (prompt, yes, no) = if matches!(frame, Frame::DamageChoice { .. }) {
+        offer(
+            "Assign damage as if unblocked?",
+            "As unblocked",
+            "As blocked",
+        )
+    } else if let Some((choice, forced)) =
         object.and_then(|o| battlefield_entry::entry_offer(txn, d.player, o))
     {
         let tapped = forced

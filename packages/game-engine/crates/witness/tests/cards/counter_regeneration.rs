@@ -1,4 +1,4 @@
-//! CR 608.2b, 701.6, 701.19, 702.34a, 704.5f-h, 122.1c, 122.1h: counterspells, uncounterable, regeneration shields, shield and finality counters, Halfling mana.
+//! CR 608.2b, 118.12, 700.2d, 701.6, 701.19, 702.34a, 704.5f-h, 122.1c, 122.1h: counterspells, uncounterable, regeneration shields, shield and finality counters, Halfling mana.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
 use std::collections::BTreeMap;
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const THRUN_THE_LAST_TROLL: &str = record!("1149e5ac-554a-41b1-84ae-bac42579c1aa");
-const MANA_LEAK: &str = record!("c61fe162-2202-4e56-9ba0-393547f9875f");
+const MYSTIC_CONFLUENCE: &str = record!("cd11c27b-9368-4622-bc5a-2e0b993cc42b");
 const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
 const STIFLE: &str = record!("b3b00911-ece7-4484-bc36-f211ce72b6cc");
 const MENDING_TOUCH: &str = record!("e3172ac0-213c-4da4-8b7a-8f84bc237cde");
@@ -74,7 +74,7 @@ fn shield_and_finality_counters_publish_what_they_replaced() {
 }
 
 #[test]
-fn counterspell_mana_leak_stifle_and_shield_bypass_scenarios() {
+fn counterspell_confluence_stifle_and_shield_bypass_scenarios() {
     run_cases(&[
         (
             "counterspell moves normal spell to graveyard",
@@ -91,18 +91,11 @@ fn counterspell_mana_leak_stifle_and_shield_bypass_scenarios() {
             "stack=0; zone 0=E; zone 1=G1; lib 0=4",
         ),
         (
-            "mana leak declined counters spell",
-            &[THINK_TWICE, MANA_LEAK],
-            "any; profile=r4-counter-regeneration; 0H Think Twice; 1H Mana Leak; 0B Island*5; 1B Island*2; libs Forest*4",
-            "cast 0; pay 2,3; pass; cast 1; t s0; pay 7,8; pass 4; req; chk reason=0:OptionalEffect; recover; opt n; req",
-            "zone 0=G0; lib 0=4",
-        ),
-        (
-            "mana leak paid lets spell resolve",
-            &[THINK_TWICE, MANA_LEAK],
-            "any; profile=r4-counter-regeneration; 0H Think Twice; 1H Mana Leak; 0B Island*5; 1B Island*2; libs Forest*4",
-            "cast 0; pay 2,3; pass; cast 1; t s0; pay 7,8; pass 4; req; chk reason=0:OptionalEffect; recover; opt y; pay 4..=6; req; chk zone 0=S; pass 4; req",
-            "zone 0=G0; lib 0=3",
+            "mystic confluence counters unless paid each time",
+            &[THINK_TWICE, MYSTIC_CONFLUENCE],
+            "any; profile=r4-counter-regeneration; 0H Think Twice; 1H Mystic Confluence; 0B Island*8; 1B Island*5; libs Forest*4",
+            "cast 0; pay 2,3; pass; cast 1; mode 0,0,2; t s0,s0; pay 10..=14; pass 4; req; chk reason=0:OptionalEffect; recover; opt y; pay 4..=6; req; chk reason=0:OptionalEffect; opt n; req",
+            "zone 0=G0; lib 0=4; lib 1=3",
         ),
         (
             "stifle counters activated ability",

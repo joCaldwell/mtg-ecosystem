@@ -481,6 +481,16 @@ impl Carriers {
                 {
                     unbounded_choices.insert(format!("{path}/count"));
                 }
+                // CR 122.5, 608.2d: "move any number of counters" chosen
+                // while the step resolves.
+                ast::AbilityNode::Effect(ast::Effect::MoveCounters(moved))
+                    if matches!(moved.count.as_ref(),
+                        ast::CostRemoveCountersCount::Amount(count)
+                        if matches!(count.as_ref(), ast::Amount::Chosen(chosen)
+                            if chosen.minimum == 0 && chosen.maximum.is_none())) =>
+                {
+                    unbounded_choices.insert(format!("{path}/count"));
+                }
                 ast::AbilityNode::Object(ast::ObjectRef::Target(target)) => {
                     // CR 601.2c: no maximum distinguishes "any number of
                     // target" from an explicit zero-minimum "up to".

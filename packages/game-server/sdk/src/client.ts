@@ -190,7 +190,7 @@ export class GameClient {
   }
   async poll(options: PollOptions): Promise<StreamPage> {
     const after = counter(options.after), limit = options.limit ?? 32, waitMs = options.waitMs ?? 20_000;
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32 || !Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 20_000) throw new Error('Invalid long-poll bounds');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 64 || !Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 20_000) throw new Error('Invalid long-poll bounds');
     const query = new URLSearchParams({ after, limit: String(limit), wait_ms: String(waitMs) });
     const page = stream(await this.#request('poll_events', undefined, options.signal, { query }), after);
     if (page.entries.length > limit) throw new ProtocolError('Server exceeded requested page limit');

@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
-use mtg_contracts::kir::{CounterKind, Scope};
+use mtg_contracts::kir::{Amount, CounterKind, Scope};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -246,21 +246,6 @@ impl RulesTxn {
         choice: &EntryChoice,
     ) -> Result<bool, String> {
         entry_choice_open(self, controller, _entrant, choice)
-    }
-
-    /// CR 119.4 and 614.1c: the decision paying `entrant`'s entry life
-    /// cost, with the entrant, when it exists, as the slot's subject so the
-    /// answer binds to it. Paying is allowed even when the entrant enters tapped anyway:
-    /// "If an effect puts this land onto the battlefield tapped, you may pay
-    /// 2 life, but it still enters tapped." (Lorwyn Eclipsed release notes,
-    /// https://magic.wizards.com/en/news/feature/lorwyn-eclipsed-release-notes)
-    #[inline]
-    pub(in crate::engine) fn entry_payment_decision(
-        &self,
-        controller: PlayerId,
-        entrant: Option<ObjectId>,
-    ) -> Decision<Rules> {
-        entry_payment_decision(self, controller, entrant)
     }
 
     /// CR 701.20a, 614.12: decline, or pick the one hand card to reveal as
@@ -625,7 +610,7 @@ fn apply_entry_replacements(
         // read now with the entrant as Source, once per unit.
         for row in &spell.mana_entry_counters {
             let mut count = match &row.amount {
-                mtg_contracts::kir::Amount::History { query } => txn.read_history(
+                Amount::History { query } => txn.read_history(
                     query,
                     history_query::HistoryContext {
                         source: Some(entrant.id),
@@ -767,30 +752,42 @@ fn own_entry_statics(
                 amount,
                 condition,
             } => {
-                if let Some(condition) = condition {
-                    // CR 400.7d, 614.12: only this entrant's spell can
-                    // supply a cast. Spell copies carry choices without a cast.
-                    let (query, positive) = condition
-                        .entry_cast_test()
-                        .ok_or("invalid entry counter condition")?;
-                    let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
-                    let observed = txn.read_history(
+                // CR 400.7d, 614.12: only this entrant's spell can supply a
+                // cast. Spell copies carry choices without a cast.
+                let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
+                let history = |query| {
+                    txn.read_history(
                         query,
                         history_query::HistoryContext {
                             cast,
                             entrant: Some(entrant),
                             ..history_query::HistoryContext::for_controller(entrant.controller)
                         },
-                    )?;
-                    if (observed > Quantity::zero()) != positive {
+                    )
+                };
+                if let Some(condition) = condition {
+                    let (query, positive) = condition
+                        .entry_cast_test()
+                        .ok_or("invalid entry counter condition")?;
+                    if (history(query)? > Quantity::zero()) != positive {
                         continue;
                     }
                 }
-                // CR 614.12: dynamic amounts read the common prior, relative
-                // to the incoming controller checked by entry_rules.
-                let count = txn
-                    .cost_amount(entrant, amount)?
-                    .ok_or("unsupported entry counter amount")?;
+                // CR 105.1, 903.8: a cast history is read like the condition;
+                // an entry without a cast spent no mana. CR 614.12: other
+                // dynamic amounts read the common prior, relative to the
+                // incoming controller checked by entry_rules.
+                let count = match amount {
+                    Amount::History { query } => history(query)?,
+                    Amount::Times { factor, of } if let Amount::History { query } = &**of => {
+                        let mut count = history(query)?;
+                        count.multiply(factor);
+                        count
+                    }
+                    _ => txn
+                        .cost_amount(entrant, amount)?
+                        .ok_or("unsupported entry counter amount")?,
+                };
                 (kind, count)
             }
             StaticEffect::EntersWithAnnouncedXCounters { kind } => {
@@ -995,35 +992,6 @@ fn entry_choice_open(
         EntryChoice::Reveal(_) => txn.is_live(controller),
     })
 }
-fn entry_payment_decision(
-    txn: &RulesTxn,
-    controller: PlayerId,
-    entrant: Option<ObjectId>,
-) -> Decision<Rules> {
-    let mut candidates = vec![
-        Candidate::Flag { flag: Flag::Accept },
-        Candidate::Flag {
-            flag: Flag::Decline,
-        },
-    ];
-    candidates.extend(entrant.map(|object| Candidate::Object { object }));
-    txn.decision(
-        controller,
-        Reason::OptionalEffect,
-        candidates,
-        Shape::Pick {
-            slots: vec![Slot {
-                role: SlotRole::Choice,
-                subject: entrant.map(|_| 2),
-                allowed: vec![0, 1],
-                min: 1,
-                max: 1,
-                repeat: false,
-            }],
-            rules: vec![],
-        },
-    )
-}
 fn entry_reveal_decision(
     txn: &RulesTxn,
     controller: PlayerId,
@@ -1066,9 +1034,11 @@ fn entry_choice_decision(
     choice: &EntryChoice,
 ) -> Result<Option<Decision<Rules>>, String> {
     Ok(match choice {
+        // CR 119.4, 614.1c: the choice remains even if entry is forced tapped.
+        // https://magic.wizards.com/en/news/feature/lorwyn-eclipsed-release-notes
         EntryChoice::Life(amount) => txn
             .can_pay_entry_life(controller, amount)?
-            .then(|| txn.entry_payment_decision(controller, Some(entrant))),
+            .then(|| txn.optional_effect_decision(controller, Some(entrant))),
         EntryChoice::Reveal(filter) => {
             let cards = txn.entry_reveal_candidates(controller, entrant, filter);
             txn.is_live(controller)

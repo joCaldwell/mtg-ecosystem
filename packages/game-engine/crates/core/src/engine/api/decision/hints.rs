@@ -8,13 +8,16 @@ fn short(
     txn: &RulesTxn,
     player: PlayerId,
     def: &Definition,
+    keywords: payments::TapKeywords,
     cost: &ManaCost,
     (total, mut colors): (usize, [usize; 6]),
 ) -> Option<bool> {
-    let taps = payments::tap_candidates_for(txn, player, def).ok()?;
-    for (_, choices) in &taps {
-        for color in choices {
-            colors[*color as usize] = colors[*color as usize].saturating_add(1);
+    let taps = payments::tap_candidates_for(txn, player, keywords).ok()?;
+    for (_, pays) in &taps {
+        for pay in pays {
+            if let TapSymbol::Color(color) = pay.symbol {
+                colors[color as usize] = colors[color as usize].saturating_add(1);
+            }
         }
     }
     let grave = if def.delve {
@@ -63,7 +66,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             let Shape::Pay { cost, .. } = &d.shape else {
                 return None;
             };
-            Some((def, cost))
+            Some((def, payments::spell_tap_keywords(txn, entry).ok()?, cost))
         }
         (Reason::ManaCostChoices, Frame::HybridCost { cast }) => {
             return cost_outcomes(txn, d, cast);
@@ -73,8 +76,8 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
     };
     let ceiling = chosen_cost::mana_ceiling(txn, player)?;
     let mana = ceiling.all;
-    if let Some((def, cost)) = spell {
-        return short(txn, player, def, cost, mana)?.then_some(ManaHint::Insufficient);
+    if let Some((def, keywords, cost)) = spell {
+        return short(txn, player, def, keywords, cost, mana)?.then_some(ManaHint::Insufficient);
     }
     let candidates: Vec<_> = d
         .candidates
@@ -115,10 +118,18 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             {
                 return None;
             }
-            let cost = txn
-                .quote_cast_cost(player, &txn.handle_for(player, *card).ok()?, None)
-                .ok()?;
-            short(txn, player, def, &cost, mana)?.then_some(i as u32)
+            let handle = txn.handle_for(player, *card).ok()?;
+            let cost = txn.quote_cast_cost(player, &handle, None).ok()?;
+            // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
+            let keywords = payments::proposed_tap_keywords(txn, player, *card, def).ok()?;
+            // CR 601.2c, 601.2f: targets are announced before the total, so a
+            // reduction that counts them can still drop this bound; leave the
+            // cast unmarked, as `activation_quote` does for abilities.
+            (short(txn, player, def, keywords, &cost, mana)?
+                && !txn
+                    .cast_cost_reduced_by_targets(player, &handle, CardFace::Front)
+                    .ok()?)
+            .then_some(i as u32)
         })
         .collect();
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })
@@ -131,6 +142,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
     let player = d.player;
     let entry = txn.top().ok()?;
     let def = txn.stack_definition(entry).ok()?;
+    let keywords = payments::spell_tap_keywords(txn, entry).ok()?;
     let mana = chosen_cost::mana_ceiling(txn, player)?.all;
     let outcomes = mtg_contracts::hybrid_outcomes(txn.entry_hybrid_symbols(entry).ok()?).ok()?;
     let mut unpayable = vec![];
@@ -146,7 +158,8 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
         if reducible {
             total.generic = Quantity::zero();
         }
-        if !txn.can_pay_life(player, life).ok()? || short(txn, player, def, &total, mana)? {
+        if !txn.can_pay_life(player, life).ok()? || short(txn, player, def, keywords, &total, mana)?
+        {
             unpayable.push(i as u32);
         } else {
             open.push((i as u32, life));

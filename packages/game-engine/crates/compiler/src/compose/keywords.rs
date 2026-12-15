@@ -393,6 +393,8 @@ const NAMED: &[&str] = &[
     "echo",
     "unearth",
     "encore",
+    "embalm",
+    "eternalize",
     "retrace",
     "aftermath",
     "rebound",
@@ -549,9 +551,9 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     }
     let allowed: &[&str] = match name {
         "kicker" | "multikicker" | "squad" | "buyback" | "evoke" | "echo" | "entwine"
-        | "escalate" | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling"
-        | "ninjutsu" | "flashback" | "morph" | "megamorph" | "outlast" | "spectacle"
-        | "disturb" | "foretell" | "madness" | "miracle" => &["cost"],
+        | "escalate" | "overload" | "unearth" | "encore" | "embalm" | "eternalize" | "dash"
+        | "escape" | "cycling" | "ninjutsu" | "flashback" | "morph" | "megamorph" | "outlast"
+        | "spectacle" | "disturb" | "foretell" | "madness" | "miracle" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
@@ -1880,7 +1882,7 @@ pub(super) fn squad(block: u32) -> TriggeredAbility {
         condition,
         modal: None,
         program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([kernel(
-            source_copy(Context::Triggered, count, false, None),
+            source_copy(Context::Triggered, count, false, None, vec![]),
             block,
         )]),
     }
@@ -2523,18 +2525,21 @@ pub(super) fn triggered_instances_printed(
     Ok(())
 }
 
-/// The cast keywords a resolving instruction of block `block` grants to
-/// spells as they are cast, or to the next spell cast.
+/// The triggered cast keywords a resolving instruction of block `block`
+/// grants to spells as they are cast, or to the next spell cast.
 fn instruction_grant_keywords(
     block: usize,
     effects: &[ast::Sentence],
     parsed: &mut Vec<(usize, String)>,
 ) {
+    let mut push = |name: &str| {
+        if TRIGGERED.iter().any(|(n, _)| *n == name) {
+            parsed.push((block, name.to_owned()));
+        }
+    };
     for step in effects.iter().flat_map(|body| &body.steps) {
         match step {
-            ast::Effect::GrantCastKeyword(grant) => {
-                parsed.push((block, crate::rules::cast_keyword_name(grant).to_owned()));
-            }
+            ast::Effect::GrantCastKeyword(grant) => push(crate::rules::cast_keyword_name(grant)),
             ast::Effect::ModifySpellsCast(e) => {
                 for modifier in &e.modifiers {
                     let ast::EffectModifySpellsCastModifiersItem::Abilities(m) = modifier else {
@@ -2542,7 +2547,7 @@ fn instruction_grant_keywords(
                     };
                     for grant in &m.abilities {
                         if let ast::GainedAbility::Keyword(g) = grant {
-                            parsed.push((block, g.keyword.keyword.as_str().to_owned()));
+                            push(g.keyword.keyword.as_str());
                         }
                     }
                 }
@@ -2820,6 +2825,7 @@ fn source_copy(
     count: Amount,
     tapped: bool,
     attacking: Option<kir::AttackEntry>,
+    exceptions: Vec<kir::CopyException>,
 ) -> kir::Node {
     kir::Node::Do(Verb::CreateTokens {
         controller: PlayerExpr::you(context),
@@ -2827,7 +2833,7 @@ fn source_copy(
             count,
             token: kir::TokenSpec::Copy {
                 original: Ref::Source,
-                exceptions: vec![],
+                exceptions,
             },
         }],
         tapped,
@@ -2871,7 +2877,7 @@ pub(super) fn encore(
             players: PlayerExpr::opponents(Context::Activated),
         },
         body: Box::new(Node::Seq(vec![
-            source_copy(Context::Activated, Amount::fixed(1), false, None),
+            source_copy(Context::Activated, Amount::fixed(1), false, None, vec![]),
             Node::Do(Verb::RestrictCombat {
                 affects: CombatProhibitionScope::Target {
                     target: tokens.clone(),
@@ -2913,6 +2919,77 @@ pub(super) fn encore(
         ]),
         program: SpellProgram::instructions(SpellTiming::MainPhase)
             .with_instructions([kernel(copies, block), delayed]),
+        x_mana: 0,
+        hybrid_mana: vec![],
+        restriction: None,
+        modal: None,
+        cost_changes: vec![],
+        keyword: None,
+        name: None,
+    })
+}
+
+/// CR 702.128a, 702.129a: a graveyard copy keyword's printed name, the
+/// color its token copy is, and the base power and toughness it sets.
+pub(super) type GraveyardCopy = (&'static str, Color, Option<i64>);
+const GRAVEYARD_COPIES: [GraveyardCopy; 2] = [
+    ("Embalm", Color::W, None),
+    ("Eternalize", Color::B, Some(4)),
+];
+
+/// The graveyard copy entry `keyword` names, if any.
+pub(super) fn graveyard_copy_kind(keyword: &str) -> Option<GraveyardCopy> {
+    GRAVEYARD_COPIES
+        .into_iter()
+        .find(|(name, ..)| name.eq_ignore_ascii_case(keyword))
+}
+
+/// CR 702.128a, 702.129a: "[Cost], Exile this card from your graveyard:
+/// Create a token that's a copy of this card, except it's [color], [4/4,]
+/// it has no mana cost, and it's a Zombie in addition to its other types.
+/// Activate only as a sorcery."
+pub(super) fn graveyard_copy(
+    keyword: &ast::KeywordInstance,
+    (name, color, size): GraveyardCopy,
+    block: u32,
+    text: &str,
+) -> Result<ActivatedAbility, Failure> {
+    let mut exceptions = vec![
+        kir::CopyException::Colors {
+            colors: vec![color],
+        },
+        kir::CopyException::NoManaCost {},
+        kir::CopyException::Subtypes {
+            add: vec!["Zombie".into()],
+        },
+    ];
+    if let Some(size) = size {
+        exceptions.push(kir::CopyException::BasePowerToughness {
+            power: Quantity::from(size),
+            toughness: Quantity::from(size),
+        });
+    }
+    let copy = source_copy(
+        Context::Activated,
+        Amount::fixed(1),
+        false,
+        None,
+        exceptions,
+    );
+    Ok(ActivatedAbility {
+        functioning_zone: FunctioningZone::Graveyard,
+        cost: ActivationCost(vec![
+            CostTerm::Mana {
+                cost: keyword_mana(keyword, name, text)?,
+            },
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
+                },
+            },
+        ]),
+        program: SpellProgram::instructions(SpellTiming::MainPhase)
+            .with_instructions([kernel(copy, block)]),
         x_mana: 0,
         hybrid_mana: vec![],
         restriction: None,
@@ -3492,6 +3569,7 @@ pub(super) fn triggered(
             ));
             EventPattern::Enters {
                 from: None,
+                created: false,
                 object: Pred(vec![
                     creature(),
                     Atom::ControlledBy {
@@ -3581,6 +3659,7 @@ pub(super) fn triggered(
                         Some(kir::AttackEntry::Chosen {
                             player: Some(Ref::BoundVar { id: 2 }),
                         }),
+                        vec![],
                     )),
                 }),
             };

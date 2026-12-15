@@ -626,6 +626,15 @@ fn announce_ability(
         || activated.cost.chosen_counter_removal().is_some();
     // CR 602.2b, 700.2a: modes are chosen first, then their targets.
     let targeted = !activated.program.targets.is_empty() || activated.modal.is_some();
+    let source_facts = txn.object_before(object)?;
+    // CR 602.2a, 113.7a: the activated values, fixed as it is put on the
+    // stack (CR 701.27g): a face-down holder has none (CR 708.2a), and a
+    // granted ability runs its grantor's (CR 113.10a); a gained ability's
+    // are the face it is printed on (CR 707.9a).
+    let source_key = match ability {
+        ActivatedAbilityIdentity::Gained { .. } => Some(defining),
+        _ => txn.fact_key(&source_facts)?,
+    };
     let entry = StackInstance {
         target_update: None,
         target_triggers: vec![],
@@ -641,9 +650,10 @@ fn announce_ability(
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],
+        bound: None,
         paid_costs: None,
         effect_source_handles: vec![],
-        source_facts: { Some(txn.object_before(object)?) },
+        source_facts: Some(source_facts),
         entity_targets: vec![],
         announced_entity_targets: vec![],
         kind: StackKind::Activated {
@@ -652,13 +662,7 @@ fn announce_ability(
             source_handles,
             condition,
         },
-        // CR 602.2a, 113.7a: the activated values, fixed as it is put on
-        // the stack (CR 701.27g); a gained ability's are the face it is
-        // printed on (CR 707.9a).
-        source_key: Some(match ability {
-            ActivatedAbilityIdentity::Gained { .. } => defining,
-            _ => txn.values_key(object)?,
-        }),
+        source_key,
         source_transforms: txn.current(object)?.transforms,
         stack_targets: vec![],
         announced_stack_targets: vec![],
@@ -1151,8 +1155,9 @@ pub(super) fn validate_payment_receipt(
         || txn.is_spell_copy(entry)
         || matches!(entry.kind, StackKind::Triggered { .. })
         || (costs.convoked_by.is_empty() && costs.sacrificed.is_empty())
-        || (!costs.convoked_by.is_empty()
-            && (!entry.kind.is_spell() || !txn.stack_definition(entry)?.convoke))
+        // CR 702.51c: only a spell is convoked. Its convoke may be gone by
+        // now (a grantor left); the 601.2h payment checked it.
+        || (!costs.convoked_by.is_empty() && !entry.kind.is_spell())
     {
         return Err("invalid stack payment receipt".into());
     }

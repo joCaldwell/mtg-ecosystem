@@ -337,11 +337,15 @@ fn grouped_primitive(
         EventPattern::Enters {
             object: pred,
             from: None,
+            created,
         } => {
             let Some(subject) = member.entrant() else {
                 return Ok(None);
             };
             let witness = RulesTxn::actual_witness(member).ok_or("missing grouped entry")?;
+            if !witness.entry_from_holds(None, *created, controller) {
+                return Ok(None);
+            }
             if !pred.reads_characteristics() {
                 return Ok(identity_holds(pred, subject, identity).then_some(witness));
             }

@@ -63,12 +63,14 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
   const ends = effectDuration(effect, names, source.name);
   const said = effectBody(effect, names, source.name);
   const card = (handle: string) => names.card?.(handle) ?? handle;
+  // An effect on its own source alone reads "→ itself", not its name twice.
+  const own = effect.origin.source.current, itself = !!own && said.cards?.length === 1 && said.cards[0] === own && said.affects === names.object(own);
   return {
     id: effect.handle,
     text: said.text,
     source,
     by: byOther(effect.origin.controller, names),
-    affects: said.affects ?? null,
+    affects: itself ? 'itself' : said.affects ?? null,
     ends: ends.ends,
     endsLabel: ends.label,
     duration: ends.inline,
@@ -147,7 +149,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'combat_prohibition': {
       const rule = effect.restriction;
       if (typeof rule === 'object' && 'attack_player' in rule) return mark('attack', 'bad');
-      if (typeof rule === 'object' || rule === 'unlimited_blocks' || rule === 'cant_be_blocked' || rule === 'attack_as_though_no_defender') return mark('attack', 'good');
+      if (typeof rule === 'object' || rule === 'unlimited_blocks' || rule === 'cant_be_blocked' || rule === 'attack_as_though_no_defender' || rule === 'assign_as_though_unblocked') return mark('attack', 'good');
       if (rule === 'attack_each_combat') return mark('attack', 'bad');
       if (rule === 'assign_combat_damage_with_toughness') return mark('shift', 'neutral');
       return mark('ban', 'bad');
@@ -176,6 +178,8 @@ function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
     }
     case 'add_keywords': return change.keywords.length ? 'up' : 'other';
     case 'grant_ability': return 'up';
+    case 'remove_keywords':
+    case 'forbid_keywords':
     case 'remove_all_abilities': return 'down';
     case 'controller': case 'owners': return 'control';
     default: return 'other';
@@ -275,7 +279,9 @@ function effectBody(effect: Resolved, names: EffectNames, source: string): Said 
       if (!effect.next) return { text: `Spells ${casts}${zone} gain an ability from ${source}`, ...said };
       const noun = nounPhrase(effect.spells ?? [], 'spell', names, effect.origin.controller);
       if (noun === null) return { text: fallback('Rule', source), ...said };
-      const gives = effect.gives.gift === 'cant_be_countered' ? "can't be countered" : `gains an ability from ${source}`;
+      const gift = effect.gives;
+      const gives = gift.gift === 'cant_be_countered' ? "can't be countered"
+        : gift.gift === 'tap_payment' ? `has ${gift.keyword}` : `gains an ability from ${source}`;
       return { text: `The next ${noun} ${casts}${zone} ${gives}`, ...said };
     }
     case 'play_permission': {
@@ -449,6 +455,9 @@ export function requirement(rule: Requirement, plural: boolean, names: EffectNam
     case 'cant_attack_or_block': return 'can’t attack or block';
     case 'cant_be_blocked': return 'can’t be blocked';
     case 'attack_each_combat': return `${plural ? 'attack' : 'attacks'}${once ? '' : ' each combat'} if able`;
+    case 'assign_as_though_unblocked': return plural
+      ? 'may assign combat damage as though they weren’t blocked'
+      : 'may assign combat damage as though it weren’t blocked';
     case 'assign_combat_damage_with_toughness': return plural
       ? 'assign combat damage equal to their toughness rather than their power'
       : 'assigns combat damage equal to its toughness rather than its power';
@@ -478,6 +487,10 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     }
     case 'add_keywords':
       return change.keywords.length ? `${verb('gains', 'gain')} ${list(granted(change.keywords))}` : null;
+    case 'remove_keywords':
+      return change.keywords.length ? `${verb('loses', 'lose')} ${list(change.keywords.map(keyword))}` : null;
+    case 'forbid_keywords':
+      return change.keywords.length ? `can’t have ${alternatives(change.keywords.map(keyword))}` : null;
     case 'grant_ability':
       return `${verb('gains', 'gain')} an ability`;
     case 'remove_all_abilities':

@@ -2,6 +2,11 @@ use super::*;
 use activation_payment::{BoundPayment, PaymentBinding};
 use mtg_contracts::kir::PlayerAction;
 
+mod tap_keywords;
+pub(in crate::engine) use tap_keywords::{
+    TapKeywords, proposed_tap_keywords, spell_tap_keywords, tap_candidates_for,
+};
+
 /// CR 106.6: the purchase that owns this exact payment window. `x_cost`:
 /// the cost being paid contains {X} (CR 107.3, 601.2f).
 #[derive(Clone)]
@@ -203,7 +208,7 @@ impl RulesTxn {
     pub(super) fn tap_payment_candidates(
         &self,
         entry: &StackInstance,
-    ) -> Result<Vec<(ObjectId, Vec<Color>)>, String> {
+    ) -> Result<Vec<(ObjectId, Vec<mtg_view::TapPay>)>, String> {
         tap_payment_candidates(self, entry)
     }
 
@@ -539,38 +544,8 @@ fn delve_candidates(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ObjectI
 fn tap_payment_candidates(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Vec<(ObjectId, Vec<Color>)>, String> {
-    if !entry.kind.is_spell() {
-        return Ok(vec![]);
-    }
-    tap_candidates_for(txn, entry.controller, txn.stack_definition(entry)?)
-}
-
-pub(super) fn tap_candidates_for(
-    txn: &RulesTxn,
-    controller: PlayerId,
-    definition: &Definition,
-) -> Result<Vec<(ObjectId, Vec<Color>)>, String> {
-    let kind = match (definition.convoke, definition.improvise) {
-        (true, false) => CardKind::Creature,
-        (false, true) => CardKind::Artifact,
-        _ => return Ok(vec![]),
-    };
-    let mut candidates = vec![];
-    for object in txn.state.rules.objects.values().filter(|object| {
-        object.present_on_battlefield() && object.controller == controller && !object.tapped
-    }) {
-        let characteristics = txn.derived_characteristics_with_sources(object.id, None)?;
-        if characteristics.has_type(kind) {
-            let colors = if definition.convoke {
-                characteristics.colors.clone()
-            } else {
-                vec![]
-            };
-            candidates.push((object.id, colors));
-        }
-    }
-    Ok(candidates)
+) -> Result<Vec<(ObjectId, Vec<mtg_view::TapPay>)>, String> {
+    tap_candidates_for(txn, entry.controller, spell_tap_keywords(txn, entry)?)
 }
 fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
     let mut cost = entry.total_cost.clone();
@@ -588,19 +563,17 @@ fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Man
     if let Some(selected) = &cast.tap_payment {
         let eligible: BTreeMap<_, _> = txn.tap_payment_candidates(entry)?.into_iter().collect();
         let mut used = BTreeSet::new();
-        for (object, color) in selected {
-            let colors = eligible
+        for (object, pay) in selected {
+            let pays = eligible
                 .get(object)
                 .ok_or("ineligible tap payment permanent")?;
             if !used.insert(object) {
                 return Err("duplicate tap payment permanent".into());
             }
-            if color.is_some_and(|c| !colors.contains(&c)) {
-                return Err("invalid tap payment color".into());
+            if !pays.contains(pay) {
+                return Err("invalid tap payment".into());
             }
-            color
-                .map_or(TapSymbol::Generic, TapSymbol::Color)
-                .deduct(&mut cost)?;
+            pay.symbol.deduct(&mut cost)?;
         }
     }
     Ok(cost)

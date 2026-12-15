@@ -148,6 +148,14 @@
    a wrapped line's first card stays inside the lane and the cards stay centred. */
 .lane[data-overlap] { padding-inline-start: calc(.25rem - var(--game-lane-shift)); }
 .lane[data-overlap] > [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+/* Past touching, a slot after a whole tapped card hides as large a share of
+   it as of an untapped card: RATIO times the shift (play-fit laneGaps). The
+   caret before it shifts the same, so a drag never rewraps the lane. A split
+   keeps the plain shift: its front card lies over the next. A lane that still
+   wraps pads back the wider shift, so a wrapped line's first card stays inside. */
+.lane[data-wrap]:has(> [data-tapped] ~ [data-play-slot]) { padding-inline-start: calc(.25rem - var(--game-lane-wide)); }
+.lane[data-overlap] > [data-tapped] + :is([data-play-slot], [data-play-gap]),
+.lane[data-overlap] > [data-tapped] + [data-play-gap] + [data-play-slot] { --game-lane-shift: var(--game-lane-wide); }
 /* A lane's caret takes no net room, so a full lane never rewraps under the
    pointer: it sits just before the next card's left edge, over the cards. */
 .lane > [data-play-gap] {
@@ -226,6 +234,9 @@
    apart (PlayTable.tsx HandView); a hand card held there leaves its place. */
 .hand > [data-play-gap] { inline-size: var(--game-hand-step, calc(var(--game-hand-w) + .375rem)); }
 .hand > [data-play-slot][data-lifted] { inline-size: 0; margin-inline-end: 0; visibility: hidden; }
+/* While a dropped card lands it takes its place at once, so no neighbour slides back and forth
+   (play-drag.tsx); `:hover:where(:not([data-drag-quiet], [data-drag-quiet] *))` waits for the pointer to move. */
+[data-drag-settling] .hand > [data-play-slot] { transition: none; }
 /* In play the hand is held in a gentle fan: each card turns about its foot
    (6° at the ends of seven, the arc's own spacing for fewer) and the ends sit
    3.5% of a card lower. The cards rise over the rim onto the felt by at most
@@ -270,13 +281,13 @@
   pointer-events: auto;
 }
 /* The card pointed at or focused stands straight and rises 10% to read. */
-.hand[data-fan] > [data-play-slot]:is(:hover, :focus-within) > [data-play-card] {
+.hand[data-fan] > [data-play-slot]:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > [data-play-card] {
   --game-fan-turn: 0deg;
   --game-fan-drop: calc(var(--game-fan-h) * -.1);
 }
 /* Under an open decision bar it stands without rising: the prompt's padding
    clears the fan, not that lift, so the card's name never meets the bar. */
-.layout:has(> .prompt > [data-open]) .hand[data-fan] > [data-play-slot]:is(:hover, :focus-within) > [data-play-card] { --game-fan-drop: 0px; }
+.layout:has(> .prompt > [data-open]) .hand[data-fan] > [data-play-slot]:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > [data-play-card] { --game-fan-drop: 0px; }
 /* How many cards are in hand, beside the last one's lower corner: raised
    with the fan, less the end card's turn and drop. */
 .handCount {
@@ -437,17 +448,17 @@
 .emblem button { font: inherit; color: var(--game-text); background: var(--game-control-bg); border: 1px solid transparent; cursor: pointer; }
 .cascade { display: flex; flex-direction: column; }
 .cascade > [data-play-slot]:not(:last-child) { margin-block-end: calc(var(--game-band, 1.125rem) - var(--game-h)); }
-.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:hover { z-index: 3; }
+.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)) { z-index: 3; }
 /* The card in front (the one focused, else the one under the pointer, else
    the last) shows whole. Each card before it shows its name as a band in
    printed words, over any art; a card after it shows only its foot, so no
    words. */
 .cascade:has(> [data-play-slot]:focus-within) > [data-play-slot]:not(:last-child, :focus-within) [data-face-text],
-.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:not(:last-child, :hover) [data-face-text] { opacity: 1; }
+.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:not(:last-child, :hover:where(:not([data-drag-quiet], [data-drag-quiet] *))) [data-face-text] { opacity: 1; }
 .cascade:has(> [data-play-slot]:focus-within) > [data-play-slot]:not(:last-child, :focus-within) [data-art] > img,
-.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:not(:last-child, :hover) [data-art] > img { visibility: hidden; }
+.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:not(:last-child, :hover:where(:not([data-drag-quiet], [data-drag-quiet] *))) [data-art] > img { visibility: hidden; }
 .cascade:has(> [data-play-slot]:focus-within) > [data-play-slot]:focus-within ~ [data-play-slot] [data-face-text],
-.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:hover ~ [data-play-slot] [data-face-text] { visibility: hidden; }
+.cascade:not(:has(> [data-play-slot]:focus-within)) > [data-play-slot]:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)) ~ [data-play-slot] [data-face-text] { visibility: hidden; }
 /* The card reached by keyboard stays on top of one under a resting pointer. */
 .cascade > [data-play-slot]:focus-within { z-index: 4; }
 /* Pile-sized, not the stack's width: a wider label must not grow the card. */
@@ -478,15 +489,15 @@
 }
 /* The pile whose viewer is open. */
 .pile[data-open] .stackHead { color: var(--game-text); }
-.pile[data-open] .pileCard, .pile[data-open] .pileCard:hover:not(:disabled) {
+.pile[data-open] .pileCard, .pile[data-open] .pileCard:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)):not(:disabled) {
   transform: none;
   box-shadow: 0 0 0 2px var(--game-text), 0 .5rem 1.25rem rgb(0 0 0 / .55);
 }
-.pileCard:hover:not(:disabled), .pile[data-open] .pileCard { --game-face-edge: transparent; }
+.pileCard:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)):not(:disabled), .pile[data-open] .pileCard { --game-face-edge: transparent; }
 .pileCard[data-drag] { touch-action: none; }
 .pileCard[data-drag-source] { opacity: .16; }
 .pileCard[data-drag-landing] { opacity: 0; }
-.pileCard:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.pileCard:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)):not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .pileCard:disabled { cursor: default; }
 .back {
   position: absolute;
@@ -622,7 +633,6 @@
   border: 1px solid transparent;
   border-radius: .75rem;
   background: var(--game-dialog);
-  box-shadow: -1rem 0 3rem rgb(0 0 0 / .55);
   /* It slides in from the table's edge with the board's own reflow (.layout),
      same time and easing, so its edge leads the cards instead of covering them. */
   transition: translate var(--game-fast) ease-out;
@@ -665,31 +675,17 @@
   inset-block: .75rem .5rem;
 }
 .drawer[data-bare] > .drawerBody { padding: .5rem; }
-/* Opened from the stack peek on a narrow table: it hangs under the peek
-   (its top set inline) over the board's right side, dropping into place. */
-.drawer[data-peek] { box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .6); }
-@starting-style { .drawer[data-peek] { translate: 0 -.375rem; } }
 
 /* A lit effect: its source and the cards it applies to stand out, the rest dims. */
-.layout [data-play-card][data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(242 239 230 / .3), 0 0 1.125rem rgb(242 239 230 / .45); }
-.layout [data-play-card][data-lit='source'] { outline-style: double; outline-width: 4px; }
+/* A closed pile holding one lights its top card the same way. */
+.layout [data-play-card][data-lit], .layout .pileCard[data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(242 239 230 / .3), 0 0 1.125rem rgb(242 239 230 / .45); }
+.layout .pileCard[data-lit] { --game-face-edge: transparent; outline: 2px solid var(--game-accent); }
+.layout [data-play-card][data-lit='source'], .layout .pileCard[data-lit='source'] { outline-style: double; outline-width: 4px; }
 .table[data-highlight] .layout [data-play-card]:not([data-lit]) { opacity: .28; filter: saturate(.4); }
 
-/* From 1280px (FIT.seatEndUntil) the table reflows beside the drawer (cards
-   fit the narrower board); narrower tables open the stack from its peek. */
-@container (min-width: 80rem) {
-  .table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
-  .table[data-drawer] > .drawer { box-shadow: none; }
-}
-/* Narrower, the drawer lies over the board's end: it starts under the seat
-   band (its end set inline), so every seat stays in reach, and the prompt
-   keeps to the board left of it, past the rail and the layout's padding the
-   drawer covers. */
-.table:has(> .drawer[data-bare]) { --game-drawer-span: 18.25rem; }
-@container not (min-width: 80rem) {
-  .table > .drawer { inset-block-start: max(.75rem, var(--game-band-end, 0px)); }
-  .table[data-drawer] :is(.prompt, .openingPrompt) { padding-inline-end: calc(var(--game-drawer-span, 18.75rem) + .5rem - 9.375rem - .75rem - .75rem + max(min(3rem, 5%), 1rem)); }
-}
+/* At every width the table reflows beside the drawer (cards fit the narrower
+   board), so nothing on it is ever under the drawer. */
+.table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
 @media (prefers-reduced-motion: reduce) {
   .lane, .pileCard, .layout, .drawer, .felt, .hand[data-fan] > [data-play-slot] > [data-play-card],
   .hand[data-fan] > [data-play-slot] > [data-play-card]::before { transition: none; }
@@ -708,9 +704,9 @@
 
 /* A hand card pointed at beside the open void (TableVoid) catches its amber
    on the edge that faces it: the top in play, the bottom when opening. */
-.layout:has(> .prompt > [data-open]) .handRow [data-play-slot]:is(:hover, :focus-within) > [data-play-card] {
+.layout:has(> .prompt > [data-open]) .handRow [data-play-slot]:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > [data-play-card] {
   filter: drop-shadow(0 -1px 0 #ffdfab) drop-shadow(0 -7px 6px rgb(252 149 54 / .32));
 }
-.opening:has(> .openingPrompt > [data-open]) > .hand [data-play-slot]:is(:hover, :focus-within) > [data-play-card] {
+.opening:has(> .openingPrompt > [data-open]) > .hand [data-play-slot]:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > [data-play-card] {
   filter: drop-shadow(0 1px 0 #ffdfab) drop-shadow(0 7px 6px rgb(252 149 54 / .32));
 }

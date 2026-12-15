@@ -8,11 +8,12 @@ use crate::views::{Encoded, Staged};
 use serde_json::Value;
 use std::{collections::VecDeque, sync::Arc};
 
-/// The web table log compares up to 64 consecutive views (`TRAIL_STEPS`).
-pub(crate) const RECENT: usize = 64;
-/// Entries per page: a whole ring, so one page carries a whole bot turn;
-/// `PAGE_BYTES` is the binding cap.
-pub(crate) const PAGE_ENTRIES: u32 = RECENT as u32;
+/// Entries kept per seat: more than one broker step publishes (up to 64
+/// automated answers, each a view for every seat), so a reader that polls
+/// between steps never falls behind the ring and loses a step's events.
+pub(crate) const RECENT: usize = 512;
+/// Entries per page; `PAGE_BYTES` is the binding cap.
+pub(crate) const PAGE_ENTRIES: u32 = 64;
 /// Serialized entry bytes per page, so a page of full views stays inside one
 /// IPC frame (`ipc::MAX_FRAME_BYTES`). A page always carries one entry.
 const PAGE_BYTES: usize = 2 * 1024 * 1024;

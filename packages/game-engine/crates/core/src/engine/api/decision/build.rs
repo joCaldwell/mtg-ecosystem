@@ -38,6 +38,16 @@ impl RulesTxn {
         pick(self, player, reason, candidates, min, max)
     }
 
+    /// Offer Accept or Decline, binding the choice to its subject when present.
+    #[inline]
+    pub(in crate::engine) fn optional_effect_decision(
+        &self,
+        controller: PlayerId,
+        subject: Option<ObjectId>,
+    ) -> Decision<Rules> {
+        optional_effect_decision(self, controller, subject)
+    }
+
     #[inline]
     pub(in crate::engine) fn pick_flags(
         &self,
@@ -423,6 +433,36 @@ fn pick(
         },
     )
 }
+fn optional_effect_decision(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    subject: Option<ObjectId>,
+) -> Decision<Rules> {
+    let mut candidates = vec![
+        Candidate::Flag { flag: Flag::Accept },
+        Candidate::Flag {
+            flag: Flag::Decline,
+        },
+    ];
+    candidates.extend(subject.map(|object| Candidate::Object { object }));
+    txn.decision(
+        controller,
+        Reason::OptionalEffect,
+        candidates,
+        Shape::Pick {
+            slots: vec![Slot {
+                role: SlotRole::Choice,
+                subject: subject.map(|_| 2),
+                allowed: vec![0, 1],
+                min: 1,
+                max: 1,
+                repeat: false,
+            }],
+            rules: vec![],
+        },
+    )
+}
+
 fn pick_flags(
     txn: &RulesTxn,
     player: PlayerId,
@@ -657,26 +697,20 @@ fn payment_decision(
             let eligible = txn.tap_payment_candidates(txn.top()?)?;
             // Use local indices until the full-cost domains have excluded
             // impossible payers. Each staged object still gets just one row.
-            for (candidate, (_, colors)) in eligible.iter().enumerate() {
+            for (candidate, (_, pays)) in eligible.iter().enumerate() {
                 tap_payers.push(TapPayer {
                     candidate: candidate as u32,
-                    pays: colors
-                        .iter()
-                        .copied()
-                        .filter(|&c| c != Color::C)
-                        .map(TapSymbol::Color)
-                        .chain([TapSymbol::Generic])
-                        .collect(),
+                    pays: pays.clone(),
                 });
             }
-            for &(object, color) in staged {
+            for &(object, pay) in staged {
                 let index = eligible
                     .iter()
                     .position(|(id, _)| *id == object)
                     .ok_or("ineligible staged payer")?;
                 tapped.push(TapPick {
                     candidate: index as u32,
-                    symbol: Some(color.map_or(TapSymbol::Generic, TapSymbol::Color)),
+                    pay: Some(pay),
                 });
             }
             TapPayer::retain_payable(&mut tap_payers, &cost, &tapped)?;

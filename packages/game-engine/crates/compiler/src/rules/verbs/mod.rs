@@ -42,6 +42,7 @@ mod manifest;
 mod mill;
 mod move_zone;
 mod phasing;
+mod piles;
 mod play_card;
 mod play_permission;
 pub(crate) mod prevention;
@@ -57,7 +58,7 @@ mod selection;
 mod simultaneous;
 mod tap;
 mod target_group;
-pub(crate) use target_group::plain_distribution;
+pub(crate) use target_group::{plain_distribution, unqualified_distribution};
 mod tokens;
 mod transform;
 mod vote;
@@ -1054,6 +1055,7 @@ pub(crate) fn append_spell_effects(
     // CR 701.20a, 701.20e: an inspection's id is held for the rest of the
     // block, whose readers fold into its body.
     let _inspections = vars.scope();
+    let mut split = None;
     let mut sentences = effects.iter().peekable();
     // CR 115.1d, 601.2c: a leading declaration of a counted group ("Choose
     // two target creature cards in your graveyard") is announced by the one
@@ -1248,6 +1250,11 @@ pub(crate) fn append_spell_effects(
                 pick_player: None,
                 choice: None,
             };
+            if split.is_some() || matches!(s, ast::Effect::SeparatePiles(_)) {
+                piles::lower(&mut cx, &mut split, s)?;
+                at += 1;
+                continue;
+            }
             if let Some((range, subjects)) = &member_sequence
                 && at == *range.start()
             {
@@ -1743,6 +1750,9 @@ pub(crate) fn append_spell_effects(
             at += 1;
         }
     }
+    if split.is_some() {
+        return Err(step("separate-piles", "missing_disposition"));
+    }
     // A declaration no instruction announced (a measured prefix) leaves its
     // slots unbound; the target proof then rejects the block (CR 601.2c).
     Ok(())
@@ -1868,6 +1878,10 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         E::LoseAbilities(e) => {
             reads_only(s, &["what", "removal", "duration"])?;
             continuous::lose_abilities(cx, &e.what, &e.removal, e.duration.as_deref())
+        }
+        E::CantHaveAbilities(e) => {
+            reads_only(s, &["what", "abilities", "duration"])?;
+            continuous::forbid_abilities(cx, &e.what, &e.abilities, e.duration.as_deref())
         }
         E::Become(e) => {
             reads_only(s, &["what", "spec", "duration"])?;
@@ -2040,7 +2054,7 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
             counters::double(cx, e)
         }
         E::MoveCounters(e) => {
-            reads_only(s, &["counter", "count", "from", "to"])?;
+            reads_only(s, &["counter", "count", "from", "to", "split"])?;
             counters::transfer(cx, e)
         }
         E::RemoveCounters(e) => {
@@ -2077,6 +2091,7 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         E::Damage(action) => damage::lower(cx, action),
         E::SelfReplacement(action) => damage::replacement(cx, action),
         E::PutCounters(action) => counters::lower(cx, action),
+        E::DistributeCounters(action) => counters::distribute(cx, action),
         E::Exile(action) => exile::lower(cx, action),
         E::ReturnToHand(action) => return_to_hand::lower(cx, action),
         E::MoveZone(action) => move_zone::lower(cx, action),
@@ -2294,7 +2309,6 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
         | E::SwitchPt(_)
-        | E::CantHaveAbilities(_)
         | E::PlayerGainAbilities(_)
         | E::LoseUnspentMana(_)
         | E::SetLifeTotal(_)
@@ -2304,7 +2318,6 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::PutCountersOf(_)
-        | E::DistributeCounters(_)
         | E::ExchangeControl(_)
         | E::ExchangeLifeTotals(_)
         | E::ExchangeValues(_)

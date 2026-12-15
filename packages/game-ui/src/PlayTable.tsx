@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
-import { useDragControl, useDrop } from './play-drag.tsx';
-import { attachmentTree, bandSeats, boardSeats, candidateSplit, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { dragQuiet, SLIDE, useDragControl, useDrop } from './play-drag.tsx';
+import { attachmentTree, bandSeats, boardSeats, candidateSplit, closedIds, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
 import { PlayRevealNotice, type PlayReveal } from './PlayRevealNotice.tsx';
 import { TableDice } from './TableThrow.tsx';
@@ -12,7 +12,7 @@ import { seenFaceDown } from './play-badges.ts';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
 import { PlayEffectTip } from './PlayEffects.tsx';
-import { PlayStack, PlayStackArrows, PlayStackPeek, useStackHold, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
+import { PlayStack, PlayStackArrows, PlayStackPeek, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
@@ -54,18 +54,9 @@ export interface PlayTableProps {
   stackAction?: ReactNode;
   /** The live table's pass dots in the stack header, in priority order. */
   stackDots?: readonly PlayStackDot[] | null | undefined;
-  /** The current turn, any value that changes when it does: once the stack
-   * has held anything, its section keeps its place until then, so the board
-   * reflows at most once a turn. Without it the section shows only while
-   * the stack holds something. */
-  stackTurn?: unknown;
-  /** The player closed the empty held stack: a host holding its own panel
-   * open for the stack releases it too. */
-  onStackClose?: () => void;
-  /** Whether the stack peeks from the band (a table narrower than
-   * FIT.seatEndUntil) instead of opening in the drawer: a host holds no
-   * panel of its own open for the stack while it does. */
-  onStackPeek?: (peeking: boolean) => void;
+  /** The current turn, any value that changes when it does: the dice tray
+   * keys its roll to it. */
+  turn?: unknown;
   /** A host panel over the table, such as a zone viewer. */
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
@@ -129,7 +120,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, onStackClose, onStackPeek, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -341,16 +332,16 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const overlayRef = useRef<HTMLDivElement>(null);
   useOverlayDismiss(overlayRef, Boolean(overlay), onOverlayDismiss);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
-  // Below FIT.seatEndUntil (the 80rem container rule) the table is narrow:
-  // its own width, which the drawer beside a wider board never changes.
-  const [narrow, setNarrow] = useState(false);
+  // The table's own width, which the drawer beside the board never changes:
+  // the hand is sized for it.
+  const [tableWidth, setTableWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
     const element = layout.current, table = root.current;
     if (!element || !table) return;
     const measure = () => {
       const width = element.clientWidth, height = element.clientHeight;
       setBox((prev) => prev && prev.width === width && prev.height === height ? prev : { width, height });
-      setNarrow(table.clientWidth < FIT.seatEndUntil);
+      setTableWidth(table.clientWidth);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -379,15 +370,22 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
   const seats = useMemo(() => bandSeats(model, shownSeat?.seat.id, opening).map((entry) => ({ ...entry, readOnly: view.readOnly(entry.seat.id) })),
     [model, shownSeat, opening, view]);
-  // The chips an effect lights: its players', and each board not shown that
-  // holds its source or a card it applies to.
+  // The chips an effect lights: its players', and each board or pile not
+  // shown that holds its source or a card it applies to.
   const litSeats = useMemo(() => {
     if (!highlight) return null;
     const boards = boardSeats(model), showing = shownSeat?.seat.id ?? model.player.id ?? 'player';
     const seats = new Set(highlight.seats ?? []);
-    for (const id of [...(highlight.cards ?? []), ...(highlight.source.id ? [highlight.source.id] : [])]) {
+    const ids = [...(highlight.cards ?? []), ...(highlight.source.id ? [highlight.source.id] : [])];
+    for (const id of ids) {
       const board = boards.get(id);
       if (board !== undefined && board !== showing) seats.add(board);
+    }
+    // So do a seat's closed piles and command zone holding one of them.
+    for (const seat of [{ id: model.player.id ?? 'player', piles: model.piles, zones: model.player.zones }, ...model.opponents ?? []]) {
+      if (seat.id === showing) continue;
+      const held = closedIds(seat);
+      if (ids.some((id) => held.includes(id))) seats.add(seat.id);
     }
     return seats;
   }, [highlight, model, shownSeat]);
@@ -404,19 +402,17 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const announceRoll = useCallback((id: number | string, message: string) => {
     setRollAnnouncement((previous) => previous?.id === id ? previous : { id, message });
   }, []);
-  // A narrow table's stack peeks from the band's first row instead of
-  // opening the drawer over the board's right side.
-  const peeking = narrow && Boolean(model.stack) && seats.length > 0;
+  // The stack peeks from the band's first row at every width, so nothing on
+  // the board moves as objects come and go; its list opens only when asked.
+  const peeking = Boolean(model.stack) && seats.length > 0;
   const [listOpen, setListOpen] = useState(false);
-  // Before paint, so a host never shows a frame of its own stack panel.
-  useLayoutEffect(() => onStackPeek?.(peeking), [peeking, onStackPeek]);
   const fit = useMemo(() => {
     if (!box) return null;
     const split = candidateSplit(adapter);
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
-      prompt: prompted ? promptHeight : 0, rowSetting: settings.rows ?? 'auto', peek: peeking });
-  }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows, peeking]);
+      prompt: prompted ? promptHeight : 0, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
+  }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows, peeking, tableWidth]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -666,19 +662,16 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
   const stack = model.stack;
-  // The stack shows in the drawer while it holds anything, open or not;
-  // on a narrow table only while the player opens it from its peek.
+  // The stack shows in the drawer only while its list is open: from the peek,
+  // or by itself for triggers to order or a choice among stack objects.
   const busy = Boolean(!opening && stack && (stack.cards.length > 0 || (stackOrder?.cards.length ?? 0) > 0));
-  const [held, release] = useStackHold(busy, stackTurn);
-  const stacked = stack && !peeking && (busy || (held && stackTurn !== undefined && !opening)) ? stack : null;
   const listed = stack && peeking && listOpen && busy ? stack : null;
   const listedRef = useRef(listed);
   listedRef.current = listed;
-  const shownStack = stacked ?? listed;
   // The open list closes as the stack empties, so a later spell never
   // reopens it over a choice.
   if (listOpen && (!busy || !peeking)) setListOpen(false);
-  // Triggers to order open the list on a narrow table, so their order shows
+  // Triggers to order open the list, so their order shows
   // before it is sent; a list they opened closes once they are stacked.
   const ordering = peeking && Boolean(stackOrder?.cards.length);
   const orderOpened = useRef(false);
@@ -712,34 +705,24 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     wasListed.current = Boolean(listed);
   }, [listed]);
-  // A press on the bar or the stage leaves the list open: closing it under
-  // the press recentres them, and the click lands beside its button or card.
-  // While triggers are ordered only the peek or Esc closes it.
-  const listKept = useMemo(() => [peekButton, promptRef, stageBarRef, stageRef], []);
-  useOverlayDismiss(asideRef, Boolean(listed), closeList, listKept, ordering);
-  // The list hangs under the peek, over the board's right side; opened from
-  // the keyboard, focus moves to its first object.
-  const [listTop, setListTop] = useState(0);
+  // Only the peek or Esc closes the list: like any drawer it narrows the
+  // board, so closing it on an outside press would move the board under it.
+  useOverlayDismiss(asideRef, Boolean(listed), closeList, true);
+  // Opened from the keyboard, focus moves to the list's first object.
   const focusList = useRef(false);
   useLayoutEffect(() => {
-    const at = peekButton.current, table = root.current;
-    if (!listed || !at || !table) return;
-    setListTop(Math.round(at.getBoundingClientRect().bottom - table.getBoundingClientRect().top + 6));
+    if (!listed) return;
     if (focusList.current) asideRef.current?.querySelector<HTMLElement>('[data-play-card]')?.focus({ preventScroll: true });
     focusList.current = false;
-  }, [listed, box, fit]);
+  }, [listed]);
   const peek = peeking && stack ? <PlayStackPeek key="peek" zone={stack} order={stackOrder} busy={busy} open={Boolean(listed)} list={listId} button={peekButton}
     onToggle={(keyboard) => { focusList.current = keyboard && !listed; aimOpened.current = false; setListOpen(!listed); }} /> : null;
   // The peek closes the band's first row: one keyed list with the seats, so
   // a row that reflows moves it without remounting it.
   const firstBreak = fit?.seatBreaks.indexOf(true) ?? -1;
-  // An empty stack held open can be closed for the rest of the turn; focus
-  // returns to the table as the drawer goes.
-  const closeStack = stacked && !busy ? () => { release(); onStackClose?.(); root.current?.focus({ preventScroll: true }); } : null;
   const opened = drawer?.open ? drawer : null;
-  const aside = Boolean(opened || shownStack);
-  // The stage spans the board over the battlefield, down to the bar, and
-  // ends short of a drawer lying over the board, so it centres on what shows.
+  const aside = Boolean(opened || listed);
+  // The stage spans the board over the battlefield, down to the bar.
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
   useLayoutEffect(() => {
     const frame = layout.current;
@@ -749,15 +732,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
       const bar = (stageBarRef.current ?? promptRef.current)?.querySelector('section')?.getBoundingClientRect();
       if (!field) return;
-      // The drawer's resting edge from layout: its slide in is a translate.
-      const over = asideRef.current, parent = over?.offsetParent?.getBoundingClientRect();
-      const edge = over && parent ? parent.left + over.offsetLeft : null;
-      const end = over && edge !== null && edge < field.right && edge + over.offsetWidth > field.left ? Math.max(field.left, edge) : field.right;
       const floor = bar?.height ? bar.top - FIT.rowGap : field.bottom;
       const top = field.top - outer.top, left = field.left - outer.left;
       const pile = origin ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
         .find((el) => el.dataset.playPile === origin)?.getBoundingClientRect() : undefined;
-      const next: CSSProperties = { left, width: end - field.left, top, height: Math.max(0, floor - field.top),
+      const next: CSSProperties = { left, width: field.width, top, height: Math.max(0, floor - field.top),
         ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} };
       setStageBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     };
@@ -765,14 +744,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(frame);
     return () => observer?.disconnect();
-  }, [staged, origin, box, model, aside]);
-  // Below 80rem the drawer lies over the board: it starts under the seat band
-  // (as the CSS container rule applies it), so every seat stays in reach.
-  const [bandEnd, setBandEnd] = useState(0);
-  useLayoutEffect(() => {
-    const at = band.current, table = root.current;
-    if (aside && at && table) setBandEnd(Math.round(at.getBoundingClientRect().bottom - table.getBoundingClientRect().top + 6));
-  }, [aside, box, fit]);
+  }, [staged, origin, box, model]);
   // A drawer or viewer opening takes over from the preview.
   const covered = Boolean(opened) || Boolean(overlay);
   useEffect(() => {
@@ -831,7 +803,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           <Battlefield seat={board}>
             {joinRows([front, ...rest], fit?.rows ?? (settings.rows === 2 ? 2 : 3))
               .map((row, r) => <div key={r} className={styles.row} data-play-row="">
-                {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r]?.[i]} />)}
+                {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r]?.[i]} wrap={fit?.wraps[r]} />)}
               </div>)}
           </Battlefield>
           {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt=""><TableVoid>{prompt}</TableVoid></div>}
@@ -849,7 +821,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           <div className={styles.piles} data-dim={board && !piles.every((pile) => pile.seat === board.id) ? '' : undefined}>{piles.map((pile) => <PileView key={pile.id} pile={pile}
             open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
-        {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId} turn={stackTurn}
+        {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId} turn={turn}
           onLand={(id) => {
             setLandedDiceId(id);
             if (rollNotice?.outcome.id === id) rollNotice.onLand?.(id);
@@ -874,21 +846,12 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
       {aside && <aside ref={asideRef} id={opened?.id} className={styles.drawer} aria-label={opened ? opened.title : 'Stack'}
-        data-bare={!opened || opened.bare || undefined} data-peek={listed && !opened || undefined}
+        data-bare={!opened || opened.bare || undefined}
         // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
-        style={{ ...fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } : {},
-          ...bandEnd ? { '--game-band-end': `${bandEnd}px` } : {},
-          ...listed && !opened ? { insetBlockStart: Math.max(listTop, bandEnd) } : {} } as CSSProperties}
-        onKeyDown={closeStack ? (e) => {
-          // From the stack section only, and after an open overlay; a stack
-          // opened from its peek closes itself instead.
-          if (e.key !== 'Escape' || e.defaultPrevented || overlay || listed || !(e.target as HTMLElement).closest('[data-play-stack]')) return;
-          e.preventDefault();
-          closeStack();
-        } : undefined}>
-        {shownStack && <PlayStack id={listed ? listId : undefined} zone={shownStack} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
+        style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}>
+        {listed && <PlayStack id={listId} zone={listed} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
           {stackAction}
-          {closeStack && <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeStack}><PlayIcon name="close" /></button>}
+          <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeList}><PlayIcon name="close" /></button>
         </>} />}
         {opened && !opened.bare && <header className={styles.drawerHead}>
           <h2>{opened.title}</h2>
@@ -896,7 +859,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         </header>}
         {opened && <div className={styles.drawerBody} data-fill={opened.fill || undefined}>{opened.content}</div>}
       </aside>}
-      {shownStack && <PlayStackArrows table={root} cards={shownStack.cards} pointed={pointed} />}
+      {listed && <PlayStackArrows table={root} cards={listed.cards} pointed={pointed} />}
       {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} /></div>}
       {live && dock && overlayPlacement !== 'card' && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
         textOnly={settings.textCards} effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
@@ -1025,12 +988,14 @@ function Battlefield({ children, seat }: { children: ReactNode; seat?: PlaySeat 
   </div>;
 }
 
-function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, seat }: {
+function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, seat }: {
   lane: PlayLane; zone?: string;
   /** The shown seat whose board this lane is on. */
   seat?: string | undefined;
   /** The fitted gap between slots; below FIT.slotGap the cards overlap. */
   gap?: number | undefined;
+  /** The row overlaps as far as it may and still wraps (play-fit wraps). */
+  wrap?: boolean | undefined;
 }) {
   const drop = useDrop({ zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const { adapter } = usePlay();
@@ -1049,10 +1014,11 @@ function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, seat }: {
     focused.current = null;
     slot?.querySelector<HTMLElement>(':scope > [data-play-card]')?.focus({ preventScroll: true });
   });
-  const shift = Math.min(0, gap - FIT.slotGap);
+  // Past touching, a whole tapped card's follower shifts RATIO times as far (play-fit laneGaps).
+  const shift = Math.min(0, gap - FIT.slotGap), wide = gap < 0 ? gap * RATIO - FIT.slotGap : shift;
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
-    data-overlap={shift < 0 || undefined}
-    style={shift < 0 ? { '--game-lane-shift': `${shift}px` } as CSSProperties : undefined} {...drop.state}
+    data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined}
+    style={shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px` } as CSSProperties : undefined} {...drop.state}
     onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null; }}
     onBlur={(e) => {
       // A real blur leaves the card in place; a node React removed does not count.
@@ -1130,10 +1096,10 @@ function useSlide(lane: { readonly current: HTMLElement | null }, order: string)
       const dx = source.x - card.x - lane, dy = source.y - card.y;
       return source.tapped !== card.tapped || Math.abs(dx) > .5 || Math.abs(dy) > .5 ? [{ slot: card.slot, node: card.node, dx, dy, from: source.tapped, to: card.tapped }] : [];
     });
-    for (const [slot, shift] of shifts) if (shift) slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+    for (const [slot, shift] of shifts) if (shift) slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out', id: SLIDE });
     for (const { slot, node, dx, dy, from: was, to: now } of turns) {
-      slot.animate?.([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], { duration: 160, easing: 'ease-out' });
-      if (was !== now) node.animate?.([{ transform: `rotate(${was ? 90 : 0}deg)` }, { transform: `rotate(${now ? 90 : 0}deg)` }], { duration: 160, easing: 'ease-out' });
+      slot.animate?.([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], { duration: 160, easing: 'ease-out', id: SLIDE });
+      if (was !== now) node.animate?.([{ transform: `rotate(${was ? 90 : 0}deg)` }, { transform: `rotate(${now ? 90 : 0}deg)` }], { duration: 160, easing: 'ease-out', id: SLIDE });
     }
   });
 }
@@ -1234,21 +1200,39 @@ const FAN_FLAT = 12;
 function HandView({ hand, scroll, inPlay }: { hand: PlayZone; scroll: boolean; inPlay: boolean }) {
   const { dragging } = usePlay();
   const drop = useDrop({ zone: hand.id }, true);
-  const n = hand.cards.length, fan = inPlay && n < FAN_FLAT;
+  const n = hand.cards.length;
   // A hand card held over the hand gives up its place to the gap.
   const over = drop.before !== undefined;
   const lifted = (id: string) => over && Boolean(dragging?.includes(id));
+  // The fan turns each card for the order the drop will leave, so none turns again as it lands.
+  const order = over ? previewOrder(hand.cards.map((card) => card.id), dragging ?? [], drop.before ?? null) : hand.cards.map((card) => card.id);
+  const fan = inPlay && order.length < FAN_FLAT;
   useSlide(drop.ref, `${hand.cards.map((card) => lifted(card.id) ? `(${card.id})` : card.id).join(' ')}|${String(drop.before)}`);
   return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${n} cards`}
-    data-scroll={scroll || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': n } as CSSProperties}
+    data-scroll={scroll || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': order.length } as CSSProperties}
     {...drop.state}>
-    {hand.cards.map((card, i) => <Fragment key={card.id}>
+    {hand.cards.map((card) => <Fragment key={card.id}>
       {drop.before === card.id && drop.gap}
-      <PlayCardView card={card} zone={hand.id} size="hand" lifted={lifted(card.id)} style={{ '--game-fan-i': i } as CSSProperties} />
+      <PlayCardView card={card} zone={hand.id} size="hand" lifted={lifted(card.id)} style={{ '--game-fan-i': order.indexOf(card.id) } as CSSProperties} />
     </Fragment>)}
     {drop.before === null && drop.gap}
     {inPlay && n > 0 && <span className={styles.handCount} aria-hidden="true" title={`${n} in hand`}>{n}</span>}
   </div>;
+}
+
+/** The hand's order once `moving` drops before `before` (last when null):
+ * the dragged cards leave their places and take the gap's. */
+function previewOrder(ids: readonly string[], moving: readonly string[], before: string | null) {
+  const rest = ids.filter((id) => !moving.includes(id)), at = before === null ? rest.length : rest.indexOf(before);
+  return [...rest.slice(0, at), ...moving, ...rest.slice(at)];
+}
+
+/** How a lit effect touches a closed pile: as its top card's role when that
+ * card is lit, else as the role of any lit card inside it. */
+function pileLit(pile: PlayPile, lit: PlayContextValue['lit']): 'source' | 'target' | undefined {
+  if (!lit) return undefined;
+  const roles = [pile.top?.id, ...pile.ids ?? []].flatMap((id) => id ? lit(id) ?? [] : []);
+  return (pile.top && lit(pile.top.id)) || (roles.includes('source') ? 'source' : roles[0]);
 }
 
 /** A pile in the rail: its label and count above its top card (a back for a
@@ -1263,10 +1247,11 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const empty = pile.count === 0;
   const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
   const choices = pileCandidates([pile], play.adapter);
+  const lit = pileLit(pile, play.lit);
   return <div ref={drop.ref} className={`${styles.stack} ${styles.pile}`} data-play-pile={pile.id} data-empty={empty || undefined}
     data-open={open || undefined} data-candidates={choices || undefined} {...drop.state}>
     <StackHead label={pile.label} count={pile.count} />
-    <button type="button" className={styles.pileCard} data-play-id={top?.id}
+    <button type="button" className={styles.pileCard} data-play-id={top?.id} data-lit={lit}
       aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${seenFaceDown(top) ? `${seenFaceDown(top)!.name}, face down` : top.face.name}`.replace(',  ', ', ') : ''}${choices ? `, ${choices} to choose` : ''}. ${open ? 'Close' : 'Open'}`}
       disabled={!play.adapter.openPile}
       data-drag={pile.dragId ? '' : undefined}
@@ -1284,7 +1269,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         const box = e.currentTarget.getBoundingClientRect();
         play.openPileMenu(pile.id, box.left + box.width / 2, box.top + box.height / 2, e.currentTarget);
       }}
-      onPointerEnter={(e) => { if (top && e.pointerType !== 'touch') play.hover(top, e.currentTarget); }}
+      onPointerEnter={(e) => { if (top && e.pointerType !== 'touch' && !dragQuiet(e.currentTarget)) play.hover(top, e.currentTarget); }}
       onPointerLeave={() => { if (top) play.hover(null, null); }}>
       {empty ? null
         : top && pile.revealed ? <>

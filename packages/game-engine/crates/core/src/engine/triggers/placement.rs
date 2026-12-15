@@ -751,6 +751,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     counter_removal: None,
                     death_controller: trigger.death_controller,
                     chosen_payment: vec![],
+                    bound: trigger.order_reads.into_bound(),
                     paid_costs: None,
                     effect_source_handles: vec![],
                     source_facts: trigger.source_facts.clone(),

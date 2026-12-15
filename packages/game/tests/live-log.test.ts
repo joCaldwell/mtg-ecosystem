@@ -43,7 +43,8 @@ function spell(handle: string, controller = 0, extra: Partial<View['stack'][numb
   return { spell: handle, controller, cast_complete: true, targets: [], handle: null, ...extra };
 }
 let cursor = 0;
-const steps = (...views: View[]): LogStep[] => views.map((v) => ({ cursor: String(++cursor), observation: { ...opening.resume.state.observation, view: v } as unknown as LogStep['observation'] }));
+/** Live steps: core's events known, none unless a test adds them. */
+const steps = (...views: View[]): LogStep[] => views.map((v) => ({ cursor: String(++cursor), observation: { ...opening.resume.state.observation, view: v } as unknown as LogStep['observation'], events: [] }));
 const read = (...views: View[]) => observeLog(null, 'match', steps(...views));
 /** `read` with core's drawn events: `[seat, count]` per view after the first. */
 const readDraws = (draws: ([number, number] | null)[], ...views: View[]) => observeLog(null, 'match', steps(...views).map((step, i) => {
@@ -130,8 +131,8 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
     'Seat 2: [Relic] left the stack for the graveyard', 'You: Lost 2 life (38)', 'You: [Alpha] triggered']);
   const grave = view({ objects: [card('g', 'bolt', yard())] });
   const pending = view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { cast_complete: false })] });
-  const done = view({ objects: pending.objects, stack: [spell('s', 0, { flashback: true, permission_oracle_id: 'alpha' })] });
-  assert.deepEqual(lines(read(grave, pending, done)), ['You: Cast [Zap] from the graveyard ([Alpha])']);
+  const done = view({ objects: pending.objects, stack: [spell('s', 0, { flashback: true, permission_oracle_id: 'alpha', x: '3' })] });
+  assert.deepEqual(lines(read(grave, pending, done)), ['You: Cast [Zap] from the graveyard ([Alpha]) · X = 3']);
   const turn = liveLogPanel(log, log.view!, metadata).turns[0]!;
   assert.deepEqual(turn.counts, { drawn: 0, lands: 1, spells: 2 });
   assert.deepEqual(turn.played.map((p) => [p.card.name, p.seat]), [['Plain Land', 0], ['Bear', 0], ['Relic', 1]]);
@@ -173,7 +174,7 @@ test('an activation completing between views is named once unless withdrawn', ()
   const [first, aiming, last] = steps(view({ objects }), view({ objects, stack: [
     spell('', 1, { handle: 'k', spell: null, ability: push.ability, cast_complete: false }),
   ] }), view({ objects }));
-  const expected = ['Seat 2: Activated [Relic]', 'Seat 2: [Relic] resolved'];
+  const expected = ['Seat 2: Activated [Relic]', 'Seat 2: [Relic] ability resolved'];
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [push, end] }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...aiming!, events: [push] }, { ...last!, events: [end] }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [push, { ...end, outcome: { result: 'withdrawn' } }] }])), []);
@@ -220,13 +221,14 @@ test('a trigger the host and bots pass in one page arrives and resolves at speed
   assert.equal(decisionBudget(beats, new Set(['k9']), 'normal', false), 250);
 });
 
-test('on another seat\'s turn, each player\'s losses read under their own name, yours under You', () => {
+test('on another seat\'s turn, its player\'s first losses read under the turn\'s label, other players\' under their own name, yours under You', () => {
   const players = [0, 1, 2, 3].map((p) => seat(p)), at = { players, turn_owner: 1, active: 1 };
   const log = read(view({ ...at, objects: [card('p', 'alpha', field, 1), card('q', 'bravo', field, 3), card('m', 'bear', field)] }), view(at));
-  assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.flatMap((r) => r.turns ?? [r]).flatMap((t) => t.runs().map((run) => run.name)), ['Seat 2', 'Seat 4', 'You']);
+  assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.flatMap((r) => r.turns ?? [r]).flatMap((t) => t.runs().map((run) => run.name)), ['', 'Seat 4', 'You']);
 });
 test('deaths, discards, mills and tokens read by where a card came from; one view\'s like deaths read as one whatever their order', () => {
-  const a = view({ objects: [card('b1', 'bear', field, 1), card('e1', 'elf', field, 1), card('b2', 'bear', field, 1)], players: [seat(0), seat(1, { hand_count: 5, library_count: 40 })] });
+  // A token seen in a graveyard ceases to exist there (CR 704.5d): no line.
+  const a = view({ objects: [card('b1', 'bear', field, 1), card('e1', 'elf', field, 1), card('b2', 'bear', field, 1), card('t0', 'relic', yard(), 0, { token: { name: 'Gem', keywords: [] } })], players: [seat(0), seat(1, { hand_count: 5, library_count: 40 })] });
   // Seat 2's hand shrank by one: one card was discarded; the other left the library.
   const b = view({ objects: [card('g1', 'bear', yard(1), 1), card('g5', 'elf', yard(1), 1), card('g4', 'bear', yard(1), 1), card('g2', 'alpha', yard(1), 1), card('g3', 'bravo', yard(1), 1),
     card('t1', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } }), card('t2', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } })],
@@ -296,17 +298,24 @@ test('a reconnect, a repeated page or a resume at a newer cursor never repeats a
   assert.deepEqual(observeLog(resumed, 'other', steps(b)).entries, []);
 });
 
-test('a resume after other seats moved logs their moves, filed by round and player', () => {
-  const players = (c1: number, c2: number) => [seat(0), seat(1, { hand_count: c1, library_count: 50 - c1 }), seat(2, { hand_count: c2, library_count: 50 - c2 })];
-  const a = view({ turn: 1, live_turn_order: [0, 1, 2], players: [...players(3, 3)] });
-  // The resume after the viewer acted skips turn 2: seat 3 drew on turn 3.
-  const b = view({ turn: 3, turn_owner: 2, active: 2, live_turn_order: [0, 1, 2], players: players(3, 4) });
-  const c = view({ turn: 4, turn_owner: 0, live_turn_order: [0, 1, 2], players: players(3, 4), objects: [card('h1', 'alpha', hand())] });
-  // A resume read carries no events, so its cards are never called draws.
-  const log = read(a, b, c);
-  assert.deepEqual(lines(log), ['Seat 3: Put a card into hand from the library', 'You: Put [Alpha] into hand from the library']);
-  const rounds = liveLogPanel(log, log.view!, metadata).turns;
-  assert.deepEqual(rounds.map((r) => [r.label, r.turns?.map((t) => t.label)]), [['Round 1', ['Seat 3']], ['Round 2', ['You']]]);
+test('a gap (a resume or a skipped stretch: no events) names no move, says once that plays are missing and keeps counts', () => {
+  const players = (cards: number, life = '40') => [seat(0), seat(1, { hand_count: cards, life })];
+  const [a, b] = steps(view({ active: 1, players: players(3) }), view({ active: 1, players: players(2, '37'), objects: [card('g1', 'bear', yard(1), 1)] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { cursor: b!.cursor, observation: b!.observation }])), ['Seat 2: Some plays aren\'t listed', 'Seat 2: Lost 3 life (37)']);
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, b!])), ['Seat 2: Discarded [Bear]', 'Seat 2: Lost 3 life (37)']);
+});
+
+test('one resolution\'s like results for several players read in APNAP order and their shuffles as one line', () => {
+  const order = { active: 1, live_turn_order: [0, 1, 2], players: [seat(0), seat(1), seat(2)] };
+  const a = view({ ...order, stack: [spell('', 1, { handle: 'k', spell: null, ability: { handle: 'k', oracle_id: 'relic', ability: { ability: 'printed', index: 0 }, source: { announced: 'r', current: 'r' } } })], objects: [card('r', 'relic', field, 1)] });
+  const lands = [card('l0', 'land', field, 0), card('l1', 'land', field, 1), card('l2', 'land', field, 2)];
+  const b = view({ ...order, objects: [card('r', 'relic', field, 1), ...lands], players: [0, 1, 2].map((p) => seat(p, { library_shuffles: 1 })) });
+  const put = (successor: string, owner: number) => ({ kind: 'moved' as const, from: { zone: 'library' as const, owner }, to: field, successor });
+  const [first, second] = steps(a, b);
+  assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...second!, events: [put('l0', 0), put('l2', 2), put('l1', 1),
+    { kind: 'departed', handle: 'k', outcome: { result: 'resolved' }, destination: null }] }])), ['Seat 2: Put [Plain Land] onto the battlefield from the library',
+    'Seat 3: Put [Plain Land] onto the battlefield from the library', 'You: Put [Plain Land] onto the battlefield from the library',
+    'Seat 2: Each player shuffled their library', 'Seat 2: [Relic] ability resolved']);
 });
 const exile: Zone = { zone: 'exile' };
 test('face-down cards pair by a shared identity, or as a face-down spell resolving', () => {
@@ -331,6 +340,13 @@ test('face-down cards pair by a shared identity, or as a face-down spell resolvi
   const e = view({ turn: 4, active: 1, step: 'upkeep', players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] });
   const f = view({ turn: 4, active: 1, objects: [card('x1', '', field, 1, down)], players: [seat(0), seat(1, { hand_count: 4, library_count: 49 })] });
   assert.deepEqual(lines(readDraws([[1, 1]], e, f)).map((l) => l.replace(/\[.*\]/, '[card]')), ['Seat 2: Drew a card', 'Seat 2: Put [card] onto the battlefield']);
+  // A face-down source revealed as it left names its trigger by the card the row names (CR 708.9), after the reveal.
+  const trigger = { kind: 'pushed' as const, handle: 't', controller: 1, triggered: { handle: 't', oracle_id: 'bear', ability: { origin: 'intrinsic' as const, index: 0 }, source: { announced: 'x2', current: null } } };
+  const [up, gone] = steps(view({ active: 1, objects: [card('x2', '', field, 1, down)] }),
+    view({ active: 1, objects: [card('e3', 'bear', exile, 1)], stack: [spell('', 1, { handle: 't', spell: null, triggered: trigger.triggered })] }));
+  const reveal = { kind: 'revealed' as const, player: 1, from: { zone: 'battlefield' as const }, cards: ['bear'], source: null, looked: false };
+  assert.deepEqual(lines(observeLog(null, 'match', [up!, { ...gone!, events: [reveal, trigger] }])).filter((l) => /triggered|Revealed/.test(l)),
+    ['Seat 2: Revealed from the battlefield: [Bear]', 'Seat 2: [Bear] triggered']);
 });
 test('core\'s damage reads per hit before the life it costs, a line per life change; one source\'s alike hits in a resolution say each; a face-down exile reads the zone core names', () => {
   const objects = [card('x', 'alpha', field), card('w', 'alpha', field), card('v', 'alpha', field), card('y', 'bravo', field)], down = { face_down: true } as Partial<VisibleObject>, exile: Zone = { zone: 'exile' };
