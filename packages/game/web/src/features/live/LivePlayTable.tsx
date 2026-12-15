@@ -705,11 +705,20 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const tapReserved = new Map(produce?.tapped.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   // Core's proposed taps not yet reserved, by the symbol core assigned
   // ("1" for generic): marked like a suggested mana source until a run pays.
-  const tapSuggest = new Map<string, string[]>();
-  for (const { candidate, symbol } of useFill && !running ? staging?.taps ?? [] : []) {
+  const tapSuggest = new Map<string, string[]>(), tapVia = new Map<string, string>();
+  for (const { candidate, pay } of useFill && !running ? staging?.taps ?? [] : []) {
     const id = objectAt(candidate);
-    if (id && symbol && !tapReserved.has(id)) tapSuggest.set(id, [...tapSuggest.get(id) ?? [], symbol === 'generic' ? '1' : symbol.color]);
+    if (id && pay && !tapReserved.has(id)) {
+      tapSuggest.set(id, [...tapSuggest.get(id) ?? [], pay.symbol === 'generic' ? '1' : pay.symbol.color]);
+      tapVia.set(id, pay.via);
+    }
   }
+  // An artifact creature under both convoke and improvise names the keyword
+  // core assigned it; any other payer uses the spell's verb.
+  const tapVerb = (id: string) => {
+    const via = tapReserved.get(id)?.pay?.via ?? tapVia.get(id);
+    return via && new Set(tapPayers.get(id)?.pays.map(p => p.via)).size > 1 ? (via === 'convoke' ? 'Convoke' : 'Improvise') : alternative ?? 'Tap';
+  };
   const reserveTaps = (picks: NonNullable<typeof produce>['tapped']) => {
     if (manual.length && carryKey) setEdit({ key: carryKey, picks: manual, chooser: null, from: identity });
     respond({ answer: 'pay', pay: { step: 'tap', picks: picks.map(({ candidate }) => ({ candidate })) } });
@@ -919,7 +928,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         if (running) return [];
         if (sources) return current && !insufficient ? [
           ...available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => chooseSource(id, true) }] : [],
-          ...tapPayers.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${alternative ?? 'tap'}` : alternative ?? 'Tap', onSelect: () => tapFor(id) }] : [],
+          ...tapPayers.has(id) ? [{ id: 'tap', label: tapReserved.has(id) ? `Undo ${tapVerb(id)}` : tapVerb(id), onSelect: () => tapFor(id) }] : [],
           // A stack's face is a free copy; a reserved copy under it is taken back here.
           ...((held) => held && !tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${alternative ?? 'tap'}`, onSelect: () => tapFor(held) }] : [])(group.find((g) => tapReserved.has(g))),
         ] : [];
@@ -996,8 +1005,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (sources) {
         if (!insufficient && tapsOnClick(id)) return tapReserved.has(id)
-          ? { label: `Undo ${alternative ?? 'tap'}`, grouped: true, quiet: true, picked: true }
-          : { label: alternative ?? 'Tap', grouped: true, ...(tapSuggest.has(id) && { suggest: tapSuggest.get(id)! }) };
+          ? { label: `Undo ${tapVerb(id)}`, grouped: true, quiet: true, picked: true }
+          : { label: tapVerb(id), grouped: true, ...(tapSuggest.has(id) && { suggest: tapSuggest.get(id)! }) };
         if (insufficient || !available.has(id)) return null;
         const committed = staged.find(p => p.plan.source === id);
         if (committed) return { label: `Undo ${nameOf(id)} ${committed.mana.join(' ')}`, grouped: true, quiet: true, output: committed.mana, locked: !!committed.effect };

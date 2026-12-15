@@ -1074,7 +1074,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
                 &d,
                 tap(vec![TapPick {
                     candidate,
-                    symbol: None,
+                    pay: None,
                 }]),
             );
             push_r(&mut out, g.fork());

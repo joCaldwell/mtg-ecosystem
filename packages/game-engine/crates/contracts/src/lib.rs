@@ -3027,9 +3027,13 @@ impl Definition {
             .iter()
             .filter_map(|s| match &s.effect {
                 kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::SpellAbility(grant),
+                    rule:
+                        kir::StaticRule::SpellAbility(kir::SpellAbilityGrant {
+                            gives: kir::SpellRuleGift::Trigger { ability },
+                            ..
+                        }),
                     ..
-                } => Some(&grant.ability),
+                } => Some(ability),
                 _ => None,
             })
     }

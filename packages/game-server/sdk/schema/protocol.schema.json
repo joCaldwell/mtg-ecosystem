@@ -1104,6 +1104,31 @@
         ],
         "type": "string"
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPick": {
         "additionalProperties": false,
         "properties": {
@@ -1112,10 +1137,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -5495,6 +5520,31 @@
           }
         ]
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPick": {
         "additionalProperties": false,
         "properties": {
@@ -5503,10 +5553,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -17510,6 +17560,24 @@
               "gift"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.51a, 702.126a: the spell has convoke or improvise while it is\non the stack, so tap payers pay its total cost as if printed. (D) An\ninstalled rule gives it only as `next` until a card needs a lasting one.",
+            "properties": {
+              "gift": {
+                "const": "tap_payment",
+                "type": "string"
+              },
+              "keyword": {
+                "$ref": "#/definitions/TapKeyword"
+              }
+            },
+            "required": [
+              "gift",
+              "keyword"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -18546,9 +18614,6 @@
             "additionalProperties": false,
             "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
             "properties": {
-              "ability": {
-                "$ref": "#/definitions/TriggeredAbility"
-              },
               "caster": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -18561,6 +18626,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "gives": {
+                "$ref": "#/definitions/SpellRuleGift"
               },
               "nth": {
                 "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
@@ -18583,7 +18651,7 @@
               "rule",
               "caster",
               "spells",
-              "ability"
+              "gives"
             ],
             "type": "object"
           },
@@ -18661,6 +18729,14 @@
           "legendary",
           "basic",
           "snow"
+        ],
+        "type": "string"
+      },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
         ],
         "type": "string"
       },
@@ -25043,6 +25119,31 @@
           }
         ]
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPick": {
         "additionalProperties": false,
         "properties": {
@@ -25052,10 +25153,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -40499,6 +40600,24 @@
               "gift"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.51a, 702.126a: the spell has convoke or improvise while it is\non the stack, so tap payers pay its total cost as if printed. (D) An\ninstalled rule gives it only as `next` until a card needs a lasting one.",
+            "properties": {
+              "gift": {
+                "const": "tap_payment",
+                "type": "string"
+              },
+              "keyword": {
+                "$ref": "#/definitions/TapKeyword"
+              }
+            },
+            "required": [
+              "gift",
+              "keyword"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -41537,9 +41656,6 @@
             "additionalProperties": false,
             "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
             "properties": {
-              "ability": {
-                "$ref": "#/definitions/TriggeredAbility"
-              },
               "caster": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -41552,6 +41668,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "gives": {
+                "$ref": "#/definitions/SpellRuleGift"
               },
               "nth": {
                 "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
@@ -41575,7 +41694,7 @@
               "rule",
               "caster",
               "spells",
-              "ability"
+              "gives"
             ],
             "type": "object"
           },
@@ -41656,9 +41775,34 @@
         ],
         "type": "string"
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPayer": {
         "additionalProperties": false,
-        "description": "A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).",
+        "description": "A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).",
         "properties": {
           "candidate": {
             "description": "Index of an object candidate, independent of its mana abilities.",
@@ -41669,7 +41813,7 @@
           },
           "pays": {
             "items": {
-              "$ref": "#/definitions/TapSymbol"
+              "$ref": "#/definitions/TapPay"
             },
             "type": "array"
           }
@@ -41706,10 +41850,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -61998,6 +62142,24 @@
               "gift"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.51a, 702.126a: the spell has convoke or improvise while it is\non the stack, so tap payers pay its total cost as if printed. (D) An\ninstalled rule gives it only as `next` until a card needs a lasting one.",
+            "properties": {
+              "gift": {
+                "const": "tap_payment",
+                "type": "string"
+              },
+              "keyword": {
+                "$ref": "#/definitions/TapKeyword"
+              }
+            },
+            "required": [
+              "gift",
+              "keyword"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -63036,9 +63198,6 @@
             "additionalProperties": false,
             "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
             "properties": {
-              "ability": {
-                "$ref": "#/definitions/TriggeredAbility"
-              },
               "caster": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -63051,6 +63210,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "gives": {
+                "$ref": "#/definitions/SpellRuleGift"
               },
               "nth": {
                 "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
@@ -63074,7 +63236,7 @@
               "rule",
               "caster",
               "spells",
-              "ability"
+              "gives"
             ],
             "type": "object"
           },
@@ -63171,9 +63333,34 @@
         ],
         "type": "string"
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPayer": {
         "additionalProperties": false,
-        "description": "A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).",
+        "description": "A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).",
         "properties": {
           "candidate": {
             "description": "Index of an object candidate, independent of its mana abilities.",
@@ -63184,7 +63371,7 @@
           },
           "pays": {
             "items": {
-              "$ref": "#/definitions/TapSymbol"
+              "$ref": "#/definitions/TapPay"
             },
             "type": "array"
           }
@@ -63221,10 +63408,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"

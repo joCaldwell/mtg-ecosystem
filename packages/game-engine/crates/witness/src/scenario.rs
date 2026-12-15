@@ -748,7 +748,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 .into_iter()
                 .map(|c| TapPick {
                     candidate: d.index(&Candidate::Object { object: g.obj(c) }).unwrap(),
-                    symbol: None,
+                    pay: None,
                 })
                 .collect();
             let pay = PayAnswer::Tap { picks };

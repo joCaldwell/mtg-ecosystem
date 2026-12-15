@@ -335,8 +335,8 @@ fn pay(
             if !tapped.iter().map(object).eq(sent.into_iter().map(Some))
                 || !tapped
                     .iter()
-                    .map(|p| p.symbol)
-                    .eq(paying.taps.iter().map(|p| p.symbol))
+                    .map(|p| p.pay)
+                    .eq(paying.taps.iter().map(|p| p.pay))
             {
                 return None;
             }
