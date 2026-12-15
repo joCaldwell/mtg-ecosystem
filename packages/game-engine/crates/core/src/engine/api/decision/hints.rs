@@ -118,12 +118,18 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             {
                 return None;
             }
-            let cost = txn
-                .quote_cast_cost(player, &txn.handle_for(player, *card).ok()?, None)
-                .ok()?;
+            let handle = txn.handle_for(player, *card).ok()?;
+            let cost = txn.quote_cast_cost(player, &handle, None).ok()?;
             // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
             let keywords = payments::proposed_tap_keywords(txn, player, *card, def).ok()?;
-            short(txn, player, def, keywords, &cost, mana)?.then_some(i as u32)
+            // CR 601.2c, 601.2f: targets are announced before the total, so a
+            // reduction that counts them can still drop this bound; leave the
+            // cast unmarked, as `activation_quote` does for abilities.
+            (short(txn, player, def, keywords, &cost, mana)?
+                && !txn
+                    .cast_cost_reduced_by_targets(player, &handle, CardFace::Front)
+                    .ok()?)
+            .then_some(i as u32)
         })
         .collect();
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })

@@ -22,6 +22,7 @@ import { artOf, decisionImage, seatTones, stackAliases, type LiveTableModel, typ
 import { heldSeat, type BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
+import { useBoardFocus, useDecisionBoard } from './board-focus.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
 import { formStart, liveControl, liveForm, manaSplit, splitAmounts } from './live-form.tsx';
 import { LiveBar, type LiveBack, type LivePassed, type LivePrimary, type PassOffer } from './LiveBar.tsx';
@@ -62,7 +63,7 @@ export interface LiveBeats {
 }
 
 export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, beats }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, ended = false, winner, beats }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -129,6 +130,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly menuNote?: ReactNode;
   /** The game is over or stopped: the bar says so ("Seat 4 wins") in place of who acts. */
   readonly over?: string | null;
+  /** The rules ended the game (a pause or stop does not): the felt shows the
+   * winner's board, none on a draw, and the stack shows empty. */
+  readonly ended?: boolean;
+  readonly winner?: number | undefined;
   /** Resolution beats; without them the stack snaps to each view. */
   readonly beats?: LiveBeats | undefined;
 }) {
@@ -157,7 +162,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const scope = useRef<HTMLDivElement>(null);
   const effectsId = useId();
   const [hot, setHot] = useState<string | null>(null);
-  const [focus, setFocus] = useState<string | null>(null);
+  const boardFocus = useBoardFocus({ turn: view.turn.number, active: view.turn_owner, viewer: view.viewer, out: !!model.player.out, ended, winner });
+  const { focus, setFocus } = boardFocus;
   // A spell's object handle finds the stack card that shows it.
   const aliases = useMemo(() => stackAliases(view), [view]);
   const cardAt = (id: string) => cards.get(id) ?? cards.get(aliases.get(id) ?? '');
@@ -428,31 +434,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // decision; the viewer may look elsewhere after. Mixed boards keep the chips.
   const splitBoards = splitOn && current ? new Set([...splitOn.at.keys()].map((id) => opponentCards.get(id) ?? null)) : null;
   const splitBoard = splitBoards?.size === 1 ? [...splitBoards][0]! : undefined;
-  const splitShown = useRef('');
-  useEffect(() => {
-    if (splitBoard === undefined || splitShown.current === identity) return;
-    splitShown.current = identity;
-    setFocus(splitBoard);
-  }, [identity, splitBoard]);
   // So does a pick whose every candidate sits on one other seat's board, such
   // as a set kept for that player; the table comes back to the viewer's own
   // board when the decision moves on, unless they looked elsewhere.
   const pickBoards = current && pick && asked?.reason.reason !== 'priority'
     ? new Set(pick.options.map((option) => (option.handle ? opponentCards.get(option.handle) : undefined) ?? null)) : null;
   const pickBoard = pickBoards?.size === 1 ? [...pickBoards][0] : null;
-  const pickOpened = useRef<{ identity: string; board: string } | null>(null);
-  useEffect(() => {
-    const opened = pickOpened.current;
-    if (pickBoard) {
-      if (opened?.identity === identity) return;
-      pickOpened.current = { identity, board: pickBoard };
-      setFocus(pickBoard);
-    } else if (opened && splitBoard === undefined && (opened.identity !== identity || (!current && request?.player !== view.viewer))) {
-      // Moved on: a new decision, or another seat's turn to decide.
-      pickOpened.current = null;
-      setFocus((focus) => (focus === opened.board ? null : focus));
-    }
-  }, [identity, pickBoard, splitBoard, current, request?.player, view.viewer]);
+  useDecisionBoard(identity, splitBoard, pickBoard, !current && request?.player !== view.viewer, boardFocus);
   // A pick whose every candidate is an object on the stack, open until a
   // single pick is made: a narrow table opens its stack list for it (PlayAdapter.stackChoice).
   const stackCards = new Set(model.stack?.cards.map((card) => card.id));
@@ -1722,7 +1710,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
   // The stack holds the panel open from its first object until the turn ends.
-  const [stackHeld, releaseStack] = useStackHold(view.stack.length > 0 || !!beat.stack?.length || stackOrder !== null, view.turn.number);
+  const [stackHeld, releaseStack] = useStackHold(!ended && (view.stack.length > 0 || !!beat.stack?.length || stackOrder !== null), ended ? 'ended' : view.turn.number);
   // A narrow table's stack peeks from the band: Effects then opens only when asked.
   const [stackPeeks, setStackPeeks] = useState(false);
   const effectsShown = effectsOpen || (stackHeld && !logOpen && !stackPeeks);
@@ -1740,8 +1728,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // Life and hand size a beat has still to land read as they were until then.
     const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
       ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
-    return beat.stack && held.stack ? { ...held, stack: { ...held.stack, cards: beat.stack } } : held;
-  }, [shown, acting, beat.stack, beat.owed]);
+    // An ended game's stack never resolves: the finished table shows none.
+    const cards = ended ? [] : beat.stack;
+    return cards && held.stack ? { ...held, stack: { ...held.stack, cards } } : held;
+  }, [shown, acting, beat.stack, beat.owed, ended]);
   // One overlay at a time: the attack count beside its seat, else a pile's cards beside it.
   // The panel takes most of the board's height, its cards readable.
   const splitCounts = splitAt && formDraft ? splitAt.colors.map((_, i) => Number(draftValue(formDraft, String(i)) || '0')) : [];

@@ -1167,9 +1167,8 @@ impl ContinuousKind {
                 Self::PoolSubtypes => "bound characteristic setter type or duration",
             });
         }
-        // CR 205.3d, 613.1d,f: two setters keep no end-less form until a
-        // whole card consumes it: creature subtypes alone ("becomes a
-        // Vampire in addition to its other types") and losing all abilities.
+        // CR 205.3d, 611.2a, 613.1d,f: resolving creature subtypes alone,
+        // ability loss and ability prohibition require a printed duration.
         if kind == Self::Setter && *until == Until::Indefinite {
             if !changes.is_empty()
                 && changes
@@ -1178,10 +1177,14 @@ impl ContinuousKind {
             {
                 return Some("creature subtypes duration");
             }
-            if changes
-                .iter()
-                .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
-            {
+            if changes.iter().any(|c| {
+                matches!(
+                    c,
+                    Change::RemoveAllAbilities { .. }
+                        | Change::RemoveKeywords { .. }
+                        | Change::ForbidKeywords { .. }
+                )
+            }) {
                 return Some("ability loss duration");
             }
         }
