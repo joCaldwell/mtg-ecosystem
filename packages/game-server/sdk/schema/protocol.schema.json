@@ -16181,24 +16181,6 @@
           },
           {
             "additionalProperties": false,
-            "description": "Tokens created under the static's controller's control.",
-            "properties": {
-              "event": {
-                "const": "create_tokens",
-                "type": "string"
-              },
-              "origin": {
-                "$ref": "#/definitions/ReplacementOrigin"
-              }
-            },
-            "required": [
-              "event",
-              "origin"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "Counters put on a controlled permanent: one kind, or any kind when\n`counter` is absent. An entering permanent's counters count (CR 122.6).",
             "properties": {
               "counter": {
@@ -18478,6 +18460,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 111.1, 614.1a, 614.16: \"If one or more [`tokens`] tokens would be\ncreated under your control, [change] instead.\" `tokens` admits only\n`Type`/`Subtype` atoms, read on the proposed token's copiable values;\nempty matches every token. Each instance applies once to each\ncreation (CR 614.5); the creator orders instances that don't commute\n(CR 616.1).",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/TokenChange"
+              },
+              "origin": {
+                "$ref": "#/definitions/ReplacementOrigin"
+              },
+              "rule": {
+                "const": "modify_tokens",
+                "type": "string"
+              },
+              "tokens": {
+                "items": {
+                  "$ref": "#/definitions/Atom"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rule",
+              "origin",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented. No admitted\nprevention effect has an additional effect, so none applies and no\nprevention shield is reduced.",
             "properties": {
               "event": {
@@ -18954,6 +18964,105 @@
         ],
         "type": "string"
       },
+      "TokenAugmentCount": {
+        "description": "The number of tokens a [`TokenChange::Augment`] adds.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "count": {
+                "const": "fixed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many\": the number of matching tokens.",
+            "properties": {
+              "count": {
+                "const": "that_many",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TokenChange": {
+        "description": "CR 614.1a, 614.6: how a token replacement changes the matching tokens of\none creation.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "\"twice/three times that many of those tokens\"",
+            "properties": {
+              "change": {
+                "const": "multiply",
+                "type": "string"
+              },
+              "factor": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "change",
+              "factor"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many [recipe] are created instead\": each matching token becomes\none of the recipe, entering as the replaced one would (CR 614.6).",
+            "properties": {
+              "change": {
+                "const": "substitute",
+                "type": "string"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"those tokens plus [count] [recipe] are created instead\".",
+            "properties": {
+              "change": {
+                "const": "augment",
+                "type": "string"
+              },
+              "count": {
+                "$ref": "#/definitions/TokenAugmentCount"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TokenPart": {
         "additionalProperties": false,
         "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
@@ -18968,6 +19077,80 @@
         "required": [
           "count",
           "token"
+        ],
+        "type": "object"
+      },
+      "TokenRecipe": {
+        "additionalProperties": false,
+        "description": "CR 111.3–4, 111.10: the whole set of characteristics a token-creating\neffect defines, its \"text\". A token has nothing the recipe leaves out.",
+        "properties": {
+          "abilities": {
+            "$ref": "#/definitions/PrintedAbilities"
+          },
+          "additional_types": {
+            "items": {
+              "$ref": "#/definitions/CardKind"
+            },
+            "type": "array"
+          },
+          "all_creature_types": {
+            "description": "CR 702.73a: the token has changeling.",
+            "type": "boolean"
+          },
+          "colors": {
+            "items": {
+              "$ref": "#/definitions/Color"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/definitions/CardKind"
+          },
+          "legendary": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "CR 111.4: without a name, the token is named for its subtypes plus\n\"Token\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 608.2h: \"X/X ... where X is ...\" is read once, as the token is\ncreated; the created token's recipe holds the fixed result."
+          },
+          "snow": {
+            "type": "boolean"
+          },
+          "subtypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "toughness": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "subtypes",
+          "colors"
         ],
         "type": "object"
       },
@@ -37854,24 +38037,6 @@
           },
           {
             "additionalProperties": false,
-            "description": "Tokens created under the static's controller's control.",
-            "properties": {
-              "event": {
-                "const": "create_tokens",
-                "type": "string"
-              },
-              "origin": {
-                "$ref": "#/definitions/ReplacementOrigin"
-              }
-            },
-            "required": [
-              "event",
-              "origin"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "Counters put on a controlled permanent: one kind, or any kind when\n`counter` is absent. An entering permanent's counters count (CR 122.6).",
             "properties": {
               "counter": {
@@ -41520,6 +41685,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 111.1, 614.1a, 614.16: \"If one or more [`tokens`] tokens would be\ncreated under your control, [change] instead.\" `tokens` admits only\n`Type`/`Subtype` atoms, read on the proposed token's copiable values;\nempty matches every token. Each instance applies once to each\ncreation (CR 614.5); the creator orders instances that don't commute\n(CR 616.1).",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/TokenChange"
+              },
+              "origin": {
+                "$ref": "#/definitions/ReplacementOrigin"
+              },
+              "rule": {
+                "const": "modify_tokens",
+                "type": "string"
+              },
+              "tokens": {
+                "items": {
+                  "$ref": "#/definitions/Atom"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rule",
+              "origin",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented. No admitted\nprevention effect has an additional effect, so none applies and no\nprevention shield is reduced.",
             "properties": {
               "event": {
@@ -42090,6 +42283,105 @@
         ],
         "type": "string"
       },
+      "TokenAugmentCount": {
+        "description": "The number of tokens a [`TokenChange::Augment`] adds.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "count": {
+                "const": "fixed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many\": the number of matching tokens.",
+            "properties": {
+              "count": {
+                "const": "that_many",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TokenChange": {
+        "description": "CR 614.1a, 614.6: how a token replacement changes the matching tokens of\none creation.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "\"twice/three times that many of those tokens\"",
+            "properties": {
+              "change": {
+                "const": "multiply",
+                "type": "string"
+              },
+              "factor": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "change",
+              "factor"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many [recipe] are created instead\": each matching token becomes\none of the recipe, entering as the replaced one would (CR 614.6).",
+            "properties": {
+              "change": {
+                "const": "substitute",
+                "type": "string"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"those tokens plus [count] [recipe] are created instead\".",
+            "properties": {
+              "change": {
+                "const": "augment",
+                "type": "string"
+              },
+              "count": {
+                "$ref": "#/definitions/TokenAugmentCount"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TokenPart": {
         "additionalProperties": false,
         "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
@@ -42104,6 +42396,80 @@
         "required": [
           "count",
           "token"
+        ],
+        "type": "object"
+      },
+      "TokenRecipe": {
+        "additionalProperties": false,
+        "description": "CR 111.3–4, 111.10: the whole set of characteristics a token-creating\neffect defines, its \"text\". A token has nothing the recipe leaves out.",
+        "properties": {
+          "abilities": {
+            "$ref": "#/definitions/PrintedAbilities"
+          },
+          "additional_types": {
+            "items": {
+              "$ref": "#/definitions/CardKind"
+            },
+            "type": "array"
+          },
+          "all_creature_types": {
+            "description": "CR 702.73a: the token has changeling.",
+            "type": "boolean"
+          },
+          "colors": {
+            "items": {
+              "$ref": "#/definitions/Color"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/definitions/CardKind"
+          },
+          "legendary": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "CR 111.4: without a name, the token is named for its subtypes plus\n\"Token\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 608.2h: \"X/X ... where X is ...\" is read once, as the token is\ncreated; the created token's recipe holds the fixed result."
+          },
+          "snow": {
+            "type": "boolean"
+          },
+          "subtypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "toughness": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "subtypes",
+          "colors"
         ],
         "type": "object"
       },
@@ -59502,24 +59868,6 @@
           },
           {
             "additionalProperties": false,
-            "description": "Tokens created under the static's controller's control.",
-            "properties": {
-              "event": {
-                "const": "create_tokens",
-                "type": "string"
-              },
-              "origin": {
-                "$ref": "#/definitions/ReplacementOrigin"
-              }
-            },
-            "required": [
-              "event",
-              "origin"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "Counters put on a controlled permanent: one kind, or any kind when\n`counter` is absent. An entering permanent's counters count (CR 122.6).",
             "properties": {
               "counter": {
@@ -63134,6 +63482,34 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 111.1, 614.1a, 614.16: \"If one or more [`tokens`] tokens would be\ncreated under your control, [change] instead.\" `tokens` admits only\n`Type`/`Subtype` atoms, read on the proposed token's copiable values;\nempty matches every token. Each instance applies once to each\ncreation (CR 614.5); the creator orders instances that don't commute\n(CR 616.1).",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/TokenChange"
+              },
+              "origin": {
+                "$ref": "#/definitions/ReplacementOrigin"
+              },
+              "rule": {
+                "const": "modify_tokens",
+                "type": "string"
+              },
+              "tokens": {
+                "items": {
+                  "$ref": "#/definitions/Atom"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rule",
+              "origin",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented. No admitted\nprevention effect has an additional effect, so none applies and no\nprevention shield is reduced.",
             "properties": {
               "event": {
@@ -63720,6 +64096,105 @@
         ],
         "type": "string"
       },
+      "TokenAugmentCount": {
+        "description": "The number of tokens a [`TokenChange::Augment`] adds.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "count": {
+                "const": "fixed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many\": the number of matching tokens.",
+            "properties": {
+              "count": {
+                "const": "that_many",
+                "type": "string"
+              }
+            },
+            "required": [
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TokenChange": {
+        "description": "CR 614.1a, 614.6: how a token replacement changes the matching tokens of\none creation.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "\"twice/three times that many of those tokens\"",
+            "properties": {
+              "change": {
+                "const": "multiply",
+                "type": "string"
+              },
+              "factor": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "change",
+              "factor"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"that many [recipe] are created instead\": each matching token becomes\none of the recipe, entering as the replaced one would (CR 614.6).",
+            "properties": {
+              "change": {
+                "const": "substitute",
+                "type": "string"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"those tokens plus [count] [recipe] are created instead\".",
+            "properties": {
+              "change": {
+                "const": "augment",
+                "type": "string"
+              },
+              "count": {
+                "$ref": "#/definitions/TokenAugmentCount"
+              },
+              "recipe": {
+                "$ref": "#/definitions/TokenRecipe"
+              }
+            },
+            "required": [
+              "change",
+              "recipe",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TokenPart": {
         "additionalProperties": false,
         "description": "CR 111.1, 111.4: one quantity and its own token characteristics.",
@@ -63734,6 +64209,80 @@
         "required": [
           "count",
           "token"
+        ],
+        "type": "object"
+      },
+      "TokenRecipe": {
+        "additionalProperties": false,
+        "description": "CR 111.3–4, 111.10: the whole set of characteristics a token-creating\neffect defines, its \"text\". A token has nothing the recipe leaves out.",
+        "properties": {
+          "abilities": {
+            "$ref": "#/definitions/PrintedAbilities"
+          },
+          "additional_types": {
+            "items": {
+              "$ref": "#/definitions/CardKind"
+            },
+            "type": "array"
+          },
+          "all_creature_types": {
+            "description": "CR 702.73a: the token has changeling.",
+            "type": "boolean"
+          },
+          "colors": {
+            "items": {
+              "$ref": "#/definitions/Color"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/definitions/CardKind"
+          },
+          "legendary": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "CR 111.4: without a name, the token is named for its subtypes plus\n\"Token\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 608.2h: \"X/X ... where X is ...\" is read once, as the token is\ncreated; the created token's recipe holds the fixed result."
+          },
+          "snow": {
+            "type": "boolean"
+          },
+          "subtypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "toughness": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "subtypes",
+          "colors"
         ],
         "type": "object"
       },

@@ -840,7 +840,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
             g.reply(&d, ans);
         }
         // A card names its object, or the replacement it is the source of.
-        "pickc" => {
+        "pickc" | "orderc" => {
             let d = next_checked(g);
             let ids: Vec<u32> = resolve_card_list(g, rest)
                 .into_iter()
@@ -895,14 +895,6 @@ fn run_cmd(g: &mut Game, raw: &str) {
                     order: parse_u32_list(rest),
                 },
             );
-        }
-        "orderc" => {
-            let d = next_checked(g);
-            let order = resolve_card_list(g, rest)
-                .into_iter()
-                .map(|c| d.index(&Candidate::Object { object: g.obj(c) }).unwrap())
-                .collect();
-            g.reply(&d, Answer::Order { order });
         }
         "inst" => {
             let d = next_checked(g);
