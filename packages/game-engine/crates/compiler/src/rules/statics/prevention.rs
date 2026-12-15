@@ -227,11 +227,7 @@ pub(super) fn static_prevention(p: &ast::DamagePrevention) -> Result<StaticAbili
         None => None,
         Some(after) => Some(crate::rules::verbs::prevention::follow_up(
             after,
-            PlayerExpr::Is {
-                who: Ref::Controller {
-                    role: kir::ControllerRole::StaticController,
-                },
-            },
+            PlayerExpr::static_controller(),
             crate::rules::verbs::prevention::FollowUpObject::Source,
         )?),
     };
