@@ -43979,6 +43979,48 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.",
+            "properties": {
+              "change": {
+                "const": "remove_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 113.11): the object loses these keywords and cannot gain them.",
+            "properties": {
+              "change": {
+                "const": "forbid_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6 (CR 113.10, 613.1f).",
             "properties": {
               "change": {
@@ -44261,6 +44303,36 @@
           "designation",
           "owner",
           "to_command"
+        ],
+        "type": "object"
+      },
+      "VisibleCostChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/SpellCostChange"
+              }
+            ],
+            "description": "CR 601.2f, 602.2b: the full change before applying any floor."
+          },
+          "gone": {
+            "description": "CR 400.7: the maker has since left its zone.",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "CR 400.2: the maker's handle disclosed to this viewer at lock time, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "gone",
+          "change"
         ],
         "type": "object"
       },
@@ -45879,6 +45951,13 @@
           "copy": {
             "type": "boolean"
           },
+          "cost_changes": {
+            "description": "CR 601.2f, 602.2b: changes to the spell or activation in lock order.",
+            "items": {
+              "$ref": "#/definitions/VisibleCostChange"
+            },
+            "type": "array"
+          },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
             "items": {
@@ -45980,6 +46059,17 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
+          },
+          "tax": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 903.8: commander tax included in the locked cost before reductions."
           },
           "triggered": {
             "anyOf": [
@@ -65709,6 +65799,48 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.",
+            "properties": {
+              "change": {
+                "const": "remove_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 6 (CR 113.11): the object loses these keywords and cannot gain them.",
+            "properties": {
+              "change": {
+                "const": "forbid_keywords",
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6 (CR 113.10, 613.1f).",
             "properties": {
               "change": {
@@ -65991,6 +66123,36 @@
           "designation",
           "owner",
           "to_command"
+        ],
+        "type": "object"
+      },
+      "VisibleCostChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/SpellCostChange"
+              }
+            ],
+            "description": "CR 601.2f, 602.2b: the full change before applying any floor."
+          },
+          "gone": {
+            "description": "CR 400.7: the maker has since left its zone.",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "CR 400.2: the maker's handle disclosed to this viewer at lock time, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "gone",
+          "change"
         ],
         "type": "object"
       },
@@ -67692,6 +67854,13 @@
           "copy": {
             "type": "boolean"
           },
+          "cost_changes": {
+            "description": "CR 601.2f, 602.2b: changes to the spell or activation in lock order.",
+            "items": {
+              "$ref": "#/definitions/VisibleCostChange"
+            },
+            "type": "array"
+          },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
             "items": {
@@ -67793,6 +67962,17 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
+          },
+          "tax": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 903.8: commander tax included in the locked cost before reductions."
           },
           "triggered": {
             "anyOf": [

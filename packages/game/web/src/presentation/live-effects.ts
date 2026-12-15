@@ -63,12 +63,14 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
   const ends = effectDuration(effect, names, source.name);
   const said = effectBody(effect, names, source.name);
   const card = (handle: string) => names.card?.(handle) ?? handle;
+  // An effect on its own source alone reads "→ itself", not its name twice.
+  const own = effect.origin.source.current, itself = !!own && said.cards?.length === 1 && said.cards[0] === own && said.affects === names.object(own);
   return {
     id: effect.handle,
     text: said.text,
     source,
     by: byOther(effect.origin.controller, names),
-    affects: said.affects ?? null,
+    affects: itself ? 'itself' : said.affects ?? null,
     ends: ends.ends,
     endsLabel: ends.label,
     duration: ends.inline,
@@ -176,6 +178,8 @@ function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
     }
     case 'add_keywords': return change.keywords.length ? 'up' : 'other';
     case 'grant_ability': return 'up';
+    case 'remove_keywords':
+    case 'forbid_keywords':
     case 'remove_all_abilities': return 'down';
     case 'controller': case 'owners': return 'control';
     default: return 'other';
@@ -478,6 +482,10 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     }
     case 'add_keywords':
       return change.keywords.length ? `${verb('gains', 'gain')} ${list(granted(change.keywords))}` : null;
+    case 'remove_keywords':
+      return change.keywords.length ? `${verb('loses', 'lose')} ${list(change.keywords.map(keyword))}` : null;
+    case 'forbid_keywords':
+      return change.keywords.length ? `can’t have ${alternatives(change.keywords.map(keyword))}` : null;
     case 'grant_ability':
       return `${verb('gains', 'gain')} an ability`;
     case 'remove_all_abilities':

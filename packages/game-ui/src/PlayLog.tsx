@@ -25,6 +25,8 @@ export interface PlayLogLine {
   readonly parts: readonly PlayLogPart[];
   /** The objects pointing at the line lights on the table. */
   readonly lights?: { readonly cards?: readonly string[]; readonly seats?: readonly string[] } | undefined;
+  /** Its closing " ×N" counts objects new to each line, so repeats add up. */
+  readonly adds?: true | undefined;
 }
 /** Called with a line its `lights` while it is pointed at, and null after. */
 type Light = ((line: PlayLogLine | null) => void) | undefined;

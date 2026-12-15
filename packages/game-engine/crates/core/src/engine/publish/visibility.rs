@@ -782,6 +782,14 @@ fn trigger_handle(txn: &RulesTxn, viewer: PlayerId, id: TriggerId) -> Option<&Tr
         .get(&id)
 }
 
+/// CR 400.2, 400.7: capture only aliases disclosed for this incarnation.
+pub(in crate::engine) fn disclosed_object_handles(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> [Option<StoredObjectHandle>; 4] {
+    std::array::from_fn(|seat| disclosed_trigger_object(txn, PlayerId(seat as u8), object).cloned())
+}
+
 fn disclosed_trigger_object(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -2239,7 +2247,26 @@ fn project_stack_entry<
             })
         })
         .transpose()?;
+    let (tax, cost_changes) = instance
+        .cost_lock
+        .as_ref()
+        .map(|lock| {
+            let (increases, changes) = lock.reasons();
+            let tax = (*increases != Quantity::zero()).then(|| increases.clone());
+            let rows = changes
+                .iter()
+                .map(|row| VisibleCostChange {
+                    source: row.handles[viewer.0 as usize].as_ref().map(O::from),
+                    gone: txn.current(row.source).is_err(),
+                    change: row.change.clone(),
+                })
+                .collect();
+            (tax, rows)
+        })
+        .unwrap_or_default();
     Ok(VisibleStackEntry {
+        cost_changes,
+        tax,
         paid_costs,
         mode_mask: chosen_modes
             .as_ref()

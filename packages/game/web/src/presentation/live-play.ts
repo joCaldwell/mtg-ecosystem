@@ -412,7 +412,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       const print = origin.oracle_id ? printed.cards.get(origin.oracle_id) : undefined;
       const single = print?.faces.length === 1 ? print.faces[0] : undefined;
       const face = object ? faceOf(object, printed, images) : null;
-      const shown = object && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack');
+      // Public zones only: the table or a pile lights it.
+      const shown = object && ['battlefield', 'stack', 'graveyard', 'exile', 'command'].includes(object.zone.zone);
       return {
         name: face?.name ?? print?.faces.map((f) => f.name).join(' // ') ?? 'Unidentified card',
         image: face ? face.image ?? null : single?.image_url ? images(single.image_url, 'hand') : null,

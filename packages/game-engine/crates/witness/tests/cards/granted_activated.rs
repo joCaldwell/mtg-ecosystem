@@ -1,4 +1,4 @@
-//! CR 113.7a, 113.10a, 201.5a, 302.6, 602.1a/5d, 608.2h, 611.2c, 613.1f/7, 701.21a, 702.6a/122a: granted activated abilities.
+//! CR 113.7a, 113.10a, 201.5a, 302.6, 602.1a/5d, 608.2h, 611.2c, 613.1f/7, 701.21a, 702.6a/122a, 708.2a: granted activated abilities.
 use mtg_contracts::kir::{Change, StaticEffect};
 use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId, testkit::*};
 use mtg_witness::{check, exec, record, reject_forged, setup};
@@ -15,6 +15,7 @@ const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 const HERD_HEIRLOOM: &str = record!("78b6dd40-c182-4037-a4d3-9fd012b2c584");
 const LIGHTNING_VOLLEY: &str = record!("93b6083b-f49a-4641-b76f-8ccbec22f91d");
 const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
+const EXALTED_ANGEL: &str = record!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2");
 
 /// Identify the first quoted ability granted by a static on this card.
 pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
@@ -114,6 +115,22 @@ fn aura_granted_activated_abilities_and_last_known_grantor_state() {
         "settle_stack; chk dmg 4=1; play 5 t=0 pay=6,7; recover",
     );
     assert!(g.granted_activated_abilities(bears).is_empty() && offered_grants(&mut g).is_empty());
+
+    // CR 708.2a, 113.10a: a face-down creature activates its granted ability; the grantor's program resolves.
+    let mut g = setup(
+        &[HERMETIC_STUDY, EXALTED_ANGEL],
+        "any; 0H Exalted Angel; 0B Plains*3; 0H Hermetic Study; 0B Island*2; libs Island*8",
+    );
+    exec(
+        &mut g,
+        "cast_down 0; pay 1,2,3; settle; play 4 t=0 pay=5,6; next_turn; to_main 0",
+    );
+    let action = act_grant(g.obj(0), grant_of(&g, 4));
+    Driver::action(&mut g, action);
+    exec(
+        &mut g,
+        "t p1; settle_stack; chk life 1=39; chk face_down 0=y",
+    );
 
     // Archery Training: 2 arrow counters on Aura, Disenchant in response -> still deals 2 from last-known arrows.
     let mut g = setup(

@@ -115,10 +115,16 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             {
                 return None;
             }
-            let cost = txn
-                .quote_cast_cost(player, &txn.handle_for(player, *card).ok()?, None)
-                .ok()?;
-            short(txn, player, def, &cost, mana)?.then_some(i as u32)
+            let handle = txn.handle_for(player, *card).ok()?;
+            let cost = txn.quote_cast_cost(player, &handle, None).ok()?;
+            // CR 601.2c, 601.2f: targets are announced before the total, so a
+            // reduction that counts them can still drop this bound; leave the
+            // cast unmarked, as `activation_quote` does for abilities.
+            (short(txn, player, def, &cost, mana)?
+                && !txn
+                    .cast_cost_reduced_by_targets(player, &handle, CardFace::Front)
+                    .ok()?)
+            .then_some(i as u32)
         })
         .collect();
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })

@@ -1869,6 +1869,10 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
             reads_only(s, &["what", "removal", "duration"])?;
             continuous::lose_abilities(cx, &e.what, &e.removal, e.duration.as_deref())
         }
+        E::CantHaveAbilities(e) => {
+            reads_only(s, &["what", "abilities", "duration"])?;
+            continuous::forbid_abilities(cx, &e.what, &e.abilities, e.duration.as_deref())
+        }
         E::Become(e) => {
             reads_only(s, &["what", "spec", "duration"])?;
             continuous::lower_become(cx, &e.what, &e.spec, e.duration.as_deref())
@@ -2295,7 +2299,6 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
         | E::SwitchPt(_)
-        | E::CantHaveAbilities(_)
         | E::PlayerGainAbilities(_)
         | E::LoseUnspentMana(_)
         | E::SetLifeTotal(_)

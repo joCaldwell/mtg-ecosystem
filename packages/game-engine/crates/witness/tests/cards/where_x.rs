@@ -11,6 +11,7 @@ const PAINFUL_TRUTHS: &str = record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2");
 const OBUUN: &str = record!("28fcf855-6372-4d6b-b3fd-76f85247f309");
 const AGONY_WARP: &str = record!("377c217b-ddad-4e1a-9122-f347113d3dfa");
 const BONEHOARD: &str = record!("83c69c05-173d-4c1b-9541-1dde474fef5f");
+const BEARER: &str = record!("7b600c0e-5ad2-48a2-a147-346ca78c8629");
 
 #[test]
 fn where_x_binds_amass_lki_power_and_history_amounts() {
@@ -55,22 +56,22 @@ fn where_x_binds_amass_lki_power_and_history_amounts() {
     assert_eq!(g.hand_cards(1).len(), hand1);
 
     // Painful Truths (2 colors -> draw 2, lose 2), Bonehoard (1 GY creature -> 1/1 Germ),
-    // Obuun (power 3 -> 3/3 animated Forest), Essence Pulse (+2 life -> -2/-2 kills Bears & Germ).
+    // Obuun (power 3 -> 3/3 animated Forest), Essence Pulse (+2 life -> -2/-2 kills Bears & Germ),
+    // Liliana's Standard Bearer (CR 700.4: only the Germ died under P0's control -> draw 1).
     let mut g = setup(
-        &[PAINFUL_TRUTHS, BONEHOARD, ESSENCE_PULSE, OBUUN],
+        &[PAINFUL_TRUTHS, BONEHOARD, ESSENCE_PULSE, OBUUN, BEARER],
         "any; seed=37; life 0=20; 0H Painful Truths; 0H Bonehoard; 0H Essence Pulse; \
          0B Obuun, Mul Daya Ancestor; 0B Forest; 0B Island*2; 0B Swamp*9; \
-         1B Grizzly Bears; 1G Grizzly Bears; libs Island*6",
+         1B Grizzly Bears; 1G Grizzly Bears; 0H Liliana's Standard Bearer; 0B Swamp*3; \
+         libs Island*6",
     );
     exec(&mut g, "play 0 pay=7,5,6 check; play 1 pay=8,9,10,11 check");
-    check(
-        &g,
-        "hand 0=3; life 0=18; tok 0:Phyrexian Germ Token=1; pt T0=1/1",
-    );
+    check(&g, "hand 0=4; life 0=18; tok 0:Phyrexian Germ Token=1");
     exec(&mut g, "to_choice; chk step=BeginCombat; t 4; settle");
-    check(&g, "pt 4=3/3");
+    check(&g, "pt 4=3/3; pt T0=1/1");
     exec(&mut g, "to Main2; play 2 pay=12,13,14,15 check");
     check(&g, "life 0=20; zone 16=G1; tok 0:Phyrexian Germ Token=0");
+    exec(&mut g, "play 18 pay=19,20,21 check; chk hand 0=3");
     // CR 107.1b, 613.4b: setting base P/T keeps Obuun's -1 power; the
     // anthem's +1/+1 leaves the land 0/0 and it dies.
     let mut g = setup(
