@@ -37,6 +37,8 @@ export interface LogEntry {
   readonly hidden?: number;
   readonly mulligan?: true;
   readonly kept?: number;
+  /** A card list of objects new to the line ("Milled A ×2"): repeats add up (PlayLogLine). */
+  readonly adds?: true;
   /** Object handles pointing at the line lights. */
   readonly lights?: readonly string[];
 }
@@ -129,7 +131,7 @@ class Lines {
         parts = group.subject ? [...list(group.objects), n === 1 ? group.verb : group.verb.replace(/^ was /, ' were '), ...group.after]
           : n === 1 || alike ? [`${group.verb} `, ...list(group.objects), ...group.after]
           : [`${group.verb} ${n}${group.after.join('')}: `, ...list(group.objects)];
-        if (group.drawn) extra = { counts: { drawn: n } };
+        extra = { ...(group.drawn ? { counts: { drawn: n } } : {}), ...(group.subject ? {} : { adds: true as const }) };
       }
       // The opening's lines stay in it, even from the view after it ended.
       const opening = extra.mulligan || extra.kept !== undefined;
@@ -164,7 +166,7 @@ function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
   return merged;
 }
 const COUNT = /^ ×(\d+)$/;
-const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights']);
+const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds']);
 /** A line's words with its card as a slot and any count dropped. */
 const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')]) : 'object' in p ? [0] : [p]));
 /** A line's only card, when it names exactly one and carries no more than lights. */
@@ -472,7 +474,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     if (!to) {
       // A token that left the battlefield ceases to exist where it went (CR 704.5d), so only the host's moves say where.
       const where = went(from!.handle) ?? destination.get(from!);
-      if ((source === 'stack' && copy(from!, before)) || unseen.has(from!)) continue;
+      // A token outside the battlefield ceases to exist (CR 704.5d, 111.7): no line.
+      if ((source === 'stack' && copy(from!, before)) || unseen.has(from!) || (source !== 'battlefield' && from!.token)) continue;
       if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', from!, { after: why, subject: true });
       else if (where === 'graveyard' && source === 'battlefield') lines.add(from!.controller, [{ object: from! }, isType(from!, 'creature') && !why.length ? ' died' : ' went to the graveyard', ...why]);
       else if (where === 'hand') lines.add(from!.owner, returned(from!));
@@ -602,7 +605,9 @@ function departures(lines: Lines, prior: PreviousStack, events: readonly Visible
     const by = e.outcome.result === 'countered'
       ? [' by ', stackName(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry, was, now) ?? 'An ability'] : [];
     const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
-    lines.add(entry.controller, [name ?? 'An ability', ' ', word, ...by, ...to], lights.length ? { lights } : {});
+    // A card's ability reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
+    const kind = name && typeof name !== 'string' ? (entry.ability ? ' ability' : entry.triggered ? ' trigger' : '') : '';
+    lines.add(entry.controller, [name ?? 'An ability', `${kind} `, word, ...by, ...to], lights.length ? { lights } : {});
   }
   lines.at = undefined;
   return named;
@@ -857,7 +862,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
             continue;
           }
           run.hidden = e.hidden ?? 0;
-          run.lines.push({ key: e.key, parts: e.parts.map(part), ...(e.lights ? { lights: { cards: e.lights } } : {}) });
+          run.lines.push({ key: e.key, parts: e.parts.map(part), ...(e.lights ? { lights: { cards: e.lights } } : {}), ...(e.adds ? { adds: e.adds } : {}) });
         }
         return runs.map(({ seat: s, name, lines: l }): PlayLogRun => ({ seat: s, name, lines: l }));
       },
