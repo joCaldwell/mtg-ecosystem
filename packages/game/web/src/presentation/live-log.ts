@@ -796,13 +796,14 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
 
 /** "Shuffled the library", or one line when several players shuffled in one
  * view ("Each player shuffled their library"), under the controller of the
- * stack object that left in it, else the active player. */
+ * first stack object that left in it, else the active player. */
 function shuffles(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
-  const shuffled = view.players.filter((p) => (p.library_shuffles ?? 0) > (before.players.find((b) => b.player === p.player)?.library_shuffles ?? Infinity));
-  lines.at = undefined;
+  const shuffled = view.players.filter((p) => { const prior = before.players.find((b) => b.player === p.player); return prior && (p.library_shuffles ?? 0) > (prior.library_shuffles ?? 0); });
+  // A shuffle within a resolution reads just before its resolved line.
+  const end = events.findIndex((e) => e.kind === 'departed'), departed = before.stack.find((s) => s.handle === (events[end] as Departed | undefined)?.handle);
+  lines.at = end < 0 ? undefined : end - 0.5;
   if (shuffled.length === 1) lines.add(shuffled[0]!.player, ['Shuffled the library']);
   if (shuffled.length < 2) return;
-  const departed = events.flatMap((e) => (e.kind === 'departed' ? before.stack.filter((s) => s.handle === e.handle) : []))[0];
   const place = apnap(view), names = shuffled.map((p) => p.player).sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
   const all = shuffled.length === view.players.filter((p) => p.status !== 'left').length;
   const who = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
