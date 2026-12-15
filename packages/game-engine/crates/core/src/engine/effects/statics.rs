@@ -575,7 +575,7 @@ impl RulesTxn {
         targets: u32,
         chosen: &[ObjectId],
         x: Option<&Quantity>,
-    ) -> Result<(Vec<SpellCostChange>, bool), String> {
+    ) -> Result<(Vec<costs::LockedChange>, bool), String> {
         static_cost_changes(self, proposed, caster, targets, chosen, x)
     }
 
@@ -601,7 +601,7 @@ impl RulesTxn {
         mana_ability: bool,
         keyword: Option<mtg_contracts::ActivationKeyword>,
         targets: &[ObjectId],
-    ) -> Result<(Vec<SpellCostChange>, bool), String> {
+    ) -> Result<(Vec<costs::LockedChange>, bool), String> {
         static_activation_changes(self, source, activator, mana_ability, keyword, targets)
     }
 
@@ -2174,7 +2174,7 @@ fn static_cost_changes(
     targets: u32,
     chosen: &[ObjectId],
     x: Option<&Quantity>,
-) -> Result<(Vec<SpellCostChange>, bool), String> {
+) -> Result<(Vec<costs::LockedChange>, bool), String> {
     let object = txn
         .state
         .rules
@@ -2239,7 +2239,7 @@ fn static_cost_changes(
                 let mana = change.mana_mut();
                 *mana = mana.times(&multiplier)?;
             }
-            changes.push(change);
+            changes.push(costs::LockedChange::capture(txn, source.id, change));
         }
     }
     Ok((changes, reduced_by_targets))
@@ -2252,7 +2252,7 @@ fn static_activation_changes(
     mana_ability: bool,
     keyword: Option<mtg_contracts::ActivationKeyword>,
     targets: &[ObjectId],
-) -> Result<(Vec<SpellCostChange>, bool), String> {
+) -> Result<(Vec<costs::LockedChange>, bool), String> {
     let target = txn.current(source)?;
     let mut rules = txn
         .live_static_rules(txn.battlefield_statics(None)?, |r| {
@@ -2303,7 +2303,11 @@ fn static_activation_changes(
                 continue;
             }
         }
-        changes.push(change.clone());
+        changes.push(costs::LockedChange::capture(
+            txn,
+            static_source.id,
+            change.clone(),
+        ));
     }
     Ok((changes, reduced_by_targets))
 }

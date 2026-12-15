@@ -636,7 +636,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const heldEntry = payHeld ? view.stack.find((entry) => entry.handle === payHeld.stack) : undefined;
   let payment = payHeld && heldEntry && heldEntry.cast_complete === payHeld.resolving ? payHeld : null;
   if (payStack && current && asked?.shape.shape === 'pay' && payment?.stack !== payStack)
-    payment = { stack: payStack, resolving: payResolving, cost: asked.shape.cost, tapped: tappedNow };
+    payment = { stack: payStack, resolving: payResolving, cost: asked.shape.cost, tapped: tappedNow,
+      makers: new Map(topEntry?.cost_changes?.flatMap(({ source, gone }) => {
+        const name = source && !gone && cardAt(source)?.face.name;
+        return source && name ? [[source, name] as const] : [];
+      })) };
   if (payment !== payHeld) setPayHeld(payment);
   const [run, setRun] = useState<AutoPayRun | null>(null);
   const [note, setNote] = useState<{ readonly stack: string; readonly resolving: boolean; readonly text: string } | null>(null);
@@ -861,17 +865,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // until core's next decision; a refused answer drops it.
   const [moved, setMoved] = useState<Move | null>(null);
   const move = moved && request?.token === moved.token && !refused ? moved : null;
-  // A cast changes the object's handle. Pair the new spell with its
-  // previous command-zone identity, even when cast through a form.
-  const [origin, setOrigin] = useState({ view, tax: 0n });
-  if (origin.view !== view) {
-    const same = topEntry?.spell && topEntry.spell === origin.view.stack.at(-1)?.spell;
-    const spell = !same && topEntry?.spell && view.objects.find(o => o.handle === topEntry.spell);
-    const commander = spell && origin.view.objects.some(o => o.zone.zone === 'command' && o.oracle_id === spell.oracle_id && o.owner === spell.owner)
-      && view.commanders.find(c => c.oracle_id === spell.oracle_id && c.history.owner === spell.owner);
-    const casts = commander && commander.history.command_casts[String(view.viewer)];
-    setOrigin({ view, tax: same ? origin.tax : casts ? 2n * BigInt(casts) : 0n });
-  }
   const moveFor = (option: TableOption) => {
     const c = asked?.candidates[option.index];
     const to = c?.candidate === 'action' ? MOVES[c.action.action] : undefined;
@@ -1548,7 +1541,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(yieldPrimary.held)}`} onClick={yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
   const refusalNote = refusal && !row && <TableActionNote key="refused" alert><b role="status">{refusal}</b></TableActionNote>;
   const notes = yieldNote || status || refusalNote ? <>{yieldNote}{status}{refusalNote}</> : null;
-  const spell = payStack && !payResolving && topEntry?.spell ? topEntry : null;
   // R: the row's secondaries, Cancel when core allows it, the primary last.
   const commits = row ? [...row.commits.filter((action) => action.id !== row.primary),
     ...(asked?.cancel && explanation?.cancel ? [{ id: 'cancel', label: explanation.cancel, disabled: !ready, onSelect: cancel }] : []),
@@ -1571,8 +1563,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   </> : null;
   const prompt = !browsed && produce && !production && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
-    spell={spell} base={spell && view.objects.find(o => o.handle === spell.spell)?.characteristics}
-    tax={spell ? origin.tax : 0n} tapped={produce.tapped} printed={spell?.spell ? cardAt(spell.spell)?.face.manaCost : null}
+    entry={payStack && !payResolving ? topEntry : undefined} view={view} cardAt={cardAt} makers={payment?.makers} tapped={produce.tapped}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}
     undo={undo} cancel={cancel} busy={!ready} alert={attention} retry={!insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null}
     insufficient={insufficient} alternative={alternative ?? null} proceed={proceed ? {
@@ -2048,6 +2039,8 @@ interface Payment {
   readonly resolving: boolean;
   readonly cost: Extract<DecisionRequest['shape'], { shape: 'pay' }>['cost'];
   readonly tapped: ReadonlySet<string>;
+  /** CR 400.7: keep the disclosed name even if the maker is sacrificed for mana. */
+  readonly makers: ReadonlyMap<string, string>;
 }
 
 /** A move shown before core confirms it: where the card goes, or a pass. */
