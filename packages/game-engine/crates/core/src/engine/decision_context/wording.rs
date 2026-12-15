@@ -412,7 +412,10 @@ pub fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) ->
 fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> Option<String> {
     let source = context.source.as_ref()?;
     let Some(handle) = source.object.as_ref() else {
-        let card = txn.prepared.catalog.definition_by_oracle_id(&source.oracle_id)?;
+        let card = txn
+            .prepared
+            .catalog
+            .definition_by_oracle_id(&source.oracle_id)?;
         return Some(card.name.clone());
     };
     let id = txn.resolve_handle(viewer, handle).ok()?;
