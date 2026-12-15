@@ -18,12 +18,12 @@ const presentationSha = createHash('sha256').update(presentation).digest('hex');
 const shots = process.env.LOG_SHOTS;
 type View = Observation['view'];
 type VisibleObject = View['objects'][number];
-type Step = { observation: Observation; events?: { kind: 'drawn'; player: number; count: string }[] };
+type Step = { observation: Observation; events: { kind: 'drawn'; player: number; count: string }[] };
 
 /** The opening, then a game: each step is one committed view and core's drawn events. */
 function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
   const views: Step[] = [];
-  let events: NonNullable<Step['events']> = [];
+  let events: Step['events'] = [];
   let current = read.state.observation;
   const step = (edit: (view: View) => void) => {
     const next = structuredClone(current);
@@ -31,7 +31,8 @@ function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
     next.decision_context = null;
     events = [];
     edit(next.view);
-    views.push({ observation: next, ...(events.length ? { events } : {}) });
+    // A live view always carries its events, `[]` included; none would read as a gap.
+    views.push({ observation: next, events });
     current = next;
   };
   const find = (view: View, handle: string) => view.objects.find((o) => o.handle === handle)!;
@@ -77,8 +78,8 @@ async function host(page: Page) {
   const { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 } = read;
   const identity = { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 };
   const publications: StreamPage['entries'] = [];
-  const publish = (observation: Observation, events?: Step['events']) => {
-    publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'view_replaced', observation, ...(events ? { events } : {}) } });
+  const publish = (observation: Observation, events: Step['events'] = []) => {
+    publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'view_replaced', observation, events } });
   };
   for (const { observation, events } of game(read as SeatResume & { state: { status: 'available' } })) publish(observation, events);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
@@ -140,8 +141,12 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(panel).toContainText('Cast Isamaru, Hound of Konda from the command zone');
   await expect(panel).toContainText('Resolved Isamaru, Hound of Konda');
   await expect(panel).toContainText('Mulliganed');
-  // Another seat's run is named once on its colour; its draws are a count.
-  await expect(panel.getByRole('group', { name: 'Seat 2' }).filter({ hasText: 'Drew a card' })).toHaveCount(1);
+  // A seat's own turn reads its lines under its label, unnamed, its draws a count;
+  // its run in another's turn is named once on its colour.
+  const seat2 = round(1).locator('section').filter({ has: page.getByRole('button', { name: /^Seat 2/ }) });
+  await expect(seat2).toContainText('Drew a card');
+  await expect(seat2.getByRole('group', { name: 'Seat 2' })).toHaveCount(0);
+  await expect(panel.getByRole('group', { name: 'Seat 2' }).filter({ hasText: 'Lost 2 life (38)' })).toHaveCount(1);
   await expect(panel).toContainText('Cast Yargle and Multani from the command zone');
   await expect(panel).toContainText('Attacked Seat 2 with Isamaru, Hound of Konda');
   await expect(panel).toContainText('Lost 2 life (38)');

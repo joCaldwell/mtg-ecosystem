@@ -109,7 +109,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     read.state.observation.view.players[0]!.hand_count = 0;
   }
   if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
-  const taps = mode === 'produce' ? [{ candidate: 2, symbol: 'generic' }] : [];
+  const taps = mode === 'produce' ? [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }] : [];
   const plan = { kind: 'plan', stack: 'synthetic-stack', taps, activations: [
     { source: hand[1]!.handle, option: 0, output: 0 },
     { source: hand[0]!.handle, option: 0, output: 0, color: 'C' }] };
@@ -383,7 +383,7 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');
-  await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', taps: [{ candidate: 2, symbol: 'generic' }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
+  await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', taps: [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
   expect(proof.commands).toEqual([]);
 });
 test('equivalent payments start once without asking for a plan', async ({ page }) => {
@@ -715,10 +715,16 @@ test('Scry 3: keys and a drag reorder and move cards, View table and back keep t
   await page.mouse.move(from.x + 20, from.y + 20);
   await page.mouse.down();
   await page.mouse.move(to.x + 20, to.y - 40, { steps: 8 });
+  // The drop's slides hold their first frame, so the let-go point reads however late a loaded page runs.
+  type Held = { animate: Element['animate'] };
+  await page.evaluate(() => { const held = window as unknown as Held; held.animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) { const slide = held.animate.apply(this, args); if (slide.id === 'stage-flow') slide.pause(); return slide; }; });
   await page.mouse.up();
-  const let_go = await face(b).evaluate((e) => new Promise<number>((done) => requestAnimationFrame(() => done(e.getBoundingClientRect().top))));
+  await expect(page.locator('[data-ghost]')).toHaveCount(0);
   await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
-  await settled();
+  const let_go = (await face(b).boundingBox())!.y;
+  await page.evaluate(() => { Element.prototype.animate = (window as unknown as Held).animate;
+    for (const slide of document.getAnimations()) if (slide.id === 'stage-flow') slide.finish(); });
   expect(let_go).toBeLessThan((await face(b).boundingBox())!.y - 10);
   await page.getByRole('button', { name: 'View table', exact: true }).click();
   await page.keyboard.press('Escape');
