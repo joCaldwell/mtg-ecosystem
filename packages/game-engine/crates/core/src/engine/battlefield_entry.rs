@@ -248,21 +248,6 @@ impl RulesTxn {
         entry_choice_open(self, controller, _entrant, choice)
     }
 
-    /// CR 119.4 and 614.1c: the decision paying `entrant`'s entry life
-    /// cost, with the entrant, when it exists, as the slot's subject so the
-    /// answer binds to it. Paying is allowed even when the entrant enters tapped anyway:
-    /// "If an effect puts this land onto the battlefield tapped, you may pay
-    /// 2 life, but it still enters tapped." (Lorwyn Eclipsed release notes,
-    /// https://magic.wizards.com/en/news/feature/lorwyn-eclipsed-release-notes)
-    #[inline]
-    pub(in crate::engine) fn entry_payment_decision(
-        &self,
-        controller: PlayerId,
-        entrant: Option<ObjectId>,
-    ) -> Decision<Rules> {
-        entry_payment_decision(self, controller, entrant)
-    }
-
     /// CR 701.20a, 614.12: decline, or pick the one hand card to reveal as
     /// `entrant` enters. An existing entrant is the slot's subject; only the
     /// controller sees the offered hand cards, possibly none.
@@ -1007,35 +992,6 @@ fn entry_choice_open(
         EntryChoice::Reveal(_) => txn.is_live(controller),
     })
 }
-fn entry_payment_decision(
-    txn: &RulesTxn,
-    controller: PlayerId,
-    entrant: Option<ObjectId>,
-) -> Decision<Rules> {
-    let mut candidates = vec![
-        Candidate::Flag { flag: Flag::Accept },
-        Candidate::Flag {
-            flag: Flag::Decline,
-        },
-    ];
-    candidates.extend(entrant.map(|object| Candidate::Object { object }));
-    txn.decision(
-        controller,
-        Reason::OptionalEffect,
-        candidates,
-        Shape::Pick {
-            slots: vec![Slot {
-                role: SlotRole::Choice,
-                subject: entrant.map(|_| 2),
-                allowed: vec![0, 1],
-                min: 1,
-                max: 1,
-                repeat: false,
-            }],
-            rules: vec![],
-        },
-    )
-}
 fn entry_reveal_decision(
     txn: &RulesTxn,
     controller: PlayerId,
@@ -1078,9 +1034,11 @@ fn entry_choice_decision(
     choice: &EntryChoice,
 ) -> Result<Option<Decision<Rules>>, String> {
     Ok(match choice {
+        // CR 119.4, 614.1c: the choice remains even if entry is forced tapped.
+        // https://magic.wizards.com/en/news/feature/lorwyn-eclipsed-release-notes
         EntryChoice::Life(amount) => txn
             .can_pay_entry_life(controller, amount)?
-            .then(|| txn.entry_payment_decision(controller, Some(entrant))),
+            .then(|| txn.optional_effect_decision(controller, Some(entrant))),
         EntryChoice::Reveal(filter) => {
             let cards = txn.entry_reveal_candidates(controller, entrant, filter);
             txn.is_live(controller)

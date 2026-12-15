@@ -993,6 +993,8 @@ pub enum CombatRequirement<P = Ref> {
     /// CR 701.15d: a continuous designation supplied by the rule controller.
     Designated(ObjectDesignation),
     AssignCombatDamageWithToughness,
+    /// CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.
+    AssignAsThoughUnblocked,
     AdditionalBlocks(u32),
     UnlimitedBlocks,
     /// CR 609.4, 702.3b: the creature can attack as though it didn't have
@@ -1013,6 +1015,7 @@ impl CombatRequirement {
             R::AttackEachCombat => R::AttackEachCombat,
             R::Designated(d) => R::Designated(d),
             R::AssignCombatDamageWithToughness => R::AssignCombatDamageWithToughness,
+            R::AssignAsThoughUnblocked => R::AssignAsThoughUnblocked,
             R::AdditionalBlocks(n) => R::AdditionalBlocks(n),
             R::UnlimitedBlocks => R::UnlimitedBlocks,
             R::AttackAsThoughNoDefender => R::AttackAsThoughNoDefender,

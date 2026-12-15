@@ -325,8 +325,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // latest view. An ended game shows its final board at once: automated
   // seats can queue turns of beats after the viewer is out.
   const tones = useMemo(() => seatTones(view), [view]);
+  const [moved, setMoved] = useState<Move | null>(null);
   const beat = useStackBeats({ scope, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
-    speed: over !== null ? 'instant' : beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects });
+    speed: over !== null ? 'instant' : beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,
+    played: moved?.to === 'lands' ? moved.id : '' });
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
   // Stops changed while a decision is open govern later steps only: that
@@ -866,7 +868,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   });
   // A land played, a spell cast or a pass shows its result from the click
   // until core's next decision; a refused answer drops it.
-  const [moved, setMoved] = useState<Move | null>(null);
   const move = moved && request?.token === moved.token && !refused ? moved : null;
   const moveFor = (option: TableOption) => {
     const c = asked?.candidates[option.index];
@@ -1108,7 +1109,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const lone = onStage?.mode === 'arrange' && onStage.rows.length > 1 && onStage.rows.every((row) => row.put)
     ? onStage.rows.flatMap((row) => shelved!.placement[row.id] ?? []) : [];
   const toggleStage = () => { if (shelved) setShelf({ ...shelved, hidden: !shelved.hidden }); };
-  const stageSource = onStage ? explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null : null;
+  // Core names a decision by its source's object, so a source gone from the
+  // table (a dies trigger) comes titled by kind ("Choice"); its printed card
+  // still names it, as its stack row does. A subject core named stays.
+  const decisionName = explanation?.source && !explanation.source.object && !(asked?.shape.shape === 'pick' && asked.shape.slots.some((slot) => slot.subject != null))
+    ? printed.get(explanation.source.oracle_id)?.name ?? explanation?.name : explanation?.name;
+  const stageSource = onStage ? decisionName ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null : null;
   const allPiles = useMemo(() => [...model.piles, ...(model.opponents ?? []).flatMap((seat) => seat.piles ?? [])], [model]);
   const pileTitle = (pile: PlayPile) => pile.seat ? `${chipNames.get(pile.seat) ?? 'Seat'}, ${pile.label}` : pile.label;
   const browsed = browse ? allPiles.find((pile) => pile.id === browse.pile) ?? null : null;
@@ -1169,7 +1175,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
   if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
     && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
-  const words = explanation && { name: explanation.name, prompt: explanation.prompt,
+  const words = explanation && { name: decisionName ?? explanation.name, prompt: explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const row: Row | null = (() => {
     // Browsing a pile: the decision's row returns as it was on Close.
@@ -1564,7 +1570,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     {row.options.map((option) => 'members' in option ? <GroupedChoice key={identity + option.id} group={option} busy={row.busy} />
       : rowButton(option, false))}
   </> : null;
-  const prompt = !browsed && produce && !production && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  const prompt = !browsed && produce && !production && shape && explanation && !equivalent ? <PaymentStrip name={decisionName ?? explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
     entry={payStack && !payResolving ? topEntry : undefined} view={view} cardAt={cardAt} makers={payment?.makers} tapped={produce.tapped}
     pay={payable ? pay : null} auto={answered && suggested.length ? () => stage(fill) : null}

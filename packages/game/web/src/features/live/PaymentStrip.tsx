@@ -1,4 +1,4 @@
-import { PlayManaChips, PlayCostPip, PlayManaText, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
+import { PlayManaChips, PlayCostPip, PlayManaText, spokenMana, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
 import { costText, costWithTaps, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-play.ts';
 import styles from './PaymentStrip.module.css';
@@ -76,11 +76,12 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   const full = costWithTaps(shape.cost, tapped, symbols);
   // Taps pay the generic due, tax included, the base pip first.
   const all = total + full.generic, taxDue = tax < all ? tax : all, generic = all - taxDue, baseTaps = full.generic < generic ? full.generic : generic;
-  const tapText = [...full.colored.filter(c => c.at === null).map(c => c.color), full.generic > 0n && `${full.generic} generic`].filter(Boolean).join(', ');
+  const tapText = [...full.colored.filter(c => c.at === null).map(c => `{${c.color}}`), full.generic > 0n && `{${full.generic}}`].filter(Boolean).join(', ');
   const showPrinted = symbols.length > 0 && (choices.length > 0 || !!base?.mana_cost_x || changes.length > 0 || !!spell?.flashback || hasChosenCosts);
-  const remaining = paid && [due(paid) > 0n && `${due(paid)} generic`, ...paid.remaining.colored, paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
-  const description = [showPrinted && symbols.map(s => `{${s}}`).join(''), ...changes, costText(shape.cost), tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
-    life && `${life} life`, !paid ? 'checking' : paid.covered ? !committed?.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', ');
+  const remaining = paid && [due(paid) > 0n && `{${due(paid)}}`, ...paid.remaining.colored.map(c => `{${c}}`), paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
+  // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
+  const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...changes, costText(shape.cost), tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
+    life && `${life} life`, !paid ? 'checking' : paid.covered ? !committed?.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', '));
   return <span className={styles.cost} role="img" aria-label={description}>
     {showPrinted && symbols.map((symbol, i) => <PlayCostPip key={i} symbol={symbol} />)}
     {changes.map((text, i) => <PlayManaText key={i} text={text} />)}
@@ -114,7 +115,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
   // Without an alternative, Continue and Pay never apply together, so
   // Continue stands in Pay's place; with one, Continue is the alternative's.
   const continues = !alternative && proceed;
-  return <TableActions className={insufficient ? styles.short + " " + styles.strip : styles.strip} label={prompt} busy={busy} backdrop>
+  return <TableActions className={styles.strip} label={prompt} busy={busy} backdrop>
     <div className={styles.info} data-zone="l">
       <b title={prompt}>{name}</b>
       <StackPaymentCost {...cost} />

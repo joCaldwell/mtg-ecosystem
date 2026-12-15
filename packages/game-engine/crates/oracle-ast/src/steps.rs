@@ -11678,6 +11678,7 @@ impl Visit for CombatRuleAssignAsUnblocked {
         if walk.printed.is_some() && self.condition.is_some() && self.condition_kind.is_none() { walk.clause(path, "condition", PrintedClause::Condition); }
         if walk.printed.is_some() && self.condition_kind == Some(SentenceConditionKind::If) { walk.clause(path, "conditionKind", PrintedClause::Condition); }
         if walk.printed.is_some() && self.condition_kind == Some(SentenceConditionKind::Unless) { walk.clause(path, "conditionKind", PrintedClause::Unless); }
+        if walk.printed.is_some() && self.chooser.is_some() { walk.clause(path, "chooser", PrintedClause::May); }
         at(path, "condition", |path| self.condition.visit(path, walk));
         if let Some(value) = self.condition_kind.spelling() { at(path, "conditionKind", |path| walk.scalar(path, value)); }
         at(path, "chooser", |path| self.chooser.visit(path, walk));

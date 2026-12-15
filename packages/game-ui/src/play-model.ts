@@ -25,6 +25,21 @@ export function amountIsZero(value: PlayAmount | undefined): boolean {
 /** The five colours and colourless, in the pool's fixed order (CR 106.1b). */
 export const PLAY_MANA = ['W', 'U', 'B', 'R', 'G', 'C'] as const;
 export type PlayManaColor = (typeof PLAY_MANA)[number];
+/** Each mana symbol's colour name. */
+export const MANA_NAMES: Record<PlayManaColor, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
+/** Spoken words for the symbols that are not colours (CR 107.4, 107.5, 107.14). */
+const SYMBOL_WORDS: Record<string, string> = { T: 'tap', Q: 'untap', S: 'snow', E: 'energy', P: '2 life' };
+
+/** Text with each `{…}` symbol in words, for an accessible name: "{3}{B}"
+ * reads "3 generic, black", "{T}: Add {G}." "tap: Add green.", a hybrid
+ * "{G/W}" "green or white", a Phyrexian "{B/P}" "black or 2 life". */
+export function spokenMana(text: string): string {
+  return text.replace(/(?:\{[^{}]+\})+/g, (run) => run.slice(1, -1).split('}{').map((symbol) => symbol.split('/').map((part) => {
+    const color = MANA_NAMES[part.toUpperCase() as PlayManaColor];
+    return color ? color.toLowerCase() : /^\d+$/.test(part) ? `${part} generic` : SYMBOL_WORDS[part.toUpperCase()] ?? part;
+  }).join(' or ')).join(', '));
+}
+
 /** A player's unspent mana; pools are public (CR 106.4). */
 export interface PlayManaPool {
   /** Mana spendable on anything, by colour; absent is none. */

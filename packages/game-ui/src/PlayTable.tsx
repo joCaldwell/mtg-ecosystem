@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
-import { useDragControl, useDrop } from './play-drag.tsx';
+import { dragQuiet, SLIDE, useDragControl, useDrop } from './play-drag.tsx';
 import { attachmentTree, bandSeats, boardSeats, candidateSplit, closedIds, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
 import { PlayRevealNotice, type PlayReveal } from './PlayRevealNotice.tsx';
@@ -1118,10 +1118,10 @@ function useSlide(lane: { readonly current: HTMLElement | null }, order: string)
       const dx = source.x - card.x - lane, dy = source.y - card.y;
       return source.tapped !== card.tapped || Math.abs(dx) > .5 || Math.abs(dy) > .5 ? [{ slot: card.slot, node: card.node, dx, dy, from: source.tapped, to: card.tapped }] : [];
     });
-    for (const [slot, shift] of shifts) if (shift) slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+    for (const [slot, shift] of shifts) if (shift) slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out', id: SLIDE });
     for (const { slot, node, dx, dy, from: was, to: now } of turns) {
-      slot.animate?.([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], { duration: 160, easing: 'ease-out' });
-      if (was !== now) node.animate?.([{ transform: `rotate(${was ? 90 : 0}deg)` }, { transform: `rotate(${now ? 90 : 0}deg)` }], { duration: 160, easing: 'ease-out' });
+      slot.animate?.([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], { duration: 160, easing: 'ease-out', id: SLIDE });
+      if (was !== now) node.animate?.([{ transform: `rotate(${was ? 90 : 0}deg)` }, { transform: `rotate(${now ? 90 : 0}deg)` }], { duration: 160, easing: 'ease-out', id: SLIDE });
     }
   });
 }
@@ -1222,21 +1222,31 @@ const FAN_FLAT = 12;
 function HandView({ hand, scroll, inPlay }: { hand: PlayZone; scroll: boolean; inPlay: boolean }) {
   const { dragging } = usePlay();
   const drop = useDrop({ zone: hand.id }, true);
-  const n = hand.cards.length, fan = inPlay && n < FAN_FLAT;
+  const n = hand.cards.length;
   // A hand card held over the hand gives up its place to the gap.
   const over = drop.before !== undefined;
   const lifted = (id: string) => over && Boolean(dragging?.includes(id));
+  // The fan turns each card for the order the drop will leave, so none turns again as it lands.
+  const order = over ? previewOrder(hand.cards.map((card) => card.id), dragging ?? [], drop.before ?? null) : hand.cards.map((card) => card.id);
+  const fan = inPlay && order.length < FAN_FLAT;
   useSlide(drop.ref, `${hand.cards.map((card) => lifted(card.id) ? `(${card.id})` : card.id).join(' ')}|${String(drop.before)}`);
   return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${n} cards`}
-    data-scroll={scroll || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': n } as CSSProperties}
+    data-scroll={scroll || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': order.length } as CSSProperties}
     {...drop.state}>
-    {hand.cards.map((card, i) => <Fragment key={card.id}>
+    {hand.cards.map((card) => <Fragment key={card.id}>
       {drop.before === card.id && drop.gap}
-      <PlayCardView card={card} zone={hand.id} size="hand" lifted={lifted(card.id)} style={{ '--game-fan-i': i } as CSSProperties} />
+      <PlayCardView card={card} zone={hand.id} size="hand" lifted={lifted(card.id)} style={{ '--game-fan-i': order.indexOf(card.id) } as CSSProperties} />
     </Fragment>)}
     {drop.before === null && drop.gap}
     {inPlay && n > 0 && <span className={styles.handCount} aria-hidden="true" title={`${n} in hand`}>{n}</span>}
   </div>;
+}
+
+/** The hand's order once `moving` drops before `before` (last when null):
+ * the dragged cards leave their places and take the gap's. */
+function previewOrder(ids: readonly string[], moving: readonly string[], before: string | null) {
+  const rest = ids.filter((id) => !moving.includes(id)), at = before === null ? rest.length : rest.indexOf(before);
+  return [...rest.slice(0, at), ...moving, ...rest.slice(at)];
 }
 
 /** How a lit effect touches a closed pile: as its top card's role when that
@@ -1281,7 +1291,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         const box = e.currentTarget.getBoundingClientRect();
         play.openPileMenu(pile.id, box.left + box.width / 2, box.top + box.height / 2, e.currentTarget);
       }}
-      onPointerEnter={(e) => { if (top && e.pointerType !== 'touch') play.hover(top, e.currentTarget); }}
+      onPointerEnter={(e) => { if (top && e.pointerType !== 'touch' && !dragQuiet(e.currentTarget)) play.hover(top, e.currentTarget); }}
       onPointerLeave={() => { if (top) play.hover(null, null); }}>
       {empty ? null
         : top && pile.revealed ? <>

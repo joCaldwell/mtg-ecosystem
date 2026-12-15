@@ -185,6 +185,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       const trueFlag = type === "True" ? "" : type === "Option<True>" ? present
         : type === "bool" ? child : type === "Option<bool>" ? `${child} == Some(true)` : undefined;
       if (key === "optional" && trueFlag !== undefined) onlyIf(trueFlag, "May");
+      // CR 609.4: a chooser makes this assignment optional.
+      if (name === "CombatRuleAssignAsUnblocked" && key === "chooser") onlyIf(present, "May");
       if (key === "upTo" && trueFlag !== undefined) onlyIf(trueFlag, "Limit");
       if (key === "allowRepeat" || key === "permission") onlyIf(present, "May");
       if (key === "countered") onlyIf(present, "Condition");
