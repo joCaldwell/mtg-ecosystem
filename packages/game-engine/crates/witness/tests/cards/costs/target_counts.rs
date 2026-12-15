@@ -224,10 +224,8 @@ fn simulator_target_count_reduction_and_hybrid_bound() {
         &[PRICE_OF_FAME],
         "any; 0H Price of Fame; 0B Swamp*2; 1B Kamahl, Pit Fighter; libs Island*4",
     );
-    assert!(
-        g.cast_cost_reduced_by_targets(PlayerId(0), &hand_handle(&g, 0), CardFace::Front)
-            .unwrap()
-    );
+    g.req();
+    assert_eq!(g.observe_seat(0).decision.unwrap().mana_hint, None);
     sim_pay(&mut g, mana(1, &[Color::B]));
     exec(&mut g, "to_choice; pick -; order 0,1; settle");
     check(&g, "zone 3=G1");
