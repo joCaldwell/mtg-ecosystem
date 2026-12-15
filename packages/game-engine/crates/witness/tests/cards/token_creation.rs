@@ -23,6 +23,23 @@ fn simultaneous_token_recipes() {
     );
 }
 
+/// CR 614.1a, 614.6, 616.1: an added row is replaced and doubled like any
+/// other; the creator orders the augment before the others.
+#[test]
+fn token_rows_added_and_replaced() {
+    run(
+        &[
+            RAPACIOUS_DRAGON,
+            record!("9070c98b-fd01-4eeb-a4ec-fc464946c7c0"), // Stridehangar Automaton
+            record!("5917216f-5b42-41fa-8976-401bdbeb782e"), // Divine Visitation
+            record!("84dc94b2-95fb-4d53-aaa2-191cb645639f"), // Parallel Lives
+        ],
+        "any; 0H Rapacious Dragon; 0B Mountain*5; 0B Stridehangar Automaton; 0B Divine Visitation; 0B Parallel Lives",
+        "play 0 pay=1,2,3,4,5 prio; choice; pickc 6; settle",
+        "tok 0:Treasure Token=4; tok 0:Angel Token=2; tok 0:Thopter Token=0",
+    );
+}
+
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const GOBLIN_PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
 const KRENKO_MOB_BOSS: &str = record!("68418069-f615-40ef-ae0d-764192acae00");

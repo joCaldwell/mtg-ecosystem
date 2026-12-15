@@ -77,9 +77,9 @@ pub(crate) fn static_interference(
                 | QuantityEvent::DrawFromEmptyLibrary
                 | QuantityEvent::DrawCard { .. }
                 | QuantityEvent::GainLife { .. }
-                | QuantityEvent::CreateTokens { .. }
                 | QuantityEvent::PutCounters { .. } => false,
             },
+            StaticRule::ModifyTokens { .. } => false,
             // CR 602.5: each source's ban is published on it
             // (`VisibleObject::activation_ban`); the plan relies on that
             // proof only while the ban's reach can't change as sources tap.
