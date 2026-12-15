@@ -3077,9 +3077,18 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
                     let Instruction::Kernel { node, .. } = instruction;
                     let slots = kir::target_slots(node);
                     // A fight reads both independent targets and does nothing
-                    // if either is illegal (CR 608.2b, 701.14b).
+                    // if either is illegal (CR 608.2b, 701.14b). "[Act on
+                    // a target] unless [a player] pays" does no work but
+                    // that action, so it does nothing if the target is
+                    // illegal (CR 118.12a, 608.2b).
+                    let single = |node: &kir::Node| {
+                        matches!(node, kir::Node::Do(_))
+                            && matches!(slots.iter().collect::<Vec<_>>()[..], [&slot]
+                                if kir::requires_target(node, slot))
+                    };
                     !slots.is_empty()
                         && !matches!(node, kir::Node::Do(_) if slots.len() == 1)
+                        && !matches!(node, kir::Node::UnlessPays { node, .. } if single(node))
                         && !matches!(node, kir::Node::Do(kir::Verb::Fight { .. }) if slots.len() == 2)
                 }))
             || (ability && variant.has_optional_targets())

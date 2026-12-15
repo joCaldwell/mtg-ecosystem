@@ -52,7 +52,8 @@ pub(super) fn chapters(
     if program.instructions.is_empty() {
         return Err(unsupported("compose.block", "chapter:empty_body"));
     }
-    control::apply(&peeled, site, &mut program.instructions, 0, |prefix| {
+    let instructions = (&mut program.instructions, &program.targets[..]);
+    control::apply(&peeled, site, instructions, 0, |prefix| {
         Ok(lower(prefix)?.instructions)
     })?;
     control::admitted(
