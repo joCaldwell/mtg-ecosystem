@@ -170,6 +170,13 @@
    technology because the image has no alt text. */
 .face[data-art='wait'] > .text, .face[data-art='art'] > .text { opacity: 0; }
 .face[data-art='art'] > .image { opacity: 1; }
+/* A colour indicator: before the text face's type line; over art, at the
+   printed type line's left end, sized with the card. */
+.textIndicator { margin-inline-end: .3em; }
+.artIndicator { position: absolute; inset-block-start: 56.6%; inset-inline-start: 4.6%; inline-size: calc(5.6% * var(--game-colors, 1)); opacity: 0; pointer-events: none; }
+.face > .artIndicator > i { flex: 1; inline-size: auto; block-size: auto; aspect-ratio: 1; }
+.face > .artIndicator > i + i { margin-inline-start: 0; }
+.face[data-art='art'] > .artIndicator { opacity: 1; }
 .text {
   position: absolute;
   inset: 0;

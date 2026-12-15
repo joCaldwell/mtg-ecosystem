@@ -1196,6 +1196,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // already shows. Otherwise core's prompt, on the stage, leaves the bar
       // the card's name and core's own submit word.
       const counted = stageAs.title !== null;
+      // Piles keep the split's own actions: Clear, core's empty pile, and its commit.
+      if (onStage.mode === 'arrange' && onStage.piles) {
+        const first = shelved.placement.pile1 ?? [], none = !current || !!carried;
+        return { ...words, prompt: null, busy: none, primary: 'done', options: [view], commits: [
+          { id: 'clear', label: 'Clear', disabled: none || !first.length, onSelect: () => setShelf({ ...shelved, placement: onStage.start }) },
+          ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => libraryDone(onStage.start) }] : []),
+          { id: 'done', label: explanation.submit ?? 'Confirm', disabled: none || !first.length || !tableDraftComplete(asked, shelfDraft), onSelect: () => libraryDone() }] };
+      }
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
         progress: moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [view],
@@ -1825,7 +1833,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
           : onStage && shelved ? { open: !shelved.hidden, onToggle: toggleStage,
           content: onStage.mode === 'arrange'
             ? <CenterStage key={identity} title={stageTitle} source={stageSource} card={(id) => cardAt(id)!} busy={!current || !!carried}
-              rows={onStage.rows} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
+              rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
             : <CenterStage key={identity} title={stageTitle} source={stageSource} card={(id) => cardAt(id)!} busy={!current || !!carried}
               choose={{ ids: onStage.ids, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
           : galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null}
