@@ -45,7 +45,7 @@ export function resumeRead(binding: ReadBinding, previous: SeatResume | null, in
 /** SDK owns wire/cursor validation; session also binds every replacement to its
  * authorization. Validate the entire page before publishing any of it. */
 export function streamRead(binding: ReadBinding, previous: SeatResume, page: StreamPage): SeatResume {
-  if (page.protocol_version !== binding.protocol_version || page.entries.length > 32 || (!page.entries.length && page.has_more)) throw new SessionFailure('incompatible');
+  if (page.protocol_version !== binding.protocol_version || page.entries.length > PAGE_ENTRIES || (!page.entries.length && page.has_more)) throw new SessionFailure('incompatible');
   let next = previous;
   for (const entry of page.entries) {
     if (BigInt(entry.cursor) <= BigInt(next.next)) throw new SessionFailure('incompatible');
@@ -67,9 +67,11 @@ export function streamRead(binding: ReadBinding, previous: SeatResume, page: Str
 /** A committed observation, the cursor it was published at and core's events
  * for it; none when they are unknown (a resume, a skipped stretch). */
 export interface TrailStep { readonly cursor: string; readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }
+/** Entries a poll asks for: the host's page cap (`recent::PAGE_ENTRIES`). */
+export const PAGE_ENTRIES = 64;
 /** Two full stream pages. React renders after each publish and a publish adds
  * at most one page, so readers that fold at render still see every step. */
-export const TRAIL_STEPS = 128;
+export const TRAIL_STEPS = 2 * PAGE_ENTRIES;
 /** Every view this session committed, newest last, not only a page's last
  * one, for readers that compare consecutive views (the table's log). A
  * resume adds its view at its cursor; cursors never repeat or go back. */
