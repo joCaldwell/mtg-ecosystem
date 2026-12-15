@@ -9,9 +9,9 @@
 //! the stops again. Every answer goes through the seat's own validated
 //! command path.
 use crate::protocol::{
-    AbilityKey, DeclareWhy, PassRule, PassStops, PassYield, PilotAbility, PilotPass, PilotStackEntry,
-    PilotStatus, PilotVerdict, PilotWhy, PlannedMana, RuleWhose, StackRule, StopWhy, TriggerKey,
-    Verdict, YieldUntil,
+    AbilityKey, DeclareWhy, PassRule, PassStops, PassYield, PilotAbility, PilotPass,
+    PilotStackEntry, PilotStatus, PilotVerdict, PilotWhy, PlannedMana, RuleWhose, StackRule,
+    StopWhy, TriggerKey, Verdict, YieldUntil,
 };
 use mtg_contracts::Color;
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
@@ -173,7 +173,12 @@ impl Autopilot {
         Some((answer, Some(logged(observation, why))))
     }
     fn judge(&mut self, observation: &Observation, decision: &Decision<Viewer>) -> Option<Verdict> {
-        verdict(self.stops.as_mut()?, &mut self.paused, observation, decision)
+        verdict(
+            self.stops.as_mut()?,
+            &mut self.paused,
+            observation,
+            decision,
+        )
     }
     /// Drops the yields whose condition ended in this view, so none
     /// revives at a later decision, and resumes paused ones whose
