@@ -52,7 +52,7 @@ pub(super) fn damage_replacement(
 }
 
 /// CR 119.10, 121.6, 614.1a, 614.16: one source's gain, an individual
-/// draw, or one nonzero group of counters or tokens.
+/// draw, or one nonzero group of counters.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn quantity_replacement(
     r: &ast::ReplacementInstruction,
@@ -61,7 +61,6 @@ pub(super) fn quantity_replacement(
     use ast::ReplacementEventCreateTokenCause as Cause;
     use ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation as Op;
     let verb = match &*r.event {
-        E::CreateToken(_) => "create-token",
         E::PutCounters(_) => "put-counters",
         E::Variant4(e) if e.event == ast::ReplacementEventVariant4Event::GainLife => "gain-life",
         E::Draw(_) => "draw",
@@ -102,9 +101,7 @@ pub(super) fn quantity_replacement(
         {
             mtg_contracts::QuantityModification::Skip
         }
-        (E::Variant4(_) | E::CreateToken(_) | E::PutCounters(_), M::Multiply(x))
-            if x.factor >= 2 =>
-        {
+        (E::Variant4(_) | E::PutCounters(_), M::Multiply(x)) if x.factor >= 2 => {
             mtg_contracts::QuantityModification::Multiply {
                 factor: Quantity::from(x.factor),
             }
@@ -149,20 +146,6 @@ pub(super) fn quantity_replacement(
             }
             kir::QuantityEvent::DrawCard {
                 except_first_in_draw_step: e.except.is_some(),
-            }
-        }
-        E::CreateToken(e) => {
-            let tokens_only = e.tokens.as_deref().is_some_and(|f| {
-                present_fields(f) == ["cls"] && f.cls == Some(ast::ObjectFilterCls::Token)
-            });
-            if !tokens_only
-                || e.r#match != ast::ReplacementEventCreateTokenMatch::CreationEvent
-                || !matches!(e.under.as_deref(), Some(ast::PlayerRef::You(_)))
-            {
-                return Err(reject("event"));
-            }
-            kir::QuantityEvent::CreateTokens {
-                origin: origin(&e.quantity, e.cause)?,
             }
         }
         E::PutCounters(e) => {
@@ -214,6 +197,116 @@ pub(super) fn quantity_replacement(
         StaticRule::ModifyQuantity { event, change },
         None,
     ))
+}
+
+/// CR 111.1, 614.1a, 614.6, 614.16: "If one or more [type] tokens would be
+/// created under your control, [twice that many of those tokens / that many
+/// [recipe] / those tokens plus [N or that many] [recipe]] are created
+/// instead." The tokens filter names only card types and subtypes.
+pub(super) fn token_replacement(
+    r: &ast::ReplacementInstruction,
+    e: &ast::ReplacementEventCreateToken,
+) -> Result<StaticAbility, Failure> {
+    use ast::ReplacementInstructionReplace as R;
+    let reject = |what: &str| gap(&format!("replacement:create-token:{what}"));
+    if r.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+        || r.condition.is_some()
+        || r.optional.is_some()
+    {
+        return Err(reject("qualifier"));
+    }
+    if e.quantity.op != ast::ComparisonOp::Ge || !one(&e.quantity.value) {
+        return Err(reject("quantity"));
+    }
+    let filter = e.tokens.as_deref().ok_or_else(|| reject("event"))?;
+    if e.r#match != ast::ReplacementEventCreateTokenMatch::CreationEvent
+        || !matches!(e.under.as_deref(), Some(ast::PlayerRef::You(_)))
+        || filter.cls != Some(ast::ObjectFilterCls::Token)
+        || present_fields(filter)
+            .iter()
+            .any(|field| !matches!(*field, "cls" | "types" | "subtypes"))
+    {
+        return Err(reject("event"));
+    }
+    let mut tokens = vec![];
+    for kind in filter.types.iter().flatten() {
+        tokens.push(kir::Atom::Type {
+            kind: card_kind(kind, "token replacement").map_err(|_| reject("event"))?,
+        });
+    }
+    for subtype in filter.subtypes.iter().flatten() {
+        if subtype.is_empty() {
+            return Err(reject("event"));
+        }
+        tokens.push(kir::Atom::Subtype {
+            subtype: subtype.clone(),
+        });
+    }
+    let that_many = |count: &ast::Amount| matches!(count, ast::Amount::ReplacementEventQuantity(_));
+    let change = match &*r.replace {
+        R::ModifyQuantity(modify) => match &*modify.change {
+            ast::ReplacementInstructionReplaceModifyQuantityChange::Multiply(x)
+                if x.factor >= 2 =>
+            {
+                kir::TokenChange::Multiply {
+                    factor: Quantity::from(x.factor),
+                }
+            }
+            _ => return Err(reject("change")),
+        },
+        R::ReplaceTokenSpec(x) if that_many(&x.count) => kir::TokenChange::Substitute {
+            recipe: Box::new(replacing_recipe(&x.token).map_err(|_| reject("recipe"))?),
+        },
+        R::AugmentTokens(x) => kir::TokenChange::Augment {
+            recipe: Box::new(replacing_recipe(&x.token).map_err(|_| reject("recipe"))?),
+            count: if that_many(&x.count) {
+                kir::TokenAugmentCount::ThatMany
+            } else {
+                kir::TokenAugmentCount::Fixed {
+                    amount: fixed_positive_amount(&x.count).map_err(|_| reject("count"))?,
+                }
+            },
+        },
+        _ => return Err(reject("replace")),
+    };
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::ModifyTokens {
+            origin: match e.cause {
+                ast::ReplacementEventCreateTokenCause::Effect => kir::ReplacementOrigin::Effect,
+                ast::ReplacementEventCreateTokenCause::Any => kir::ReplacementOrigin::Any,
+            },
+            tokens,
+            change,
+        },
+        None,
+    ))
+}
+
+/// CR 111.3-111.4, 111.10: a replacing token's values, fixed as printed, or
+/// a predefined token's row. How it enters is the replaced event's.
+fn replacing_recipe(token: &ast::TokenSpec) -> Result<mtg_contracts::TokenRecipe, Failure> {
+    match token {
+        ast::TokenSpec::SpecifiedTokenSpec(spec)
+            if spec.tapped.is_none()
+                && spec.attacking.is_none()
+                && spec.attacking_defender.is_none()
+                && spec.blocking.is_none() =>
+        {
+            crate::operands::lower_token_recipe(spec, &mut |_| Err(gap("token:stat")))
+        }
+        ast::TokenSpec::Predefined(predefined)
+            if predefined.tapped.is_none()
+                && predefined.attacking.is_none()
+                && predefined.attacking_defender.is_none()
+                && predefined.blocking.is_none() =>
+        {
+            mtg_contracts::PredefinedToken::from_name(predefined.predefined.as_str())
+                .map(|kind| kind.recipe().clone())
+                .ok_or_else(|| gap("token:predefined"))
+        }
+        _ => Err(gap("token")),
+    }
 }
 
 /// CR 106.12a–b: the activator pays the permanent's own {T} cost. This

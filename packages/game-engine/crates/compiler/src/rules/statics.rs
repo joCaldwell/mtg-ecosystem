@@ -607,8 +607,8 @@ pub(crate) fn lower_static(
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),
         S::Replacement(x) => match &*x.replacement.event {
-            ast::ReplacementEvent::CreateToken(_)
-            | ast::ReplacementEvent::PutCounters(_)
+            ast::ReplacementEvent::CreateToken(event) => token_replacement(&x.replacement, event)?,
+            ast::ReplacementEvent::PutCounters(_)
             | ast::ReplacementEvent::Draw(_)
             | ast::ReplacementEvent::Variant4(_) => quantity_replacement(&x.replacement)?,
             ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,

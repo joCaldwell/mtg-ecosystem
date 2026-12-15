@@ -1444,6 +1444,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::PlayerCount(_)
             | A::Plus(_)
             | A::Product(_)
+            | A::ReplacementEventQuantity(_)
             | A::StartingLifeTotal(_)
             | A::ThatMuch(_)
             | A::Twice(_)

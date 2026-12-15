@@ -26,8 +26,10 @@ use mtg_contracts::kir::{
     CounterKind, CounterRecipients, EntryChoiceSpec, QuantityEvent, ReplacementOrigin, StaticRule,
 };
 mod movement;
+mod tokens;
 pub use movement::MoveOffer;
 pub(super) use movement::{entry_rules, paid_move_destination, settle_move};
+pub(super) use tokens::{TokenRow, token_quantities};
 
 /// Choose one of the effects eligible for this member of the event (CR
 /// 614.5, 616.1e). The caller offers the applicable effects for the current
@@ -220,10 +222,6 @@ pub(super) enum QuantityMember<'a> {
         shown: Option<ObjectId>,
         damage_source: Option<ObjectId>,
     },
-    /// CR 111.1: the tokens one event creates under `controller`'s control.
-    Tokens {
-        controller: PlayerId,
-    },
     /// A positive bucket from a proved own-tap mana activation (CR 106.12).
     Mana {
         source: ObjectId,
@@ -268,6 +266,8 @@ pub enum QuantityOrder {
         source: Option<ObjectId>,
     },
     Draw,
+    /// CR 111.1: one creation's tokens, ordered by their creator.
+    Tokens,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -401,9 +401,6 @@ fn applies(rule: &LiveRule<'_>, member: &QuantityMember<'_>, produced_by_effect:
         ) => *player == rule.controller && !(*except_first_in_draw_step && *first_in_draw_step),
         (QuantityEvent::DrawFromEmptyLibrary, QuantityMember::DrawCard { player, empty, .. }) => {
             *player == rule.controller && *empty
-        }
-        (QuantityEvent::CreateTokens { origin: o }, QuantityMember::Tokens { controller }) => {
-            *controller == rule.controller && origin(o)
         }
         (QuantityEvent::ProduceMana, QuantityMember::Mana { activator, .. }) => {
             *activator == rule.controller
@@ -616,43 +613,54 @@ impl RulesTxn {
     }
 }
 
-fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<LiveRule<'_>>, String> {
+/// The functioning unconditional battlefield rules `pick` selects, with
+/// their instance and controller, in instance order (CR 604.1, 611.3a).
+fn live_rules<'t, T>(
+    txn: &'t RulesTxn,
+    pick: impl Fn(&'t StaticRule) -> Option<T>,
+) -> Result<Vec<(ReplacementKey, PlayerId, T)>, String> {
     let mut rules = vec![];
     for holder in txn.battlefield_static_sources(None) {
         let abilities = &txn.copiable_definition(holder.id)?.static_abilities;
-        if !abilities.iter().any(|a| {
-            matches!(
-                &a.effect,
-                StaticEffect::Rule {
-                    rule: StaticRule::ModifyQuantity { .. },
-                    ..
-                }
-            )
-        }) || txn.printed_abilities_lost(holder.id)?
+        if !abilities
+            .iter()
+            .any(|a| matches!(&a.effect, StaticEffect::Rule { rule, .. } if pick(rule).is_some()))
+            || txn.printed_abilities_lost(holder.id)?
         {
             continue;
         }
         for (index, ability) in abilities.iter().enumerate() {
             if let StaticEffect::Rule {
-                rule: StaticRule::ModifyQuantity { event, change },
+                rule,
                 condition: None,
             } = &ability.effect
                 && ability.functioning_zone == FunctioningZone::Battlefield
+                && let Some(picked) = pick(rule)
             {
-                rules.push(LiveRule {
-                    key: ReplacementKey {
-                        source: holder.id,
-                        ability: u32::try_from(index).map_err(|_| "static ability index")?,
-                    },
-                    controller: holder.controller,
-                    event,
-                    change,
-                });
+                let key = ReplacementKey {
+                    source: holder.id,
+                    ability: u32::try_from(index).map_err(|_| "static ability index")?,
+                };
+                rules.push((key, holder.controller, picked));
             }
         }
     }
-    rules.sort_by_key(|rule| rule.key);
+    rules.sort_by_key(|rule| rule.0);
     Ok(rules)
+}
+fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<LiveRule<'_>>, String> {
+    Ok(live_rules(txn, |rule| match rule {
+        StaticRule::ModifyQuantity { event, change } => Some((event, change)),
+        _ => None,
+    })?
+    .into_iter()
+    .map(|(key, controller, (event, change))| LiveRule {
+        key,
+        controller,
+        event,
+        change,
+    })
+    .collect())
 }
 fn has_quantity_rules(txn: &RulesTxn) -> Result<bool, String> {
     Ok(!txn.live_quantity_rules()?.is_empty())
@@ -664,63 +672,7 @@ pub(super) fn replace_quantity(
     produced_by_effect: bool,
     entry_addition: Option<&Quantity>,
 ) -> Result<QuantityApplication, RuleError> {
-    settle_quantity(
-        txn,
-        member,
-        original,
-        produced_by_effect,
-        entry_addition,
-        &mut [],
-    )
-}
-
-/// CR 614.5, 614.16: one replacement decision per affected creator. Keep
-/// the application on each part for occurrence evidence in proposal order.
-pub(super) fn token_quantities(
-    txn: &RulesTxn,
-    events: &[ProposedEvent],
-) -> Result<Vec<QuantityApplication>, RuleError> {
-    let mut creators = BTreeMap::<PlayerId, Vec<usize>>::new();
-    let mut rows = Vec::new();
-    for (index, event) in events.iter().enumerate() {
-        let ProposedEvent::CreateTokens {
-            controller, count, ..
-        } = event
-        else {
-            return Err("mixed token creation group".into());
-        };
-        creators.entry(*controller).or_default().push(index);
-        let original = Quantity::from(i64::from(*count));
-        rows.push(QuantityApplication {
-            holder: None,
-            player: None,
-            counter: None,
-            amount: original.clone(),
-            original,
-            applied: vec![],
-        });
-    }
-    for (controller, indices) in creators {
-        let mut total = Quantity::zero();
-        let mut parts = Vec::with_capacity(indices.len());
-        for &index in &indices {
-            total.add(&rows[index].original);
-            parts.push(rows[index].original.clone());
-        }
-        let application = settle_quantity(
-            txn,
-            QuantityMember::Tokens { controller },
-            &total,
-            true,
-            None,
-            &mut parts,
-        )?;
-        for (index, amount) in indices.into_iter().zip(parts) {
-            rows[index].amount = amount;
-            rows[index].applied.clone_from(&application.applied);
-        }
-    }
-    Ok(rows)
+    settle_quantity(txn, member, original, produced_by_effect, entry_addition)
 }
 
 fn settle_quantity(
@@ -729,7 +681,6 @@ fn settle_quantity(
     original: &Quantity,
     produced_by_effect: bool,
     entry_addition: Option<&Quantity>,
-    token_parts: &mut [Quantity],
 ) -> Result<QuantityApplication, RuleError> {
     let mut amount = original.clone();
     let inherited = match member {
@@ -839,14 +790,6 @@ fn settle_quantity(
             let Some(chosen) = chosen else {
                 break;
             };
-            if matches!(member, QuantityMember::Tokens { .. }) {
-                if !matches!(chosen.change, QuantityModification::Multiply { .. }) {
-                    return Err("token creation requires a multiplicative replacement".into());
-                }
-                for count in &mut *token_parts {
-                    *count = chosen.change.apply(count);
-                }
-            }
             amount = chosen.change.apply(&amount);
             applied.push(chosen.key);
             // CR 121.6b: the next event is a child draw, with its
@@ -860,7 +803,6 @@ fn settle_quantity(
         QuantityMember::Counters {
             holder, counter, ..
         } => (Some(holder), Some(counter.clone()), None),
-        QuantityMember::Tokens { .. } => (None, None, None),
         QuantityMember::DrawCards { player, .. } | QuantityMember::DrawCard { player, .. } => {
             (None, None, Some(player))
         }
@@ -1483,7 +1425,12 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
         requests.push(request);
     }
     if let Some(request) = &order.request {
-        let rules = txn.live_quantity_rules()?;
+        let mut rules: Vec<_> = txn
+            .live_quantity_rules()?
+            .into_iter()
+            .map(|rule| rule.key)
+            .collect();
+        rules.extend(tokens::live_token_keys(txn)?);
         if !txn.is_live(request.chooser) || txn.replacement_candidates(request)?.is_empty() {
             return Err("invalid replacement chooser or offer".into());
         }
@@ -1498,7 +1445,7 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
             && (offered
                 .iter()
                 .chain(applied)
-                .any(|key| !rules.iter().any(|rule| rule.key == *key))
+                .any(|key| !rules.contains(key))
                 || offered.iter().any(|key| applied.contains(key)))
         {
             return Err("invalid replacement order".into());

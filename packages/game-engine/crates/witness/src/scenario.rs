@@ -839,11 +839,18 @@ fn run_cmd(g: &mut Game, raw: &str) {
             };
             g.reply(&d, ans);
         }
+        // A card names its object, or the replacement it is the source of.
         "pickc" => {
             let d = next_checked(g);
             let ids: Vec<u32> = resolve_card_list(g, rest)
                 .into_iter()
-                .map(|c| d.index(&Candidate::Object { object: g.obj(c) }).unwrap())
+                .map(|c| {
+                    let object = g.obj(c);
+                    let source = ReplacementOption::Source { object };
+                    d.index(&Candidate::Object { object })
+                        .or_else(|| d.index(&Candidate::Replacement { choice: source }))
+                        .unwrap()
+                })
                 .collect();
             let ans = match d.shape {
                 Shape::Order { .. } => Answer::Order { order: ids },
