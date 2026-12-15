@@ -3372,6 +3372,7 @@ $.state.stack[] {announced_entity_targets,announced_targets,cast_from,controller
 $.state.stack[] {announced_entity_targets,announced_targets,cast_from,controller,cost_lock,entity_targets,id,kind,paid,source,source_facts,source_key,targets,total_cost}
 $.state.stack[] {announced_entity_targets,announced_targets,cast_from,controller,effect_source_handles,entity_targets,id,mode_mask,paid,source,source_facts,targets,total_cost}
 $.state.stack[] {announced_stack_targets,announced_targets,cast_from,controller,cost_lock,effect_source_handles,id,paid,source,source_facts,stack_targets,targets,total_cost}
+$.state.stack[] {announced_targets,bound,cast_from,chosen_payment,controller,cost_lock,id,kind,paid,source,source_facts,source_key,targets,total_cost}
 $.state.stack[] {announced_targets,cast_from,chosen_payment,controller,cost_lock,id,kind,paid,source,source_facts,source_key,targets,total_cost}
 $.state.stack[] {announced_targets,cast_from,controller,cost_lock,departure,effect_source_handles,id,paid,source,source_facts,targets,total_cost}
 $.state.stack[] {announced_targets,cast_from,controller,cost_lock,effect_source_handles,id,paid,player_targets,source,source_facts,targets,total_cost}
@@ -3391,6 +3392,13 @@ $.state.stack[].announced_entity_targets[][]: null
 $.state.stack[].announced_stack_targets[][]: string
 $.state.stack[].announced_targets[]: []
 $.state.stack[].announced_targets[][]: string
+$.state.stack[].bound {amount,objects}
+$.state.stack[].bound.amount: null
+$.state.stack[].bound.objects[] {handles,object}
+$.state.stack[].bound.objects[].handles[]: string
+$.state.stack[].bound.objects[].object {card,incarnation}
+$.state.stack[].bound.objects[].object.card: number
+$.state.stack[].bound.objects[].object.incarnation: number
 $.state.stack[].cast_from {owner,zone}
 $.state.stack[].cast_from {zone}
 $.state.stack[].cast_from.owner: number
@@ -4691,6 +4699,7 @@ $.state.visibility[].last_view.setup.players[].mulligans_taken: number
 $.state.visibility[].last_view.setup.players[].player: number
 $.state.visibility[].last_view.setup.round: number
 $.state.visibility[].last_view.stack: []
+$.state.visibility[].last_view.stack[] {ability,bound,cast_complete,controller,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,entity_targets,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,copy,entity_targets,handle,mode_mask,spell,targets}
@@ -4712,6 +4721,11 @@ $.state.visibility[].last_view.stack[].ability.oracle_id: string
 $.state.visibility[].last_view.stack[].ability.source {announced,current}
 $.state.visibility[].last_view.stack[].ability.source.announced: string
 $.state.visibility[].last_view.stack[].ability.source.current: string
+$.state.visibility[].last_view.stack[].bound {amount,objects}
+$.state.visibility[].last_view.stack[].bound.amount: null
+$.state.visibility[].last_view.stack[].bound.objects[] {announced,current}
+$.state.visibility[].last_view.stack[].bound.objects[].announced: string
+$.state.visibility[].last_view.stack[].bound.objects[].current: string
 $.state.visibility[].last_view.stack[].cast_complete: bool
 $.state.visibility[].last_view.stack[].chosen_mode_labels[]: string
 $.state.visibility[].last_view.stack[].chosen_modes[]: number

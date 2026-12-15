@@ -2366,9 +2366,30 @@ impl EffectiveTriggerAbility {
     }
 }
 
+impl TriggerEventWitness {
+    fn frozen_bound_charge(&self) -> usize {
+        match self {
+            Self::SpellCast { cast } => cast
+                .announcement
+                .as_ref()
+                .and_then(|a| a.bound.as_ref())
+                .map_or(0, stored_history::payload_charge),
+            _ => 0,
+        }
+    }
+}
+
 pub fn entry_history_charge(entry: &StackInstance) -> usize {
+    let charge = entry
+        .bound
+        .as_ref()
+        .map_or(0, stored_history::payload_charge);
     match &entry.kind {
-        StackKind::Triggered { binding, .. } => stored_history::payload_charge(binding),
-        _ => 0,
+        StackKind::Triggered {
+            binding, witness, ..
+        } => charge
+            .saturating_add(stored_history::payload_charge(binding))
+            .saturating_add(witness.frozen_bound_charge()),
+        _ => charge,
     }
 }
