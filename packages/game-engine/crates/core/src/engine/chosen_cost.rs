@@ -602,6 +602,16 @@ fn spell_cost_payable(txn: &RulesTxn, player: PlayerId, cost: &ChosenObjectCost)
         .nth(cost.least_count().saturating_sub(1))
         .is_some()
 }
+/// Whether the announcement under way reserved `object` to tap for its
+/// cost (`Casting::tap_payment`).
+fn tap_reserved(txn: &RulesTxn, object: ObjectId) -> bool {
+    txn.state
+        .rules
+        .frame
+        .announcement()
+        .and_then(|cast| cast.tap_payment.as_ref())
+        .is_some_and(|picks| picks.iter().any(|(id, _)| *id == object))
+}
 fn cost_candidate(
     txn: &RulesTxn,
     player: PlayerId,
@@ -618,10 +628,12 @@ fn cost_candidate(
         Exile {
             from: CostCardZone::Hand,
         } => object.zone == (Zone::Hand { owner: player }),
+        // CR 601.2h: a permanent reserved to tap for convoke or improvise
+        // can't also tap for this cost.
         Tap | Sacrifice | ReturnToHand => {
             object.present_on_battlefield()
                 && object.controller == player
-                && (cost.action != Tap || !object.tapped)
+                && (cost.action != Tap || !object.tapped && !tap_reserved(txn, object.id))
         }
     };
     // CR 111.7, 704.5d: a token pays as a permanent before the next

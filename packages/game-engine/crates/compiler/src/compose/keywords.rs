@@ -2523,18 +2523,21 @@ pub(super) fn triggered_instances_printed(
     Ok(())
 }
 
-/// The cast keywords a resolving instruction of block `block` grants to
-/// spells as they are cast, or to the next spell cast.
+/// The triggered cast keywords a resolving instruction of block `block`
+/// grants to spells as they are cast, or to the next spell cast.
 fn instruction_grant_keywords(
     block: usize,
     effects: &[ast::Sentence],
     parsed: &mut Vec<(usize, String)>,
 ) {
+    let mut push = |name: &str| {
+        if TRIGGERED.iter().any(|(n, _)| *n == name) {
+            parsed.push((block, name.to_owned()));
+        }
+    };
     for step in effects.iter().flat_map(|body| &body.steps) {
         match step {
-            ast::Effect::GrantCastKeyword(grant) => {
-                parsed.push((block, crate::rules::cast_keyword_name(grant).to_owned()));
-            }
+            ast::Effect::GrantCastKeyword(grant) => push(crate::rules::cast_keyword_name(grant)),
             ast::Effect::ModifySpellsCast(e) => {
                 for modifier in &e.modifiers {
                     let ast::EffectModifySpellsCastModifiersItem::Abilities(m) = modifier else {
@@ -2542,7 +2545,7 @@ fn instruction_grant_keywords(
                     };
                     for grant in &m.abilities {
                         if let ast::GainedAbility::Keyword(g) = grant {
-                            parsed.push((block, g.keyword.keyword.as_str().to_owned()));
+                            push(g.keyword.keyword.as_str());
                         }
                     }
                 }

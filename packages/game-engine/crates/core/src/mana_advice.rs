@@ -73,7 +73,7 @@ struct Source<'a> {
     /// CR 106.6, 702.51a, 702.126a: credit only the outer purchase.
     scoped: bool,
     /// Object candidate for a tap payment, sharing the mana source's used bit.
-    payer: Option<u32>,
+    payer: Option<(u32, mtg_contracts::kir::TapKeyword)>,
     stable_after_departure: bool,
     tap_other: Option<mtg_contracts::ChosenObjectCost>,
     amount: Quantity,
@@ -432,7 +432,7 @@ impl Planner<'_> {
             for &c in symbols {
                 pool.entry(c).or_default().add(&amount);
             }
-            if let Some(candidate) = source.payer {
+            if let Some((candidate, via)) = source.payer {
                 let symbol = match symbols {
                     [Color::C] => TapSymbol::Generic,
                     [color] => TapSymbol::Color(*color),
@@ -440,7 +440,7 @@ impl Planner<'_> {
                 };
                 self.taps.push(TapPick {
                     candidate,
-                    symbol: Some(symbol),
+                    pay: Some(mtg_view::TapPay { via, symbol }),
                 });
                 continue;
             }

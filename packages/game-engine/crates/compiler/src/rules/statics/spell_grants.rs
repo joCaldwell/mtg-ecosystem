@@ -1,6 +1,7 @@
 //! Spell grants: abilities statics give to spells as they are cast (CR 113.10, 601.2i, 611.3a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use kir::SpellRuleGift;
 
 /// "[Spells] [caster] cast": the spell filter and its cast clause of a
 /// static that modifies spells as they are cast.
@@ -89,9 +90,19 @@ pub(super) fn spell_ability_grant(
         return Err(gap("spell-grant:spell-filter"));
     }
     let permanent = !instant_or_sorcery(&spells);
-    Ok(granted_cast_triggers(&m.abilities, permanent, site.block)?
+    let gifts = granted_cast_triggers(&m.abilities, permanent, site.block)?;
+    // A tap payment is read before X is announced (a cast's hint), so its
+    // filter reads characteristics alone.
+    if gifts
+        .iter()
+        .any(|gift| matches!(gift, SpellRuleGift::TapPayment { .. }))
+        && !spells.0.iter().all(kir::Atom::is_characteristic)
+    {
+        return Err(gap("spell-grant:tap-payment:mana-value"));
+    }
+    Ok(gifts
         .into_iter()
-        .map(|ability| {
+        .map(|gives| {
             rule(
                 FunctioningZone::Battlefield,
                 StaticRule::SpellAbility(SpellAbilityGrant {
@@ -99,7 +110,7 @@ pub(super) fn spell_ability_grant(
                     spells: spells.clone(),
                     from,
                     nth: None,
-                    ability,
+                    gives,
                 }),
                 None,
             )
@@ -157,9 +168,17 @@ pub(super) fn cast_spell_abilities(
             .ok_or_else(|| gap("cast-spell-abilities:ordinal"))?,
         _ => return Err(gap("cast-spell-abilities:occurrence")),
     };
-    Ok(granted_cast_triggers(&x.abilities, true, site.block)?
+    let gifts = granted_cast_triggers(&x.abilities, true, site.block)?;
+    // An ordinal tap grant has no producer.
+    if gifts
+        .iter()
+        .any(|gift| matches!(gift, SpellRuleGift::TapPayment { .. }))
+    {
+        return Err(gap("cast-spell-abilities:tap-payment"));
+    }
+    Ok(gifts
         .into_iter()
-        .map(|ability| {
+        .map(|gives| {
             rule(
                 FunctioningZone::Battlefield,
                 StaticRule::SpellAbility(SpellAbilityGrant {
@@ -167,7 +186,7 @@ pub(super) fn cast_spell_abilities(
                     spells: Pred::default(),
                     from,
                     nth: Some(nth),
-                    ability,
+                    gives,
                 }),
                 None,
             )
@@ -175,14 +194,16 @@ pub(super) fn cast_spell_abilities(
         .collect())
 }
 
-/// CR 702.40a, 702.85a: each gained ability as its keyword's own cast
-/// trigger. Storm needs a filter no permanent spell matches, as a printed
-/// storm does; any other gained ability rejects by name.
+/// CR 702.40a, 702.85a, 702.51a, 702.126a: each gained ability as what it
+/// gives a spell: a cast keyword's own cast trigger, or convoke or
+/// improvise as a tap payment. Storm needs a filter no permanent spell
+/// matches, as a printed storm does; any other gained ability rejects by
+/// name.
 pub(crate) fn granted_cast_triggers(
     abilities: &[ast::GainedAbility],
     permanent: bool,
     block: u32,
-) -> Result<Vec<mtg_contracts::TriggeredAbility>, Failure> {
+) -> Result<Vec<SpellRuleGift>, Failure> {
     abilities
         .iter()
         .map(|grant| {
@@ -193,12 +214,20 @@ pub(crate) fn granted_cast_triggers(
             if !bare_keyword(&g.keyword, name) {
                 return Err(gap("modifier:parameterized-keyword"));
             }
-            crate::compose::keywords::cast_keyword_trigger(name, permanent, block).ok_or_else(
-                || match name {
+            let keyword = match name {
+                "convoke" => Some(kir::TapKeyword::Convoke),
+                "improvise" => Some(kir::TapKeyword::Improvise),
+                _ => None,
+            };
+            if let Some(keyword) = keyword {
+                return Ok(SpellRuleGift::TapPayment { keyword });
+            }
+            crate::compose::keywords::cast_keyword_trigger(name, permanent, block)
+                .map(|ability| SpellRuleGift::Trigger { ability })
+                .ok_or_else(|| match name {
                     "storm" => gap("grant:storm:permanent_spell"),
                     _ => gap(&format!("grant:keyword:{name}")),
-                },
-            )
+                })
         })
         .collect()
 }

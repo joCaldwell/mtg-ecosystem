@@ -1607,7 +1607,7 @@ impl Worker {
                 picks: paying.taps.clone(),
             };
             if !paying.taps.starts_with(tapped)
-                || paying.taps.iter().any(|pick| pick.symbol.is_none())
+                || paying.taps.iter().any(|pick| pick.pay.is_none())
                 || shape.check(&mtg_core::Answer::Pay { pay }).is_err()
             {
                 return Ok(false);

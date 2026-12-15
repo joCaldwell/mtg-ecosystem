@@ -867,7 +867,9 @@ fn spell_granted_triggers(
             )
             && nth_cast(txn, grant, entry.id, caster, source.controller)?
         {
-            grants.push((key.grant(0)?, &grant.ability));
+            if let SpellRuleGift::Trigger { ability } = &grant.gives {
+                grants.push((key.grant(0)?, ability));
+            }
         }
     }
     Ok(grants)
@@ -1062,7 +1064,10 @@ fn static_granted_triggered(
         mtg_contracts::kir::StaticEffect::Rule {
             rule: StaticRule::SpellAbility(grant),
             ..
-        } if change == 0 => Some(&grant.ability),
+        } if change == 0 => match &grant.gives {
+            SpellRuleGift::Trigger { ability } => Some(ability),
+            _ => None,
+        },
         _ => None,
     }
 }

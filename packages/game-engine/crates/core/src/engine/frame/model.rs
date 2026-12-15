@@ -22,7 +22,9 @@ pub struct Casting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delve: Option<Vec<ObjectId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tap_payment: Option<Vec<(ObjectId, Option<Color>)>>,
+    /// CR 702.51a, 702.126a: the permanents reserved to tap for the cost,
+    /// each with the keyword and symbol it pays.
+    pub tap_payment: Option<Vec<(ObjectId, mtg_view::TapPay)>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spending_restricted: Vec<RestrictedMana>,
     pub stack_id: StackId,

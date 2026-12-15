@@ -277,7 +277,9 @@ function effectBody(effect: Resolved, names: EffectNames, source: string): Said 
       if (!effect.next) return { text: `Spells ${casts}${zone} gain an ability from ${source}`, ...said };
       const noun = nounPhrase(effect.spells ?? [], 'spell', names, effect.origin.controller);
       if (noun === null) return { text: fallback('Rule', source), ...said };
-      const gives = effect.gives.gift === 'cant_be_countered' ? "can't be countered" : `gains an ability from ${source}`;
+      const gift = effect.gives;
+      const gives = gift.gift === 'cant_be_countered' ? "can't be countered"
+        : gift.gift === 'tap_payment' ? `has ${gift.keyword}` : `gains an ability from ${source}`;
       return { text: `The next ${noun} ${casts}${zone} ${gives}`, ...said };
     }
     case 'play_permission': {

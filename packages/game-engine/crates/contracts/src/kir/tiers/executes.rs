@@ -2481,26 +2481,15 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             .iter()
             .filter_map(|a| a.cost.chosen().map(|cost| (&a.cost, cost)))
     };
-    let additional_tap = (d.improvise || d.convoke)
-        && chosen_costs().any(|(terms, cost)| {
-            cost.action != ChosenCostAction::Sacrifice
-                && (terms.taps_source() || cost.action == ChosenCostAction::Tap)
-        });
-    if d.improvise && additional_tap {
-        return cell("keyword", "improvise:additional-tap-cost");
-    }
-    if d.convoke && additional_tap {
-        return cell("keyword", "convoke:additional-tap-cost");
-    }
     if d.delve
         && chosen_costs().any(|(_, cost)| cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
     }
-    if d.improvise && (d.spell.is_none() || d.delve || d.convoke) {
+    if d.improvise && d.spell.is_none() {
         return cell("keyword", "improvise");
     }
-    if d.convoke && (d.spell.is_none() || d.delve) {
+    if d.convoke && d.spell.is_none() {
         return cell("keyword", "convoke");
     }
     if d.delve && d.spell.is_none() {
@@ -2826,7 +2815,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     .selected_cost_terms(mask, false)?
                     .iter()
                     .any(|term| term.chosen_object().is_some())
-                    && (chosen_graveyard_cost || d.convoke || d.improvise)
+                    && chosen_graveyard_cost
                 {
                     return cell("modal", "combined_object_cost");
                 }

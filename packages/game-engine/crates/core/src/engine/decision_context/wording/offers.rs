@@ -255,15 +255,15 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
 }
 
 pub(super) fn tap_payment(txn: &RulesTxn) -> &'static str {
-    if txn
+    let keywords = txn
         .top()
         .ok()
-        .and_then(|e| txn.stack_definition(e).ok())
-        .is_some_and(|d| d.convoke)
-    {
-        "Convoke"
-    } else {
-        "Improvise"
+        .and_then(|e| payments::spell_tap_keywords(txn, e).ok())
+        .unwrap_or_default();
+    match (keywords.convoke, keywords.improvise) {
+        (true, false) => "Convoke",
+        (false, true) => "Improvise",
+        _ => "Tap",
     }
 }
 
