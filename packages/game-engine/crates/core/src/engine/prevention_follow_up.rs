@@ -110,7 +110,7 @@ fn prevention_follow_ups(
         };
         follow_ups.push(follow_up);
     }
-    follow_ups.sort_by(|a, b| a.order.cmp(&b.order));
+    follow_ups.sort_by_key(|a| a.order);
     Ok(follow_ups)
 }
 
