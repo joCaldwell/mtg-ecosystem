@@ -924,8 +924,7 @@ fn candidate_label(
     let mut terms = Vec::new();
     let mut permission_oracle_id = None;
     let mut text = match candidate {
-        Candidate::CostTerm { order } => txn
-            .payment_order_label(order)
+        Candidate::CostTerm { order } => wording::payment_order(txn, viewer, order)
             .unwrap_or_else(|| "Choose payment order".into()),
         Candidate::Action { action } => match action {
             Action::Pass => "Pass".into(),
