@@ -95,7 +95,6 @@
 .stage[data-grouped] { --game-stage-room: calc(86cqw - var(--game-stage-gap)); }
 /* n cards share the room less one gap; the groups' wider gap takes it back. */
 .row[data-grouped] { align-items: flex-start; gap: calc(var(--game-stage-gap) * 2); max-inline-size: 86cqw; }
-.row[data-grouped] .card { cursor: pointer; }
 .group { position: relative; display: flex; flex-direction: column; align-items: center; gap: .75em; }
 .group[data-split]::before {
   content: '';

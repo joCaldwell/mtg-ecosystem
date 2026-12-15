@@ -38,6 +38,9 @@ const FIND_FROM = 10;
 const NONE: ReadonlySet<string> = new Set();
 /** Zones whose cards a small pick shows on the centred stage. */
 const PILED: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile']);
+// Core's empty choice for a pile split (CR 700.3): the wire has no pile
+// reason, and an "up to N" look has the same shape.
+const PILE_WORDS: ReadonlySet<string> = new Set(['Leave pile empty']);
 /** Zones off the table, whose cards' choices name them. */
 const OFF_TABLE: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile', 'command']);
 
@@ -220,7 +223,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // library panel or on the stage, never by table clicks.
   const handKey = handIds.join(' ');
   const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
-    (h) => PILED.has(view.objects.find((o) => o.handle === h)?.zone.zone ?? '')) : null, [asked, cards, aliases, handKey, view]);
+    (h) => PILED.has(view.objects.find((o) => o.handle === h)?.zone.zone ?? ''), PILE_WORDS.has(draft?.explanation?.empty ?? '')) : null,
+  [asked, cards, aliases, handKey, view, draft?.explanation]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
     return found && onTableHandles(found, aliases);

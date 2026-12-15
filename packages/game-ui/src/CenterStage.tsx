@@ -71,7 +71,7 @@ const PICK_BUTTONS = 3;
  * move is announced. A click inspects the card in the table's preview;
  * with `choose` it chooses the card, as its Choose button does.
  * With `grouped`, each row shows as its own labelled group, an empty one
- * as an empty slot, and with two rows a click moves a card to the other.
+ * as an empty slot; its pick buttons move a card between them.
  * It holds no rules and sends nothing: the host answers from the
  * placement or the chosen cards. */
 export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, grouped = false }: {
@@ -90,13 +90,12 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
   const play = usePlay();
   const listed = rows.map((row) => [row, placement[row.id] ?? []] as const);
   const count = choose ? choose.ids.length : listed.reduce((n, [, ids]) => n + ids.length, 0);
-  // An empty group keeps a card's room, so it reads as a pile.
-  const slots = grouped ? count + listed.filter(([, ids]) => !ids.length).length : count;
+  // An empty group keeps a card's room, so it reads as a pile; the room
+  // stays when it fills, so no card resizes as piles change.
+  const slots = grouped ? count + 1 : count;
   const single = count === 1;
   // One card whose every row is a move on the bar: the stage only shows it.
   const fixed = single && rows.every((row) => !!row.put);
-  // Two groups: a click moves a card across.
-  const swaps = grouped && rows.length === 2;
   const box = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef(drag);
@@ -255,8 +254,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
         onPointerDown={(e) => down(e, id)} onPointerMove={travel} onPointerUp={up} onPointerCancel={cancel}
         onClick={(e) => {
           if (!dragged.current && !drag?.moved) {
-            const other = swaps && row ? rows.find((to) => to !== row) : undefined;
-            if (choose) toggle(id); else if (other) put(id, other); else play.inspect(shown, e.currentTarget);
+            if (choose) toggle(id); else play.inspect(shown, e.currentTarget);
           }
           dragged.current = false;
         }} onKeyDown={(e) => key(e, id)}>
