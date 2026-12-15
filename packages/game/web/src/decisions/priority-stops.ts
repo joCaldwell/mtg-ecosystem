@@ -200,6 +200,14 @@ export function toggleStop(stops: PriorityStops, side: 'own' | 'others', step: S
   return { ...stops, [side]: next };
 }
 
+/** A yield the safety valve paused, as its notice names it (autopilot.rs
+ * `StopWhy::Valve.paused`). */
+export function pausedLabel(until: NonNullable<PassStops['yields']>[number]['until']): string {
+  const name = until.kind === 'turn' ? 'End-of-turn' : until.kind === 'next' ? 'Next-turn' : until.kind === 'stack' ? 'Stack'
+    : until.kind === 'run' ? 'Trigger' : 'Object';
+  return `${name} pass paused`;
+}
+
 export function yieldLabel(y: PriorityYield): string {
   if (y.kind === 'turn') return 'Passing until end of turn';
   if (y.kind === 'next') return 'Passing until your next turn';
