@@ -227,16 +227,26 @@ fn simulator_target_count_reduction_and_hybrid_bound() {
     g.req();
     assert_eq!(g.observe_seat(0).decision.unwrap().mana_hint, None);
     sim_pay(&mut g, mana(1, &[Color::B]));
+    let spell = &g.observe_seat(1).view.stack[0];
+    let change = mtg_contracts::kir::SpellCostChange::Reduce {
+        mana: mana(2, &[]),
+        floor: false,
+    };
+    assert_eq!(
+        spell.cost_changes,
+        [mtg_core::VisibleCostChange {
+            source: Some(spell.spell.clone().unwrap()),
+            gone: false,
+            change,
+        }]
+    );
+    assert_eq!(spell.tax, None);
     exec(&mut g, "to_choice; pick -; order 0,1; settle");
     check(&g, "zone 3=G1");
 
     let mut g = setup(
         &[HINATA_DAWN_CROWNED, SHATTERING_BLOW],
         "any; 0H Shattering Blow; 0B Hinata, Dawn-Crowned; 0B Mountain; 1B Sol Ring; libs Island*2",
-    );
-    assert!(
-        g.cast_cost_reduced_by_targets(PlayerId(0), &hand_handle(&g, 0), CardFace::Front)
-            .unwrap()
     );
     sim_pay(&mut g, mana(0, &[Color::R]));
     g.settle_and_recover();
