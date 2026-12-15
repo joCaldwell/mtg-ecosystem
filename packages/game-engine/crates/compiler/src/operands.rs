@@ -2335,6 +2335,7 @@ pub(crate) fn lower_token_recipe(
         tapped: _,
         attacking: _,
         attacking_defender: _,
+        or_planeswalker_they_control: _,
         blocking: _,
     } = token;
     let mut stat = |value: &ast::Amount| match value {

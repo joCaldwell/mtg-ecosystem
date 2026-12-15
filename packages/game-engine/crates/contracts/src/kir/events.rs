@@ -885,7 +885,17 @@ impl EventPattern {
             Role::TargetingPlayer => matches!(event, Self::BecomesTarget { .. }),
             Role::DefendingPlayer => matches!(
                 event,
-                Self::Attacks { .. } | Self::AttacksUnblocked { .. } | Self::BecomesBlocked { .. }
+                Self::Attacks { .. }
+                    | Self::AttacksUnblocked { .. }
+                    | Self::BecomesBlocked { .. }
+                    | Self::AttackDeclaration {
+                        per_defender: true,
+                        defender: Some(AttackDefenderTest {
+                            player: Some(_),
+                            planeswalker_controller: None
+                        }),
+                        ..
+                    }
             ),
             Role::AttackingPlayer => {
                 matches!(event, Self::Attacks { .. } | Self::AttackDeclaration { .. })

@@ -344,19 +344,19 @@ fn ninjutsu_swaps_in_for_an_unblocked_attacker() {
     );
 }
 
-const STAMPEDE_SURFER: &str = record!("22640b75-8db6-4264-a4aa-9174c159a228");
+const KAALIA: &str = record!("cb8d80c9-ed58-4f2d-aa8c-c383370c7f1a");
+const LIGHTBRINGER: &str = record!("65ea7eb1-751b-4ecd-83cb-e9b6015ec194");
+const ARCHANGEL: &str = record!("3a105959-dfce-4202-b37f-ae635dfcb30b");
 
-/// CR 508.4, 608.2c: Stampede Surfer's trigger creates a Boar for each
-/// opponent, tapped and attacking that opponent, with no defender asked.
-/// Each opponent takes its own Boar's 2, and the defending player the
-/// Surfer's 4 too.
+/// CR 508.3a, 508.3e, 508.4: both entrants attack Kaalia's opponent
+/// without another defender choice or another declaration trigger.
 #[test]
-fn one_token_attacking_each_opponent() {
+fn entrants_attack_the_named_player() {
     run(
-        &[STAMPEDE_SURFER],
-        "0B Stampede Surfer",
-        "atk 0->1; to PostcombatMain",
-        "tok 0:Boar Token=3; life 1=34; life 2=38; life 3=38",
+        &[KAALIA, LIGHTBRINGER, ARCHANGEL],
+        "0B Kaalia of the Vast; 0B Soaring Lightbringer; 0H Empyrial Archangel",
+        "atk 0->1; to_choice; pickc 2; to PostcombatMain",
+        "tok 0:Glimmer Token=1; zone 2=B; life 1=32",
     );
 }
 
