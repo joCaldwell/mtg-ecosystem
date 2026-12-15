@@ -2244,7 +2244,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 105.2, 608.2h: an effect reads the colours of one public
             // event object, or of the permanents a battlefield set matches,
             // as it is applied; every object it reads is public (CR 400.2).
-            // CR 404.2: card types are read only across all graveyards.
+            // CR 404.2: card types are read only across all graveyards or
+            // in your graveyard.
             Amount::Distinct { set, .. } if amount.counts_graveyard_types() => self.set(set),
             Amount::Distinct {
                 set,
@@ -2515,6 +2516,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.audited_relative_filter(filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
+            // CR 205.2a, 404.2: the card types among the public cards of
+            // every graveyard or of yours, read as the condition is checked.
+            Amount::Distinct { .. } if amount.counts_graveyard_types() => Ok(()),
             // CR 208.3, 608.2h: total power or toughness of the matching
             // permanents, read as the condition is checked.
             Amount::Total {

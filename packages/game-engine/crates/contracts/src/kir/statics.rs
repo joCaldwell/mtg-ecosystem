@@ -1600,6 +1600,16 @@ pub(super) fn condition_amount(amount: &Amount) -> bool {
                 && !colors.is_empty()
                 && colors.iter().all(|c| *c != Color::C)
         }
+        // CR 205.2a, 404.2: the card types among the cards in the static
+        // controller's public graveyard.
+        Amount::Distinct {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    filter,
+                },
+            characteristic: DistinctCharacteristic::CardType,
+        } => *of == PlayerExpr::static_controller() && filter.0.is_empty(),
         _ => false,
     }
 }

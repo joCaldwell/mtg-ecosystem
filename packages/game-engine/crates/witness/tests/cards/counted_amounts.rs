@@ -158,6 +158,17 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
             "life 0=3",
         ),
         (
+            // CR 205.2a, 608.2h, 611.3a: card types among your graveyard cards, read by a static and a resolving spell.
+            "Gnarlwood Dryad and Descend upon the Sinful count card types in your graveyard",
+            &[
+                record!("e823639f-1308-47f6-9b51-8fd9a682489a"),
+                record!("9cbf95f4-3510-420b-9355-645450f4493d"),
+            ],
+            "any; 0B Gnarlwood Dryad; 0B Grizzly Bears; 0G Forest; 0G Sol Ring; 0G Lightning Bolt; 1G Glorious Anthem; 0H Murder; 0H Descend upon the Sinful; 0B Swamp*3; 0B Plains*6",
+            "chk pt 0=1/1; play 6 t=1 pay=8..=10 check; chk pt 0=3/3; play 7 pay=11..=16 check",
+            "zone 0=E; zone 7=G0; tok 0:Angel Token=1",
+        ),
+        (
             "Diregraf Colossus counts own graveyard Zombies",
             &[DIREGRAF, DEATH_BARON],
             "any; 0H Diregraf Colossus; 0B Swamp*3; 0G Death Baron; 0G Diregraf Colossus; 0G Grizzly Bears; 1G Death Baron",
