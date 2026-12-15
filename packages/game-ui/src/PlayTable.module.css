@@ -671,8 +671,10 @@
 @starting-style { .drawer[data-peek] { translate: 0 -.375rem; } }
 
 /* A lit effect: its source and the cards it applies to stand out, the rest dims. */
-.layout [data-play-card][data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(242 239 230 / .3), 0 0 1.125rem rgb(242 239 230 / .45); }
-.layout [data-play-card][data-lit='source'] { outline-style: double; outline-width: 4px; }
+/* A closed pile holding one lights its top card the same way. */
+.layout [data-play-card][data-lit], .layout .pileCard[data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(242 239 230 / .3), 0 0 1.125rem rgb(242 239 230 / .45); }
+.layout .pileCard[data-lit] { --game-face-edge: transparent; outline: 2px solid var(--game-accent); }
+.layout [data-play-card][data-lit='source'], .layout .pileCard[data-lit='source'] { outline-style: double; outline-width: 4px; }
 .table[data-highlight] .layout [data-play-card]:not([data-lit]) { opacity: .28; filter: saturate(.4); }
 
 /* From 1280px (FIT.seatEndUntil) the table reflows beside the drawer (cards

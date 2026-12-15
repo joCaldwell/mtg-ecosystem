@@ -379,15 +379,22 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
   const seats = useMemo(() => bandSeats(model, shownSeat?.seat.id, opening).map((entry) => ({ ...entry, readOnly: view.readOnly(entry.seat.id) })),
     [model, shownSeat, opening, view]);
-  // The chips an effect lights: its players', and each board not shown that
-  // holds its source or a card it applies to.
+  // The chips an effect lights: its players', and each board or pile not
+  // shown that holds its source or a card it applies to.
   const litSeats = useMemo(() => {
     if (!highlight) return null;
     const boards = boardSeats(model), showing = shownSeat?.seat.id ?? model.player.id ?? 'player';
     const seats = new Set(highlight.seats ?? []);
-    for (const id of [...(highlight.cards ?? []), ...(highlight.source.id ? [highlight.source.id] : [])]) {
+    const ids = [...(highlight.cards ?? []), ...(highlight.source.id ? [highlight.source.id] : [])];
+    for (const id of ids) {
       const board = boards.get(id);
       if (board !== undefined && board !== showing) seats.add(board);
+    }
+    // So do a seat's closed piles and command zone holding one of them.
+    for (const seat of [{ id: model.player.id ?? 'player', piles: model.piles, zones: model.player.zones }, ...model.opponents ?? []]) {
+      if (seat.id === showing) continue;
+      const held = [...(seat.piles ?? []).flatMap((pile) => [pile.top?.id, ...pile.ids ?? []]), ...(seat.zones ?? []).flatMap((zone) => zone.cards.map((card) => card.id))];
+      if (ids.some((id) => held.includes(id))) seats.add(seat.id);
     }
     return seats;
   }, [highlight, model, shownSeat]);
@@ -1251,6 +1258,14 @@ function HandView({ hand, scroll, inPlay }: { hand: PlayZone; scroll: boolean; i
   </div>;
 }
 
+/** How a lit effect touches a closed pile: as its top card's role when that
+ * card is lit, else as the role of any lit card inside it. */
+function pileLit(pile: PlayPile, lit: PlayContextValue['lit']): 'source' | 'target' | undefined {
+  if (!lit) return undefined;
+  const roles = [pile.top?.id, ...pile.ids ?? []].flatMap((id) => id ? lit(id) ?? [] : []);
+  return (pile.top && lit(pile.top.id)) || (roles.includes('source') ? 'source' : roles[0]);
+}
+
 /** A pile in the rail: its label and count above its top card (a back for a
  * hidden library), or a faint card-sized space when empty. `open` marks the
  * pile whose viewer is showing; its press closes it. A pile holding the
@@ -1263,10 +1278,11 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const empty = pile.count === 0;
   const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
   const choices = pileCandidates([pile], play.adapter);
+  const lit = pileLit(pile, play.lit);
   return <div ref={drop.ref} className={`${styles.stack} ${styles.pile}`} data-play-pile={pile.id} data-empty={empty || undefined}
     data-open={open || undefined} data-candidates={choices || undefined} {...drop.state}>
     <StackHead label={pile.label} count={pile.count} />
-    <button type="button" className={styles.pileCard} data-play-id={top?.id}
+    <button type="button" className={styles.pileCard} data-play-id={top?.id} data-lit={lit}
       aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${seenFaceDown(top) ? `${seenFaceDown(top)!.name}, face down` : top.face.name}`.replace(',  ', ', ') : ''}${choices ? `, ${choices} to choose` : ''}. ${open ? 'Close' : 'Open'}`}
       disabled={!play.adapter.openPile}
       data-drag={pile.dragId ? '' : undefined}

@@ -198,8 +198,8 @@ export interface PlayPile {
   readonly dragId?: string | null;
   /** The seat the pile belongs to, when it is not the viewer's own. */
   readonly seat?: string;
-  /** Every card in the pile by handle, when the host can offer them as
-   * choices: the pile and its seat's chip count the host's candidates. */
+  /** Every card in the pile by handle, when the host knows them: the pile
+   * and its seat's chip count the host's candidates and light a lit one. */
   readonly ids?: readonly string[];
 }
 

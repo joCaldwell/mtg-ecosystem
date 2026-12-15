@@ -376,9 +376,9 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // The advice read is bound to this decision's token and revision.
   await expect.poll(() => proof.advised.length).toBe(1);
   expect(proof.advised[0]).toMatchObject({ protocol_version: 2, token: 'synthetic-current-decision' });
-  // Planned sources are suggested, not chosen.
+  // Planned sources and the proposed tap are suggested, not chosen.
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
-  await expect(lit).toHaveCount(2);
+  await expect(lit).toHaveCount(3);
   await expect(page.getByRole('img', { name: /^\{2\}\{G\}, covered by advice/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
