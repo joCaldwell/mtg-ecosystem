@@ -108,7 +108,7 @@ function Line({ line, names, light }: { line: PlayLogLine; names: PlayPanelNames
     }
     if ('word' in part) return <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>;
     const open = glued(parts[i - 1], OPENS), close = glued(parts[i + 1], CLOSES);
-    return open || close ? <span key={i} className={styles.keep} data-stop={/^[)\]},.;:!?]/u.test(close) || undefined}>{open}<Card card={part} />{close}</span> : <Card key={i} card={part} />;
+    return open || close ? <span key={i} className={styles.keep} data-open={open || undefined} data-stop={/^[)\]},.;:!?]/u.test(close) || undefined}>{open}<Card card={part} />{close}</span> : <Card key={i} card={part} />;
   })}</li>;
 }
 
@@ -116,7 +116,8 @@ function Line({ line, names, light }: { line: PlayLogLine; names: PlayPanelNames
  * and lines on a tile, each other player's run on their colour. A round opens
  * to its players' turns, the newest open. */
 function Turn({ turn, open, folds, names, light }: { turn: PlayLogTurn; open: boolean; folds: Folds; names: PlayPanelNames | null; light: Light }) {
-  const played = turn.played.length > SHOWN ? turn.played.slice(0, SHOWN) : turn.played;
+  // Only prints show as thumbnails; with none, the counts say what the turn did.
+  const played = turn.played.filter((p) => p.card.image).slice(0, SHOWN);
   const more = turn.played.length - played.length;
   const runs = open && !turn.turns ? turn.runs() : [];
   const inner = open ? turn.turns ?? [] : [];

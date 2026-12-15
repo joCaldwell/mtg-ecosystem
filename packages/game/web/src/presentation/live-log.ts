@@ -450,10 +450,15 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     }
     // Another player's hand and library are counts. A spell or a land drop
     // left their hand; other arrivals left it while it shrank, else the library.
+    // A spell cast while their hand held steady and their library lost a card
+    // no draw or named move explains was cast from the library (a permission
+    // such as Future Sight's, CR 601.2a), never drawn first.
     let fromHand = 0, fromLibrary = 0;
+    let unexplained = handGain < 0 ? 0 : libraryLoss - drawing - arrivals.filter((m) => m.source === 'library').length;
     for (const m of arrivals) {
       if (m.source === 'hand') fromHand++;
       else if (m.source === 'library') fromLibrary++;
+      else if (m.to!.zone.zone === 'stack' && unexplained-- > 0) { m.source = 'library'; m.guessed = true; fromLibrary++; }
       else if (m.to!.zone.zone === 'stack' || landDrop(m.to!)) { m.source = 'hand'; m.guessed = true; fromHand++; }
     }
     let handLeft = Math.max(0, -handGain) - fromHand;
