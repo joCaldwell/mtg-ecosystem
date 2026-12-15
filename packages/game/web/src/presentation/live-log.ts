@@ -470,7 +470,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     if (!to) {
       // A token that left the battlefield ceases to exist where it went (CR 704.5d), so only the host's moves say where.
       const where = went(from!.handle) ?? destination.get(from!);
-      if ((source === 'stack' && copy(from!, before)) || unseen.has(from!)) continue;
+      // A token outside the battlefield ceases to exist (CR 704.5d, 111.7): no line.
+      if ((source === 'stack' && copy(from!, before)) || unseen.has(from!) || (source !== 'battlefield' && from!.token)) continue;
       if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', from!, { after: why, subject: true });
       else if (where === 'graveyard' && source === 'battlefield') lines.add(from!.controller, [{ object: from! }, isType(from!, 'creature') && !why.length ? ' died' : ' went to the graveyard', ...why]);
       else if (where === 'hand') lines.add(from!.owner, returned(from!));
@@ -600,7 +601,9 @@ function departures(lines: Lines, prior: PreviousStack, events: readonly Visible
     const by = e.outcome.result === 'countered'
       ? [' by ', stackName(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry, was, now) ?? 'An ability'] : [];
     const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
-    lines.add(entry.controller, [name ?? 'An ability', ' ', word, ...by, ...to], lights.length ? { lights } : {});
+    // A card's ability reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
+    const kind = name && typeof name !== 'string' ? (entry.ability ? ' ability' : entry.triggered ? ' trigger' : '') : '';
+    lines.add(entry.controller, [name ?? 'An ability', `${kind} `, word, ...by, ...to], lights.length ? { lights } : {});
   }
   lines.at = undefined;
   return named;

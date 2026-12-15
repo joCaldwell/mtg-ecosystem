@@ -88,6 +88,7 @@ test('every effect arm is said from its structure', () => {
   const pump = say(effect('continuous', { targets: [target('a')], changes: [{ change: 'power_toughness', deltas: [{ power: '2', toughness: '-1' }] }, { change: 'add_keywords', keywords: ['flying', 'trample'] }] }));
   assert.equal(pump.text, '+2/−1, gains flying and trample');
   assert.equal(pump.affects, 'Alpha');
+  assert.equal(say(effect('continuous', { targets: [target('src')], changes: [{ change: 'power_toughness', deltas: [{ power: '3', toughness: '3' }] }] })).affects, 'itself');
   const anthem = say(effect('continuous', { targets: [target('a'), target('b'), target(null)], changes: [{ change: 'power_toughness', deltas: [{ power: '1', toughness: '1' }, { power: '1', toughness: '1' }, { power: '1', toughness: '1' }] }] }));
   assert.equal(anthem.affects, '2 permanents');
   assert.deepEqual(anthem.cards, ['card-a', 'card-b']);

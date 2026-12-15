@@ -13,4 +13,6 @@ test('a stretch of one line, or of one pair, reads once with a count; another li
     ["Verdant Sun's Avatar triggered ×3", 'Gained 1 life ×3 (54)', "Verdant Sun's Avatar resolved ×3", 'Drew a card', "Verdant Sun's Avatar triggered"]);
   assert.deepEqual(text([fired[0], line('o', { key: 'o8', name: "Verdant Sun's Avatar" }, ' triggered'), fired[1]]),
     ["Verdant Sun's Avatar triggered", "Verdant Sun's Avatar triggered", "Verdant Sun's Avatar triggered"]);
+  const made = [1, 2, 3].map((i) => line(`c${i}`, 'Created ', { key: 'tt', name: 'Treasure Token' }, ' ×2'));
+  assert.deepEqual(text(made), ['Created Treasure Token ×6']);
 });
