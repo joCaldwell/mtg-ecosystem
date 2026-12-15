@@ -102,7 +102,7 @@ fn publication(seat: u8) -> Encoded {
     .unwrap();
     Encoded::of(&Publication::ViewReplaced {
         observation: Box::new(observation),
-        events: Vec::new(),
+        events: None,
     })
     .unwrap()
 }

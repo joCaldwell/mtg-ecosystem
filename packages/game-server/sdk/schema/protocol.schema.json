@@ -59134,7 +59134,7 @@
             "description": "The seat's full view: its first, the first of each turn, a change no\nsmaller than it, or a resume read. Live, it carries the advance's\nevents like `ViewChanged`; a resume read carries none.",
             "properties": {
               "events": {
-                "description": "Best-effort animation facts. Never part of the view or its digest.",
+                "description": "Best-effort animation facts. Never part of the view or its digest.\nPresent (`[]` included) on a live view; absent where they are\nunknown: a resume, an older cursor, an entry replayed by recovery, or\na view too large for them.",
                 "items": {
                   "$ref": "#/definitions/VisibleTableEvent"
                 },
@@ -59168,7 +59168,7 @@
                 "type": "string"
               },
               "events": {
-                "description": "Best-effort animation facts. Never part of the base or its digest.",
+                "description": "Best-effort animation facts, as on `ViewReplaced`. Never part of\nthe base or its digest.",
                 "items": {
                   "$ref": "#/definitions/VisibleTableEvent"
                 },
