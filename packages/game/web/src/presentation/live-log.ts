@@ -37,6 +37,8 @@ export interface LogEntry {
   readonly hidden?: number;
   readonly mulligan?: true;
   readonly kept?: number;
+  /** A card list of objects new to the line ("Milled A ×2"): repeats add up (PlayLogLine). */
+  readonly adds?: true;
   /** Object handles pointing at the line lights. */
   readonly lights?: readonly string[];
 }
@@ -129,7 +131,7 @@ class Lines {
         parts = group.subject ? [...list(group.objects), n === 1 ? group.verb : group.verb.replace(/^ was /, ' were '), ...group.after]
           : n === 1 || alike ? [`${group.verb} `, ...list(group.objects), ...group.after]
           : [`${group.verb} ${n}${group.after.join('')}: `, ...list(group.objects)];
-        if (group.drawn) extra = { counts: { drawn: n } };
+        extra = { ...(group.drawn ? { counts: { drawn: n } } : {}), ...(group.subject ? {} : { adds: true as const }) };
       }
       // The opening's lines stay in it, even from the view after it ended.
       const opening = extra.mulligan || extra.kept !== undefined;
@@ -162,7 +164,7 @@ function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
   return entries.with(j, { ...prev, parts: parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+ (?:combat )?damage) to $/, '$1 each to ') : p)), ...(lights.length ? { lights } : {}) });
 }
 const COUNT = /^ ×(\d+)$/;
-const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights']);
+const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds']);
 /** A line's words with its card as a slot and any count dropped. */
 const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')]) : 'object' in p ? [0] : [p]));
 /** A line's only card, when it names exactly one and carries no more than lights. */
@@ -858,7 +860,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
             continue;
           }
           run.hidden = e.hidden ?? 0;
-          run.lines.push({ key: e.key, parts: e.parts.map(part), ...(e.lights ? { lights: { cards: e.lights } } : {}) });
+          run.lines.push({ key: e.key, parts: e.parts.map(part), ...(e.lights ? { lights: { cards: e.lights } } : {}), ...(e.adds ? { adds: e.adds } : {}) });
         }
         return runs.map(({ seat: s, name, lines: l }): PlayLogRun => ({ seat: s, name, lines: l }));
       },

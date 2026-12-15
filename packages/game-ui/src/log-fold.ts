@@ -39,10 +39,10 @@ export function foldLines(lines: readonly PlayLogLine[]): readonly PlayLogLine[]
 function counted(group: readonly PlayLogLine[]): PlayLogLine {
   const first = group[0]!, end = group.at(-1)!.parts.at(-1), tail = first.parts.at(-1);
   const total = typeof end === 'string' ? TOTAL.exec(end)?.[0] ?? '' : '';
-  // After a card, " ×N" would read as its copies ("Bears ×2"), so the line's count is bracketed;
-  // a line ending in a copy count multiplies it ("Created Treasure Token ×2" five times reads ×10).
+  // After a card or its copies, " ×N" would read as its copies ("Bears ×2"), so the line's count is
+  // bracketed; copies new to each line add up ("Created Treasure Token ×2" five times reads ×10).
   const copies = typeof tail === 'string' ? COPIES.exec(tail) : null;
-  const parts = copies ? [...first.parts.slice(0, -1), ` ×${Number(copies[1]) * group.length}`]
+  const parts = copies ? [...first.parts.slice(0, -1), first.adds ? ` ×${Number(copies[1]) * group.length}` : `${tail as string} (×${group.length})`]
     : typeof tail === 'string' ? [...first.parts.slice(0, -1), `${tail.replace(TOTAL, '')} ×${group.length}${total}`]
     : [...first.parts, typeof tail === 'object' && !('word' in tail) ? ` (×${group.length})` : ` ×${group.length}`];
   const lit = (k: 'cards' | 'seats') => [...new Set(group.flatMap((line) => line.lights?.[k] ?? []))];
