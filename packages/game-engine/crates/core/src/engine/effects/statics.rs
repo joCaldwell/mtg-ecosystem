@@ -1348,7 +1348,7 @@ fn static_amount(
         // graveyard cards (`kir::statics`), each type counted once.
         Amount::Distinct {
             set: SetExpr::Matching { zone, filter },
-            characteristic,
+            characteristic: characteristic @ mtg_contracts::kir::DistinctCharacteristic::CardType,
         } if matches!(zone, ZoneExpr::Graveyard { .. }) => {
             let mut members = Vec::new();
             static_members(txn, source, zone, filter, types, |c| members.push(c))?;
