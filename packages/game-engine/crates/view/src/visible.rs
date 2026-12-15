@@ -373,6 +373,15 @@ pub struct VisibleExilePermission {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct VisibleKeywordChanges {
+    /// CR 613.1f, 707.2: current keywords absent from copiable values, sorted.
+    pub gained: Vec<KeywordAbility>,
+    /// CR 613.1f, 707.2: copiable keywords absent from current values, sorted.
+    pub lost: Vec<KeywordAbility>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleObject")]
 #[serde(bound(deserialize = "H: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
@@ -402,6 +411,10 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
+    /// CR 613.1f, 707.2: net keyword changes on a battlefield permanent.
+    /// Absent when unchanged or in another zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword_changes: Option<VisibleKeywordChanges>,
     /// CR 113.10a, 613.1f: abilities battlefield statics and resolved
     /// effects grant this permanent now, in timestamp order; public like
     /// its keywords. Each names its grant and carries the granted ability.
@@ -502,6 +515,7 @@ impl<H, E> VisibleObject<H, E> {
             attached_player: self.attached_player,
             attachments: self.attachments.into_iter().map(&mut convert).collect(),
             keywords: self.keywords,
+            keyword_changes: self.keyword_changes,
             granted_abilities: self
                 .granted_abilities
                 .into_iter()

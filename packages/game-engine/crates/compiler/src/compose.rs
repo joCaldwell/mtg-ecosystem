@@ -520,7 +520,7 @@ fn quoted_trigger(
     control::apply(
         &peeled,
         &control_site,
-        &mut lowered.program.instructions,
+        (&mut lowered.program.instructions, &lowered.program.targets),
         0,
         |prefix| Ok(lower(prefix)?.program.instructions),
     )?;
@@ -745,6 +745,34 @@ fn append_effects(
 ) -> Result<(), Failure> {
     plain_sentences(sentences)?;
     append_spell_effects(program, sentences, block, slots, scope, context, vars)
+}
+
+/// CR 608.2c, 118.12: append a spell's peeled core sentences to `program`
+/// with `lower`, then nest them under their control (`control::apply`),
+/// never reaching the instructions before them. A non-modal spell's block
+/// and each chosen mode of a modal spell lower here. Returns the first
+/// instruction appended.
+fn lower_controlled(
+    program: &mut SpellProgram,
+    slots: &mut BTreeMap<String, u32>,
+    peeled: &control::Peeled<'_>,
+    site: &control::Site<'_>,
+    lower: impl Fn(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<usize, Failure> {
+    let (before, before_slots) = (program.clone(), slots.clone());
+    let base = before.instructions.len();
+    lower(program, slots, &peeled.sentences)?;
+    let instructions = (&mut program.instructions, &program.targets[..]);
+    control::apply(peeled, site, instructions, base, |prefix| {
+        let (mut scratch, mut scratch_slots) = (before.clone(), before_slots.clone());
+        lower(&mut scratch, &mut scratch_slots, prefix)?;
+        Ok(scratch.instructions.split_off(base))
+    })?;
+    Ok(base)
 }
 
 fn activation(
@@ -2143,31 +2171,26 @@ fn compose_face(
                     }
                     let program = definition.spell.as_mut().expect("spell program");
                     let peeled = control::peel(effects)?;
-                    let (before, before_slots) = (program.clone(), slots.clone());
-                    let lower = |program: &mut SpellProgram,
-                                 slots: &mut BTreeMap<String, u32>,
-                                 sentences: &[ast::Sentence]| {
-                        append_effects(
-                            program,
-                            sentences,
-                            block,
-                            slots,
-                            Context::Spell,
-                            Scope::default(),
-                            &vars,
-                        )
-                    };
                     let refs = resolution.block_refs(block)?;
                     let counted = control::counted_operand(refs)?;
                     let binding = counted.map(|path| vars.bind_named(path));
-                    lower(program, &mut slots, &peeled.sentences)?;
-                    let base = before.instructions.len();
-                    control::apply(&peeled, &site, &mut program.instructions, base, |prefix| {
-                        let (mut scratch, mut scratch_slots) =
-                            (before.clone(), before_slots.clone());
-                        lower(&mut scratch, &mut scratch_slots, prefix)?;
-                        Ok(scratch.instructions.split_off(base))
-                    })?;
+                    let base = lower_controlled(
+                        program,
+                        &mut slots,
+                        &peeled,
+                        &site,
+                        |program, slots, sentences| {
+                            append_effects(
+                                program,
+                                sentences,
+                                block,
+                                slots,
+                                Context::Spell,
+                                Scope::default(),
+                                &vars,
+                            )
+                        },
+                    )?;
                     if let Some((path, binding)) = counted.zip(binding) {
                         if !peeled.is_plain() {
                             return Err(unsupported("compose.control", "conditional_count"));
@@ -2252,7 +2275,8 @@ fn compose_face(
                         vars: &vars,
                         trigger: None,
                     };
-                    control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
+                    let instructions = (&mut program.instructions, &program.targets[..]);
+                    control::apply(&peeled, &site, instructions, 0, |prefix| {
                         Ok(lower(prefix)?.instructions)
                     })?;
                     control::admitted(
@@ -2484,7 +2508,7 @@ fn compose_face(
                         control::apply(
                             &peeled,
                             &site,
-                            &mut ability.program.instructions,
+                            (&mut ability.program.instructions, &ability.program.targets),
                             0,
                             |prefix| Ok(lower(prefix)?.program.instructions),
                         )?;
@@ -2656,7 +2680,7 @@ fn compose_face(
                         control::apply(
                             &peeled,
                             &site,
-                            &mut ability.program.instructions,
+                            (&mut ability.program.instructions, &ability.program.targets),
                             0,
                             |prefix| Ok(lower(prefix)?.program.instructions),
                         )?;

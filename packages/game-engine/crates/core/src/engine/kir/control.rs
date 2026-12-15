@@ -387,7 +387,10 @@ impl Task {
         }
     }
 
-    fn participant(&self, txn: &RulesTxn) -> Result<ActionBinding, String> {
+    /// CR 701.44c, 701.50b: the permanent performing this action, as last
+    /// known once it has left. `None` when its target slot holds no legal
+    /// object (CR 608.2b): nothing is performed.
+    fn participant(&self, txn: &RulesTxn) -> Result<Option<ActionBinding>, String> {
         let (
             Node::Perform {
                 participant: object,
@@ -399,7 +402,8 @@ impl Task {
         else {
             return Err("missing keyword action node".into());
         };
-        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let frame = txn.kernel_root()?;
+        let entry = txn.entry(frame.stack_id)?;
         let participant = match object {
             Ref::Source => txn.source_facts(entry)?,
             Ref::EventObject { role } => entry
@@ -407,17 +411,33 @@ impl Task {
                 .event_binding()?
                 .measured_object(txn, *role)
                 .ok_or("missing action participant")?,
+            Ref::Target { slot } => {
+                let Resolved::Present(target) = txn.evaluated_object(self, object)? else {
+                    return Ok(None);
+                };
+                if txn
+                    .current(target)
+                    .is_ok_and(|current| current.id == target && current.present_on_battlefield())
+                {
+                    txn.object_before(target)?
+                } else {
+                    txn.kernel_target_facts(frame, *slot)?
+                        .object()
+                        .ok_or("missing last-known action participant")?
+                        .clone()
+                }
+            }
             _ => return Err("unsupported action participant".into()),
         };
         if participant.zone != Zone::Battlefield {
             return Err("keyword action requires battlefield facts".into());
         }
-        Ok(ActionBinding {
+        Ok(Some(ActionBinding {
             origin: txn.step_instance(self)?,
             action: *action,
             role: *object,
             participant,
-        })
+        }))
     }
 
     /// CR 701.54a, 701.62a: the player a player action measures as it
