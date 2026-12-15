@@ -1865,6 +1865,19 @@ fn trigger_player_mentions(
         }
         _ => None,
     };
+    // CR 508.3e: only a declaration per attacked player names one
+    // destination. Keep both mentions when the attacker is also named.
+    let attacked = match trigger {
+        Trigger::PlayerAttacks(attack)
+            if attack.per == ast::TriggerPlayerAttacksPer::Declaration
+                && attack.whom_grouping.is_none()
+                && attack.whom_permanents.is_none()
+                && attack.whom.as_deref().is_some_and(named) =>
+        {
+            Some(("whom", Role::DefendingPlayer))
+        }
+        _ => None,
+    };
     // CR 603.2, 603.10a: the event description itself can name its
     // object's controller as the event occurred.
     let controller = (paths
@@ -1874,6 +1887,7 @@ fn trigger_player_mentions(
     .then_some(("what", Role::ControllerOfEventObject));
     participant
         .into_iter()
+        .chain(attacked)
         .chain(controller)
         .map(|(field, role)| PlayerRow {
             at: format!("{at}/{field}"),
