@@ -12,6 +12,7 @@ const FELIDAR_RETREAT: &str = record!("16629f59-bae8-4c19-bf50-443eb0ed6856");
 const FRACTAL_HARNESS: &str = record!("09342fd7-3dad-431e-8b87-de8a9287e757");
 const PHYREXIAN_REBIRTH: &str = record!("6ef3c75d-6af2-4ea0-b98d-96c5d7d3af58");
 const ENTRAPMENT_MANEUVER: &str = record!("2244bef9-1e4e-44ed-9b27-810f04f9e611");
+const NINJAS_BLADES: &str = record!("cdaffb13-c2a4-4bc5-a9d6-c1a0d1686a81");
 
 /// CR 111.1, 122.6, 608.2c, 614.1: "it" counters every Fractal created by Doubling Season;
 /// "them" counters an already-tapped noncreature artifact; "those creatures" counters returned Bears.
@@ -87,6 +88,13 @@ fn later_steps_act_on_an_earlier_steps_result() {
             "any; 1B Grizzly Bears; 0H Entrapment Maneuver; 0B Plains*4; libs Island*4",
             "to_turn 1; atk 0->0; pass 3; cast 1; t p1; pay 2..=5; settle",
             "zone 0=G1; tok 0=2; tok 1=0",
+        ),
+        (
+            "ninja's blades' life loss reads the card its trigger discarded",
+            &[NINJAS_BLADES],
+            "any; 0B Ninja's Blades; 0B Grizzly Bears; 0B Swamp*2; 0H Colossal Dreadmaw; life 1=20; libs Island*4",
+            "use 0 t=1 pay=2,3; atk 1->1; to_choice; pickc 4; settle",
+            "zone 4=G0; life 1=11",
         ),
     ]);
 }
