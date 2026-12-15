@@ -11911,6 +11911,10 @@
             "additionalProperties": false,
             "description": "CR 603.6a: a permanent enters the battlefield. Its object is matched\non the battlefield the event results in.",
             "properties": {
+              "created": {
+                "description": "CR 111.1-2, 701.7a: only a token's creation. A resolving\npermanent-spell copy becomes a token without being created\n(CR 111.13).",
+                "type": "boolean"
+              },
               "event": {
                 "const": "enters",
                 "type": "string"
@@ -32162,6 +32166,10 @@
             "additionalProperties": false,
             "description": "CR 603.6a: a permanent enters the battlefield. Its object is matched\non the battlefield the event results in.",
             "properties": {
+              "created": {
+                "description": "CR 111.1-2, 701.7a: only a token's creation. A resolving\npermanent-spell copy becomes a token without being created\n(CR 111.13).",
+                "type": "boolean"
+              },
               "event": {
                 "const": "enters",
                 "type": "string"
@@ -53760,6 +53768,10 @@
             "additionalProperties": false,
             "description": "CR 603.6a: a permanent enters the battlefield. Its object is matched\non the battlefield the event results in.",
             "properties": {
+              "created": {
+                "description": "CR 111.1-2, 701.7a: only a token's creation. A resolving\npermanent-spell copy becomes a token without being created\n(CR 111.13).",
+                "type": "boolean"
+              },
               "event": {
                 "const": "enters",
                 "type": "string"

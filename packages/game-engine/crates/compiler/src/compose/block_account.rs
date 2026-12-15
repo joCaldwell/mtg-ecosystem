@@ -973,6 +973,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Cast(_)
                 | T::Copy(_)
                 | T::CounterChange(_)
+                | T::CreatesToken(_)
                 | T::Cycle(_)
                 | T::DealsDamage(_)
                 | T::Dies(_)

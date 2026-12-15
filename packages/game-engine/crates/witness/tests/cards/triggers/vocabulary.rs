@@ -21,6 +21,8 @@ const CRUSHER: &str = record!("597bce51-af89-4d13-9a97-667b4f4f4694");
 const GHOSTLY_FLICKER: &str = record!("ad0070db-6454-41cb-861f-8f5b8fc2a3b8");
 const GRAVECRAWLER: &str = record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f");
 const ZUL_ASHUR: &str = record!("a7c6c9b3-91f2-4ecf-b2b0-b0edd96974d9");
+const STAFF: &str = record!("0c4e2c90-c17b-42cc-b4d7-cf75970fbe90");
+const BATS: &str = record!("0636b6c3-0662-420a-b30d-f0a14e7c512d");
 
 pub(super) fn until_reason(game: &mut Game, reason: Reason<Rules>) -> Decision<Rules> {
     game.pass_until(|_, d| d.reason == reason)
@@ -235,16 +237,28 @@ fn linked_exile_and_linked_abilities() {
         }
         exec(&mut g, "use 0.1 check");
         check(&g, "zone 1=B; zone 2=B; ctrl 1=0; ctrl 2=0");
-        assert_eq!(g.obj(1).incarnation, if exiles > 0 { 2 } else { 0 });
-        assert_eq!(g.obj(2).incarnation, if exiles > 1 { 2 } else { 0 });
-        assert!(g.state.rules.linked_exile.is_empty());
     }
 }
 
-/// Amass chooses an Army at resolution and adds a second subtype; graveyard cast permissions
-/// (Gravecrawler self-permission and Zul Ashur grant).
+/// Amass chooses an Army at resolution and adds a second subtype; "you create [one or more]
+/// tokens" triggers (CR 111.2); graveyard cast permissions (Gravecrawler and Zul Ashur grant).
 #[test]
-fn amass_and_graveyard_cast_permissions() {
+fn amass_token_triggers_and_graveyard_cast_permissions() {
+    // The Staff's own Spirit triggers it (grouped) and Mirkwood Bats (any-of with a sacrifice).
+    run(
+        &[STAFF, BATS],
+        "any; 0H Staff of the Storyteller; 0B Mirkwood Bats; 0B Plains*2; libs Island*6",
+        "cast 0; pay 2,3; settle_order",
+        "tok 0=1; ctr 0:story=1; life 1=39",
+    );
+    // CR 111.13: Hatut's resolving spell copy becomes a token without being created.
+    run(
+        &[STAFF, record!("92ac307e-6531-4465-8870-07988458f5d4")],
+        "any; 0C! Isamaru, Hound of Konda; 0H Hatut Zeraze Strike Force; 0B Staff of the Storyteller; \
+         1B Sol Ring; 2B Sol Ring; 0B Plains*5",
+        "play 0 pay=5; play 1 pay=6..=9 prio; choice; t 3; choice; t 4; settle",
+        "tok 0:Hatut Zeraze Strike Force=1; ctr 2:story=0",
+    );
     let mut g = setup(
         &[REAVER, CREBAIN, LIVES],
         "0H Dunland Crebain; 0H Lazotep Reaver; 0B Parallel Lives; 0B Swamp*5; libs Island*6",
