@@ -214,27 +214,34 @@ impl VerbDesc for Counters {
                 walk.audit_player_counters(player, amount)?;
                 Ok(Tiers::EXECUTES)
             }
+            // CR 122.5: the recipient is an announced permanent, or the
+            // permanent the trigger event names (CR 603.2, 608.2c).
             (
                 Verb::TransferCounters {
-                    from,
-                    to: Ref::Target { slot },
-                    counter,
-                    ..
+                    from, to, counter, ..
                 },
                 None,
-            ) if walk.domain(*slot)?.is_battlefield_permanent()
-                && match from {
-                    Ref::Source => {
-                        walk.env.context != Context::Spell
-                            && walk.env.source_zone == FunctioningZone::Battlefield
-                    }
-                    Ref::Target { slot: other } => walk.domain(*other)?.is_battlefield_permanent(),
-                    _ => false,
+            ) if match to {
+                Ref::Target { slot } => walk.domain(*slot)?.is_battlefield_permanent(),
+                Ref::EventObject { role } => {
+                    public_event_object(*role)
+                        && walk
+                            .env
+                            .event
+                            .is_some_and(|event| event.pattern().supplies_battlefield_object(*role))
                 }
-                && match counter {
-                    CounterSelection::Named(kind) => kind.admitted(),
-                    CounterSelection::Chosen { var } => walk.value_choice == Some(*var),
-                } =>
+                _ => false,
+            } && match from {
+                Ref::Source => {
+                    walk.env.context != Context::Spell
+                        && walk.env.source_zone == FunctioningZone::Battlefield
+                }
+                Ref::Target { slot: other } => walk.domain(*other)?.is_battlefield_permanent(),
+                _ => false,
+            } && match counter {
+                CounterSelection::Named(kind) => kind.admitted(),
+                CounterSelection::Chosen { var } => walk.value_choice == Some(*var),
+            } =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -316,10 +323,7 @@ impl VerbDesc for Counters {
         match verb {
             Verb::DesignateObjects { .. } => Ok(()),
             Verb::GiveCounters { .. } => unaudited("keyword action needs a top-level instruction"),
-            Verb::TransferCounters {
-                counter: CounterSelection::Chosen { .. },
-                ..
-            } => Ok(()),
+            Verb::TransferCounters { .. } => Ok(()),
             Verb::RemoveCounters { .. } => Ok(()),
             _ => nested_default(verb),
         }

@@ -293,7 +293,7 @@ pub(crate) enum Shape {
 }
 
 impl Shape {
-    fn holds(self, filter: &ast::ObjectFilter) -> bool {
+    pub(crate) fn holds(self, filter: &ast::ObjectFilter) -> bool {
         let allowed: &[&str] = match self {
             Self::Event => &[
                 "properties",

@@ -3,7 +3,7 @@ import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { FloatSelect } from './FloatSelect.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayContext, usePlay } from './play-context.ts';
-import { useDrop } from './play-drop.tsx';
+import { useDrop } from './play-drag.tsx';
 import type { PlayCard } from './play-model.ts';
 import { TableAction, TableDecisionBar } from './TableActions.tsx';
 import { fitGallerySize, galleryCols, GALLERY_SIZES, type GalleryDisplay } from './gallery-display.ts';
@@ -151,7 +151,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   const total = count(cards), found = count(shown);
   const body: ReactNode = shown.length
     ? <div ref={(el) => { list.current = el; drop.ref.current = el; }} className={styles.list} role="group" aria-label={`${title}, ${found} shown`}
-      data-end={end || undefined} onScroll={fade} onClickCapture={guard} onKeyDownCapture={guard} {...drop.state} {...drop.handlers}>
+      data-end={end || undefined} onScroll={fade} onClickCapture={guard} onKeyDownCapture={guard} {...drop.state}>
       {cardsShown}{drop.before === null && <span className={styles.gap}>{drop.gap}</span>}
     </div>
     : <div className={styles.empty}>{cards.length ? <>No matching cards<TableAction tone="plain" onClick={clear}>Clear filters</TableAction></> : 'Empty'}</div>;

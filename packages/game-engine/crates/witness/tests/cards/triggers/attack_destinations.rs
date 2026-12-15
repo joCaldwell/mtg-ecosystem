@@ -207,11 +207,14 @@ fn grouped_attacks_and_equipped_counts() {
             "tok 0=1; tap T0=y; pt T0=1/1",
         ),
         (
-            "Mavren counts a nontoken Vampire but neither its token nor an unrelated creature",
-            &[record!("1b94a11b-21b0-4465-a520-69608f022fb4")],
-            "0B Mavren Fein, Dusk Apostle; 0B Grizzly Bears; libs Island*6",
-            "atk 0->1; settle; chk tok 0=1; to_main 1; to_main 0; atk T0->1,1->2; settle_stack",
-            "tok 0=1; has_kw T0=lifelink",
+            "Mavren counts nontoken Vampires, Tajic needs two other declared attackers",
+            &[
+                record!("1b94a11b-21b0-4465-a520-69608f022fb4"),
+                record!("8951d797-6356-4f27-a6de-e013216274d6"),
+            ],
+            "0B Mavren Fein, Dusk Apostle; 0B Grizzly Bears; 0B Tajic, Blade of the Legion; libs Island*6",
+            "atk 0->1,2->1; settle; chk tok 0=1; chk pt 2=2/2; to_main 1; to_main 0; atk T0->1,1->2,2->1; settle_stack",
+            "tok 0=1; has_kw T0=lifelink; pt 2=7/7",
         ),
         (
             "opposing Equipment added in response counts its host once, unlike Auras",
