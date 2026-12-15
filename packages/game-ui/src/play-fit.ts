@@ -110,8 +110,7 @@ export const FIT = {
   seatNamed: 272, // below this, a full seat beside the stack peek drops its life steps so a 14-character name (about 100px) keeps its room
   seatSide: 190, // a compact cell this wide keeps total, name and menu side by side (a full chip's name room); narrower, they stack
   seatCell: 70, // a compact cell's narrowest: total over name over chips
-  seatEnd: 128, // the stack peek's slot at the band's first row's end, on tables narrower than seatEndUntil
-  seatEndUntil: 1280, // from this table width the stack opens in the drawer beside the board instead of its peek
+  seatEnd: 128, // the stack peek's slot at the band's first row's end
   // Life controls, total, padding and menu take 172px before the keyword row.
   seatOneKeyword: 232,
   seatTwoKeywords: 280,

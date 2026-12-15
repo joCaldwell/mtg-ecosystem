@@ -12,7 +12,7 @@ import { seenFaceDown } from './play-badges.ts';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
 import { PlayEffectTip } from './PlayEffects.tsx';
-import { PlayStack, PlayStackArrows, PlayStackPeek, useStackHold, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
+import { PlayStack, PlayStackArrows, PlayStackPeek, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
@@ -54,18 +54,9 @@ export interface PlayTableProps {
   stackAction?: ReactNode;
   /** The live table's pass dots in the stack header, in priority order. */
   stackDots?: readonly PlayStackDot[] | null | undefined;
-  /** The current turn, any value that changes when it does: once the stack
-   * has held anything, its section keeps its place until then, so the board
-   * reflows at most once a turn. Without it the section shows only while
-   * the stack holds something. */
-  stackTurn?: unknown;
-  /** The player closed the empty held stack: a host holding its own panel
-   * open for the stack releases it too. */
-  onStackClose?: () => void;
-  /** Whether the stack peeks from the band (a table narrower than
-   * FIT.seatEndUntil) instead of opening in the drawer: a host holds no
-   * panel of its own open for the stack while it does. */
-  onStackPeek?: (peeking: boolean) => void;
+  /** The current turn, any value that changes when it does: the dice tray
+   * keys its roll to it. */
+  turn?: unknown;
   /** A host panel over the table, such as a zone viewer. */
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
@@ -129,7 +120,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, onStackClose, onStackPeek, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -342,9 +333,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   useOverlayDismiss(overlayRef, Boolean(overlay), onOverlayDismiss);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   // The table's own width, which the drawer beside the board never changes:
-  // below FIT.seatEndUntil it is narrow, and the hand is sized for it.
+  // the hand is sized for it.
   const [tableWidth, setTableWidth] = useState<number | null>(null);
-  const narrow = tableWidth !== null && tableWidth < FIT.seatEndUntil;
   useLayoutEffect(() => {
     const element = layout.current, table = root.current;
     if (!element || !table) return;
@@ -412,12 +402,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const announceRoll = useCallback((id: number | string, message: string) => {
     setRollAnnouncement((previous) => previous?.id === id ? previous : { id, message });
   }, []);
-  // A narrow table's stack peeks from the band's first row instead of
-  // opening the drawer by itself.
-  const peeking = narrow && Boolean(model.stack) && seats.length > 0;
+  // The stack peeks from the band's first row at every width, so nothing on
+  // the board moves as objects come and go; its list opens only when asked.
+  const peeking = Boolean(model.stack) && seats.length > 0;
   const [listOpen, setListOpen] = useState(false);
-  // Before paint, so a host never shows a frame of its own stack panel.
-  useLayoutEffect(() => onStackPeek?.(peeking), [peeking, onStackPeek]);
   const fit = useMemo(() => {
     if (!box) return null;
     const split = candidateSplit(adapter);
@@ -674,19 +662,16 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
   const stack = model.stack;
-  // The stack shows in the drawer while it holds anything, open or not;
-  // on a narrow table only while the player opens it from its peek.
+  // The stack shows in the drawer only while its list is open: from the peek,
+  // or by itself for triggers to order or a choice among stack objects.
   const busy = Boolean(!opening && stack && (stack.cards.length > 0 || (stackOrder?.cards.length ?? 0) > 0));
-  const [held, release] = useStackHold(busy, stackTurn);
-  const stacked = stack && !peeking && (busy || (held && stackTurn !== undefined && !opening)) ? stack : null;
   const listed = stack && peeking && listOpen && busy ? stack : null;
   const listedRef = useRef(listed);
   listedRef.current = listed;
-  const shownStack = stacked ?? listed;
   // The open list closes as the stack empties, so a later spell never
   // reopens it over a choice.
   if (listOpen && (!busy || !peeking)) setListOpen(false);
-  // Triggers to order open the list on a narrow table, so their order shows
+  // Triggers to order open the list, so their order shows
   // before it is sent; a list they opened closes once they are stacked.
   const ordering = peeking && Boolean(stackOrder?.cards.length);
   const orderOpened = useRef(false);
@@ -735,11 +720,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // The peek closes the band's first row: one keyed list with the seats, so
   // a row that reflows moves it without remounting it.
   const firstBreak = fit?.seatBreaks.indexOf(true) ?? -1;
-  // An empty stack held open can be closed for the rest of the turn; focus
-  // returns to the table as the drawer goes.
-  const closeStack = stacked && !busy ? () => { release(); onStackClose?.(); root.current?.focus({ preventScroll: true }); } : null;
   const opened = drawer?.open ? drawer : null;
-  const aside = Boolean(opened || shownStack);
+  const aside = Boolean(opened || listed);
   // The stage spans the board over the battlefield, down to the bar.
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
   useLayoutEffect(() => {
@@ -839,7 +821,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           <div className={styles.piles} data-dim={board && !piles.every((pile) => pile.seat === board.id) ? '' : undefined}>{piles.map((pile) => <PileView key={pile.id} pile={pile}
             open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
-        {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId} turn={stackTurn}
+        {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId} turn={turn}
           onLand={(id) => {
             setLandedDiceId(id);
             if (rollNotice?.outcome.id === id) rollNotice.onLand?.(id);
@@ -866,17 +848,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       {aside && <aside ref={asideRef} id={opened?.id} className={styles.drawer} aria-label={opened ? opened.title : 'Stack'}
         data-bare={!opened || opened.bare || undefined}
         // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
-        style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}
-        onKeyDown={closeStack ? (e) => {
-          // From the stack section only, and after an open overlay; a stack
-          // opened from its peek closes itself instead.
-          if (e.key !== 'Escape' || e.defaultPrevented || overlay || listed || !(e.target as HTMLElement).closest('[data-play-stack]')) return;
-          e.preventDefault();
-          closeStack();
-        } : undefined}>
-        {shownStack && <PlayStack id={listed ? listId : undefined} zone={shownStack} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
+        style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}>
+        {listed && <PlayStack id={listId} zone={listed} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
           {stackAction}
-          {(closeStack ?? (listed ? closeList : null)) && <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeStack ?? closeList}><PlayIcon name="close" /></button>}
+          <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeList}><PlayIcon name="close" /></button>
         </>} />}
         {opened && !opened.bare && <header className={styles.drawerHead}>
           <h2>{opened.title}</h2>
@@ -884,7 +859,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         </header>}
         {opened && <div className={styles.drawerBody} data-fill={opened.fill || undefined}>{opened.content}</div>}
       </aside>}
-      {shownStack && <PlayStackArrows table={root} cards={shownStack.cards} pointed={pointed} />}
+      {listed && <PlayStackArrows table={root} cards={listed.cards} pointed={pointed} />}
       {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} /></div>}
       {live && dock && overlayPlacement !== 'card' && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
         textOnly={settings.textCards} effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
