@@ -562,6 +562,7 @@ test('another seat\'s trigger stops; Always pass from its menu passes it now and
   await page.waitForTimeout(200);
   expect(proof.commands).toEqual([]);
   await expect(page.getByRole('button', { name: 'Resolve Unidentified card trigger', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /^Stack, 1 object/ }).click();
   await page.locator('[data-play-id="synthetic-trigger"]').click({ button: 'right' });
   await expect(page.getByText('Always pass this trigger', { exact: true })).toBeVisible();
   await menuItem(page, 'Always pass').click();
@@ -672,7 +673,7 @@ test('a seat that watches another choice sees its announced pick and fate', asyn
   await expect(page.getByRole('button', { name: /Sacrificed for you/ })).toHaveCount(1);
 });
 
-test('a target only on the stack opens the narrow stack peek until it is picked', async ({ page }) => {
+test('a target only on the stack opens the stack list until it is picked', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   const proof = await host(page, 'aim');
   const peek = page.getByRole('button', { name: /^Stack, 2 objects/ });

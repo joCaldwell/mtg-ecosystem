@@ -353,6 +353,18 @@ pub enum StaticRule {
         event: QuantityEvent,
         change: crate::QuantityModification,
     },
+    /// CR 111.1, 614.1a, 614.16: "If one or more [`tokens`] tokens would be
+    /// created under your control, [change] instead." `tokens` admits only
+    /// `Type`/`Subtype` atoms, read on the proposed token's copiable values;
+    /// empty matches every token. Each instance applies once to each
+    /// creation (CR 614.5); the creator orders instances that don't commute
+    /// (CR 616.1).
+    ModifyTokens {
+        origin: ReplacementOrigin,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tokens: Vec<Atom>,
+        change: TokenChange,
+    },
     /// CR 615.12: matching damage can't be prevented. No admitted
     /// prevention effect has an additional effect, so none applies and no
     /// prevention shield is reduced.
@@ -759,8 +771,6 @@ pub enum QuantityEvent {
     DrawFromEmptyLibrary,
     /// CR 119.10: positive life one source would cause the player to gain.
     GainLife { player: PlayerExpr },
-    /// Tokens created under the static's controller's control.
-    CreateTokens { origin: ReplacementOrigin },
     /// Counters put on a controlled permanent: one kind, or any kind when
     /// `counter` is absent. An entering permanent's counters count (CR 122.6).
     PutCounters {
@@ -772,6 +782,34 @@ pub enum QuantityEvent {
     /// Mana produced when the static's controller taps a permanent for mana
     /// (CR 106.12a–b). A resolving mana effect or triggered child has no tap.
     ProduceMana,
+}
+
+/// CR 614.1a, 614.6: how a token replacement changes the matching tokens of
+/// one creation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TokenChange {
+    /// "twice/three times that many of those tokens"
+    Multiply { factor: Quantity },
+    /// "that many [recipe] are created instead": each matching token becomes
+    /// one of the recipe, entering as the replaced one would (CR 614.6).
+    Substitute { recipe: Box<crate::TokenRecipe> },
+    /// "those tokens plus [count] [recipe] are created instead".
+    Augment {
+        recipe: Box<crate::TokenRecipe>,
+        count: TokenAugmentCount,
+    },
+}
+
+/// The number of tokens a [`TokenChange::Augment`] adds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "count", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TokenAugmentCount {
+    Fixed {
+        amount: Quantity,
+    },
+    /// "that many": the number of matching tokens.
+    ThatMany,
 }
 
 /// CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
@@ -1252,6 +1290,7 @@ impl StaticRule {
             | Self::LinkedExileLook
             | Self::AdditionalLandPlays { .. }
             | Self::ModifyQuantity { .. }
+            | Self::ModifyTokens { .. }
             | Self::PlayerRestriction(_)
             | Self::PlayerKeywords { .. }
             | Self::SpellAbility(_) => vec![],
@@ -1417,7 +1456,7 @@ impl StaticEffect {
                 ..
             } => Capability::PlayerKeywordsV1,
             Self::Rule {
-                rule: StaticRule::ModifyQuantity { .. },
+                rule: StaticRule::ModifyQuantity { .. } | StaticRule::ModifyTokens { .. },
                 ..
             } => Capability::QuantityReplacementV1,
             Self::Rule { .. } => Capability::RuleStaticsV1,
@@ -3615,7 +3654,7 @@ impl crate::StaticAbility {
                                     }
                                     crate::QuantityModification::Subtract { .. } => false,
                                 },
-                                QuantityEvent::CreateTokens { .. } | QuantityEvent::ProduceMana => {
+                                QuantityEvent::ProduceMana => {
                                     matches!(change, crate::QuantityModification::Multiply { .. })
                                 }
                                 QuantityEvent::PutCounters { counter, .. } => {
@@ -3625,6 +3664,49 @@ impl crate::StaticAbility {
                                         })
                                 }
                             }
+                    }
+                    // CR 111.3-111.4: a replacing recipe has fixed values; a
+                    // non-plain one is checked as a created token's abilities.
+                    StaticRule::ModifyTokens { tokens, change, .. } => {
+                        let recipe = match change {
+                            TokenChange::Multiply { factor } => {
+                                if *factor < Quantity::from(2) {
+                                    return invalid("replacement:tokens:factor");
+                                }
+                                None
+                            }
+                            TokenChange::Substitute { recipe } => Some(recipe),
+                            TokenChange::Augment { recipe, count } => {
+                                if matches!(count, TokenAugmentCount::Fixed { amount }
+                                    if *amount < Quantity::from(1) || amount.to_u32().is_none())
+                                {
+                                    return invalid("replacement:tokens:count");
+                                }
+                                Some(recipe)
+                            }
+                        };
+                        if let Some(recipe) = recipe {
+                            recipe.validate().map_err(|e| format!("cell:static:{e}"))?;
+                            if !recipe.evaluated() {
+                                return invalid("replacement:tokens:recipe");
+                            }
+                            let abilities = &recipe.abilities;
+                            if !(abilities.mana_abilities.is_empty()
+                                && abilities.activated.is_empty()
+                                && abilities.triggered.is_empty()
+                                && abilities.static_abilities.is_empty())
+                            {
+                                super::tiers::token_ability_tiers(
+                                    &recipe.definition(String::new()),
+                                )
+                                .map_err(|e| format!("cell:static:{e:?}"))?;
+                            }
+                        }
+                        on_battlefield
+                            && condition.is_none()
+                            && tokens.iter().all(|atom| {
+                                matches!(atom, Atom::Type { .. } | Atom::Subtype { .. })
+                            })
                     }
                 };
                 if supported {
