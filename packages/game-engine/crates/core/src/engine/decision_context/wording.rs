@@ -406,9 +406,15 @@ pub fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) ->
     format!("{}.", groups.join("; "))
 }
 
+/// CR 113.7a: a source that has left (it keeps no handle) is named by the
+/// printed card its published oracle id already shows this viewer; a plain
+/// token publishes none and names nothing.
 fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> Option<String> {
     let source = context.source.as_ref()?;
-    let handle = source.object.as_ref()?;
+    let Some(handle) = source.object.as_ref() else {
+        let card = txn.prepared.catalog.definition_by_oracle_id(&source.oracle_id)?;
+        return Some(card.name.clone());
+    };
     let id = txn.resolve_handle(viewer, handle).ok()?;
     identified_candidate_object(txn, viewer, id)?;
     Some(object_candidate_text(txn, viewer, handle, false))
