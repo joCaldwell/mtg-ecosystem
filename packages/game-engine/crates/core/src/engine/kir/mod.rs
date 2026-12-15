@@ -279,6 +279,7 @@ fn execute_kernel(
         node,
         Node::Do(
             Verb::Attach { .. }
+                | Verb::GiveCounters { .. }
                 | Verb::RemoveCounters { .. }
                 | Verb::TransferCounters { .. }
                 | Verb::DesignateObjects { .. }
@@ -333,11 +334,6 @@ fn execute_kernel(
             txn.add_phases(during, &phases);
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
-        Verb::GiveCounters {
-            player,
-            counter,
-            amount,
-        } => txn.give_counters(frame, &player, counter, &amount, source_block),
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
         Verb::AddMana {
             production,

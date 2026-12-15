@@ -113,29 +113,25 @@ pub(super) fn lower(
     Ok(cx.act(Verb::put_counters(on, counter, amount)))
 }
 
-/// CR 107.14, 122.1f, 704.5c: a fixed award to you or to each opponent.
+/// CR 107.14, 122.1f, 608.2f/h: one award to the denoted players.
 pub(super) fn player(
     cx: &mut StepCx<'_>,
-    who: &ast::PlayerRef,
-    counter: &ast::CounterSpec,
-    count: &ast::Amount,
+    effect: &ast::EffectGetCounters,
 ) -> Result<Instruction, Failure> {
-    let player = match who {
-        ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
-        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(cx.context),
-        _ => return Err(step("get-counters", "player")),
-    };
-    let counter = match counter.r#type.as_str() {
+    let counter = match effect.counter.r#type.as_str() {
         "poison" => kir::PlayerCounterKind::Poison,
         "energy" => kir::PlayerCounterKind::Energy,
         _ => return Err(step("get-counters", "counter_kind")),
     };
+    let player = pilot_player(cx, &effect.who)?;
+    let amount = match &effect.for_each {
+        Some(filter) => pilot_each_filter(cx, filter, &effect.count, Some(&player))?,
+        None => pilot_amount_relative(cx, &effect.count, Some(&player))?,
+    };
     Ok(cx.act(Verb::GiveCounters {
         player,
         counter,
-        amount: Amount::Fixed {
-            value: fixed_positive_amount(count)?,
-        },
+        amount,
     }))
 }
 

@@ -5068,7 +5068,9 @@ fn printed_symbols(
                             u64::try_from(n.value).map_err(|_| no("symbols:energy-count"))?;
                         *read.entry("{E}".to_owned()).or_default() += count;
                     }
-                    PrintedSymbol::Energy(_) => return Err(no("symbols:energy-count")),
+                    // CR 107.14: a computed amount prints the unit once.
+                    // The step reads the expression that supplies its value.
+                    PrintedSymbol::Energy(_) => *read.entry("{E}".to_owned()).or_default() += 1,
                 }
             }
         }
