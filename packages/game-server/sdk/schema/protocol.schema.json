@@ -11916,6 +11916,17 @@
                 "const": "attack_declaration",
                 "type": "string"
               },
+              "including": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Pred"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.3a, 603.2c: an attacker required in addition to the counted attackers."
+              },
               "per_defender": {
                 "type": "boolean"
               },
@@ -31993,6 +32004,17 @@
               "event": {
                 "const": "attack_declaration",
                 "type": "string"
+              },
+              "including": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Pred"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.3a, 603.2c: an attacker required in addition to the counted attackers."
               },
               "per_defender": {
                 "type": "boolean"
@@ -53284,6 +53306,17 @@
               "event": {
                 "const": "attack_declaration",
                 "type": "string"
+              },
+              "including": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Pred"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 508.3a, 603.2c: an attacker required in addition to the counted attackers."
               },
               "per_defender": {
                 "type": "boolean"
