@@ -14,6 +14,7 @@ const TITANIAS_BOON: &str = record!("0bf4c01d-3cb0-47be-b84a-6a399bc2d3fc");
 const CONTAGION_ENGINE: &str = record!("482bd55a-ba73-4722-8643-94fa12818515");
 const JIN_GITAXIAS: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
 const THRABEN_GARGOYLE: &str = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
+const AGENTS_TOOLKIT: &str = record!("a87abe7a-fee9-45fd-b3d8-896e43ed6b3c");
 
 #[test]
 fn object_keyword_actions() {
@@ -110,15 +111,14 @@ fn object_keyword_actions() {
             "ctr 0:+1=1; zone 1=G0; hand 0=1",
         ),
         (
-            "an illegal destination leaves the original counter on the artifact",
+            "a may move is offered only while the entered creature remains",
             &[
-                record!("10d366cb-b92f-401c-a88e-60b267bd8ae5"),
-                record!("d27bb97d-286b-4947-8d7b-443e4df93319"),
+                AGENTS_TOOLKIT,
                 record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
             ],
-            "any; 0H Weapon Rack; 0B Island*6; 0B Nesting Grounds; 0B Grizzly Bears; 0H Unsummon; libs Forest*8",
-            "play 0 pay=1..=4; act 7; t 0 | 8; pay 5; cast 9; t 8; pay 6; settle",
-            "zone 8=H0; ctr 0:+1=3",
+            "any; 0H Agent's Toolkit; 0H Grizzly Bears*2; 0H Unsummon; 0B Forest*4; 0B Island*4; libs Forest*8",
+            "play 0 pay=4,8,9; cast 1; pay 5,10; choice; recover; flag accept; pick 1; settle; cast 2; pay 6,7; pass 4; req; cast 3; t 2; pay 11; settle",
+            "ctr 1:kw:flying=1; ctr 0:kw:flying=0; ctr 0:+1=1; ctr 0:kw:deathtouch=1; zone 2=H0",
         ),
         (
             "double reads each prior balance before the batch",
