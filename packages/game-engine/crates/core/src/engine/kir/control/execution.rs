@@ -1640,6 +1640,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 .push(InstructionOutcome::Effect { actual: None });
             return txn.return_kernel(task.resume);
         }
+        Node::Do(Verb::GiveCounters {
+            player,
+            counter,
+            amount,
+        }) => {
+            return task.give_counters(txn, player, *counter, amount, block);
+        }
         Node::Do(Verb::TransferCounters { .. }) => return task.start_transfer(txn, block),
         Node::Do(Verb::RemoveCounters {
             from,

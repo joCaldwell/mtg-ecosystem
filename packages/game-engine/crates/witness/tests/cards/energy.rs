@@ -2,6 +2,7 @@
 use mtg_witness::{record, run_cases};
 
 const WHALE: &str = record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd");
+const SCURRY: &str = record!("ff24d18d-9c5d-4ffe-846f-a8d568b32724");
 const HUB: &str = record!("61c89b11-65c9-4fda-bbcd-d84de25df801");
 
 #[test]
@@ -31,6 +32,20 @@ fn energy_payments() {
             "any; 0H Aether Hub; 0B Aether Hub; 0B Reflecting Pool",
             "land 0; settle_stack; mana 0; pick 1; req; recover; col U; mana 1; req; chk offer_count=1; pick 0; mana 2; col R; req",
             "energy 0=0; mana 0=U:1,C:1,R:1",
+        ),
+        (
+            "Scurry counts both new Gremlins and the Bear",
+            &[SCURRY],
+            "any; 0H Scurry of Gremlins; 0B Grizzly Bears; 0B Mountain*2; 0B Plains*2",
+            "play 0 pay=2..=5; settle",
+            "tok 0=2; energy 0=3",
+        ),
+        (
+            "Caress gives poison to the player who drew and lost life",
+            &[record!("8253fcac-0c07-41e8-afa4-34021f9ef6f4")],
+            "any; 0H Caress of Phyrexia; 0B Swamp*5; libs Forest*5",
+            "play 0 t=p1 pay=1..=5; settle",
+            "lib 1=2; life 1=37; poison 1=3; poison 0=0",
         ),
         (
             "undo the later sacrifice before reversing the mixed bundle",

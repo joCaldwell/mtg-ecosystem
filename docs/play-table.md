@@ -43,11 +43,12 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   changes; unpicked, a player who is out sees the turn player's board and a finished
   game shows the winner's (Josh, 2026-12-14). When full chips need more rows than
   compact cells, the chips become cells (total, name and menu; stacked when narrow),
-  which wrap only when a row can't hold them. Below 80rem (1280 px) the stack peeks
-  from a fixed slot closing the band's first row (count and top object) and opens in the
+  which wrap only when a row can't hold them. At every width the stack peeks
+  from a fixed slot closing the band's first row (count and top object), so a stack object
+  coming or going moves no board card (Josh, 2026-12-14). It opens in the
   drawer when pressed, or by itself while triggers are ordered or every candidate
   of a choice is a stack object (closing once picked unless pressed open); that list closes by
-  the peek, its close button or Esc, never an outside press. From 80rem the stack opens in the drawer.
+  the peek, its close button or Esc, never an outside press.
   Every open drawer pushes the board at every width: cards re-fit beside it, the hand keeps
   its drawer-closed size (fanning tighter), and nothing is ever under the drawer. Rail holds command zone (commander + tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens

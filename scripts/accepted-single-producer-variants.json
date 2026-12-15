@@ -18,5 +18,6 @@
  {"variant": "Atom::Equipped", "item": "CAP-123"},
  {"variant": "Atom::ManaCostX", "item": "CAP-132"},
  {"variant": "Amount::Least", "item": "CAP-198"},
- {"variant": "StaticRule::CostContribution", "item": "CAP-239"}
+ {"variant": "StaticRule::CostContribution", "item": "CAP-239"},
+ {"variant": "StaticRule::ModifyTokens", "item": "CAP-242"}
 ]

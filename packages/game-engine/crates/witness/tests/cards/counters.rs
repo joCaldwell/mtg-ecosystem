@@ -113,7 +113,7 @@ fn resolution_divisions_place_and_move_counter_shares() {
             "vastwood hydra divides its last counters among creatures you control",
             &[VASTWOOD_HYDRA],
             "0H Vastwood Hydra; 0H Murder; 0B Forest*5; 0B Swamp*3; 0B Grizzly Bears*2; 0B Llanowar Elves; 1B Grizzly Bears",
-            "play 0 x=3 pay=2..=6 check; play 1 t=0 pay=7,8,9 prio; choice; flag accept; div 10,10,11; settle",
+            "play 0 x=3 pay=2..=6 check; play 1 t=0 pay=7,8,9 prio; choice; flag accept; choice; chk title 0=Vastwood Hydra; div 10,10,11; settle",
             "zone 0=G0; ctr 10:+1=2; ctr 11:+1=1; ctr 12:+1=0; ctr 13:+1=0",
         ),
         (

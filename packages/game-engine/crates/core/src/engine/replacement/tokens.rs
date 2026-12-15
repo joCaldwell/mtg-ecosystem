@@ -1,0 +1,312 @@
+//! CR 111.1, 614.1a, 614.5, 614.6, 616.1: token-creation replacements settle
+//! the rows of one simultaneous creation before any identity is allocated.
+//! Each row is a creator, source, token spec, count and entry state. A
+//! multiplier scales the matching rows, a substitute gives them its recipe
+//! (keeping their count and entry state, CR 614.6), and an augment appends
+//! one row of its recipe, entering untapped and not attacking. Each instance
+//! applies once (CR 614.5) and eligibility is recomputed after each (CR
+//! 616.1f). The creator orders instances whose results differ by order
+//! (CR 616.1).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+use mtg_contracts::kir::{Atom, TokenAugmentCount, TokenChange};
+
+/// One settled creation row: the proposal it replaces, or `None` for a row a
+/// replacement added, with the event to apply and its lineage.
+pub(in crate::engine) struct TokenRow {
+    pub(in crate::engine) proposal: Option<usize>,
+    pub(in crate::engine) event: ProposedEvent,
+    pub(in crate::engine) application: QuantityApplication,
+}
+
+struct TokenRule<'a> {
+    key: ReplacementKey,
+    controller: PlayerId,
+    tokens: &'a [Atom],
+    change: &'a TokenChange,
+}
+
+struct Row {
+    proposal: Option<usize>,
+    controller: PlayerId,
+    source: ObjectId,
+    spec: TokenCreationSpec,
+    original: Quantity,
+    count: Quantity,
+    tapped: bool,
+    attacking: Option<EntryAttack>,
+}
+
+fn live_token_rules(txn: &RulesTxn) -> Result<Vec<TokenRule<'_>>, String> {
+    Ok(live_rules(txn, |rule| match rule {
+        StaticRule::ModifyTokens { tokens, change, .. } => Some((tokens, change)),
+        _ => None,
+    })?
+    .into_iter()
+    .map(|(key, controller, (tokens, change))| TokenRule {
+        key,
+        controller,
+        tokens,
+        change,
+    })
+    .collect())
+}
+
+/// The live token replacement instances, which a saved order may name.
+pub(super) fn live_token_keys(txn: &RulesTxn) -> Result<Vec<ReplacementKey>, String> {
+    Ok(live_token_rules(txn)?
+        .into_iter()
+        .map(|rule| rule.key)
+        .collect())
+}
+
+/// CR 707.2, 708.2a, 111.4: whether a proposed token's copiable values have
+/// every listed type and subtype. A copy reads its original's copiable
+/// values with the recipe's exceptions; a face-down original's are the
+/// face-down values. No hidden card is read (CR 406.3a).
+fn spec_matches(txn: &RulesTxn, spec: &TokenCreationSpec, tokens: &[Atom]) -> Result<bool, String> {
+    if tokens.is_empty() {
+        return Ok(true);
+    }
+    let characteristics = match spec {
+        TokenCreationSpec::Recipe { token } => token.characteristics(),
+        TokenCreationSpec::Copy {
+            original,
+            exceptions,
+        } => {
+            let mut view = txn.token_copy_view(*original)?;
+            copiable_identity::change_definition(&mut view.definition, exceptions);
+            let face = if view.face_down {
+                CardFace::Front
+            } else {
+                view.face
+            };
+            view.definition
+                .face(face)
+                .ok_or("token copy has no selected face")?
+                .characteristics
+                .clone()
+        }
+    };
+    Ok(tokens.iter().all(|atom| match atom {
+        Atom::Type { kind } => characteristics.has_type(*kind),
+        Atom::Subtype { subtype } => characteristics.has_subtype(subtype),
+        _ => false,
+    }))
+}
+
+/// CR 616.1: whether applying `a` then `b` gives what `b` then `a` gives.
+/// Multipliers commute; a multiplier and a substitute commute when the
+/// multiplier matches each substituted row's new recipe as it matched the
+/// row. Any other pair is ordered by the creator.
+fn commute(
+    txn: &RulesTxn,
+    rows: &[&Row],
+    a: &TokenRule<'_>,
+    b: &TokenRule<'_>,
+) -> Result<bool, String> {
+    let (multiplier, recipe, substituted) = match (a.change, b.change) {
+        (TokenChange::Multiply { .. }, TokenChange::Multiply { .. }) => return Ok(true),
+        (TokenChange::Multiply { .. }, TokenChange::Substitute { recipe }) => (a, recipe, b),
+        (TokenChange::Substitute { recipe }, TokenChange::Multiply { .. }) => (b, recipe, a),
+        _ => return Ok(false),
+    };
+    if multiplier.tokens.is_empty() {
+        return Ok(true);
+    }
+    let new = TokenCreationSpec::Recipe {
+        token: recipe.clone(),
+    };
+    let after = spec_matches(txn, &new, multiplier.tokens)?;
+    for row in rows {
+        if spec_matches(txn, &row.spec, substituted.tokens)?
+            && spec_matches(txn, &row.spec, multiplier.tokens)? != after
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// CR 614.5, 614.16, 616.1: settle one simultaneous creation, one
+/// replacement sequence per creator. The original rows come first, in
+/// proposal order, then every added row.
+pub(in crate::engine) fn token_quantities(
+    txn: &RulesTxn,
+    events: &[ProposedEvent],
+) -> Result<Vec<TokenRow>, RuleError> {
+    let mut rows = Vec::with_capacity(events.len());
+    for (index, event) in events.iter().enumerate() {
+        let ProposedEvent::CreateTokens {
+            controller,
+            source,
+            count,
+            spec,
+            tapped,
+            attacking,
+        } = event
+        else {
+            return Err("mixed token creation group".into());
+        };
+        let original = Quantity::from(i64::from(*count));
+        rows.push(Row {
+            proposal: Some(index),
+            controller: *controller,
+            source: *source,
+            spec: spec.clone(),
+            count: original.clone(),
+            original,
+            tapped: *tapped,
+            attacking: *attacking,
+        });
+    }
+    let rules = live_token_rules(txn)?;
+    let mut creators: Vec<PlayerId> = rows.iter().map(|row| row.controller).collect();
+    creators.sort();
+    creators.dedup();
+    let mut lineage = BTreeMap::<PlayerId, Vec<ReplacementKey>>::new();
+    for creator in creators {
+        let applied = settle_creator(txn, &rules, &mut rows, creator)?;
+        lineage.insert(creator, applied);
+    }
+    rows.into_iter()
+        .map(|row| {
+            let count = row.count.to_u32().ok_or("token quantity out of range")?;
+            Ok(TokenRow {
+                proposal: row.proposal,
+                application: QuantityApplication {
+                    holder: None,
+                    player: None,
+                    counter: None,
+                    original: row.original,
+                    amount: row.count,
+                    applied: lineage.get(&row.controller).cloned().unwrap_or_default(),
+                },
+                event: ProposedEvent::CreateTokens {
+                    controller: row.controller,
+                    source: row.source,
+                    count,
+                    spec: row.spec,
+                    tapped: row.tapped,
+                    attacking: row.attacking,
+                },
+            })
+        })
+        .collect()
+}
+
+/// Apply every eligible instance to `creator`'s rows once, in the order
+/// the creator chooses when they don't commute; returns the applied keys.
+fn settle_creator(
+    txn: &RulesTxn,
+    rules: &[TokenRule<'_>],
+    rows: &mut Vec<Row>,
+    creator: PlayerId,
+) -> Result<Vec<ReplacementKey>, RuleError> {
+    let mut applied: Vec<ReplacementKey> = vec![];
+    loop {
+        // CR 111.1: every creation is an effect's, so an effect-only clause
+        // (CR 614.16) always applies.
+        let mut eligible = vec![];
+        for rule in rules {
+            if rule.controller != creator || applied.contains(&rule.key) {
+                continue;
+            }
+            for row in rows.iter().filter(|row| row.controller == creator) {
+                if spec_matches(txn, &row.spec, rule.tokens)? {
+                    eligible.push(rule);
+                    break;
+                }
+            }
+        }
+        let own: Vec<&Row> = rows
+            .iter()
+            .filter(|row| row.controller == creator)
+            .collect();
+        let chosen = next_replacement(
+            eligible,
+            &applied,
+            |rule| rule.key,
+            |eligible| {
+                let mut commuting = true;
+                for (i, a) in eligible.iter().enumerate() {
+                    for b in &eligible[i + 1..] {
+                        commuting &= commute(txn, &own, a, b)?;
+                    }
+                }
+                if commuting {
+                    return Ok(0);
+                }
+                let request = OrderRequest {
+                    chooser: creator,
+                    holder: TargetEntity::Player { player: creator },
+                    shown: None,
+                    choice: ReplacementChoice::Order {
+                        detail: QuantityOrder::Tokens,
+                        applied: applied.clone(),
+                        offered: eligible.iter().map(|rule| rule.key).collect(),
+                    },
+                };
+                let ReplacementAnswer::Order { key } = txn.replacement_answer(request)? else {
+                    return Err("expected a replacement order answer".into());
+                };
+                eligible
+                    .iter()
+                    .position(|rule| rule.key == key)
+                    .ok_or_else(|| "replacement answer outside its offer".into())
+            },
+        )?;
+        let Some(chosen) = chosen else {
+            return Ok(applied);
+        };
+        let mut matching = vec![];
+        for (index, row) in rows.iter().enumerate() {
+            if row.controller == creator && spec_matches(txn, &row.spec, chosen.tokens)? {
+                matching.push(index);
+            }
+        }
+        match chosen.change {
+            TokenChange::Multiply { factor } => {
+                for &index in &matching {
+                    rows[index].count.multiply(factor);
+                }
+            }
+            TokenChange::Substitute { recipe } => {
+                for &index in &matching {
+                    rows[index].spec = TokenCreationSpec::Recipe {
+                        token: recipe.clone(),
+                    };
+                }
+            }
+            TokenChange::Augment { recipe, count } => {
+                let first = *matching.first().ok_or("augment without a matching row")?;
+                let count = match count {
+                    TokenAugmentCount::Fixed { amount } => amount.clone(),
+                    TokenAugmentCount::ThatMany => {
+                        let mut total = Quantity::zero();
+                        for &index in &matching {
+                            total.add(&rows[index].count);
+                        }
+                        total
+                    }
+                };
+                // CR 614.6: the added tokens are created as the replacement
+                // describes them; the original instruction's entry state
+                // describes only the tokens it creates.
+                rows.push(Row {
+                    proposal: None,
+                    controller: creator,
+                    source: rows[first].source,
+                    spec: TokenCreationSpec::Recipe {
+                        token: recipe.clone(),
+                    },
+                    original: count.clone(),
+                    count,
+                    tapped: false,
+                    attacking: None,
+                });
+            }
+        }
+        applied.push(chosen.key);
+    }
+}
