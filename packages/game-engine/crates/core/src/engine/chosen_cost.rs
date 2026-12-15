@@ -1569,11 +1569,12 @@ impl PaidObject {
             CostOutcome::Revealed => (self.before.object, true),
             CostOutcome::Tapped { .. } => (self.before.object, false),
         };
-        let stat = match stat_final
-            .then(|| cost_reads(program, context, false))
-            .transpose()
-            .map_err(|e| e.to_string())?
-        {
+        let reads = if stat_final {
+            Some(cost_reads(program, context, false).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let stat = match reads {
             Some(Some(CostRead::Stat(stat))) => Some(txn.stat_of(&self.before, stat)),
             _ => None,
         };
