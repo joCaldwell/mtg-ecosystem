@@ -159,7 +159,9 @@ function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
   const n = (count(prev, was.at) || 1) + (count(entry, now.at) || 1);
   const lights = [...prev.lights ?? [], ...entry.lights ?? []];
   const parts = [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + (count(entry, now.at) ? 2 : 1)).map((p, i) => (i || typeof p !== 'string' ? p : p.replace(/^ was /, ' were ')))];
-  return entries.with(j, { ...prev, parts: parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+ (?:combat )?damage) to $/, '$1 each to ') : p)), ...(lights.length ? { lights } : {}) });
+  const merged = entries.slice();
+  merged[j] = { ...prev, parts: parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+ (?:combat )?damage) to $/, '$1 each to ') : p)), ...(lights.length ? { lights } : {}) };
+  return merged;
 }
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights']);
