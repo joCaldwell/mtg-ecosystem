@@ -38,6 +38,16 @@ impl RulesTxn {
         pick(self, player, reason, candidates, min, max)
     }
 
+    /// Offer Accept or Decline, binding the choice to its subject when present.
+    #[inline]
+    pub(in crate::engine) fn optional_effect_decision(
+        &self,
+        controller: PlayerId,
+        subject: Option<ObjectId>,
+    ) -> Decision<Rules> {
+        optional_effect_decision(self, controller, subject)
+    }
+
     #[inline]
     pub(in crate::engine) fn pick_flags(
         &self,
@@ -423,6 +433,36 @@ fn pick(
         },
     )
 }
+fn optional_effect_decision(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    subject: Option<ObjectId>,
+) -> Decision<Rules> {
+    let mut candidates = vec![
+        Candidate::Flag { flag: Flag::Accept },
+        Candidate::Flag {
+            flag: Flag::Decline,
+        },
+    ];
+    candidates.extend(subject.map(|object| Candidate::Object { object }));
+    txn.decision(
+        controller,
+        Reason::OptionalEffect,
+        candidates,
+        Shape::Pick {
+            slots: vec![Slot {
+                role: SlotRole::Choice,
+                subject: subject.map(|_| 2),
+                allowed: vec![0, 1],
+                min: 1,
+                max: 1,
+                repeat: false,
+            }],
+            rules: vec![],
+        },
+    )
+}
+
 fn pick_flags(
     txn: &RulesTxn,
     player: PlayerId,

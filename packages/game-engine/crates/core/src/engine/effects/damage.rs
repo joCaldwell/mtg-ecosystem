@@ -193,8 +193,7 @@ fn prepare_combat_damage(txn: &mut RulesTxn, damage: Vec<DamageOccurrence>) -> R
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    txn.rules_mut().damage_choices.clear();
-    txn.rules_mut().defender_damage_choices.clear();
+    txn.clear_damage_choices();
     txn.propose_damage(
         DamageKind::Combat,
         entries,

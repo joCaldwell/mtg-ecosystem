@@ -115,7 +115,7 @@ fn request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     let Frame::RevealAsDrawn { player, object, .. } = txn.state.rules.frame else {
         return Ok(None);
     };
-    Ok(Some(txn.entry_payment_decision(player, Some(object))))
+    Ok(Some(txn.optional_effect_decision(player, Some(object))))
 }
 
 fn step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {

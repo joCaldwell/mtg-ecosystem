@@ -749,7 +749,13 @@ pub(super) fn optional(
 ) -> (String, String) {
     let frame = &txn.state.rules.frame;
     let mut mana = None;
-    let (prompt, yes, no) = if let Some((choice, forced)) =
+    let (prompt, yes, no) = if matches!(frame, Frame::DamageChoice { .. }) {
+        offer(
+            "Assign damage as if unblocked?",
+            "As unblocked",
+            "As blocked",
+        )
+    } else if let Some((choice, forced)) =
         object.and_then(|o| battlefield_entry::entry_offer(txn, d.player, o))
     {
         let tapped = forced

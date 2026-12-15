@@ -149,7 +149,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'combat_prohibition': {
       const rule = effect.restriction;
       if (typeof rule === 'object' && 'attack_player' in rule) return mark('attack', 'bad');
-      if (typeof rule === 'object' || rule === 'unlimited_blocks' || rule === 'cant_be_blocked' || rule === 'attack_as_though_no_defender') return mark('attack', 'good');
+      if (typeof rule === 'object' || rule === 'unlimited_blocks' || rule === 'cant_be_blocked' || rule === 'attack_as_though_no_defender' || rule === 'assign_as_though_unblocked') return mark('attack', 'good');
       if (rule === 'attack_each_combat') return mark('attack', 'bad');
       if (rule === 'assign_combat_damage_with_toughness') return mark('shift', 'neutral');
       return mark('ban', 'bad');
@@ -455,6 +455,9 @@ export function requirement(rule: Requirement, plural: boolean, names: EffectNam
     case 'cant_attack_or_block': return 'can’t attack or block';
     case 'cant_be_blocked': return 'can’t be blocked';
     case 'attack_each_combat': return `${plural ? 'attack' : 'attacks'}${once ? '' : ' each combat'} if able`;
+    case 'assign_as_though_unblocked': return plural
+      ? 'may assign combat damage as though they weren’t blocked'
+      : 'may assign combat damage as though it weren’t blocked';
     case 'assign_combat_damage_with_toughness': return plural
       ? 'assign combat damage equal to their toughness rather than their power'
       : 'assigns combat damage equal to its toughness rather than its power';

@@ -230,6 +230,7 @@ impl RulesTxn {
                 combat_declared: false,
                 combat_entrants: false,
                 combat_defenders: vec![],
+                assign_as_unblocked: vec![],
                 damage_choices: BTreeMap::new(),
                 defender_damage_choices: BTreeMap::new(),
                 first_strike_participants: BTreeSet::new(),
