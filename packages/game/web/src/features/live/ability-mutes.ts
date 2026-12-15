@@ -16,6 +16,6 @@ export function muteItems(offers: readonly { readonly index: number; readonly la
   return abilities.map(([id, { key, label }], i) => {
     const muted = mutes.some((m) => abilityId(m.key) === id);
     return { id: `mute:${id}`, label: `${muted ? 'Stop' : "Don't stop"} for ${abilities.length > 1 ? label : 'this ability'}`,
-      ...(i === 0 ? { separated: true } : {}), onSelect: () => onChange(toggleMute(mutes, { key, name: name(key) })) };
+      ...(i === 0 ? { separated: true } : {}), onSelect: () => onChange(toggleMute(mutes, { key, name: name(key), label })) };
   });
 }

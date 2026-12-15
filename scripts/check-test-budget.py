@@ -108,7 +108,10 @@ def engine_test_lines(files):
     for name in files:
         path = Path(name)
         if path.is_relative_to(FIXTURES):
-            counted += len(lines_of(read(name)))
+            lines = lines_of(read(name))
+            if path.parent.name == "provenance" and path.suffix == ".json" and len(lines) != 1:
+                sys.exit(f"{name}: keep each fixture provenance record on one line")
+            counted += len(lines)
         elif path.is_relative_to(CRATES) and len(path.parts) > 5 and not any(path.is_relative_to(h) for h in HELPERS):
             folder = path.parts[4]
             if folder == "tests":
