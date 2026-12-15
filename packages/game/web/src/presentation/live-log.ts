@@ -606,7 +606,7 @@ function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<string, Vi
 
 function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefined): void {
   const trigger = entry.triggered?.ability;
-  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability']);
+  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry)]);
   else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`]);
   else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`]);
   else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered']);
@@ -648,8 +648,10 @@ function departures(lines: Lines, prior: PreviousStack, events: readonly Visible
 function cast(lines: Lines, entry: View['stack'][number], object: VisibleObject, source: ZoneName | null): void {
   const permission = entry.permission_oracle_id;
   const via = permission ? [' (', { oracle_id: permission }, ')'] : [];
-  lines.add(entry.controller, ['Cast ', { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via], { counts: { spells: 1 }, played: object }, lines.now);
+  lines.add(entry.controller, ['Cast ', { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.now);
 }
+/** CR 107.3a: the X a spell or ability was put on the stack with, as its stack row shows it; only on the Cast or Activated line. */
+const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != null ? [` · X = ${entry.x}`] : []);
 
 /** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */
 function abilities(lines: Lines, prior: PreviousStack, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {

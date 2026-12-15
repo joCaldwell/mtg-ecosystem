@@ -69,7 +69,7 @@ export function streamRead(binding: ReadBinding, previous: SeatResume, page: Str
 export interface TrailStep { readonly cursor: string; readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }
 /** Two full stream pages. React renders after each publish and a publish adds
  * at most one page, so readers that fold at render still see every step. */
-export const TRAIL_STEPS = 64;
+export const TRAIL_STEPS = 128;
 /** Every view this session committed, newest last, not only a page's last
  * one, for readers that compare consecutive views (the table's log). A
  * resume adds its view at its cursor; cursors never repeat or go back. */

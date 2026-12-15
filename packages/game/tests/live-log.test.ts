@@ -131,8 +131,8 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
     'Seat 2: [Relic] left the stack for the graveyard', 'You: Lost 2 life (38)', 'You: [Alpha] triggered']);
   const grave = view({ objects: [card('g', 'bolt', yard())] });
   const pending = view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { cast_complete: false })] });
-  const done = view({ objects: pending.objects, stack: [spell('s', 0, { flashback: true, permission_oracle_id: 'alpha' })] });
-  assert.deepEqual(lines(read(grave, pending, done)), ['You: Cast [Zap] from the graveyard ([Alpha])']);
+  const done = view({ objects: pending.objects, stack: [spell('s', 0, { flashback: true, permission_oracle_id: 'alpha', x: '3' })] });
+  assert.deepEqual(lines(read(grave, pending, done)), ['You: Cast [Zap] from the graveyard ([Alpha]) · X = 3']);
   const turn = liveLogPanel(log, log.view!, metadata).turns[0]!;
   assert.deepEqual(turn.counts, { drawn: 0, lands: 1, spells: 2 });
   assert.deepEqual(turn.played.map((p) => [p.card.name, p.seat]), [['Plain Land', 0], ['Bear', 0], ['Relic', 1]]);

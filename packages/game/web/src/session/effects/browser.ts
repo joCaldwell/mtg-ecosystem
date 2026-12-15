@@ -207,7 +207,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         resume: readSignal => bounded(readSignal, deadline => sdk.resume({ signal: deadline })),
         onOpening,
         poll: async (after, readSignal, base) => {
-          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: 32, waitMs: 20_000, signal: deadline }));
+          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: 64, waitMs: 20_000, signal: deadline }));
           return resolved(base, page);
         },
         async checkDraft(request, readSignal) {
