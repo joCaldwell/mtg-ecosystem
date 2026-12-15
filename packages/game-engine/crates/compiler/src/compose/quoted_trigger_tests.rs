@@ -1,4 +1,4 @@
-use super::tests::{card_fixture as fx, changed, composed};
+use super::tests::{card_fixture as fx, changed};
 use super::*;
 use crate::tests::CURRENT;
 use serde_json::json;
@@ -6,7 +6,6 @@ use serde_json::json;
 #[test]
 fn quoted_trigger_lowers_and_rejects_unsupported_clauses() {
     let scarring = fx!("3fc640dd-6292-4d36-82fb-bd366bc00bd3");
-    assert_eq!(composed(scarring).static_abilities.len(), 1);
 
     let cut = accepted_manifest(CURRENT).unwrap();
     let code = |edit: fn(&mut serde_json::Value)| {

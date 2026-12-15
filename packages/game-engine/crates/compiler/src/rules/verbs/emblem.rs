@@ -23,11 +23,16 @@ pub(super) fn lower(
                 a.functioning_zone = FunctioningZone::Command;
                 triggered.push(a);
             }
+            // CR 604.3a: only the effect creating a token grants it a
+            // characteristic-defining ability.
             QuotedAbility::Static(lowered) => {
-                statics.extend(lowered.into_iter().map(|mut a| {
+                for mut a in lowered {
+                    if matches!(a.effect, kir::StaticEffect::DefinePowerToughness { .. }) {
+                        return Err(step("get-emblem", "ability:characteristic-pt"));
+                    }
                     a.functioning_zone = FunctioningZone::Command;
-                    a
-                }));
+                    statics.push(a);
+                }
             }
             QuotedAbility::Activated(_) | QuotedAbility::Mana(_) => {
                 return Err(step("get-emblem", "ability:activated"));
