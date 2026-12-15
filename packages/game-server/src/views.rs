@@ -7,7 +7,8 @@
 //! a cursor older than the ring reads the latest full view (`latest`), which
 //! never carries events. Changes are computed from the two permitted views
 //! alone. Best-effort animation events are supplied separately by core for
-//! this seat and ride only the live form (`wire`), full or changed.
+//! this seat and ride only the live form (`wire`), full or changed, `[]`
+//! included: an absent list tells the reader the events are unknown.
 use crate::{
     protocol::{Publication, ViewChanges},
     store::MAX_VIEW_BYTES,
@@ -58,7 +59,7 @@ impl Encoded {
             Some(changes) => Some(
                 serde_json::to_string(&Publication::ViewChanged {
                     changes: Box::new(changes),
-                    events: Vec::new(),
+                    events: None,
                     digest: digest.into(),
                 })
                 .map_err(|e| e.to_string())?,
@@ -72,7 +73,7 @@ impl Encoded {
         // Both forms are objects; `events` joins the winner as its last field
         // (`,"events":` is 10 bytes).
         let events = serde_json::to_string(&events).map_err(|e| e.to_string())?;
-        let wire = if events == "[]" || bare.len() + 10 + events.len() > MAX_VIEW_BYTES {
+        let wire = if bare.len() + 10 + events.len() > MAX_VIEW_BYTES {
             bare
         } else {
             format!(r#"{},"events":{events}}}"#, &bare[..bare.len() - 1]).into()
@@ -236,5 +237,7 @@ mod tests {
         let (wire, latest) = e.map(|e| (read(&e.wire), read(&e.latest))).unwrap();
         assert!(wire["kind"] == "view_replaced" && wire["events"] == json!([look]));
         assert!(latest.get("events").is_none() && latest["observation"] == wire["observation"]);
+        let none = super::Encoded::view(None, &at(2), &at(2).to_string(), "", Vec::new()).unwrap();
+        assert_eq!(read(&none.wire)["events"], json!([]));
     }
 }

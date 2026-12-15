@@ -17,7 +17,8 @@ type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
 
 /** A committed view, the stream cursor it was published at and the table
- * events it carried (none on a resume read). */
+ * events it carried; none when they are unknown (a resume read, or a reader
+ * the host's recent entries left behind). */
 export interface LogStep { readonly cursor: string; readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }
 
 /** Words, a card as the line's view showed it, or a card the view names by
@@ -65,13 +66,13 @@ const MAX_NAMES = 5;
 
 /** Adds every committed view after the log's cursor. A view at or before it
  * (a page already read) adds nothing; another match or seat starts a new log.
- * A resume's view diffs like any other: the host keeps only each seat's
- * latest view, so any step can span several moves. */
+ * A view without events (a gap) can span any number of moves, so none is
+ * read from it (`advance`). */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
   let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, owners: {}, entries: [] };
   for (const { cursor, observation, events } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
-    next = advance(next, cursor, observation.view, events ?? []);
+    next = advance(next, cursor, observation.view, events);
   }
   return next;
 }
@@ -100,8 +101,10 @@ class Lines {
   at: number | undefined;
   /** Where each of core's stack departures falls: a group never spans one. */
   readonly #departures: readonly number[];
-  constructor(now: number, earlier: number, events: readonly VisibleTableEvent[] = []) {
+  readonly #apnap: (player: number) => number;
+  constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = []) {
     this.now = now; this.earlier = earlier;
+    this.#apnap = apnap(view);
     this.#departures = events.flatMap((e, i) => (e.kind === 'departed' ? [i] : []));
   }
   add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.earlier): Draft {
@@ -140,8 +143,17 @@ class Lines {
     // Earlier turns first, then in core's event order; a line no event
     // reports keeps its place after the line found before it.
     let rank = -1;
-    return entries.map((entry, i) => [entry, i, rank = this.drafts[i]!.at ?? rank] as const)
-      .sort(([a, i, r], [b, j, q]) => a.turn - b.turn || r - q || i - j).map(([entry]) => entry).reduce(alike, []);
+    const sorted = entries.map((entry, i) => [entry, i, rank = this.drafts[i]!.at ?? rank] as const)
+      .sort(([a, i, r], [b, j, q]) => a.turn - b.turn || r - q || i - j);
+    // CR 101.4: like results for several players in one resolution (before
+    // the same stack departure) read in APNAP order, whatever core's order.
+    const within = (i: number) => { const at = this.drafts[i]!.at; return at === undefined ? undefined : this.#departures.find((d) => d > at); };
+    for (let i = 0, j = 1; i < sorted.length; i = j, j = i + 1) {
+      const [first, f] = sorted[i]!, end = within(f);
+      while (end !== undefined && j < sorted.length && within(sorted[j]![1]) === end && sorted[j]![0].turn === first.turn && shape(sorted[j]![0]) === shape(first)) j++;
+      if (j - i > 1) sorted.splice(i, j - i, ...sorted.slice(i, j).sort(([a], [b]) => this.#apnap(a.player) - this.#apnap(b.player)));
+    }
+    return sorted.map(([entry]) => entry).reduce(alike, []);
   }
 }
 /** In a run of one view's lines by one player that say the same of one card
@@ -195,14 +207,22 @@ const list = (objects: readonly VisibleObject[]): LogPart[] => {
   }), ...(more > 0 ? [` and ${more} more`] : [])];
 };
 
+/** A player's place in APNAP order from the view's active player (CR 101.4). */
+const apnap = (view: View) => {
+  const order = view.live_turn_order, start = Math.max(0, order.indexOf(view.active ?? -1));
+  return (player: number) => (order.indexOf(player) - start + order.length) % order.length;
+};
 const turnOf = (view: View) => (view.setup ? 0 : view.turn.number);
 const castingIn = (view: View): LiveLog['casting'] =>
   Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete ? [[entry.spell, null]] : []));
 const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).map((outcome) => outcome.id));
 
-function advance(log: LiveLog, cursor: string, view: View, events: readonly VisibleTableEvent[]): LiveLog {
-  const before = log.view;
-  const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view), events);
+/** What a gap's two views show moving: objects outside the library and the stack. */
+const placed = (v: View) => JSON.stringify([v.objects.flatMap((o) => (o.zone.zone === 'library' ? [] : [[o.handle, o.zone]])), v.stack.map((s) => s.handle)]);
+
+function advance(log: LiveLog, cursor: string, view: View, known: readonly VisibleTableEvent[] | undefined): LiveLog {
+  const before = log.view, events = known ?? [];
+  const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view), view, events);
   let { since, rolled, casting } = log;
   if (!before) {
     // The opening is cumulative, so a view in it replays it whole; a view
@@ -214,7 +234,15 @@ function advance(log: LiveLog, cursor: string, view: View, events: readonly Visi
   } else {
     if (before.setup || view.setup) opening(lines, before, view, events);
     // Hands are reshuffled and redrawn during the opening: only its result counts.
-    if (!before.setup && !view.setup) casting = table(lines, before, view, casting, events);
+    if (!before.setup && !view.setup && known) casting = table(lines, before, view, casting, events);
+    else if (!before.setup && !view.setup) {
+      // A gap: core's events never arrived, so two views alone could pair
+      // any cards as moves. Name none; say once that plays are missing, and
+      // keep what counts and ids show (life, shuffles, rolls, votes).
+      casting = castingIn(view);
+      if (placed(before) !== placed(view)) lines.add(before.active ?? view.active ?? view.viewer, ['Some plays aren\'t listed']);
+      players(lines, before, view, events);
+    }
     rolled = rolls(lines, view, rolled);
     // CR 701.38a: a vote grows by one public ballot per voter. A resume
     // can add several ballots, even across votes with the same options.
@@ -566,7 +594,8 @@ function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<string, Vi
   const row = entry?.ability ?? entry?.triggered;
   const handle = entry?.spell ?? row?.source?.current ?? row?.source?.announced;
   const object = handle ? now.get(handle) ?? was.get(handle) : undefined;
-  if (object) return { object };
+  // A face-down source the row names was revealed as it left (CR 708.9).
+  if (object && !(object.face_down && row?.oracle_id)) return { object };
   if (row?.oracle_id) return { oracle_id: row.oracle_id };
   const trigger = entry?.triggered?.ability;
   return trigger?.origin === 'emblem' || trigger?.origin === 'rule' ? trigger.label : undefined;
@@ -740,12 +769,12 @@ function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string,
 const amount = (value: string | undefined) => { const n = Number(value ?? 0); return Number.isFinite(n) ? n : 0; };
 /** Life, poison, the monarch, shuffles and leaving the game, by player. */
 function players(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
+  shuffles(lines, before, view, events);
   for (const player of view.players) {
     const prior = before.players.find((p) => p.player === player.player);
     if (!prior) continue;
     const id = player.player;
     lines.at = undefined;
-    if ((player.library_shuffles ?? 0) > (prior.library_shuffles ?? 0)) lines.add(id, ['Shuffled the library']);
     // A line for each of core's life changes, at its event; a view no event
     // explains (a resume, a reload, a gap) says the net change once.
     const said = (change: number, total: string) => change && lines.add(id, [`${change > 0 ? 'Gained' : 'Lost'} ${Math.abs(change)} life (${total})`]);
@@ -763,6 +792,21 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
     lines.at = left < 0 ? undefined : left;
     if (player.status === 'left' && prior.status !== 'left') lines.add(id, [`Left the game${removed}`]);
   }
+}
+
+/** "Shuffled the library", or one line when several players shuffled in one
+ * view ("Each player shuffled their library"), under the controller of the
+ * stack object that left in it, else the active player. */
+function shuffles(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
+  const shuffled = view.players.filter((p) => (p.library_shuffles ?? 0) > (before.players.find((b) => b.player === p.player)?.library_shuffles ?? Infinity));
+  lines.at = undefined;
+  if (shuffled.length === 1) lines.add(shuffled[0]!.player, ['Shuffled the library']);
+  if (shuffled.length < 2) return;
+  const departed = events.flatMap((e) => (e.kind === 'departed' ? before.stack.filter((s) => s.handle === e.handle) : []))[0];
+  const place = apnap(view), names = shuffled.map((p) => p.player).sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
+  const all = shuffled.length === view.players.filter((p) => p.status !== 'left').length;
+  const who = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  lines.add(departed?.controller ?? view.active ?? shuffled[0]!.player, [all ? 'Each player shuffled their library' : `${who[0]!.toUpperCase()}${who.slice(1)} shuffled their libraries`]);
 }
 
 /** Coins and dice once each, by their game-monotonic ids (CR 705, 706). */

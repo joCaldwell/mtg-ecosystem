@@ -3410,7 +3410,7 @@ mod tests {
                     cursor: Counter::new(1),
                     publication: Publication::ViewReplaced {
                         observation: observation.clone(),
-                        events: Vec::new(),
+                        events: None,
                     },
                 }],
                 next: Counter::new(1),

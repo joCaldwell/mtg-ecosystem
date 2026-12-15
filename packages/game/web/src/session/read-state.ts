@@ -64,8 +64,9 @@ export function streamRead(binding: ReadBinding, previous: SeatResume, page: Str
   return immutable(next);
 }
 
-/** A committed observation and the cursor it was published at. */
-export interface TrailStep { readonly cursor: string; readonly observation: Observation; readonly events: readonly VisibleTableEvent[] }
+/** A committed observation, the cursor it was published at and core's events
+ * for it; none when they are unknown (a resume, a skipped stretch). */
+export interface TrailStep { readonly cursor: string; readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }
 /** Two full stream pages. React renders after each publish and a publish adds
  * at most one page, so readers that fold at render still see every step. */
 export const TRAIL_STEPS = 64;
@@ -74,8 +75,8 @@ export const TRAIL_STEPS = 64;
  * resume adds its view at its cursor; cursors never repeat or go back. */
 export function extendTrail(trail: readonly TrailStep[], read: SeatResume, page?: ResolvedPage): readonly TrailStep[] {
   const steps: TrailStep[] = page
-    ? page.entries.flatMap((entry) => entry.publication.kind === 'view_replaced' ? [{ cursor: entry.cursor, observation: entry.publication.observation, events: entry.events ?? [] }] : [])
-    : read.state.status === 'available' ? [{ cursor: read.next, observation: read.state.observation, events: [] }] : [];
+    ? page.entries.flatMap((entry) => entry.publication.kind === 'view_replaced' ? [{ cursor: entry.cursor, observation: entry.publication.observation, ...(entry.events ? { events: entry.events } : {}) }] : [])
+    : read.state.status === 'available' ? [{ cursor: read.next, observation: read.state.observation }] : [];
   const last = trail.at(-1)?.cursor;
   const added = last === undefined ? steps : steps.filter((step) => BigInt(step.cursor) > BigInt(last));
   return added.length ? immutable([...trail, ...added].slice(-TRAIL_STEPS)) : trail;
