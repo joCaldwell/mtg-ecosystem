@@ -852,7 +852,8 @@ fn spell_granted_triggers(
         else {
             continue;
         };
-        if txn.static_player(&grant.caster, source.controller, caster)
+        if let SpellRuleGift::Trigger { ability } = &grant.gives
+            && txn.static_player(&grant.caster, source.controller, caster)
             && grant
                 .from
                 .is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), caster))
@@ -867,9 +868,7 @@ fn spell_granted_triggers(
             )
             && nth_cast(txn, grant, entry.id, caster, source.controller)?
         {
-            if let SpellRuleGift::Trigger { ability } = &grant.gives {
-                grants.push((key.grant(0)?, ability));
-            }
+            grants.push((key.grant(0)?, ability));
         }
     }
     Ok(grants)
