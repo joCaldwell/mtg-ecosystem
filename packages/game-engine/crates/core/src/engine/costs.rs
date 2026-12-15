@@ -9,7 +9,27 @@ use mtg_contracts::kir::{PermissionMana, SpellCostChange};
 pub struct CostLock {
     increases: Quantity,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    static_changes: Vec<SpellCostChange>,
+    static_changes: Vec<LockedChange>,
+}
+
+/// CR 601.2f, 602.2b: keep the maker of the evaluated change even if
+/// paying the cost moves it to a different zone (CR 400.7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LockedChange {
+    pub source: ObjectId,
+    pub handles: [Option<publish::StoredObjectHandle>; 4],
+    pub change: SpellCostChange,
+}
+
+impl LockedChange {
+    pub(super) fn capture(txn: &RulesTxn, source: ObjectId, change: SpellCostChange) -> Self {
+        Self {
+            source,
+            handles: publish::visibility::disclosed_object_handles(txn, source),
+            change,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -44,11 +64,8 @@ fn total_cost(
 // the player order reductions; floored ones (which leave one mana in a cost
 // that had any) apply first, which gives the lowest total, so no order is
 // offered. The unfloored reductions commute: they share the zero floor.
-fn apply_static_cost_changes(
-    cost: &mut ManaCost,
-    changes: &[SpellCostChange],
-) -> Result<(), String> {
-    for change in changes {
+fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> Result<(), String> {
+    for LockedChange { change, .. } in changes {
         if let SpellCostChange::Increase { mana } = change {
             if mana.generic.is_negative() {
                 return Err("negative static cost increase".into());
@@ -57,7 +74,7 @@ fn apply_static_cost_changes(
             cost.colored.extend_from_slice(&mana.colored);
         }
     }
-    for change in changes {
+    for LockedChange { change, .. } in changes {
         if let SpellCostChange::Reduce { mana, floor: true } = change {
             if mana.generic.is_negative() || !mana.colored.is_empty() {
                 return Err("invalid floored cost reduction".into());
@@ -73,7 +90,7 @@ fn apply_static_cost_changes(
             cost.generic = std::mem::take(&mut cost.generic).max(keep);
         }
     }
-    for change in changes {
+    for LockedChange { change, .. } in changes {
         if let SpellCostChange::Reduce { mana, floor: false } = change {
             if mana.generic.is_negative() {
                 return Err("negative static cost reduction".into());
@@ -93,9 +110,14 @@ fn apply_static_cost_changes(
 }
 
 impl CostLock {
+    /// CR 903.8, 601.2f: commander tax and the changes in lock order.
+    pub(super) fn reasons(&self) -> (&Quantity, &[LockedChange]) {
+        (&self.increases, &self.static_changes)
+    }
+
     /// CR 601.2f, 602.2b: an activation's own changes, read once as its
     /// total is determined. An activation pays no commander tax.
-    pub(super) fn activation(static_changes: Vec<SpellCostChange>) -> Self {
+    pub(super) fn activation(static_changes: Vec<LockedChange>) -> Self {
         Self {
             increases: Quantity::zero(),
             static_changes,
@@ -436,7 +458,7 @@ fn activation_cost_lock(
             let mana = applied.mana_mut();
             *mana = mana.times(&count)?;
         }
-        locked.push(applied);
+        locked.push(LockedChange::capture(txn, source, applied));
     }
     locked.extend(statics);
     Ok((Some(CostLock::activation(locked)), reduced_by_targets))

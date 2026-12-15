@@ -232,18 +232,14 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     pay: PayAnswer::Tap { picks },
                 } => {
                     let mut selected = Vec::with_capacity(picks.len());
-                    let symbols = input.decision.shape.assign_taps(picks)?;
-                    for (pick, symbol) in picks.iter().zip(symbols) {
+                    let pays = input.decision.shape.assign_taps(picks)?;
+                    for (pick, pay) in picks.iter().zip(pays) {
                         let Candidate::Object { object } =
                             input.decision.candidate(pick.candidate)?
                         else {
                             return Err("invalid tap payment candidate".into());
                         };
-                        let color = match symbol {
-                            TapSymbol::Generic => None,
-                            TapSymbol::Color(color) => Some(color),
-                        };
-                        selected.push((*object, color));
+                        selected.push((*object, pay));
                     }
                     cast.tap_payment = (!selected.is_empty()).then_some(selected);
                     txn.mana_due(txn.top()?, &cast)?;

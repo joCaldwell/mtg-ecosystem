@@ -267,6 +267,7 @@ type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 struct ObjectCore {
     faces: Option<VisibleFaces>,
     keywords: Vec<KeywordAbility>,
+    keyword_changes: Option<mtg_view::VisibleKeywordChanges>,
     granted: Vec<(
         ability_layers::GrantKey,
         mtg_contracts::kir::GrantedAbility,
@@ -780,6 +781,14 @@ fn trigger_handle(txn: &RulesTxn, viewer: PlayerId, id: TriggerId) -> Option<&Tr
     txn.state.knowledge.visibility[usize::from(viewer.0)]
         .trigger_handles
         .get(&id)
+}
+
+/// CR 400.2, 400.7: capture only aliases disclosed for this incarnation.
+pub(in crate::engine) fn disclosed_object_handles(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> [Option<StoredObjectHandle>; 4] {
+    std::array::from_fn(|seat| disclosed_trigger_object(txn, PlayerId(seat as u8), object).cloned())
 }
 
 fn disclosed_trigger_object(
@@ -1679,6 +1688,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             mana_ability_used: None,
             token: None,
             keywords: vec![],
+            keyword_changes: None,
             granted_abilities: vec![],
             statics: vec![],
             gained_abilities: vec![],
@@ -1731,6 +1741,7 @@ fn project_visible_object<H: Clone + Ord, E>(
     let ObjectCore {
         faces,
         keywords,
+        keyword_changes,
         granted,
         statics,
         restrictions,
@@ -1787,6 +1798,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         attached_player: object.attached_to.and_then(AttachmentHost::player),
         attachments,
         keywords,
+        keyword_changes,
         granted_abilities: offered
             .into_iter()
             .map(|(_, id, ability, text)| mtg_view::VisibleGrantedAbility { id, ability, text })
@@ -1860,6 +1872,18 @@ fn visible_faces(txn: &RulesTxn, object: &Object) -> Result<Option<VisibleFaces>
             .then(|| object.face()),
     }))
 }
+/// CR 613.1f, 707.2: compare membership without disturbing the layer order.
+fn keyword_difference(left: &[KeywordAbility], right: &[KeywordAbility]) -> Vec<KeywordAbility> {
+    let mut difference: Vec<_> = left
+        .iter()
+        .copied()
+        .filter(|k| !right.contains(k))
+        .collect();
+    difference.sort_unstable();
+    difference.dedup();
+    difference
+}
+
 fn object_core(
     txn: &RulesTxn,
     object: &Object,
@@ -1928,6 +1952,19 @@ fn object_core(
             None => vec![],
         },
     };
+    // CR 708.2a, 707.9a: both reads use the face-down values or the
+    // copied face with its exceptions, even for a viewer who knows the card.
+    let (keywords, keyword_changes) = if object.zone == Zone::Battlefield {
+        let current = txn.current_keywords_with_sources(object.id, static_sources)?;
+        let copiable = txn.copiable_keywords(object.id)?;
+        let gained = keyword_difference(&current, &copiable);
+        let lost = keyword_difference(&copiable, &current);
+        let changes = (!gained.is_empty() || !lost.is_empty())
+            .then_some(mtg_view::VisibleKeywordChanges { gained, lost });
+        (current, changes)
+    } else {
+        (vec![], None)
+    };
     Ok(ObjectCore {
         copy_exceptions,
         names: txn
@@ -1936,13 +1973,8 @@ fn object_core(
             .map(str::to_owned)
             .collect(),
         faces: txn.visible_faces(object)?,
-        // CR 613.1f: abilities can belong to any battlefield permanent.
-        // The layer query uses face-down copiable values where applicable.
-        keywords: if object.zone == Zone::Battlefield {
-            txn.current_keywords_with_sources(object.id, static_sources)?
-        } else {
-            vec![]
-        },
+        keywords,
+        keyword_changes,
         restrictions: {
             let current: Vec<_> = txn
                 .creature_restrictions_with_sources(object.id, static_sources)?
@@ -2239,7 +2271,30 @@ fn project_stack_entry<
             })
         })
         .transpose()?;
+    let (tax, cost_changes) = instance
+        .cost_lock
+        .as_ref()
+        .map(|lock| {
+            let (increases, changes) = lock.reasons();
+            let tax = (*increases != Quantity::zero()).then(|| increases.clone());
+            let rows = changes
+                .iter()
+                .map(|row| VisibleCostChange {
+                    source: row.handles[viewer.0 as usize].as_ref().map(O::from),
+                    gone: txn.current(row.source).is_err(),
+                    change: row.change.clone(),
+                })
+                .collect();
+            (tax, rows)
+        })
+        .unwrap_or_default();
     Ok(VisibleStackEntry {
+        bound: instance
+            .bound
+            .as_ref()
+            .and_then(|bound| bound.project(txn, viewer)),
+        cost_changes,
+        tax,
         paid_costs,
         mode_mask: chosen_modes
             .as_ref()

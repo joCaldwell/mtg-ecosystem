@@ -110,21 +110,49 @@ fn division_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
             None => Err("missing divided target".to_string()),
         })
         .collect::<Result<Vec<_>, _>>()?;
+    Ok(txn.divide_among(entry.controller, candidates, total, Quantity::from(1)))
+}
+
+impl RulesTxn {
+    /// CR 601.2d, 608.2d: `player` divides `total` among `candidates`,
+    /// each receiving at least `minimum`: one for an announced target, zero
+    /// for a resolution candidate left unchosen.
+    #[inline]
+    pub(super) fn divide_among(
+        &self,
+        player: PlayerId,
+        candidates: Vec<Candidate<Rules>>,
+        total: Quantity,
+        minimum: Quantity,
+    ) -> Decision<Rules> {
+        divide_among(self, player, candidates, total, minimum)
+    }
+}
+
+fn divide_among(
+    txn: &RulesTxn,
+    player: PlayerId,
+    candidates: Vec<Candidate<Rules>>,
+    total: Quantity,
+    minimum: Quantity,
+) -> Decision<Rules> {
     let mut most = total.clone();
-    most.subtract(&Quantity::from(count as i64 - 1));
-    let buckets = (0..count as u32)
+    for _ in 1..candidates.len() {
+        most.subtract(&minimum);
+    }
+    let buckets = (0..candidates.len() as u32)
         .map(|candidate| Bucket {
             candidate,
-            min: Quantity::from(1),
+            min: minimum.clone(),
             max: most.clone(),
         })
         .collect();
-    Ok(txn.decision(
-        entry.controller,
+    txn.decision(
+        player,
         Reason::Divide,
         candidates,
         Shape::distribution(total, buckets, vec![]),
-    ))
+    )
 }
 
 /// CR 601.2d, 608.2d: save the announced share of each bound target.

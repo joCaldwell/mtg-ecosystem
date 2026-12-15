@@ -1720,6 +1720,12 @@ pub fn optional_feasible(node: &Node) -> bool {
             domain: ChoiceDomain::Value { .. },
             ..
         } => true,
+        // CR 608.2d: core offers a division only with a candidate and a
+        // positive total (and, for a move, its origin present).
+        Node::Choose {
+            domain: ChoiceDomain::Division { .. },
+            ..
+        } => true,
         // CR 608.2d: an instruction choice is possible when one of its
         // options is, so each option's possibility must be readable.
         Node::Choose {

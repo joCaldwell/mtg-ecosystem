@@ -575,7 +575,7 @@ impl RulesTxn {
         targets: u32,
         chosen: &[ObjectId],
         x: Option<&Quantity>,
-    ) -> Result<(Vec<SpellCostChange>, bool), String> {
+    ) -> Result<(Vec<costs::LockedChange>, bool), String> {
         static_cost_changes(self, proposed, caster, targets, chosen, x)
     }
 
@@ -601,7 +601,7 @@ impl RulesTxn {
         mana_ability: bool,
         keyword: Option<mtg_contracts::ActivationKeyword>,
         targets: &[ObjectId],
-    ) -> Result<(Vec<SpellCostChange>, bool), String> {
+    ) -> Result<(Vec<costs::LockedChange>, bool), String> {
         static_activation_changes(self, source, activator, mana_ability, keyword, targets)
     }
 
@@ -1247,48 +1247,67 @@ fn static_count(
         SetExpr::One {
             object: Ref::Source,
         } => 1,
+        // CR 402.3: only the unfiltered hand size is read.
+        SetExpr::Matching {
+            zone: ZoneExpr::Hand { of },
+            filter,
+        } if filter.0.is_empty() => txn
+            .objects_for_static_counts()
+            .filter(|target| {
+                matches!(target.zone, Zone::Hand { owner }
+                    if txn.static_player(of, source.controller, owner))
+            })
+            .count(),
         SetExpr::Matching { zone, filter } => {
             let mut count = 0usize;
-            for target in txn.objects_for_static_counts() {
-                let present = match zone {
-                    ZoneExpr::Battlefield => target.present_on_battlefield(),
-                    ZoneExpr::Graveyards => matches!(target.zone, Zone::Graveyard { .. }),
-                    ZoneExpr::Graveyard { of } => {
-                        matches!(target.zone, Zone::Graveyard { owner }
-                        if txn.static_player(of, source.controller, owner))
-                    }
-                    // CR 402.3: only the unfiltered hand size is read.
-                    ZoneExpr::Hand { of } if filter.0.is_empty() => {
-                        if matches!(target.zone, Zone::Hand { owner }
-                                if txn.static_player(of, source.controller, owner))
-                        {
-                            count += 1;
-                        }
-                        continue;
-                    }
-                    _ => false,
-                };
-                if present
-                    && (!matches!(target.zone, Zone::Graveyard { .. })
-                        || !txn.state.rules.tokens.contains_key(&target.id.card))
-                {
-                    let characteristics = match types {
-                        Some(state) => txn.layer4_facts(state, target.id)?,
-                        None => txn.structural_characteristics(target.id)?,
-                    };
-                    count += usize::from(txn.static_predicate(
-                        filter,
-                        Holder::of(source),
-                        target,
-                        &characteristics,
-                        target.controller,
-                    )?);
-                }
-            }
+            static_members(txn, source, zone, filter, types, |_| count += 1)?;
             count
         }
         _ => 0,
     })
+}
+
+/// Visits the characteristics of each public object in `zone` that `filter`
+/// matches, read through the same layer as the count (`types`, else each
+/// object's layer-4 result). Tokens in a graveyard are not cards (CR 111.7).
+fn static_members<'t>(
+    txn: &'t RulesTxn,
+    source: &Object,
+    zone: &ZoneExpr,
+    filter: &Pred,
+    types: Option<&'t Layer4>,
+    mut visit: impl FnMut(std::borrow::Cow<'t, Characteristics>),
+) -> Result<(), String> {
+    for target in txn.objects_for_static_counts() {
+        let present = match zone {
+            ZoneExpr::Battlefield => target.present_on_battlefield(),
+            ZoneExpr::Graveyards => matches!(target.zone, Zone::Graveyard { .. }),
+            ZoneExpr::Graveyard { of } => {
+                matches!(target.zone, Zone::Graveyard { owner }
+                if txn.static_player(of, source.controller, owner))
+            }
+            _ => false,
+        };
+        if present
+            && (!matches!(target.zone, Zone::Graveyard { .. })
+                || !txn.state.rules.tokens.contains_key(&target.id.card))
+        {
+            let characteristics = match types {
+                Some(state) => txn.layer4_facts(state, target.id)?,
+                None => txn.structural_characteristics(target.id)?,
+            };
+            if txn.static_predicate(
+                filter,
+                Holder::of(source),
+                target,
+                &characteristics,
+                target.controller,
+            )? {
+                visit(characteristics);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn static_amount(
@@ -1324,6 +1343,19 @@ fn static_amount(
                 return Ok(None);
             }
             Some(txn.devotion(source.controller, colors)?)
+        }
+        // CR 205.2a, 404.2: the card types among the static controller's
+        // graveyard cards (`kir::statics`), each type counted once.
+        Amount::Distinct {
+            set: SetExpr::Matching { zone, filter },
+            characteristic: characteristic @ mtg_contracts::kir::DistinctCharacteristic::CardType,
+        } if matches!(zone, ZoneExpr::Graveyard { .. }) => {
+            let mut members = Vec::new();
+            static_members(txn, source, zone, filter, types, |c| members.push(c))?;
+            Some(effects::distinct_values(
+                *characteristic,
+                members.iter().map(AsRef::as_ref),
+            )?)
         }
         _ => None,
     })
@@ -2174,7 +2206,7 @@ fn static_cost_changes(
     targets: u32,
     chosen: &[ObjectId],
     x: Option<&Quantity>,
-) -> Result<(Vec<SpellCostChange>, bool), String> {
+) -> Result<(Vec<costs::LockedChange>, bool), String> {
     let object = txn
         .state
         .rules
@@ -2239,7 +2271,7 @@ fn static_cost_changes(
                 let mana = change.mana_mut();
                 *mana = mana.times(&multiplier)?;
             }
-            changes.push(change);
+            changes.push(costs::LockedChange::capture(txn, source.id, change));
         }
     }
     Ok((changes, reduced_by_targets))
@@ -2252,7 +2284,7 @@ fn static_activation_changes(
     mana_ability: bool,
     keyword: Option<mtg_contracts::ActivationKeyword>,
     targets: &[ObjectId],
-) -> Result<(Vec<SpellCostChange>, bool), String> {
+) -> Result<(Vec<costs::LockedChange>, bool), String> {
     let target = txn.current(source)?;
     let mut rules = txn
         .live_static_rules(txn.battlefield_statics(None)?, |r| {
@@ -2303,7 +2335,11 @@ fn static_activation_changes(
                 continue;
             }
         }
-        changes.push(change.clone());
+        changes.push(costs::LockedChange::capture(
+            txn,
+            static_source.id,
+            change.clone(),
+        ));
     }
     Ok((changes, reduced_by_targets))
 }

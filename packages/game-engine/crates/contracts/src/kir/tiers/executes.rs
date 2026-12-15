@@ -633,6 +633,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         | Amount::Distinct { .. }
         | Amount::UpkeepsInControl { .. }
         | Amount::Votes { .. }
+        | Amount::Share { .. }
         | Amount::SignedStatOf { .. } => return false,
         Amount::Times { of, .. } | Amount::Half { of, .. } => return normalize_group_amount(of),
         Amount::Sum { terms } => return terms.iter_mut().all(normalize_group_amount),
@@ -2481,26 +2482,15 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             .iter()
             .filter_map(|a| a.cost.chosen().map(|cost| (&a.cost, cost)))
     };
-    let additional_tap = (d.improvise || d.convoke)
-        && chosen_costs().any(|(terms, cost)| {
-            cost.action != ChosenCostAction::Sacrifice
-                && (terms.taps_source() || cost.action == ChosenCostAction::Tap)
-        });
-    if d.improvise && additional_tap {
-        return cell("keyword", "improvise:additional-tap-cost");
-    }
-    if d.convoke && additional_tap {
-        return cell("keyword", "convoke:additional-tap-cost");
-    }
     if d.delve
         && chosen_costs().any(|(_, cost)| cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
     }
-    if d.improvise && (d.spell.is_none() || d.delve || d.convoke) {
+    if d.improvise && d.spell.is_none() {
         return cell("keyword", "improvise");
     }
-    if d.convoke && (d.spell.is_none() || d.delve) {
+    if d.convoke && d.spell.is_none() {
         return cell("keyword", "convoke");
     }
     if d.delve && d.spell.is_none() {
@@ -2826,7 +2816,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     .selected_cost_terms(mask, false)?
                     .iter()
                     .any(|term| term.chosen_object().is_some())
-                    && (chosen_graveyard_cost || d.convoke || d.improvise)
+                    && chosen_graveyard_cost
                 {
                     return cell("modal", "combined_object_cost");
                 }
@@ -3087,9 +3077,18 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
                     let Instruction::Kernel { node, .. } = instruction;
                     let slots = kir::target_slots(node);
                     // A fight reads both independent targets and does nothing
-                    // if either is illegal (CR 608.2b, 701.14b).
+                    // if either is illegal (CR 608.2b, 701.14b). "[Act on
+                    // a target] unless [a player] pays" does no work but
+                    // that action, so it does nothing if the target is
+                    // illegal (CR 118.12a, 608.2b).
+                    let single = |node: &kir::Node| {
+                        matches!(node, kir::Node::Do(_))
+                            && matches!(slots.iter().collect::<Vec<_>>()[..], [&slot]
+                                if kir::requires_target(node, slot))
+                    };
                     !slots.is_empty()
                         && !matches!(node, kir::Node::Do(_) if slots.len() == 1)
+                        && !matches!(node, kir::Node::UnlessPays { node, .. } if single(node))
                         && !matches!(node, kir::Node::Do(kir::Verb::Fight { .. }) if slots.len() == 2)
                 }))
             || (ability && variant.has_optional_targets())

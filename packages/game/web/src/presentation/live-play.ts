@@ -480,11 +480,11 @@ const RESTRICTION_WORDS: Record<string, string> = {
 };
 
 /** What core states about a permanent now and its printed card cannot show:
- * its current keywords (CR 613.1f), granted abilities (CR 113.10a), combat
+ * keyword changes (CR 613.1f, 707.2), granted abilities (CR 113.10a), combat
  * restrictions, an activation ban and a choice made as it entered. */
 function objectState(object: VisibleObject, name: (player: number) => string): string[] {
-  const live = object.zone.zone === 'battlefield' || object.zone.zone === 'stack';
-  const keywords = live ? keywordText(object.keywords ?? []) : null;
+  const gained = keywordText(object.keyword_changes?.gained ?? []);
+  const lost = keywordText(object.keyword_changes?.lost ?? []);
   // Core's granting lines (CR 113.10a); a count by kind while any lacks one.
   const grants = object.granted_abilities ?? [];
   // Identical lines (two grantors of one name) show once, counted.
@@ -495,7 +495,8 @@ function objectState(object: VisibleObject, name: (player: number) => string): s
   if ([...said.values()].reduce((a, n) => a + n, 0) < grants.length) for (const grant of grants) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
-    keywords ? `Keywords now: ${keywords}` : null,
+    gained ? `Gained: ${gained}` : null,
+    lost ? `Lost: ${lost}` : null,
     ...(granted.size ? [] : lines),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
@@ -708,6 +709,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
   const grantor = entry.permission_oracle_id ? printed.cards.get(entry.permission_oracle_id)?.faces.map((f) => f.name).join(' // ') : null;
+  const bound = entry.bound?.objects.map(({ current }) =>
+    current ? faceOf(byHandle.get(current), printed, images).name : 'a card that left its zone');
+  const amount = entry.bound?.amount;
   // Modes, X and costs, as the stack section shows them.
   const lines = [
     entry.copy ? 'Copy' : null,
@@ -716,6 +720,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.x != null ? `X = ${entry.x}` : null,
     paidLine('Convoked by', entry.paid_costs?.convoked_by),
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
+    bound?.length ? `Bound: ${bound.join(', ')}${amount != null ? ` · Amount: ${amount}` : ''}`
+      : amount != null ? `Amount: ${amount}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,

@@ -116,6 +116,19 @@ impl Peeled<'_> {
     pub(super) fn is_plain(&self) -> bool {
         self.wraps.is_empty() && self.repeat.is_none()
     }
+
+    /// CR 608.2d, 118.12: no repeat, and only choice and payment wraps
+    /// ("you may", "unless [a player] pays", "you may [cost]. If you do"):
+    /// what a spell's mode admits.
+    pub(super) fn choices_only(&self) -> bool {
+        self.repeat.is_none()
+            && self.wraps.iter().all(|wrap| {
+                matches!(
+                    wrap.kind,
+                    Kind::Optional { .. } | Kind::Pays { .. } | Kind::UnlessPays { .. }
+                )
+            })
+    }
 }
 
 /// CR 608.2c: a block's closing "[if C,] repeat this process [N times]",
@@ -818,6 +831,7 @@ macro_rules! may_fields {
             E::CreatureType($effect) => $fields,
             E::Damage($effect) => $fields,
             E::DeclareTarget($effect) => $fields,
+            E::DistributeCounters($effect) => $fields,
             E::Exile($effect) => $fields,
             E::GainAbilities($effect) => $fields,
             E::MoveCounters($effect) => $fields,
@@ -1079,6 +1093,7 @@ impl Site<'_> {
         siblings: &[Node],
         (moved_before, source_moved): (bool, bool),
         uses_result: &mut bool,
+        targets: &[TargetSpec],
     ) -> Result<Node, Failure> {
         if let Kind::Instead {
             path,
@@ -1266,7 +1281,7 @@ impl Site<'_> {
             }
             // CR 118.12a: the named player's refusal applies the body.
             Kind::UnlessPays { path, condition } => Node::UnlessPays {
-                payer: self.payer(path, &condition.who, &node)?,
+                payer: self.payer(path, &condition.who, &node, targets)?,
                 payment: self.condition_payment(
                     condition,
                     path.strip_suffix("/condition")
@@ -1387,19 +1402,25 @@ impl Site<'_> {
         path: &str,
         player: &ast::PlayerRef,
         node: &Node,
+        targets: &[TargetSpec],
     ) -> Result<PlayerExpr, Failure> {
         let who = format!("{path}/who");
         let implicit = format!("{path}/cost/0/payer");
         // The printed payer is an evaluated selection of the
         // controller of a separately bound target. Keep both references
-        // tied to the counter's own target (CR 118.12a, 608.2h).
+        // tied to the counter's own target (CR 118.12a, 608.2h): the
+        // account's slot announcing the program target's selection, which
+        // a mode's occurrence numbers past earlier ones (CR 700.2d).
         if let Node::Do(Verb::Counter {
             what: object @ Ref::Target { slot },
         }) = node
             && matches!(player, ast::PlayerRef::Controller(_))
+            && let Some(account) = targets
+                .get(*slot as usize)
+                .and_then(|target| crate::references::slot_of_selection(&target.selection_id))
             && self
                 .resolution
-                .binds_target_player_selection(self.index, &who, &implicit, *slot)?
+                .binds_target_player_selection(self.index, &who, &implicit, account)?
         {
             return Ok(PlayerExpr::ControllerOf { object: *object });
         }
@@ -2396,11 +2417,11 @@ fn units(instructions: &[Instruction]) -> Vec<(usize, &Node)> {
 pub(super) fn apply(
     peeled: &Peeled,
     site: &Site<'_>,
-    instructions: &mut Vec<Instruction>,
+    (instructions, targets): (&mut Vec<Instruction>, &[TargetSpec]),
     base: usize,
     count: impl Fn(&[ast::Sentence]) -> Result<Vec<Instruction>, Failure>,
 ) -> Result<(), Failure> {
-    wrap(peeled, site, instructions, base, count)?;
+    wrap(peeled, (site, targets), instructions, base, count)?;
     super::inspection::fold(instructions, base)?;
     repeat(peeled, site, instructions, base)
 }
@@ -2481,7 +2502,7 @@ fn repeat(
 
 fn wrap(
     peeled: &Peeled,
-    site: &Site<'_>,
+    (site, targets): (&Site<'_>, &[TargetSpec]),
     instructions: &mut Vec<Instruction>,
     base: usize,
     count: impl Fn(&[ast::Sentence]) -> Result<Vec<Instruction>, Failure>,
@@ -2671,7 +2692,7 @@ fn wrap(
         (mut body, linked): (Vec<Node>, bool),
         nodes: &[Node],
         uses_result: &mut bool,
-        (site, moves): (&Site<'_>, Moves),
+        (site, targets, moves): (&Site<'_>, &[TargetSpec], Moves),
     ) -> Result<Node, Failure> {
         let body = if body.len() == 1 && !linked {
             body.remove(0)
@@ -2685,6 +2706,7 @@ fn wrap(
             nodes,
             (moved_before, moves.source <= child.start || moves.repeated),
             uses_result,
+            targets,
         )
     }
     /// Render units `tree.start..tree.end` of one sequence's `members`,
@@ -2693,7 +2715,7 @@ fn wrap(
         tree: &Tree<'_>,
         members: &[Node],
         offset: usize,
-        site: (&Site<'_>, Moves),
+        site: (&Site<'_>, &[TargetSpec], Moves),
     ) -> Result<(Vec<Node>, bool), Failure> {
         let (mut nodes, mut uses_result) = (vec![], false);
         let mut at = tree.start;
@@ -2718,7 +2740,7 @@ fn wrap(
         block: &[Instruction],
         units: &[(usize, &Node)],
         first: &[usize],
-        site: (&Site<'_>, Moves),
+        site: (&Site<'_>, &[TargetSpec], Moves),
     ) -> Result<(Vec<Node>, bool), Failure> {
         let (mut nodes, mut uses_result) = (vec![], false);
         let mut at = tree.start;
@@ -2763,7 +2785,7 @@ fn wrap(
         source: first_move(|node| !matches!(node, Node::Do(Verb::Draw { .. })) && may_move(node)),
         repeated: peeled.repeat.is_some() && block_units.iter().any(|(_, node)| may_move(node)),
     };
-    let (mut nodes, linked) = render(&root, &block, &block_units, &first, (site, moves))?;
+    let (mut nodes, linked) = render(&root, &block, &block_units, &first, (site, targets, moves))?;
     if linked {
         nodes = vec![Node::Seq(nodes)];
     }
@@ -3103,7 +3125,7 @@ mod tests {
             source_block: 0,
         };
         let mut insts: Vec<_> = block.into_iter().map(k).collect();
-        apply(&peeled, &site, &mut insts, 0, |ss| {
+        apply(&peeled, &site, (&mut insts, &[]), 0, |ss| {
             Ok(prefix(ss.iter().map(|s| s.steps.len()).sum())
                 .into_iter()
                 .map(k)

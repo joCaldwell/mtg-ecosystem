@@ -621,6 +621,9 @@ fn project_effect<
                     .clone(),
                 },
                 SpellGift::CantBeCountered => mtg_contracts::kir::SpellRuleGift::CantBeCountered,
+                SpellGift::TapPayment { keyword } => {
+                    mtg_contracts::kir::SpellRuleGift::TapPayment { keyword: *keyword }
+                }
             },
             duration,
         },

@@ -947,6 +947,17 @@ pub(super) fn describe(
             }
             ("Modes", prompt)
         }
+        // CR 608.2d: a resolving division is among candidates, not targets,
+        // and "any number" first names its total.
+        Divide if matches!(frame, Frame::Kernel { .. }) => {
+            if matches!(d.shape, Shape::Number { .. }) {
+                commit = Some("Set amount");
+                ("Choice", "Choose how many to divide".into())
+            } else {
+                commit = Some("Divide");
+                ("Choice", "Divide among any number".into())
+            }
+        }
         Divide => {
             commit = Some("Divide");
             ("Targets", "Divide among targets".into())

@@ -98,7 +98,7 @@ fn continuous_layers_expiry_land_allowance_protection_and_lieutenants() {
             "avacyn grants indestructible to other own permanents including lands",
             &[AVACYN],
             "0B Avacyn, Angel of Hope; 0H Murder; 0B Grizzly Bears; 1B Grizzly Bears; 0B Swamp*3; libs Forest*6",
-            "chk has_kw 2=indestructible; chk kw 4=indestructible; chk no_kw 3=indestructible; play 1 t=2 pay=4..=6 check",
+            "chk kw_changes 0=-; chk kw_changes 2=indestructible/-; chk kw 4=indestructible; chk no_kw 3=indestructible; play 1 t=2 pay=4..=6 check",
             "zone 2=B",
         ),
         (

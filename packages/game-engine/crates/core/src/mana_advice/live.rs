@@ -172,8 +172,15 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         };
         let (object_index, object) = *objects.get(&object.0)?;
         work.charge(payer.pays.len())?;
-        for symbol in &payer.pays {
-            let color = match symbol {
+        // One source per symbol: the first offered way pays it (an artifact
+        // creature under both keywords convokes for generic).
+        let mut seen = vec![];
+        for pay in &payer.pays {
+            if seen.contains(&pay.symbol) {
+                continue;
+            }
+            seen.push(pay.symbol);
+            let color = match &pay.symbol {
                 TapSymbol::Generic if allow_generic => Color::C,
                 TapSymbol::Generic | TapSymbol::Color(Color::C) => continue,
                 TapSymbol::Color(c) => *c,
@@ -188,7 +195,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
                 taps: true,
                 sacrifices: false,
                 scoped: true,
-                payer: Some(payer.candidate),
+                payer: Some((payer.candidate, pay.via)),
                 stable_after_departure: true,
                 tap_other: None,
                 amount: 1.into(),

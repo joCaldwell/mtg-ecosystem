@@ -523,7 +523,7 @@ pub struct SpellAbilityGrant {
     /// of the turn (CR 611.3a).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nth: Option<u32>,
-    pub ability: crate::TriggeredAbility,
+    pub gives: SpellRuleGift,
 }
 
 /// Whether a spell filter reads only what a spell's reader reads: the
@@ -547,17 +547,26 @@ impl SpellAbilityGrant {
     }
 
     /// CR 601.2i, 113.10: the filter is read, the zone is one a spell is
-    /// cast from, and the ability is exactly a trigger on its holder's own
-    /// cast with no condition, limit or window (each would key a use row or
-    /// gate by a printed index the grant does not have). The static and the
-    /// installed arm share it; each checks its own caster.
+    /// cast from, and the gift is a trigger on its holder's own cast with no
+    /// condition, limit or window (each would key a use row or gate by a
+    /// printed index the grant does not have), or a tap payment (CR 702.51a,
+    /// 702.126a). (D) A tap payment is read at payment and before a cast
+    /// from characteristics alone ([`Pred::matches_characteristics`]), so
+    /// its filter reads no mana value and it has no ordinal. The static and
+    /// the installed arm share it; each checks its own caster.
     pub fn grant_admitted(&self) -> bool {
         cast_spell_filter_admitted(&self.spells)
             && cast_zone_admitted(self.from)
             && self
                 .nth
                 .is_none_or(|nth| (1..=4).contains(&nth) && self.spells.is_empty())
-            && cast_trigger_admitted(&self.ability)
+            && match &self.gives {
+                SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
+                SpellRuleGift::TapPayment { .. } => {
+                    self.nth.is_none() && self.spells.0.iter().all(Atom::is_characteristic)
+                }
+                SpellRuleGift::CantBeCountered => false,
+            }
     }
 }
 
@@ -640,6 +649,21 @@ pub enum SpellRuleGift {
     /// on the stack and does the rest it can. (D) Only a `next` rule gives
     /// it until a card needs a lasting one.
     CantBeCountered,
+    /// CR 702.51a, 702.126a: the spell has convoke or improvise while it is
+    /// on the stack, so tap payers pay its total cost as if printed. (D) An
+    /// installed rule gives it only as `next` until a card needs a lasting one.
+    TapPayment { keyword: TapKeyword },
+}
+
+/// CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a
+/// spell's total cost.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TapKeyword {
+    Convoke,
+    Improvise,
 }
 
 impl SpellRule {
@@ -653,7 +677,7 @@ impl SpellRule {
             }
             && match &self.gives {
                 SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
-                SpellRuleGift::CantBeCountered => self.next,
+                SpellRuleGift::CantBeCountered | SpellRuleGift::TapPayment { .. } => self.next,
             }
     }
 }
@@ -1600,6 +1624,16 @@ pub(super) fn condition_amount(amount: &Amount) -> bool {
                 && !colors.is_empty()
                 && colors.iter().all(|c| *c != Color::C)
         }
+        // CR 205.2a, 404.2: the card types among the cards in the static
+        // controller's public graveyard.
+        Amount::Distinct {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    filter,
+                },
+            characteristic: DistinctCharacteristic::CardType,
+        } => *of == PlayerExpr::static_controller() && filter.0.is_empty(),
         _ => false,
     }
 }
@@ -1756,7 +1790,8 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
         | Amount::Difference { .. }
         | Amount::Half { .. }
         | Amount::UpkeepsInControl { .. }
-        | Amount::Votes { .. } => false,
+        | Amount::Votes { .. }
+        | Amount::Share { .. } => false,
     }
 }
 

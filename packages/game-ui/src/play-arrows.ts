@@ -77,13 +77,6 @@ export function riseAt(chip: Box, below: readonly Box[]): number {
   return gaps.sort((p, q) => Math.abs(p - centre) - Math.abs(q - centre))[0] ?? centre;
 }
 
-/** The part of a seat chip left of the stack: a narrow window's drawer lies
- * over the end of the chip row. Null when too little of it shows to point at. */
-export function chipSpan(start: Point, chip: Box): Box | null {
-  const right = Math.min(chip.x + chip.width, start.x - 20);
-  return right - chip.x < 48 ? null : { ...chip, width: right - chip.x };
-}
-
 /** Another stack object: a bracket out past the drawer's left edge. */
 export function toStackObject(start: Point, target: Box): Route {
   const y = target.y + target.height / 2, x = Math.min(start.x, target.x) - 18;

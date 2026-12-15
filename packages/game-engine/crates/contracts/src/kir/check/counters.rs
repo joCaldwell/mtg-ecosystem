@@ -19,11 +19,22 @@ impl VerbDesc for Counters {
                 counter,
                 amount,
             } => {
-                if *amount <= Quantity::zero() || from == to {
-                    return kind("invalid counter transfer");
+                // CR 122.5: a fixed positive amount to one recipient, or
+                // each chosen recipient's share of a resolution division
+                // (CR 608.2d) among the set that division bound.
+                match (amount, to) {
+                    (Amount::Fixed { value }, SetExpr::One { object })
+                        if *value > Quantity::zero() && object != from => {}
+                    (
+                        Amount::Share { var },
+                        SetExpr::Pool {
+                            pool: Ref::BoundVar { id },
+                        },
+                    ) if var == id && walk.division == Some(*var) => {}
+                    _ => return kind("invalid counter transfer"),
                 }
                 walk.expect(from, &[RefKind::Object], "counter transfer origin")?;
-                walk.expect(to, &[RefKind::Object], "counter transfer recipient")?;
+                walk.set(to)?;
                 if let CounterSelection::Chosen { var } = counter {
                     walk.expect(
                         &Ref::BoundVar { id: *var },
@@ -104,7 +115,16 @@ impl VerbDesc for Counters {
                         return kind("repeated counter part");
                     }
                     walk.set(on)?;
-                    if !amount.reads_recipient_balance(counter) {
+                    if let Amount::Share { var } = amount
+                        && (walk.division != Some(*var)
+                            || *on
+                                != (SetExpr::Pool {
+                                    pool: Ref::BoundVar { id: *var },
+                                }))
+                    {
+                        return scope("divided share outside its division's placement");
+                    }
+                    if !amount.reads_per_recipient(counter) {
                         // CR 601.2d: a slot's announced share is put only on
                         // that slot's target.
                         if let SetExpr::One {
@@ -121,7 +141,7 @@ impl VerbDesc for Counters {
                 walk.part_reads(
                     &parts
                         .iter()
-                        .filter(|part| !part.amount.reads_recipient_balance(&part.counter))
+                        .filter(|part| !part.amount.reads_per_recipient(&part.counter))
                         .map(|part| &part.amount)
                         .collect::<Vec<_>>(),
                 )
@@ -185,7 +205,7 @@ impl VerbDesc for Counters {
                     amount,
                 } in parts
                 {
-                    if !amount.reads_recipient_balance(counter) {
+                    if !amount.reads_per_recipient(counter) {
                         walk.audit_quantity(amount)?;
                     }
                     tiers = tiers.meet(walk.audit_evaluated_counters(on, counter, amount)?);
@@ -222,8 +242,18 @@ impl VerbDesc for Counters {
                 },
                 None,
             ) if match to {
-                Ref::Target { slot } => walk.domain(*slot)?.is_battlefield_permanent(),
-                Ref::EventObject { role } => {
+                SetExpr::One {
+                    object: Ref::Target { slot },
+                } => walk.domain(*slot)?.is_battlefield_permanent(),
+                // CR 608.2d: the division's chosen permanents.
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id },
+                } => walk.chosen_permanents(&SetExpr::Pool {
+                    pool: Ref::BoundVar { id: *id },
+                }),
+                SetExpr::One {
+                    object: Ref::EventObject { role },
+                } => {
                     public_event_object(*role)
                         && walk
                             .env

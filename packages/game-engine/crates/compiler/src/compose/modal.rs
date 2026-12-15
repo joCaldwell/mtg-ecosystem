@@ -276,7 +276,7 @@ fn declaration(
     timing: SpellTiming,
     site: &control::Site<'_>,
     mode_cost: Option<ModeCost>,
-    combine: impl Fn(&[usize], &Printed<'_>) -> Result<SpellProgram, Failure>,
+    combine: impl Fn(&[usize]) -> Result<SpellProgram, Failure>,
 ) -> Result<ModalSpell, Failure> {
     let mut archive_targets = Vec::new();
     for mode in &modes {
@@ -320,7 +320,7 @@ fn declaration(
             }) {
                 return Err(unsupported_modal("mixed_target_groups"));
             }
-            combine(&indexes, &declared)?
+            combine(&indexes)?
         } else {
             let mut selection = SpellProgram::instructions(timing);
             for mode in chosen() {
@@ -396,35 +396,53 @@ pub(super) fn lower(
         }
         _ => {}
     }
-    let append = |mode: &mut SpellProgram, option: &[ast::Sentence]| {
-        append_mode(mode, option, site.index, site.vars)
+    // CR 608.2c-d, 118.12a: a mode lowers as a spell's sentences do, peeled
+    // at its certified bullet; a choice or payment covers only its own
+    // occurrence, whose target names its payer (CR 700.2d).
+    let options = declared.options;
+    let append = |mode: &mut SpellProgram, index: usize| {
+        let peeled = control::peel_at(
+            &options[index].effects,
+            &format!("/effects/0/steps/0/options/{index}"),
+        )?;
+        if !peeled.choices_only() {
+            return Err(unsupported(
+                "compose.effects",
+                "conditional sentence outside the block tables",
+            ));
+        }
+        let base = lower_controlled(
+            mode,
+            &mut BTreeMap::new(),
+            &peeled,
+            site,
+            |mode, _, sentences| append_mode(mode, sentences, site.index, site.vars),
+        )?;
+        control::admitted(
+            &peeled,
+            &mode.instructions[base..],
+            &control_env(Context::Spell, FunctioningZone::Stack, &mode.targets, None),
+        )
     };
-    let mut modes = Vec::with_capacity(declared.options.len());
-    for option in declared.options {
+    let mut modes = Vec::with_capacity(options.len());
+    for index in 0..options.len() {
         let mut mode = SpellProgram::instructions(timing);
-        append(&mut mode, &option.effects)?;
+        append(&mut mode, index)?;
         modes.push(mode);
     }
-    declaration(
-        modes,
-        declared,
-        timing,
-        site,
-        mode_cost,
-        |indexes, declared| {
-            let mut selection = SpellProgram::instructions(timing);
-            for (ordinal, &index) in indexes.iter().enumerate() {
-                let before = selection.targets.len();
-                append(&mut selection, &declared.options[index].effects)?;
-                if ordinal != 0 && indexes[ordinal - 1] == index {
-                    for target in &mut selection.targets[before..] {
-                        target.selection_id.push_str(&format!("#repeat-{ordinal}"));
-                    }
+    declaration(modes, declared, timing, site, mode_cost, |indexes| {
+        let mut selection = SpellProgram::instructions(timing);
+        for (ordinal, &index) in indexes.iter().enumerate() {
+            let before = selection.targets.len();
+            append(&mut selection, index)?;
+            if ordinal != 0 && indexes[ordinal - 1] == index {
+                for target in &mut selection.targets[before..] {
+                    target.selection_id.push_str(&format!("#repeat-{ordinal}"));
                 }
             }
-            Ok(selection)
-        },
-    )
+        }
+        Ok(selection)
+    })
 }
 
 /// A modal activated or triggered ability. Every mode lowers as a complete
@@ -487,7 +505,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     }) {
         return Err(unsupported_modal("ability_mode_resolution_trigger"));
     }
-    let modal = declaration(modes, declared, timing, site, None, |_, _| {
+    let modal = declaration(modes, declared, timing, site, None, |_| {
         Err(unsupported_modal("multiple_targets_in_ability_selection"))
     })?;
     Ok((base, modal))

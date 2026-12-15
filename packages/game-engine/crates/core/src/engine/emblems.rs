@@ -236,7 +236,7 @@ fn create_emblems(
     player: &PlayerExpr,
     verb: &Verb,
 ) -> Result<(), String> {
-    let face = txn.grant_face(frame.stack_id)?;
+    let face = txn.entry(frame.stack_id)?.program_key()?;
     let step = txn.grant_step(frame.stack_id, |step| step == verb)?;
     for owner in txn.kernel_players(frame, player)? {
         if !txn.is_live(owner) {
@@ -324,7 +324,7 @@ fn validate_emblems_state(txn: &RulesTxn) -> Result<(), String> {
                     matches!(verb, Verb::CreateEmblem { printed: Some(p), .. } if **p == *printed)
                 });
                 if entry.controller != emblem.owner
-                    || txn.grant_face(frame.stack_id)? != emblem.face
+                    || txn.entry(frame.stack_id)?.program_key()? != emblem.face
                     || !grants
                 {
                     return Err("unbound initial grant".into());

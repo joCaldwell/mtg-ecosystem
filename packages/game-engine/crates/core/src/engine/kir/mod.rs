@@ -649,6 +649,31 @@ fn count_graveyard(txn: &RulesTxn, owner: PlayerId, you: PlayerId, filter: &Pred
         })
         .count()
 }
+/// CR 404.2, 800.4a: the characteristics of the cards in `owner`'s
+/// graveyard, or of those it held as its owner left the game. Tokens are not
+/// cards (CR 111.7).
+fn graveyard_cards(
+    txn: &RulesTxn,
+    owner: PlayerId,
+) -> Result<Vec<std::borrow::Cow<'_, Characteristics>>, String> {
+    if let Some(last) = &txn.state.rules.players[owner.0 as usize].last_known {
+        return Ok(last
+            .graveyard
+            .iter()
+            .map(|facts| std::borrow::Cow::Borrowed(&facts.characteristics))
+            .collect());
+    }
+    txn.state
+        .rules
+        .objects
+        .values()
+        .filter(|object| {
+            object.zone == (Zone::Graveyard { owner })
+                && !txn.state.rules.tokens.contains_key(&object.id.card)
+        })
+        .map(|object| txn.color_layer(object.id))
+        .collect()
+}
 fn total_stat(
     txn: &RulesTxn,
     objects: impl IntoIterator<Item = ObjectId>,
@@ -784,18 +809,22 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             .get(*slot as usize)
             .cloned()
             .unwrap_or_default()),
-        // CR 404.2, 608.2h: all graveyard cards, through the same layers
-        // as a characteristic-defining count, before applying this pump.
+        // CR 404.2, 608.2h: all graveyard cards, or the resolving
+        // controller's, through the same layers as a characteristic-defining
+        // count, read once as the instruction is applied.
         Amount::Distinct {
             set: SetExpr::Matching { zone, filter },
             characteristic,
         } if amount.counts_graveyard_types() => {
-            let cards = txn
-                .kernel_set(frame, zone, filter)?
-                .0
-                .into_iter()
-                .map(|id| txn.color_layer(id))
-                .collect::<Result<Vec<_>, _>>()?;
+            let cards = if let ZoneExpr::Graveyard { .. } = zone {
+                graveyard_cards(txn, txn.entry(frame.stack_id)?.controller)?
+            } else {
+                txn.kernel_set(frame, zone, filter)?
+                    .0
+                    .into_iter()
+                    .map(|id| txn.color_layer(id))
+                    .collect::<Result<Vec<_>, _>>()?
+            };
             effects::distinct_values(*characteristic, cards.iter().map(|c| c.as_ref()))
         }
         // CR 608.2h: the number of matching battlefield objects now.

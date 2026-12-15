@@ -248,6 +248,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         {
             txn.validate_moves(task, progress)
         }
+        (Stage::Ask(AskKind::Divide { .. }), node) => txn.validate_division(task, node),
         (Stage::Step(StepProgress::Transfer { .. }), Node::Do(Verb::TransferCounters { .. }))
             if txn.specialist_resumes(depth) =>
         {
@@ -868,6 +869,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         txn.install_kernel(child);
         return Ok(());
     }
+    if matches!(task.stage, Stage::Ask(AskKind::Divide { .. })) {
+        return txn.answer_division(task, &node);
+    }
     if let Stage::Ask(AskKind::Value { chooser }) = task.stage {
         let input = txn.rules_mut().pending.take();
         if !txn.is_live(chooser) {
@@ -1137,6 +1141,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             | Stage::Ask(AskKind::Vote { .. })
             | Stage::Ask(AskKind::Each { .. })
             | Stage::Ask(AskKind::PickPlayers { .. })
+            | Stage::Ask(AskKind::Divide { .. })
             | Stage::Ask(AskKind::PickInspected { .. })
             | Stage::Ask(AskKind::ScalarPayment { .. })
             | Stage::Ask(AskKind::ObjectPayment { .. }) => {
@@ -1555,6 +1560,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             });
             txn.install_kernel(task);
         }
+        Node::Choose {
+            domain: ChoiceDomain::Division { .. },
+            ..
+        } => return txn.start_division(task, &node),
         // `kir::check` admits a per-type domain only for each player.
         Node::Choose {
             domain: ChoiceDomain::PerType { .. },
@@ -1871,6 +1880,10 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             domain: ChoiceDomain::Value { .. },
             ..
         } => true,
+        Node::Choose {
+            domain: ChoiceDomain::Division { .. },
+            ..
+        } => txn.division_possible(task, node)?,
         Node::Choose {
             domain: ChoiceDomain::Instructions { options },
             ..

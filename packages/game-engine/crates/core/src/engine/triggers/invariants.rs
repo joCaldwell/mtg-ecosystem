@@ -2249,6 +2249,22 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .iter()
         .chain(txn.state.rules.detached.values())
     {
+        let expected = match &entry.kind {
+            StackKind::Triggered {
+                ability,
+                event,
+                witness,
+                binding,
+                ..
+            } => order_reads::OrderReads::capture(
+                txn,
+                (*ability, entry.source, entry.source_key),
+                (event, witness, binding),
+            )?
+            .into_bound(),
+            _ => chosen_cost::payment_reads(txn, entry)?,
+        };
+        publish::BoundReads::validate(txn, entry.bound.as_deref(), expected)?;
         let Some((id, checked)) = check_trigger_entry(txn, entry)? else {
             if entry.copy_of.is_some() && entry.kind.is_spell() {
                 return Err("snapshot copy of a spell records an ability's controller".into());
@@ -2481,7 +2497,9 @@ fn trigger_payload_charge(txn: &RulesTxn) -> usize {
     let mut charge = txn.resolution_trigger_history_charge();
     // Cascade/owned-child frames already charge their complete payload.
     for t in &txn.state.rules.pending_triggers {
-        charge = charge.saturating_add(stored_history::payload_charge(&t.binding));
+        charge = charge
+            .saturating_add(stored_history::payload_charge(&t.binding))
+            .saturating_add(t.witness.frozen_bound_charge());
         if !t.order_reads.is_empty() {
             charge = charge.saturating_add(stored_history::payload_charge(&t.order_reads));
         }

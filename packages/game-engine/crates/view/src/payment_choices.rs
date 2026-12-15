@@ -1,4 +1,4 @@
-use crate::{PayStep, Shape, Slot, SlotRole, TapPayer, TapPick, TapSymbol};
+use crate::{PayStep, Shape, Slot, SlotRole, TapPay, TapPayer, TapPick, TapSymbol};
 use mtg_contracts::{Color, ManaCost, Quantity};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,7 +60,7 @@ pub fn distinct_payment_choices(
 fn before_taps(cost: &ManaCost, tapped: &[TapPick]) -> Result<ManaCost, String> {
     let mut due = cost.clone();
     for pick in tapped {
-        match pick.symbol.ok_or("unassigned staged tap")? {
+        match pick.pay.ok_or("unassigned staged tap")?.symbol {
             TapSymbol::Color(c) => due.colored.push(c),
             TapSymbol::Generic => due.generic.add(&1.into()),
         }
@@ -98,7 +98,7 @@ fn tap_coverage(
         max,
         allowed: payers
             .iter()
-            .filter(|p| p.pays.contains(&symbol))
+            .filter(|p| p.pays.iter().any(|pay| pay.symbol == symbol))
             .map(|p| p.candidate)
             .collect(),
     };
@@ -147,9 +147,9 @@ impl TapPayer {
                 .iter()
                 .filter(|p| p.candidate != payer.candidate)
                 .collect();
-            payer.pays.retain(|symbol| {
+            payer.pays.retain(|pay| {
                 let mut due = full.clone();
-                symbol.deduct(&mut due).is_ok()
+                pay.symbol.deduct(&mut due).is_ok()
                     && (others.is_empty() || tap_coverage(&due, &others, None).is_some())
             });
         }
@@ -179,14 +179,14 @@ impl Shape {
         let mut picks = tapped.clone();
         picks.extend(payment.into_iter().flatten().map(|candidate| TapPick {
             candidate,
-            symbol: None,
+            pay: None,
         }));
         (picks.len() > tapped.len()).then_some(picks)
     }
 
     /// CR 702.51a, 702.126a. Fix explicit taps first, then prefer a complete
     /// payment and break ties in answer order by each payer's listed symbols.
-    pub fn assign_taps(&self, picks: &[TapPick]) -> Result<Vec<TapSymbol>, String> {
+    pub fn assign_taps(&self, picks: &[TapPick]) -> Result<Vec<TapPay>, String> {
         let Self::Pay {
             cost,
             pool,
@@ -207,11 +207,11 @@ impl Shape {
             let payer = available
                 .remove(&pick.candidate)
                 .ok_or("tap payer unavailable or duplicated")?;
-            if let Some(symbol) = pick.symbol {
-                if !payer.pays.contains(&symbol) {
+            if let Some(pay) = pick.pay {
+                if !payer.pays.contains(&pay) {
                     return Err("tap payment symbol not offered".into());
                 }
-                symbol.deduct(&mut due)?;
+                pay.symbol.deduct(&mut due)?;
             } else {
                 open.push(payer);
             }
@@ -232,19 +232,19 @@ impl Shape {
         picks
             .iter()
             .map(|pick| {
-                if let Some(symbol) = pick.symbol {
-                    return Ok(symbol);
+                if let Some(pay) = pick.pay {
+                    return Ok(pay);
                 }
                 let payer = open[next];
                 next += 1;
-                for &symbol in &payer.pays {
+                for &pay in &payer.pays {
                     let mut rest = due.clone();
-                    if symbol.deduct(&mut rest).is_ok()
+                    if pay.symbol.deduct(&mut rest).is_ok()
                         && tap_coverage(&rest, &open[next..mandatory], None).is_some()
                         && (!complete || tap_coverage(&rest, &open[next..], Some(&mana)).is_some())
                     {
                         due = rest;
-                        return Ok(symbol);
+                        return Ok(pay);
                     }
                 }
                 Err("no matching tap payment".into())

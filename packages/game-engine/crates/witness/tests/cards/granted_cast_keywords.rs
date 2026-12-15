@@ -1,6 +1,7 @@
 //! Cast-trigger keywords and "next spell" rules granted by statics/effects.
-//! CR 101.2, 113.7a, 113.10, 202.3e, 514.2, 601.2a/i, 611.2a/f, 611.3a, 702.40a, 702.85a/c, 707.10, 734.1.
-use mtg_contracts::kir::Tiers;
+//! CR 101.2, 113.7a, 113.10, 202.3e, 514.2, 601.2a/i, 611.2a/f, 611.3a, 702.40a, 702.51a, 702.85a/c,
+//! 702.126a, 707.10, 734.1.
+use mtg_contracts::kir::{TapKeyword, Tiers};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record as r7, setup};
 
@@ -23,6 +24,9 @@ const INSIST: &str = r7!("518684d9-467a-4936-a3d9-17d23db4622c");
 const OVERMASTER: &str = r7!("acc842a4-26e8-435a-b717-c1043b581ff8");
 const MISTRISE_VILLAGE: &str = r7!("339f5334-b65a-445a-a016-20e997e0b4bb");
 const RENDER_SILENT: &str = r7!("3966bd03-a98e-43b6-a0c0-10d4d81c173c");
+const STATUARY: &str = r7!("78b2b68d-6e27-49f3-8373-6e19faf6f679");
+const WAND: &str = r7!("3d175a59-c1b4-43b8-8a1f-f7cbcefe130e");
+const HOUR: &str = r7!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
 
 const GRANTORS: &[&str] = &[
     FIRST_SLIVER,
@@ -37,6 +41,8 @@ const GRANTORS: &[&str] = &[
     INSIST,
     OVERMASTER,
     MISTRISE_VILLAGE,
+    STATUARY,
+    WAND,
 ];
 const ALL_RECORDS: &[&str] = &[
     FIRST_SLIVER,
@@ -58,6 +64,9 @@ const ALL_RECORDS: &[&str] = &[
     TRUE_CONVICTION,
     COUNTERSPELL,
     RENDER_SILENT,
+    STATUARY,
+    WAND,
+    HOUR,
 ];
 
 fn game(board: &str) -> Game {
@@ -525,4 +534,60 @@ fn next_spell_rules_cascade_storm_and_uncounterable() {
             check(&g, "reason=0:Priority; can_cast 2=n");
         }
     }
+}
+
+/// Hand Bears the priority hint marks short of mana.
+fn short_casts(g: &mut Game) -> usize {
+    g.req();
+    match g.observe_seat(0).decision.unwrap().mana_hint {
+        Some(ManaHint::ShortCasts { candidates }) => candidates.len(),
+        _ => 0,
+    }
+}
+
+#[test]
+fn granted_convoke_and_improvise_offer_pay_and_spend() {
+    // Inspiring Statuary gives Hour of Reckoning improvise beside its convoke:
+    // own artifacts pay {1}, creatures {W} or {1}, the opponent's never.
+    let mut g = game(
+        "0B Inspiring Statuary; 0B Darksteel Relic*5; 1B Darksteel Relic; \
+         0B Leonin Snarecaster*2; 0B Plains; 0H Hour of Reckoning",
+    );
+    exec(&mut g, "cast 10; mana 9");
+    let d = g.req();
+    let Shape::Pay {
+        step: PayStep::Produce { tap_payers, .. },
+        ..
+    } = &d.shape
+    else {
+        panic!("{d:?}")
+    };
+    let pays = |c: u32| {
+        let at = d.index(&Candidate::Object { object: g.obj(c) });
+        let payer = tap_payers.iter().find(|p| Some(p.candidate) == at);
+        payer.map(|p| p.pays.iter().map(|p| (p.via, p.symbol)).collect::<Vec<_>>())
+    };
+    use {TapKeyword::*, TapSymbol::Generic};
+    assert_eq!(pays(1), Some(vec![(Improvise, Generic)]));
+    assert_eq!(pays(6), None);
+    let white = TapSymbol::Color(Color::W);
+    assert_eq!(pays(7), Some(vec![(Convoke, white), (Convoke, Generic)]));
+    exec(&mut g, "reserve 1,2,3,4,7,8; finish");
+    let view = g.observe_seat(0).view;
+    let paid = view.stack[0].paid_costs.as_ref().unwrap();
+    let convoked: Vec<_> = paid.convoked_by.iter().map(|p| p.handle.clone()).collect();
+    let snarecasters = [7, 8].map(|c| g.handle_for(PlayerId(0), g.obj(c)).unwrap());
+    assert_eq!(convoked, snarecasters);
+    exec(&mut g, "settle");
+    check(&g, "tap 5=n; zone 7=G0; zone 8=G0; zone 10=G0");
+    assert_recoverable((&g).into());
+
+    // Wand of the Worldsoul: only the next spell has convoke (CR 611.2f).
+    let mut g = game("0B Wand of the Worldsoul; 0B Grizzly Bears*4; 0H Grizzly Bears*2");
+    assert_eq!(short_casts(&mut g), 2);
+    exec(&mut g, "act 0; settle");
+    assert_eq!(short_casts(&mut g), 0);
+    exec(&mut g, "cast 5; reserve 1,2; finish; settle");
+    check(&g, "zone 5=B; tap 1=y; tap 2=y; tap 3=n");
+    assert_eq!(short_casts(&mut g), 1);
 }

@@ -1104,6 +1104,31 @@
         ],
         "type": "string"
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPick": {
         "additionalProperties": false,
         "properties": {
@@ -1112,10 +1137,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -1721,6 +1746,26 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -5475,6 +5520,31 @@
           }
         ]
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPick": {
         "additionalProperties": false,
         "properties": {
@@ -5483,10 +5553,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -6490,6 +6560,26 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -8923,6 +9013,31 @@
               "domain",
               "set",
               "types"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0\nto `total`) among any number of members of `among`, each chosen\nmember receiving at least one. The chosen members are bound as one\nset, each with its share, read through [`super::Amount::Share`].",
+            "properties": {
+              "among": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "domain": {
+                "const": "division",
+                "type": "string"
+              },
+              "total": {
+                "$ref": "#/definitions/Amount"
+              },
+              "up_to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "among",
+              "total"
             ],
             "type": "object"
           },
@@ -17445,6 +17560,24 @@
               "gift"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.51a, 702.126a: the spell has convoke or improvise while it is\non the stack, so tap payers pay its total cost as if printed. (D) An\ninstalled rule gives it only as `next` until a card needs a lasting one.",
+            "properties": {
+              "gift": {
+                "const": "tap_payment",
+                "type": "string"
+              },
+              "keyword": {
+                "$ref": "#/definitions/TapKeyword"
+              }
+            },
+            "required": [
+              "gift",
+              "keyword"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -18481,9 +18614,6 @@
             "additionalProperties": false,
             "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
             "properties": {
-              "ability": {
-                "$ref": "#/definitions/TriggeredAbility"
-              },
               "caster": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -18496,6 +18626,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "gives": {
+                "$ref": "#/definitions/SpellRuleGift"
               },
               "nth": {
                 "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
@@ -18518,7 +18651,7 @@
               "rule",
               "caster",
               "spells",
-              "ability"
+              "gives"
             ],
             "type": "object"
           },
@@ -18596,6 +18729,14 @@
           "legendary",
           "basic",
           "snow"
+        ],
+        "type": "string"
+      },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
         ],
         "type": "string"
       },
@@ -19885,10 +20026,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.5: remove and place in one action.",
+            "description": "CR 122.5, 608.2f: remove from `from` and place on each of `to` in\none action; `amount` is fixed or each recipient's divided share.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "counter": {
                 "$ref": "#/definitions/CounterSelection"
@@ -19897,7 +20038,7 @@
                 "$ref": "#/definitions/Ref"
               },
               "to": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "transfer_counters",
@@ -20941,6 +21082,27 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -24957,6 +25119,31 @@
           }
         ]
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPick": {
         "additionalProperties": false,
         "properties": {
@@ -24966,10 +25153,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -26133,6 +26320,27 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -28644,6 +28852,31 @@
               "domain",
               "set",
               "types"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0\nto `total`) among any number of members of `among`, each chosen\nmember receiving at least one. The chosen members are bound as one\nset, each with its share, read through [`super::Amount::Share`].",
+            "properties": {
+              "among": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "domain": {
+                "const": "division",
+                "type": "string"
+              },
+              "total": {
+                "$ref": "#/definitions/Amount"
+              },
+              "up_to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "among",
+              "total"
             ],
             "type": "object"
           },
@@ -40367,6 +40600,24 @@
               "gift"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.51a, 702.126a: the spell has convoke or improvise while it is\non the stack, so tap payers pay its total cost as if printed. (D) An\ninstalled rule gives it only as `next` until a card needs a lasting one.",
+            "properties": {
+              "gift": {
+                "const": "tap_payment",
+                "type": "string"
+              },
+              "keyword": {
+                "$ref": "#/definitions/TapKeyword"
+              }
+            },
+            "required": [
+              "gift",
+              "keyword"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -41405,9 +41656,6 @@
             "additionalProperties": false,
             "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
             "properties": {
-              "ability": {
-                "$ref": "#/definitions/TriggeredAbility"
-              },
               "caster": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -41420,6 +41668,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "gives": {
+                "$ref": "#/definitions/SpellRuleGift"
               },
               "nth": {
                 "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
@@ -41443,7 +41694,7 @@
               "rule",
               "caster",
               "spells",
-              "ability"
+              "gives"
             ],
             "type": "object"
           },
@@ -41524,9 +41775,34 @@
         ],
         "type": "string"
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPayer": {
         "additionalProperties": false,
-        "description": "A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).",
+        "description": "A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).",
         "properties": {
           "candidate": {
             "description": "Index of an object candidate, independent of its mana abilities.",
@@ -41537,7 +41813,7 @@
           },
           "pays": {
             "items": {
-              "$ref": "#/definitions/TapSymbol"
+              "$ref": "#/definitions/TapPay"
             },
             "type": "array"
           }
@@ -41574,10 +41850,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -43094,10 +43370,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.5: remove and place in one action.",
+            "description": "CR 122.5, 608.2f: remove from `from` and place on each of `to` in\none action; `amount` is fixed or each recipient's divided share.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "counter": {
                 "$ref": "#/definitions/CounterSelection"
@@ -43106,7 +43382,7 @@
                 "$ref": "#/definitions/Ref"
               },
               "to": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "transfer_counters",
@@ -43766,6 +44042,32 @@
         ],
         "type": "object"
       },
+      "VisibleBound": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/definitions/VisibleTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "objects",
+          "amount"
+        ],
+        "type": "object"
+      },
       "VisibleChange": {
         "description": "CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the\nKIR `Change` it came from with each amount read once at resolution and\neach player fixed.",
         "oneOf": [
@@ -44171,6 +44473,36 @@
           "designation",
           "owner",
           "to_command"
+        ],
+        "type": "object"
+      },
+      "VisibleCostChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/SpellCostChange"
+              }
+            ],
+            "description": "CR 601.2f, 602.2b: the full change before applying any floor."
+          },
+          "gone": {
+            "description": "CR 400.7: the maker has since left its zone.",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "CR 400.2: the maker's handle disclosed to this viewer at lock time, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "gone",
+          "change"
         ],
         "type": "object"
       },
@@ -45243,6 +45575,30 @@
         ],
         "type": "object"
       },
+      "VisibleKeywordChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "gained": {
+            "description": "CR 613.1f, 707.2: current keywords absent from copiable values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "lost": {
+            "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "gained",
+          "lost"
+        ],
+        "type": "object"
+      },
       "VisibleObject": {
         "additionalProperties": false,
         "properties": {
@@ -45380,6 +45736,17 @@
           },
           "handle": {
             "type": "string"
+          },
+          "keyword_changes": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleKeywordChanges"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 613.1f, 707.2: net keyword changes on a battlefield permanent.\nAbsent when unchanged or in another zone."
           },
           "keywords": {
             "items": {
@@ -45753,6 +46120,17 @@
               }
             ]
           },
+          "bound": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleBound"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2h, 603.2, 608.2h: what this item bound before it resolves."
+          },
           "cant_be_countered": {
             "description": "CR 101.2: a counter effect would leave this spell on the stack.",
             "type": "boolean"
@@ -45788,6 +46166,13 @@
           },
           "copy": {
             "type": "boolean"
+          },
+          "cost_changes": {
+            "description": "CR 601.2f, 602.2b: changes to the spell or activation in lock order.",
+            "items": {
+              "$ref": "#/definitions/VisibleCostChange"
+            },
+            "type": "array"
           },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
@@ -45890,6 +46275,17 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
+          },
+          "tax": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 903.8: commander tax included in the locked cost before reductions."
           },
           "triggered": {
             "anyOf": [
@@ -47477,6 +47873,27 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -49988,6 +50405,31 @@
               "domain",
               "set",
               "types"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0\nto `total`) among any number of members of `among`, each chosen\nmember receiving at least one. The chosen members are bound as one\nset, each with its share, read through [`super::Amount::Share`].",
+            "properties": {
+              "among": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "domain": {
+                "const": "division",
+                "type": "string"
+              },
+              "total": {
+                "$ref": "#/definitions/Amount"
+              },
+              "up_to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "among",
+              "total"
             ],
             "type": "object"
           },
@@ -58908,7 +59350,7 @@
             "description": "The seat's full view: its first, the first of each turn, a change no\nsmaller than it, or a resume read. Live, it carries the advance's\nevents like `ViewChanged`; a resume read carries none.",
             "properties": {
               "events": {
-                "description": "Best-effort animation facts. Never part of the view or its digest.",
+                "description": "Best-effort animation facts. Never part of the view or its digest.\nPresent (`[]` included) on a live view; absent where they are\nunknown: a resume, an older cursor, an entry replayed by recovery, or\na view too large for them.",
                 "items": {
                   "$ref": "#/definitions/VisibleTableEvent"
                 },
@@ -58942,7 +59384,7 @@
                 "type": "string"
               },
               "events": {
-                "description": "Best-effort animation facts. Never part of the base or its digest.",
+                "description": "Best-effort animation facts, as on `ViewReplaced`. Never part of\nthe base or its digest.",
                 "items": {
                   "$ref": "#/definitions/VisibleTableEvent"
                 },
@@ -61772,6 +62214,24 @@
               "gift"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.51a, 702.126a: the spell has convoke or improvise while it is\non the stack, so tap payers pay its total cost as if printed. (D) An\ninstalled rule gives it only as `next` until a card needs a lasting one.",
+            "properties": {
+              "gift": {
+                "const": "tap_payment",
+                "type": "string"
+              },
+              "keyword": {
+                "$ref": "#/definitions/TapKeyword"
+              }
+            },
+            "required": [
+              "gift",
+              "keyword"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -62810,9 +63270,6 @@
             "additionalProperties": false,
             "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
             "properties": {
-              "ability": {
-                "$ref": "#/definitions/TriggeredAbility"
-              },
               "caster": {
                 "$ref": "#/definitions/PlayerExpr"
               },
@@ -62825,6 +63282,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "gives": {
+                "$ref": "#/definitions/SpellRuleGift"
               },
               "nth": {
                 "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
@@ -62848,7 +63308,7 @@
               "rule",
               "caster",
               "spells",
-              "ability"
+              "gives"
             ],
             "type": "object"
           },
@@ -62945,9 +63405,34 @@
         ],
         "type": "string"
       },
+      "TapKeyword": {
+        "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
+        "enum": [
+          "convoke",
+          "improvise"
+        ],
+        "type": "string"
+      },
+      "TapPay": {
+        "additionalProperties": false,
+        "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+        "properties": {
+          "symbol": {
+            "$ref": "#/definitions/TapSymbol"
+          },
+          "via": {
+            "$ref": "#/definitions/TapKeyword"
+          }
+        },
+        "required": [
+          "via",
+          "symbol"
+        ],
+        "type": "object"
+      },
       "TapPayer": {
         "additionalProperties": false,
-        "description": "A permanent that may tap to pay one of the listed symbols (CR 702.51a, 702.126a).",
+        "description": "A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).",
         "properties": {
           "candidate": {
             "description": "Index of an object candidate, independent of its mana abilities.",
@@ -62958,7 +63443,7 @@
           },
           "pays": {
             "items": {
-              "$ref": "#/definitions/TapSymbol"
+              "$ref": "#/definitions/TapPay"
             },
             "type": "array"
           }
@@ -62995,10 +63480,10 @@
             "minimum": 0,
             "type": "integer"
           },
-          "symbol": {
+          "pay": {
             "anyOf": [
               {
-                "$ref": "#/definitions/TapSymbol"
+                "$ref": "#/definitions/TapPay"
               },
               {
                 "type": "null"
@@ -64515,10 +65000,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.5: remove and place in one action.",
+            "description": "CR 122.5, 608.2f: remove from `from` and place on each of `to` in\none action; `amount` is fixed or each recipient's divided share.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "counter": {
                 "$ref": "#/definitions/CounterSelection"
@@ -64527,7 +65012,7 @@
                 "$ref": "#/definitions/Ref"
               },
               "to": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "transfer_counters",
@@ -65492,6 +65977,32 @@
         ],
         "type": "object"
       },
+      "VisibleBound": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/definitions/VisibleTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "objects",
+          "amount"
+        ],
+        "type": "object"
+      },
       "VisibleChange": {
         "description": "CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the\nKIR `Change` it came from with each amount read once at resolution and\neach player fixed.",
         "oneOf": [
@@ -65897,6 +66408,36 @@
           "designation",
           "owner",
           "to_command"
+        ],
+        "type": "object"
+      },
+      "VisibleCostChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/SpellCostChange"
+              }
+            ],
+            "description": "CR 601.2f, 602.2b: the full change before applying any floor."
+          },
+          "gone": {
+            "description": "CR 400.7: the maker has since left its zone.",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "CR 400.2: the maker's handle disclosed to this viewer at lock time, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "gone",
+          "change"
         ],
         "type": "object"
       },
@@ -66969,6 +67510,30 @@
         ],
         "type": "object"
       },
+      "VisibleKeywordChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "gained": {
+            "description": "CR 613.1f, 707.2: current keywords absent from copiable values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "lost": {
+            "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "gained",
+          "lost"
+        ],
+        "type": "object"
+      },
       "VisibleMoveReason": {
         "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
         "oneOf": [
@@ -67189,6 +67754,17 @@
           },
           "handle": {
             "type": "string"
+          },
+          "keyword_changes": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleKeywordChanges"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 613.1f, 707.2: net keyword changes on a battlefield permanent.\nAbsent when unchanged or in another zone."
           },
           "keywords": {
             "items": {
@@ -67562,6 +68138,17 @@
               }
             ]
           },
+          "bound": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleBound"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2h, 603.2, 608.2h: what this item bound before it resolves."
+          },
           "cant_be_countered": {
             "description": "CR 101.2: a counter effect would leave this spell on the stack.",
             "type": "boolean"
@@ -67597,6 +68184,13 @@
           },
           "copy": {
             "type": "boolean"
+          },
+          "cost_changes": {
+            "description": "CR 601.2f, 602.2b: changes to the spell or activation in lock order.",
+            "items": {
+              "$ref": "#/definitions/VisibleCostChange"
+            },
+            "type": "array"
           },
           "divided": {
             "description": "CR 601.2d: the announced share of each target, in target order.",
@@ -67699,6 +68293,17 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
+          },
+          "tax": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 903.8: commander tax included in the locked cost before reductions."
           },
           "triggered": {
             "anyOf": [

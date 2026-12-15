@@ -628,6 +628,13 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             } => {
                 scope.insert(*var, kir::RefKind::Players);
             }
+            Node::Choose {
+                var,
+                domain: ChoiceDomain::Division { .. },
+                ..
+            } => {
+                scope.insert(*var, kir::RefKind::Pool);
+            }
             // CR 107.3f: a paid body reads the X its payer chose.
             Node::IfPays { x: Some(var), .. } => {
                 if !matches!(task.bindings.get(var), Some(Binding::Number(value)) if !value.is_negative())
@@ -731,6 +738,17 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 kind == kir::RefKind::Number
             }
             Some(Binding::Ballots { .. }) => kind == kir::RefKind::Votes,
+            // CR 608.2d: distinct members, each given at least one.
+            Some(Binding::Shares(shares)) => {
+                kind == kir::RefKind::Pool
+                    && shares
+                        .iter()
+                        .map(|(object, _)| object)
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        == shares.len()
+                    && shares.iter().all(|(_, share)| *share >= Quantity::from(1))
+            }
             None => false,
         };
         if !valid {
