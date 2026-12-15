@@ -288,7 +288,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             // counters and characteristics. Authenticate the original actor
             // and incarnation independently of those mutable facts.
             txn.validate_fact_identity(&binding.participant)?;
-            let current = task.participant(txn)?;
+            let current = task.participant(txn)?.ok_or("invalid suspended action")?;
             if binding.origin != current.origin
                 || binding.role != current.role
                 || binding.action != current.action
@@ -1147,9 +1147,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return Ok(());
     }
     match &node {
-        Node::Perform {
-            actor, participant, ..
-        } => {
+        Node::Perform { actor, action, .. } => {
             let (player, finish) = if let Some(player) = task.acting_player(txn)? {
                 (
                     player,
@@ -1158,12 +1156,17 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                         chosen: None,
                     },
                 )
-            } else if matches!(participant, Ref::Target { .. }) {
+            } else if *action == mtg_contracts::kir::KeywordAction::ManifestDread {
                 // CR 608.2b: a target with no controller to act leaves
                 // nothing to perform.
                 return txn.return_kernel(task.resume);
             } else {
-                let binding = Box::new(task.participant(txn)?);
+                // CR 608.2b: a target slot with no legal object leaves
+                // nothing to perform.
+                let Some(binding) = task.participant(txn)? else {
+                    return txn.return_kernel(task.resume);
+                };
+                let binding = Box::new(binding);
                 (
                     binding.participant.controller,
                     Stage::FinishAction { binding },

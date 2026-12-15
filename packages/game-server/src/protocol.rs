@@ -716,14 +716,15 @@ pub enum PilotWhy {
 }
 /// Why a priority stops: Full control, a step that always stops, the safety
 /// valve (another player's top object targets the seat or its objects;
-/// `broke`: it ended a yield or overrode a rule), the stack rule, or a stop.
+/// `paused`: the yields it holds paused, oldest first, until the targeting
+/// objects leave the stack), the stack rule, or a stop.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StopWhy {
     Full,
     Always,
     Valve {
-        broke: bool,
+        paused: Vec<YieldUntil>,
         player: bool,
         objects: Vec<String>,
     },

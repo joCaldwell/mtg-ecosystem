@@ -3505,15 +3505,27 @@ impl<'a, 'e> Walk<'a, 'e> {
                 action,
                 body,
             } => {
-                if *action == KeywordAction::Surveil
-                    || !matches!(
-                        object,
-                        Ref::Source
-                            | Ref::EventObject {
-                                role: EventObjectRole::Entered
-                            }
-                    )
-                {
+                // CR 701.44c, 701.50b: the participant is a permanent the
+                // ability names: its source, a permanent target, or the
+                // battlefield object its trigger event supplies (CR 510.1:
+                // combat damage is dealt by a permanent).
+                let participant = match object {
+                    Ref::Source => true,
+                    Ref::Target { slot } => self.scan || self.permanent_target(*slot)?,
+                    Ref::EventObject {
+                        role:
+                            role @ (EventObjectRole::Entered
+                            | EventObjectRole::Attacked
+                            | EventObjectRole::DealtDamage),
+                    } => {
+                        self.scan
+                            || self.env.event.is_some_and(|event| {
+                                event.pattern().supplies_battlefield_object(*role)
+                            })
+                    }
+                    _ => false,
+                };
+                if *action == KeywordAction::Surveil || !participant {
                     return unaudited("keyword action participant");
                 }
                 self.expect(object, &[RefKind::Object], "keyword action object")?;

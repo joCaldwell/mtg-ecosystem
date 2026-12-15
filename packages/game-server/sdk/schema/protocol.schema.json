@@ -421,7 +421,7 @@
         "type": "string"
       },
       "StopWhy": {
-        "description": "Why a priority stops: Full control, a step that always stops, the safety\nvalve (another player's top object targets the seat or its objects;\n`broke`: it ended a yield or overrode a rule), the stack rule, or a stop.",
+        "description": "Why a priority stops: Full control, a step that always stops, the safety\nvalve (another player's top object targets the seat or its objects;\n`paused`: the yields it holds paused, oldest first, until the targeting\nobjects leave the stack), the stack rule, or a stop.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -452,9 +452,6 @@
           {
             "additionalProperties": false,
             "properties": {
-              "broke": {
-                "type": "boolean"
-              },
               "kind": {
                 "const": "valve",
                 "type": "string"
@@ -465,13 +462,19 @@
                 },
                 "type": "array"
               },
+              "paused": {
+                "items": {
+                  "$ref": "#/definitions/YieldUntil"
+                },
+                "type": "array"
+              },
               "player": {
                 "type": "boolean"
               }
             },
             "required": [
               "kind",
-              "broke",
+              "paused",
               "player",
               "objects"
             ],
