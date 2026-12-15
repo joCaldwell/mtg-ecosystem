@@ -336,9 +336,8 @@ enum AskKind {
         minimum: usize,
         maximum: usize,
     },
-    /// CR 701.20e, 608.2d: one choice among cards only the chooser looked
-    /// at, asked whenever the inspected pool is not empty, so the number of
-    /// questions does not reveal how many cards qualify.
+    /// CR 700.3, 701.20e: one subset of a public reveal for a pile or of
+    /// a private look. Ask once even when no privately seen card qualifies.
     #[serde(rename = "choose_inspected")]
     PickInspected {
         chooser: PlayerId,
@@ -387,7 +386,10 @@ impl Task {
         }
     }
 
-    fn participant(&self, txn: &RulesTxn) -> Result<ActionBinding, String> {
+    /// CR 701.44c, 701.50b: the permanent performing this action, as last
+    /// known once it has left. `None` when its target slot holds no legal
+    /// object (CR 608.2b): nothing is performed.
+    fn participant(&self, txn: &RulesTxn) -> Result<Option<ActionBinding>, String> {
         let (
             Node::Perform {
                 participant: object,
@@ -399,7 +401,8 @@ impl Task {
         else {
             return Err("missing keyword action node".into());
         };
-        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let frame = txn.kernel_root()?;
+        let entry = txn.entry(frame.stack_id)?;
         let participant = match object {
             Ref::Source => txn.source_facts(entry)?,
             Ref::EventObject { role } => entry
@@ -407,17 +410,33 @@ impl Task {
                 .event_binding()?
                 .measured_object(txn, *role)
                 .ok_or("missing action participant")?,
+            Ref::Target { slot } => {
+                let Resolved::Present(target) = txn.evaluated_object(self, object)? else {
+                    return Ok(None);
+                };
+                if txn
+                    .current(target)
+                    .is_ok_and(|current| current.id == target && current.present_on_battlefield())
+                {
+                    txn.object_before(target)?
+                } else {
+                    txn.kernel_target_facts(frame, *slot)?
+                        .object()
+                        .ok_or("missing last-known action participant")?
+                        .clone()
+                }
+            }
             _ => return Err("unsupported action participant".into()),
         };
         if participant.zone != Zone::Battlefield {
             return Err("keyword action requires battlefield facts".into());
         }
-        Ok(ActionBinding {
+        Ok(Some(ActionBinding {
             origin: txn.step_instance(self)?,
             action: *action,
             role: *object,
             participant,
-        })
+        }))
     }
 
     /// CR 701.54a, 701.62a: the player a player action measures as it
@@ -862,7 +881,7 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
-    let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
+    let (node @ Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
     };
     let options = match domain {
@@ -871,6 +890,23 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
         _ => return None,
     };
+    // CR 700.3d: label even an empty pile. Read only the already
+    // revealed cards in the group this option would put in hand.
+    if node.pile_pair().is_some()
+        && let Node::Seq(steps) = options.get(usize::from(index))?
+        && let Verb::Move { what, .. } = steps.first()?.verb()?
+    {
+        let cards = txn.control_objects(task, what).ok()?;
+        let names = cards
+            .iter()
+            .map(|id| Some(txn.card_definition(id.card).ok()?.name.as_str()))
+            .collect::<Option<Vec<_>>>()?;
+        return Some(if names.is_empty() {
+            "Hand: empty pile".into()
+        } else {
+            format!("Hand: {}", names.join(", "))
+        });
+    }
     if let Some(Verb::Move { to, .. }) = options.get(usize::from(index))?.verb() {
         match to {
             mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),

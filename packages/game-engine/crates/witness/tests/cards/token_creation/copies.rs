@@ -7,6 +7,8 @@ const JUGGERNAUT: &str = record!("4893a301-29a8-4a0e-845c-8ddb5cb8db25");
 const NECRODUALITY: &str = record!("d36acdfe-2b1b-4c19-8b81-0b3127e480fe");
 const GRAVECRAWLER: &str = record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f");
 const CLONE_LEGION: &str = record!("690bd111-5b32-4156-b650-9afad3d6ef3d");
+const CHAMPION: &str = record!("3fd8ba0c-75ec-43ea-8706-f71e6cf1d236");
+const MANTICORE: &str = record!("253bec96-108c-4880-9c04-8bc99ceafa64");
 
 /// CR 707.9a-b: Irenicus's copy has flying and isn't legendary, so it stays
 /// beside its legendary original and restores from its recipe. CR 707.9b,
@@ -14,7 +16,8 @@ const CLONE_LEGION: &str = record!("690bd111-5b32-4156-b650-9afad3d6ef3d");
 /// a noncreature artifact or of a creature whose defining ability is not
 /// copied. CR 608.2h: Necroduality copies the Zombie that entered. CR
 /// 608.2f: Clone Legion copies each of the target player's creatures in
-/// one token event.
+/// one token event. CR 702.128a, 702.129a: embalm and eternalize copies are
+/// white or a black 4/4, Zombies, with no mana cost (CR 202.3a).
 #[test]
 fn token_copy_exceptions_and_referenced_originals() {
     run(
@@ -40,6 +43,18 @@ fn token_copy_exceptions_and_referenced_originals() {
         "0B Necroduality; 0H Gravecrawler; 0B Swamp",
         "play 1 pay=2; settle; restore",
         "tok 0:Gravecrawler=1; zone 1=B; subtypes T0=Zombie",
+    );
+    run(
+        &[CHAMPION],
+        "0G Champion of Wits; 0B Island*7",
+        "act 0; pay 1..=7; restore; to_choice; opt n; settle",
+        "zone 0=E; tok 0:Champion of Wits=1; col T0=B; pt T0=4/4; subtypes T0=Snake,Wizard,Zombie; mv T0=0",
+    );
+    run(
+        &[MANTICORE],
+        "0G Heart-Piercer Manticore; 0B Mountain*6",
+        "act 0; pay 1..=6; settle",
+        "tok 0:Heart-Piercer Manticore=1; col T0=W; pt T0=4/3; subtypes T0=Manticore,Zombie; mv T0=0",
     );
     let g = run(
         &[CLONE_LEGION, KRENKO_MOB_BOSS],

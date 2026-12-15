@@ -480,11 +480,11 @@ const RESTRICTION_WORDS: Record<string, string> = {
 };
 
 /** What core states about a permanent now and its printed card cannot show:
- * its current keywords (CR 613.1f), granted abilities (CR 113.10a), combat
+ * keyword changes (CR 613.1f, 707.2), granted abilities (CR 113.10a), combat
  * restrictions, an activation ban and a choice made as it entered. */
 function objectState(object: VisibleObject, name: (player: number) => string): string[] {
-  const live = object.zone.zone === 'battlefield' || object.zone.zone === 'stack';
-  const keywords = live ? keywordText(object.keywords ?? []) : null;
+  const gained = keywordText(object.keyword_changes?.gained ?? []);
+  const lost = keywordText(object.keyword_changes?.lost ?? []);
   // Core's granting lines (CR 113.10a); a count by kind while any lacks one.
   const grants = object.granted_abilities ?? [];
   // Identical lines (two grantors of one name) show once, counted.
@@ -495,7 +495,8 @@ function objectState(object: VisibleObject, name: (player: number) => string): s
   if ([...said.values()].reduce((a, n) => a + n, 0) < grants.length) for (const grant of grants) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
-    keywords ? `Keywords now: ${keywords}` : null,
+    gained ? `Gained: ${gained}` : null,
+    lost ? `Lost: ${lost}` : null,
     ...(granted.size ? [] : lines),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
@@ -576,9 +577,9 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
     name: own ? object.token?.name ?? f.name : f.name,
     image: f.image_url ? images(f.image_url, object.zone.zone) : null,
-    manaCost: f.mana_cost ?? null,
     // CR 707.9b: the face a copy shows is worded from its published
-    // characteristics once exceptions change them.
+    // characteristics once exceptions change them, mana cost included.
+    manaCost: object.copy_exceptions?.some((e) => e.exception === 'no_mana_cost') ? null : f.mana_cost ?? null,
     typeLine: own && typeLine && object.copy_exceptions?.length ? typeLine
       : f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,

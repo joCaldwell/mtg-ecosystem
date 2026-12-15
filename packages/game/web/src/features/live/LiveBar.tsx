@@ -171,8 +171,9 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   readonly primary: LivePrimary;
   readonly passed?: LivePassed | null | undefined;
   /** Why the table stopped although something would have passed, such as
-   * "Targets your Isamaru". */
-  readonly notice?: { readonly text: string; readonly media?: ReactNode; readonly quiet?: boolean } | null | undefined;
+   * "Targets your Isamaru", or "→ Isamaru" under a `head` such as
+   * "End-of-turn pass paused"; `title` is its whole text when shortened. */
+  readonly notice?: { readonly head?: string | undefined; readonly text: string; readonly title?: string | undefined; readonly media?: ReactNode; readonly quiet?: boolean } | null | undefined;
   /** Full control: every priority stops. */
   readonly full?: boolean | undefined;
   /** Ends Full control this turn: the chip is then its button. */
@@ -294,7 +295,9 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
             onClick={onCancelFull}>Full control</TableBarChip>
           : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
         <span ref={notesRef} className={styles.notes}>
-          {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.text} className={styles.notice}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
+          {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.title ?? notice.text} className={styles.notice}>
+            {notice.head ? <span className={styles.noticeLines}><small>{notice.head}</small><span>{notice.text}</span></span> : <span className={styles.clip}>{notice.text}</span>}
+          </TableBarChip>}
           {chip}
         </span>
         <TableBarLabel><span className={styles.turn} title={owner}>

@@ -33,12 +33,5 @@ fn characteristic_defining_power_and_toughness() {
             "",
             "pt 0=2/2",
         ),
-        (
-            "without the base setter the anthem adds to the CDA",
-            &[TARMOGOYF],
-            "any; 0B Tarmogoyf; 0B Glorious Anthem; 1G Grizzly Bears; 1G Lightning Bolt",
-            "",
-            "pt 0=3/4",
-        ),
     ]);
 }

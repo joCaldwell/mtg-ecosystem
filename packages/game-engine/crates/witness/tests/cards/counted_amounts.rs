@@ -19,6 +19,7 @@ const ZEGANA: &str = record!("311e9368-696a-47e7-aa2f-3ef1b1a92e2b");
 const SPECTRAL_DELUGE: &str = record!("bb9bb65e-504f-4edd-8d47-d0efa03e7d17");
 const GUILDGATE: &str = record!("ad1712d8-809f-410c-8b91-ffe6fb8a69a1");
 const MERCURIAL_CHEMISTER: &str = record!("4243baf6-9ac2-4f87-988d-3ebf5e177f3b");
+const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 
 fn eval_tokens(d: &Definition) -> bool {
     crate::has_verb(
@@ -81,6 +82,14 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
     );
     assert_eq!(bound.amount, Some(6.into()));
     g.checked_recoverable();
+    // CR 701.20a, 608.2h: Disaster Radius shows the revealed Dreadmaw's mana value.
+    let mut radius = setup(
+        &[DISASTER_RADIUS],
+        "empty; 0H Disaster Radius; 0H Colossal Dreadmaw; 1B Grizzly Bears; 1B Colossal Dreadmaw; 0B Mountain*7",
+    );
+    exec(&mut radius, "cast 0; pay 4,5,6,7,8,9,10; pickc 1; req");
+    let view = radius.observe_seat(1).view;
+    assert_eq!(view.stack[0].bound.as_ref().unwrap().amount, Some(6.into()));
     exec(
         &mut g,
         "settle; play 3 t=9 pay=4..=6 check; chk zone 2=G0; chk zone 8=G1; chk zone 9=G1; chk pt 1=3/8",
@@ -167,6 +176,17 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
             "any; life 0=7; 0H Infernal Contract; 0B Swamp*3",
             "play 0 pay=1..=3 check",
             "life 0=3",
+        ),
+        (
+            // CR 205.2a, 608.2h, 611.3a: card types among your graveyard cards, read by a static and a resolving spell.
+            "Gnarlwood Dryad and Descend upon the Sinful count card types in your graveyard",
+            &[
+                record!("e823639f-1308-47f6-9b51-8fd9a682489a"),
+                record!("9cbf95f4-3510-420b-9355-645450f4493d"),
+            ],
+            "any; 0B Gnarlwood Dryad; 0B Grizzly Bears; 0G Forest; 0G Sol Ring; 0G Lightning Bolt; 1G Glorious Anthem; 0H Murder; 0H Descend upon the Sinful; 0B Swamp*3; 0B Plains*6",
+            "chk pt 0=1/1; play 6 t=1 pay=8..=10 check; chk pt 0=3/3; play 7 pay=11..=16 check",
+            "zone 0=E; zone 7=G0; tok 0:Angel Token=1",
         ),
         (
             "Diregraf Colossus counts own graveyard Zombies",

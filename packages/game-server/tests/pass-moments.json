@@ -30,12 +30,12 @@
       "pass": true
     },
     {
-      "name": "idle keeps the attacked stop after blockers",
+      "name": "idle passes the attacked stop after blockers",
       "step": "declare_blockers",
       "combat": [{ "attacker": "o1", "defender": 0, "blocked": false, "blockers": [] }],
       "stack": [],
       "idle": true,
-      "pass": false
+      "pass": true
     },
     {
       "name": "the safety valve stops that trigger aimed at the viewer",
@@ -43,6 +43,13 @@
       "stack": [{ "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "player_targets": [0], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } }],
       "rules": [{ "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "whose": "anyone", "stop_if_targeted": true }],
       "pass": false
+    },
+    {
+      "name": "the safety valve pauses the End-of-turn yield; it resumes once the targeting spell leaves",
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [], "player_targets": [0] }],
+      "yields": [{ "until": { "kind": "turn", "turn": 1 } }],
+      "pass": false,
+      "then": { "stack": [], "pass": true }
     },
     {
       "name": "Pass all of these passes the run of identical triggers above a spell",

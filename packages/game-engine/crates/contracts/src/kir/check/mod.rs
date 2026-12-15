@@ -748,6 +748,11 @@ struct Walk<'a, 'e> {
     /// cards: an inspection of their library's top, or a choice among one.
     /// The controller is then the owner who orders them (CR 401.4).
     own_library: Vec<u32>,
+    /// CR 700.3: public prefix and the partition in scope (pool, subset).
+    public_prefix: Option<(u32, u32)>,
+    partition: Option<(u32, u32)>,
+    /// CR 608.2d: single member bound by a choice of one opponent.
+    chosen_opponent: Option<u32>,
     /// CR 701.40a, 701.40e: the member variables of an unshown library
     /// prefix being manifested one at a time, with the manifesting player.
     manifested: Vec<(u32, PlayerExpr)>,
@@ -1025,6 +1030,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             counted_pool: None,
             attachment_choices: vec![],
             own_library: vec![],
+            public_prefix: None,
+            partition: None,
+            chosen_opponent: None,
             manifested: vec![],
             dread: None,
             player_filter: false,
@@ -1067,6 +1075,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             counted_pool: None,
             attachment_choices: vec![],
             own_library: vec![],
+            public_prefix: None,
+            partition: None,
+            chosen_opponent: None,
             manifested: vec![],
             dread: None,
             player_filter: false,
@@ -2230,7 +2241,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 105.2, 608.2h: an effect reads the colours of one public
             // event object, or of the permanents a battlefield set matches,
             // as it is applied; every object it reads is public (CR 400.2).
-            // CR 404.2: card types are read only across all graveyards.
+            // CR 404.2: card types are read only across all graveyards or
+            // in your graveyard.
             Amount::Distinct { set, .. } if amount.counts_graveyard_types() => self.set(set),
             Amount::Distinct {
                 set,
@@ -2501,6 +2513,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.audited_relative_filter(filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
+            // CR 205.2a, 404.2: the card types among the public cards of
+            // every graveyard or of yours, read as the condition is checked.
+            Amount::Distinct { .. } if amount.counts_graveyard_types() => Ok(()),
             // CR 208.3, 608.2h: total power or toughness of the matching
             // permanents, read as the condition is checked.
             Amount::Total {
@@ -3377,7 +3392,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                         self.player_member_body(body, false)
                     }
                     (Domain::Players { .. }, _) => {
-                        distributable = false;
+                        // CR 608.2d: a single chosen opponent makes one
+                        // decision. No action is distributed across players.
+                        distributable = self.chosen_opponent == Some(*var)
+                            && (body.pile_partition().is_some() || body.pile_pair().is_some());
                         self.nested(body, true)
                     }
                     // CR 120.3, 608.2f, 608.2h: every member deals its damage,
@@ -3487,15 +3505,27 @@ impl<'a, 'e> Walk<'a, 'e> {
                 action,
                 body,
             } => {
-                if *action == KeywordAction::Surveil
-                    || !matches!(
-                        object,
-                        Ref::Source
-                            | Ref::EventObject {
-                                role: EventObjectRole::Entered
-                            }
-                    )
-                {
+                // CR 701.44c, 701.50b: the participant is a permanent the
+                // ability names: its source, a permanent target, or the
+                // battlefield object its trigger event supplies (CR 510.1:
+                // combat damage is dealt by a permanent).
+                let participant = match object {
+                    Ref::Source => true,
+                    Ref::Target { slot } => self.scan || self.permanent_target(*slot)?,
+                    Ref::EventObject {
+                        role:
+                            role @ (EventObjectRole::Entered
+                            | EventObjectRole::Attacked
+                            | EventObjectRole::DealtDamage),
+                    } => {
+                        self.scan
+                            || self.env.event.is_some_and(|event| {
+                                event.pattern().supplies_battlefield_object(*role)
+                            })
+                    }
+                    _ => false,
+                };
+                if *action == KeywordAction::Surveil || !participant {
                     return unaudited("keyword action participant");
                 }
                 self.expect(object, &[RefKind::Object], "keyword action object")?;
@@ -3594,7 +3624,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.own_library.push(*var);
                     self.own_library.extend(until.map(|until| until.found));
                 }
+                let previous = self.public_prefix;
+                if own
+                    && *visibility == InspectVisibility::Public
+                    && let InspectSource::LibraryTop {
+                        count, until: None, ..
+                    } = source
+                {
+                    self.public_prefix = Some((*var, *count));
+                }
                 let result = self.nested(body, true);
+                self.public_prefix = previous;
                 if own {
                     self.own_library
                         .truncate(self.own_library.len() - 1 - usize::from(until.is_some()));
@@ -3769,16 +3809,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         {
                             return unaudited("unsupported resolution object payment");
                         }
-                        // A hand payment by another player is not yet
-                        // witnessed; the payer's own hand is offered only
-                        // to them.
-                        if action.takes_hand_cards() {
-                            if !payer.is_you() {
-                                return unaudited("unsupported resolution object payment");
-                            }
-                        } else {
-                            self.decider(payer)?
-                        }
+                        // CR 400.2: a hand payment offers the payer's own
+                        // hand, privately, to them.
+                        self.decider(payer)?
                     }
                     _ => return unaudited("unsupported resolution payment"),
                 }

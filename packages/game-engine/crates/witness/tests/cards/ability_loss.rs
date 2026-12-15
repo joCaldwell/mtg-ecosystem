@@ -267,10 +267,10 @@ fn layer4_static_survival_and_simultaneous_timestamps() {
     run_cases(&[
         (
             "active True Conviction loses to opponent Humility",
-            &[TRUE_CONVICTION, HUMILITY],
-            "any; 0B True Conviction; 0B Grizzly Bears; 1B Humility; libs Forest*6",
+            &[TRUE_CONVICTION, KEIGA, HUMILITY],
+            "any; 0B True Conviction; 0B Keiga, the Tide Star; 1B Humility; libs Forest*6",
             "",
-            "kw 1=-",
+            "kw 1=-; kw_changes 1=-/flying",
         ),
         (
             "active Humility yields to opponent True Conviction",

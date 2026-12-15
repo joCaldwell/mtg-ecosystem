@@ -273,10 +273,11 @@ fn resolving_quote(
     crate::references::resolving_quoted(|| quoted_frame(ability, site))
 }
 
-/// CR 114.4, 113.6: a quoted static ability, which only an emblem's
-/// creation admits; it lowers as a printed static does. A quote inside it,
-/// or a keyword it grants that is a triggered or activated ability, is
-/// refused by name.
+/// CR 114.4, 111.3, 113.6: a quoted static ability, which an emblem's or a
+/// token's creation admits; it lowers as a printed static does, a
+/// characteristic-defining power and toughness included (CR 604.3a). A
+/// quote inside it, or a keyword it grants that is a triggered or
+/// activated ability, is refused by name.
 fn quoted_static(
     ability: &ast::AbilityStatic,
     site: &QuotedSite<'_>,
@@ -288,6 +289,9 @@ fn quoted_static(
     else {
         return Err(unsupported("static", "static:quoted:ability-word"));
     };
+    if let Some(cda) = crate::rules::characteristic_pt(effect) {
+        return cda.map(|cda| vec![cda]);
+    }
     let quoted = |_: &ast::Ability| Err(unsupported("static", "static:quoted:nested-quote"));
     let keyword = |grant: &ast::GainedAbility, affects: &kir::Scope| match granted_keyword(
         grant,
@@ -516,7 +520,7 @@ fn quoted_trigger(
     control::apply(
         &peeled,
         &control_site,
-        &mut lowered.program.instructions,
+        (&mut lowered.program.instructions, &lowered.program.targets),
         0,
         |prefix| Ok(lower(prefix)?.program.instructions),
     )?;
@@ -741,6 +745,34 @@ fn append_effects(
 ) -> Result<(), Failure> {
     plain_sentences(sentences)?;
     append_spell_effects(program, sentences, block, slots, scope, context, vars)
+}
+
+/// CR 608.2c, 118.12: append a spell's peeled core sentences to `program`
+/// with `lower`, then nest them under their control (`control::apply`),
+/// never reaching the instructions before them. A non-modal spell's block
+/// and each chosen mode of a modal spell lower here. Returns the first
+/// instruction appended.
+fn lower_controlled(
+    program: &mut SpellProgram,
+    slots: &mut BTreeMap<String, u32>,
+    peeled: &control::Peeled<'_>,
+    site: &control::Site<'_>,
+    lower: impl Fn(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<usize, Failure> {
+    let (before, before_slots) = (program.clone(), slots.clone());
+    let base = before.instructions.len();
+    lower(program, slots, &peeled.sentences)?;
+    let instructions = (&mut program.instructions, &program.targets[..]);
+    control::apply(peeled, site, instructions, base, |prefix| {
+        let (mut scratch, mut scratch_slots) = (before.clone(), before_slots.clone());
+        lower(&mut scratch, &mut scratch_slots, prefix)?;
+        Ok(scratch.instructions.split_off(base))
+    })?;
+    Ok(base)
 }
 
 fn activation(
@@ -1807,6 +1839,21 @@ fn compose_face(
                                 .push(keywords::encore(one, label, text)?);
                             labels.activated.push(label);
                         }
+                        // CR 702.128a, 702.129a: a creature card's graveyard
+                        // token copy with the keyword's exceptions.
+                        [one] if matches!(one.keyword.as_str(), "embalm" | "eternalize") => {
+                            if card.kind != CardKind::Creature || word.is_some() {
+                                let name = one.keyword.as_str();
+                                return Err(unsupported(
+                                    "keyword",
+                                    format!("keyword:{name}:source"),
+                                ));
+                            }
+                            definition
+                                .activated
+                                .push(keywords::graveyard_copy(one, label, text)?);
+                            labels.activated.push(label);
+                        }
                         // CR 702.84a: unearth is a graveyard ability of a
                         // permanent card.
                         [one] if one.keyword == "unearth" => {
@@ -2139,31 +2186,26 @@ fn compose_face(
                     }
                     let program = definition.spell.as_mut().expect("spell program");
                     let peeled = control::peel(effects)?;
-                    let (before, before_slots) = (program.clone(), slots.clone());
-                    let lower = |program: &mut SpellProgram,
-                                 slots: &mut BTreeMap<String, u32>,
-                                 sentences: &[ast::Sentence]| {
-                        append_effects(
-                            program,
-                            sentences,
-                            block,
-                            slots,
-                            Context::Spell,
-                            Scope::default(),
-                            &vars,
-                        )
-                    };
                     let refs = resolution.block_refs(block)?;
                     let counted = control::counted_operand(refs)?;
                     let binding = counted.map(|path| vars.bind_named(path));
-                    lower(program, &mut slots, &peeled.sentences)?;
-                    let base = before.instructions.len();
-                    control::apply(&peeled, &site, &mut program.instructions, base, |prefix| {
-                        let (mut scratch, mut scratch_slots) =
-                            (before.clone(), before_slots.clone());
-                        lower(&mut scratch, &mut scratch_slots, prefix)?;
-                        Ok(scratch.instructions.split_off(base))
-                    })?;
+                    let base = lower_controlled(
+                        program,
+                        &mut slots,
+                        &peeled,
+                        &site,
+                        |program, slots, sentences| {
+                            append_effects(
+                                program,
+                                sentences,
+                                block,
+                                slots,
+                                Context::Spell,
+                                Scope::default(),
+                                &vars,
+                            )
+                        },
+                    )?;
                     if let Some((path, binding)) = counted.zip(binding) {
                         if !peeled.is_plain() {
                             return Err(unsupported("compose.control", "conditional_count"));
@@ -2248,7 +2290,8 @@ fn compose_face(
                         vars: &vars,
                         trigger: None,
                     };
-                    control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
+                    let instructions = (&mut program.instructions, &program.targets[..]);
+                    control::apply(&peeled, &site, instructions, 0, |prefix| {
                         Ok(lower(prefix)?.instructions)
                     })?;
                     control::admitted(
@@ -2480,7 +2523,7 @@ fn compose_face(
                         control::apply(
                             &peeled,
                             &site,
-                            &mut ability.program.instructions,
+                            (&mut ability.program.instructions, &ability.program.targets),
                             0,
                             |prefix| Ok(lower(prefix)?.program.instructions),
                         )?;
@@ -2652,7 +2695,7 @@ fn compose_face(
                         control::apply(
                             &peeled,
                             &site,
-                            &mut ability.program.instructions,
+                            (&mut ability.program.instructions, &ability.program.targets),
                             0,
                             |prefix| Ok(lower(prefix)?.program.instructions),
                         )?;
