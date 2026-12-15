@@ -143,6 +143,10 @@ impl Walk<'_, '_> {
             // their own library.
             PlayerExpr::EachPlayer => Ok(false),
             PlayerExpr::OpponentsOf { player } if player.is_you() => Ok(false),
+            // CR 608.2c: the members of such a group that meet a condition.
+            PlayerExpr::Where { players, .. } if players.is_group() => {
+                self.library_player(players)
+            }
             _ => unaudited("library player"),
         }
     }

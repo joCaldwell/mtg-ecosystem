@@ -48,7 +48,7 @@ fn each_node(node: &Node) -> Result<EachNode<'_>, String> {
 fn slot_count(domain: &ChoiceDomain) -> Result<usize, String> {
     match domain {
         ChoiceDomain::PerType { types, .. } => Ok(types.len()),
-        ChoiceDomain::Objects { .. } => Ok(1),
+        ChoiceDomain::Objects { .. } | ChoiceDomain::Players { .. } => Ok(1),
         _ => Err("invalid choice for each player".into()),
     }
 }
@@ -117,11 +117,18 @@ fn slot(
     })
 }
 
-/// The members still to choose, the open slot and the picks so far.
+/// CR 608.2d: each member says yes or no ("each player may").
+fn yes_or_no(domain: &ChoiceDomain) -> bool {
+    matches!(domain, ChoiceDomain::Players { .. })
+}
+
+/// The members still to choose, the open slot, the picks so far and the
+/// members who said yes.
 type Progress<'t> = (
     &'t mut Vec<PlayerId>,
     &'t mut usize,
     &'t mut Vec<(PlayerId, ObjectId)>,
+    &'t mut Vec<PlayerId>,
 );
 
 fn progress(task: &mut Task) -> Result<Progress<'_>, String> {
@@ -129,12 +136,13 @@ fn progress(task: &mut Task) -> Result<Progress<'_>, String> {
         remaining,
         slot,
         picks,
+        accepted,
         ..
     }) = &mut task.stage
     else {
         return Err("missing choice for each player".into());
     };
-    Ok((remaining, slot, picks))
+    Ok((remaining, slot, picks, accepted))
 }
 
 /// CR 101.4c: one permanent can fill several slots but is kept only once.
@@ -155,7 +163,7 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
         return Err("missing choice for each player".into());
     };
     loop {
-        let (remaining, at, _) = progress(&mut task)?;
+        let (remaining, at, ..) = progress(&mut task)?;
         let Some(&member) = remaining.first() else {
             break;
         };
@@ -165,9 +173,13 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
             *at = 0;
             continue;
         }
+        if yes_or_no(each.domain) {
+            txn.install_kernel(task);
+            return Ok(());
+        }
         let at = *at;
         let open = slot(txn, &task, &each, member, at, decider.unwrap_or(member))?;
-        let (_, at, picks) = progress(&mut task)?;
+        let (_, at, picks, _) = progress(&mut task)?;
         if open.maximum == 0 || open.candidates.is_empty() {
             *at += 1;
         } else if open.candidates.len() <= open.minimum {
@@ -178,7 +190,23 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
             return Ok(());
         }
     }
-    let (_, _, picks) = progress(&mut task)?;
+    if yes_or_no(each.domain) {
+        // CR 608.2f, 800.4a: the members still in the game who said yes act
+        // together, once; "who does" reads them.
+        let accepted: Vec<_> = std::mem::take(progress(&mut task)?.3)
+            .into_iter()
+            .filter(|player| txn.is_live(*player))
+            .collect();
+        super::evaluated::record_players(txn, &task, accepted.clone())?;
+        if accepted.is_empty() {
+            return txn.return_kernel(task.resume);
+        }
+        let mut child = task.child(0);
+        child.bindings.insert(each.var, Binding::Players(accepted));
+        txn.install_kernel(child);
+        return Ok(());
+    }
+    let (_, _, picks, _) = progress(&mut task)?;
     // Restored picks are checked for seat order only and may contain repeats.
     let mut kept = Vec::new();
     for (_, object) in picks.drain(..) {
@@ -242,6 +270,7 @@ fn begin_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<
         remaining,
         slot: 0,
         picks: Vec::new(),
+        accepted: Vec::new(),
     });
     advance(txn, task, node)
 }
@@ -260,11 +289,18 @@ fn answer_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result
         return txn.return_kernel(task.resume);
     }
     let member = *remaining.first().ok_or("missing member")?;
-    if txn.is_live(member) {
+    let each = each_node(node)?;
+    if !txn.is_live(member) {
+        // CR 800.4a: a member who left while asked is skipped.
+    } else if yes_or_no(each.domain) {
+        if input.ok_or("missing choice for each player")?.flag(Flag::Accept)? {
+            progress(&mut task)?.3.push(member);
+        }
+    } else {
         let open = slot(
             txn,
             &task,
-            &each_node(node)?,
+            &each,
             member,
             at,
             decider.unwrap_or(member),
@@ -297,10 +333,19 @@ fn each_request(
         return Err("missing choice for each player".into());
     };
     let member = *remaining.first().ok_or("missing member")?;
+    let each = each_node(txn.node_at(task)?.0)?;
+    // CR 608.2d: the member says whether they act.
+    if yes_or_no(each.domain) {
+        return Ok(Some(txn.pick_flags(
+            player,
+            Reason::OptionalEffect,
+            &[Flag::Accept, Flag::Decline],
+        )));
+    }
     let open = slot(
         txn,
         task,
-        &each_node(txn.node_at(task)?.0)?,
+        &each,
         member,
         *at,
         player,
@@ -332,10 +377,15 @@ fn validate_each_stage(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
         remaining,
         slot: at,
         picks,
+        accepted,
     }) = &task.stage
     else {
         return Err("missing choice for each player".into());
     };
+    let yes_no = yes_or_no(each.domain);
+    if yes_no && !picks.is_empty() || !yes_no && !accepted.is_empty() {
+        return Err("invalid choice-for-each progress".into());
+    }
     let named = match each.decider {
         Some(expression) => Some(txn.control_players(task, expression)?),
         None => None,
@@ -372,6 +422,16 @@ fn validate_each_stage(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
                     && (seat < current || *at > 0)
                     && earlier.is_none_or(|earlier| seat >= earlier) =>
             {
+                earlier = Some(seat)
+            }
+            _ => return Err("invalid choice-for-each progress".into()),
+        }
+    }
+    // CR 608.2d: only earlier members said yes, each once, in APNAP order.
+    let mut earlier = None;
+    for player in accepted {
+        match position(player) {
+            Some(seat) if seat < current && earlier.is_none_or(|earlier| seat > earlier) => {
                 earlier = Some(seat)
             }
             _ => return Err("invalid choice-for-each progress".into()),

@@ -732,7 +732,14 @@ fn optional_node(task: &kir::Task, node: &Node) -> Offer {
             }
             offer("Pay this cost?", "Pay", "Don't pay")
         }
-        Node::Optional { node, .. } => {
+        // CR 608.2d: "each player may [act]" asks each member the same.
+        Node::Optional { node, .. }
+        | Node::Choose {
+            chooser: ChoiceBy::Each { .. },
+            domain: ChoiceDomain::Players { .. },
+            body: node,
+            ..
+        } => {
             let (prompt, yes, no) = action_words(first_step(node));
             offer(prompt, yes, no)
         }

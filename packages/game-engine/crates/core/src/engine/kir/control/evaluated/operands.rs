@@ -583,7 +583,7 @@ fn read_in_seq(
         return Err("step result does not dominate its reader".into());
     }
     let node = nodes.get(step as usize).ok_or("missing step producer")?;
-    let (verb, child) = if node.projects_number() {
+    let (verb, child) = if node.projects_number() || node.projects_players() {
         (None, None)
     } else {
         let (signature, child) = kir::step_producer(node).ok_or("missing step producer")?;
