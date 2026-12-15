@@ -225,8 +225,14 @@ pub(super) fn transfer(
     } else {
         return Err(step("move-counters", "from"));
     };
-    let to = Ref::Target {
-        slot: printed_target(cx, &e.to, TargetRequirement::Permanent)?,
+    // CR 608.2c: "that creature" names the one permanent the pronoun
+    // names, as a placement's recipient does.
+    let to = if matches!(&*e.to, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
+        referent::permanent(cx, &e.to)?
+    } else {
+        Ref::Target {
+            slot: printed_target(cx, &e.to, TargetRequirement::Permanent)?,
+        }
     };
     match &*e.counter {
         Kind::CounterSpec(spec) => Ok(cx.act(Verb::TransferCounters {

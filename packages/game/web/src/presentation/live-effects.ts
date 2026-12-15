@@ -63,12 +63,14 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
   const ends = effectDuration(effect, names, source.name);
   const said = effectBody(effect, names, source.name);
   const card = (handle: string) => names.card?.(handle) ?? handle;
+  // An effect on its own source alone reads "→ itself", not its name twice.
+  const own = effect.origin.source.current, itself = !!own && said.cards?.length === 1 && said.cards[0] === own && said.affects === names.object(own);
   return {
     id: effect.handle,
     text: said.text,
     source,
     by: byOther(effect.origin.controller, names),
-    affects: said.affects ?? null,
+    affects: itself ? 'itself' : said.affects ?? null,
     ends: ends.ends,
     endsLabel: ends.label,
     duration: ends.inline,

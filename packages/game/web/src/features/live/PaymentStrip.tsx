@@ -61,11 +61,11 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   const tapText = [...full.colored.filter(c => c.at === null).map(c => c.color), full.generic > 0n && `${full.generic} generic`].filter(Boolean).join(', ');
   const showPrinted = symbols.length > 0 && (choices.length > 0 || !!base?.mana_cost_x || reduction > 0n || !!spell?.flashback || hasChosenCosts);
   const remaining = paid && [due(paid) > 0n && `${due(paid)} generic`, ...paid.remaining.colored, paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
-  const description = [showPrinted && symbols.map(s => `{${s}}`).join(''), costText(shape.cost), tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
+  const description = [showPrinted && symbols.map(s => `{${s}}`).join(''), showPrinted && reduction > 0n && `${reduction} reduction`, costText(shape.cost), tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
     life && `${life} life`, !paid ? 'checking' : paid.covered ? !committed?.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', ');
   return <span className={styles.cost} role="img" aria-label={description}>
     {showPrinted && <>{symbols.map((symbol, i) => <PlayCostPip key={i} symbol={symbol} />)}
-      {reduction > 0n && <span>−{String(reduction)} reduction</span>} →</>}
+      {reduction > 0n && <span>−{String(reduction)}<span className={styles.word}> reduction</span></span>} →</>}
     {genericPip(generic, 0n, committed, projected, baseTaps)}
     {full.colored.map(({ color, at }, i) => <PlayCostPip key={i} symbol={color}
       fill={at === null || committed?.colored[at] ? [{ color, percent: 100 }] : []}

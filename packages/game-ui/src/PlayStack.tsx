@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
-import { useDrop } from './play-drop.tsx';
+import { useDrop } from './play-drag.tsx';
 import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
 import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
@@ -127,7 +127,7 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
   const point = (e: { target: EventTarget }) => onPoint((e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null);
   // Triggers being ordered count with the stack, as the peek counts them.
   const count = cards.length + (order?.cards.length ?? 0);
-  return <div ref={section} id={id} role="region" className={styles.stack} {...drop.state} {...drop.handlers} aria-label={`Stack, ${count} ${count === 1 ? 'object' : 'objects'}`} data-play-stack=""
+  return <div ref={section} id={id} role="region" className={styles.stack} {...drop.state} aria-label={`Stack, ${count} ${count === 1 ? 'object' : 'objects'}`} data-play-stack=""
     onKeyDown={keyDown} onPointerOver={point} onFocus={point} onPointerLeave={() => onPoint(null)} onBlur={() => onPoint(null)}>
     <header className={styles.head}>
       <h2 className={styles.title}>Stack <span className={styles.count}>{count}</span></h2>
@@ -546,7 +546,7 @@ export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle 
   const name = top ? `${stackName(top)}${top.onStack?.copy ? ' · copy' : ''}` : null;
   const count = zone.cards.length + (order?.cards.length ?? 0);
   const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
-  return <div ref={drop.ref} className={styles.peek} {...drop.state} {...drop.handlers} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>
+  return <div ref={drop.ref} className={styles.peek} {...drop.state} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>
     <button ref={button} type="button" className={styles.peekButton} disabled={!busy} aria-expanded={busy ? open : undefined}
       aria-controls={open ? list : undefined} aria-label={busy ? `Stack, ${count} ${count === 1 ? 'object' : 'objects'}${name ? `: ${name} on top` : ''}${wants ? ', choice waiting' : ''}` : 'Stack, empty'}
       title={name ?? undefined} onClick={(e) => onToggle(e.detail === 0)}>
