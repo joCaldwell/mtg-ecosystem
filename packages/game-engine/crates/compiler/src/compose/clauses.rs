@@ -107,7 +107,8 @@ fn keyword_followup<'a>(node: &kir::Node, reminders: &'a [String]) -> Option<&'a
 
 /// CR 113.10: a block with exactly one grant site, a quoted grant, and one
 /// quoted ability labels that grant with the text between its quote marks.
-/// Keyword, spell-rule and emblem grants are sites with no clause.
+/// Keyword grants are not sites (they have no quote marks); spell-rule and
+/// emblem grants are sites with no clause.
 fn grants<'a>(
     definition: &'a Definition,
     labels: &'a SourceLabels,
@@ -160,8 +161,8 @@ fn grants<'a>(
     })
 }
 
-/// The ability-adding changes of `changes`: a quoted grant's key, or none
-/// for a keyword grant.
+/// The quoted-grant changes of `changes`, by key. A keyword grant never
+/// competes for the block's quoted ability, so it is not a site.
 fn change_sites(
     changes: &[Change],
     at: impl Fn(u32) -> ClauseAt,
@@ -171,7 +172,6 @@ fn change_sites(
         .enumerate()
         .filter_map(move |(c, change)| match change {
             Change::GrantAbility { .. } => Some(Some(at(c as u32))),
-            change if change.grants_keywords() => Some(None),
             _ => None,
         })
 }
