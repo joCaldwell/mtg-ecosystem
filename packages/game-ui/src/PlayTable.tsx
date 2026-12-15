@@ -56,7 +56,7 @@ export interface PlayTableProps {
   stackDots?: readonly PlayStackDot[] | null | undefined;
   /** The current turn, any value that changes when it does: the dice tray
    * keys its roll to it. */
-  stackTurn?: unknown;
+  turn?: unknown;
   /** A host panel over the table, such as a zone viewer. */
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
@@ -120,7 +120,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -662,7 +662,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
   const stack = model.stack;
-  // The stack shows in the drawer only while the player opens it from its peek.
+  // The stack shows in the drawer only while its list is open: from the peek,
+  // or by itself for triggers to order or a choice among stack objects.
   const busy = Boolean(!opening && stack && (stack.cards.length > 0 || (stackOrder?.cards.length ?? 0) > 0));
   const listed = stack && peeking && listOpen && busy ? stack : null;
   const listedRef = useRef(listed);
@@ -820,7 +821,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           <div className={styles.piles} data-dim={board && !piles.every((pile) => pile.seat === board.id) ? '' : undefined}>{piles.map((pile) => <PileView key={pile.id} pile={pile}
             open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
-        {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId} turn={stackTurn}
+        {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId} turn={turn}
           onLand={(id) => {
             setLandedDiceId(id);
             if (rollNotice?.outcome.id === id) rollNotice.onLand?.(id);

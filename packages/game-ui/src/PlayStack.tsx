@@ -77,8 +77,8 @@ function subline(card: PlayCard): ReactNode {
  * first" to "Resolves last". ↑↓ walk the objects; Enter opens one's menu. */
 export function PlayStack({ zone, order, action, dots, onPoint, id }: {
   zone: PlayZone;
-  /** The section's element id, for a control that opens it. */
-  id?: string | undefined;
+  /** The section's element id, for the peek that opens it. */
+  id: string;
   order?: PlayStackOrder | null | undefined;
   /** A control in the header, such as the playtester's "Resolve top". */
   action?: ReactNode;
@@ -139,8 +139,6 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
       {action}
     </header>
     {order && order.cards.length > 0 && <OrderList order={order} />}
-    {/* Held open after it empties, it says so rather than standing blank. */}
-    {count === 0 && <p className={styles.empty}>Stack empty</p>}
     {top && <div className={styles.top} style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
       <span className={styles.edge} aria-hidden="true" />
       <span className={styles.topCard}>
