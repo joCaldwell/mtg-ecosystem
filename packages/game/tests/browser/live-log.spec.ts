@@ -149,7 +149,6 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(panel.getByRole('group', { name: 'Seat 2' }).filter({ hasText: 'Lost 2 life (38)' })).toHaveCount(1);
   await expect(panel).toContainText('Cast Yargle and Multani from the command zone');
   await expect(panel).toContainText('Attacked Seat 2 with Isamaru, Hound of Konda');
-  await expect(panel).toContainText('Lost 2 life (38)');
   await expect(panel).toContainText('Rolled a d20: 14');
   await shoot('live-log-open');
   // A folded turn keeps its row: label and what it played.

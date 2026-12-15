@@ -709,8 +709,7 @@ test('Scry 3: keys and a drag reorder and move cards, View table and back keep t
   await expect.poll(order).toEqual([`T:${b}`, `T:${c}`, `B:${a}`]);
   // A card let go above the next slot takes it, sliding down from where it was let go.
   const face = (id?: string) => page.locator(`[data-stage-card="${id}"] [data-face]`);
-  const settled = () => page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.id === 'stage-flow').map((a) => a.finished)));
-  await settled();
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.id === 'stage-flow').map((a) => a.finished)));
   const [from, to] = [(await face(b).boundingBox())!, (await face(c).boundingBox())!];
   await page.mouse.move(from.x + 20, from.y + 20);
   await page.mouse.down();
