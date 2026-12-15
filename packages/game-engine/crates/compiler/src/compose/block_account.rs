@@ -1056,8 +1056,8 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         E::Variant27(manifest) => manifest.effect == ast::EffectVariant27Effect::Manifest,
         // CR 701.62a.
         E::ManifestDread(_) => true,
-        // CR 601.2d: a fixed count distributed among targets, no riders.
-        E::DistributeCounters(distribute) => crate::rules::plain_distribution(distribute),
+        // CR 601.2d, 608.2d: a count distributed among targets or chosen permanents; "you may" peels.
+        E::DistributeCounters(distribute) => crate::rules::unqualified_distribution(distribute),
         _ => matches!(
             effect,
             E::Explore(_)

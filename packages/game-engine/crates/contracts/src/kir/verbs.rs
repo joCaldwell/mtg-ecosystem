@@ -1614,12 +1614,13 @@ pub enum Verb {
         on: SetExpr,
         designation: ObjectDesignation,
     },
-    /// CR 122.5: remove and place in one action.
+    /// CR 122.5, 608.2f: remove from `from` and place on each of `to` in
+    /// one action; `amount` is fixed or each recipient's divided share.
     TransferCounters {
         from: Ref,
-        to: Ref,
+        to: SetExpr,
         counter: CounterSelection,
-        amount: Quantity,
+        amount: Amount,
     },
     /// CR 122.1, 609.3: remove up to the specified count from a legal target.
     /// `counter: None` is every kind; `amount: None` is all of them. Over

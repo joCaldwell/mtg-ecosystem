@@ -814,6 +814,9 @@ struct Walk<'a, 'e> {
     /// `Node::performed_once_at`); a durable result there is admitted only
     /// when it saves the chosen colors ([`ColorsValue::Chosen`]).
     value_choice: Option<u32>,
+    /// CR 608.2d: the variable of the innermost resolution division whose
+    /// body places (or moves) each chosen member's share.
+    division: Option<u32>,
     out: DerivedRequirements,
 }
 
@@ -1060,6 +1063,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             iterated: false,
             random_value: false,
             value_choice: None,
+            division: None,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -1100,6 +1104,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             iterated: false,
             random_value: false,
             value_choice: None,
+            division: None,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -2145,6 +2150,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            // CR 608.2d: read only as a division's per-recipient counter
+            // amount (`Counters::operands`).
+            Amount::Share { .. } => scope("divided share outside its division's placement"),
             Amount::Count { set } => {
                 // CR 400.2, 402.3, 401.2: the size of a hand or library is
                 // public, which cards it holds is not. A filtered count of a
@@ -4932,7 +4940,8 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }
-                (ChoiceBy::Each { .. }, _) => {
+                (ChoiceBy::Each { .. }, _)
+                | (ChoiceBy::Decision { .. }, ChoiceDomain::Division { .. }) => {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }
                 (

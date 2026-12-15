@@ -11,6 +11,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 mod attach;
+mod divide;
 mod each;
 mod execution;
 mod inspect;
@@ -60,6 +61,9 @@ enum Binding {
     /// CR 107.3f: the X a payer chose as they started a resolution
     /// payment, never negative.
     Number(Quantity),
+    /// CR 608.2d: a resolution division's chosen members, in offer order,
+    /// each with its share of at least one.
+    Shares(Vec<(ObjectId, Quantity)>),
 }
 
 /// CR 705.2: how a flipped coin came up and, for a called flip, the call
@@ -153,6 +157,18 @@ pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
         Some(Binding::Number(value)) => Ok(value.clone()),
         _ => Err("amount variable has no number binding".into()),
     }
+}
+
+/// CR 608.2d: the share the division bound to `id` gave `object`.
+pub(super) fn bound_share(task: &Task, id: u32, object: ObjectId) -> Result<Quantity, String> {
+    let Some(Binding::Shares(shares)) = task.bindings.get(&id) else {
+        return Err("amount variable has no division binding".into());
+    };
+    shares
+        .iter()
+        .find(|(member, _)| *member == object)
+        .map(|(_, share)| share.clone())
+        .ok_or_else(|| "recipient has no divided share".into())
 }
 
 /// CR 608.2h: the one member a player filter bound to `id`.
@@ -293,6 +309,16 @@ enum AskKind {
     ScalarPayment {
         payer: PlayerId,
         amount: Quantity,
+    },
+    /// CR 608.2d: divide `total` among any number of the `candidates`,
+    /// each chosen one receiving at least one. With `up_to` the chooser
+    /// first names the total, from 0 to `total`.
+    Divide {
+        chooser: PlayerId,
+        candidates: Vec<ObjectId>,
+        total: Quantity,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        up_to: bool,
     },
     /// CR 608.2d: any number of the live `candidates`, chosen together.
     #[serde(rename = "choose_players")]
@@ -790,7 +816,8 @@ impl Task {
             | Stage::Ask(AskKind::Value { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })
             | Stage::Ask(AskKind::PickInspected { chooser, .. })
-            | Stage::Ask(AskKind::PickPlayers { chooser, .. }) => Some(chooser),
+            | Stage::Ask(AskKind::PickPlayers { chooser, .. })
+            | Stage::Ask(AskKind::Divide { chooser, .. }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. })
             | Stage::Ask(AskKind::Vote { ref remaining, .. }) => remaining.first().copied(),
             Stage::Ask(AskKind::Each {

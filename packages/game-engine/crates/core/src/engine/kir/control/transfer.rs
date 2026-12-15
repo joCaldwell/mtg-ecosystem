@@ -1,7 +1,7 @@
 //! CR 122.5, 608.2b: prove both ends against one prior on every retry.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{CounterKind, CounterSelection};
+use mtg_contracts::kir::{Amount, CounterKind, CounterSelection};
 
 impl RulesTxn {
     #[inline]
@@ -46,13 +46,16 @@ fn revalidate_transfer_departure(txn: &mut RulesTxn) -> Result<(), String> {
 }
 
 impl Task {
-    /// CR 122.5: the live ends of `verb` and the kinds it can move now,
-    /// read from its operands so an optional can ask before it runs.
+    /// CR 122.5, 608.2f: the live origin of `verb`, each recipient that
+    /// can have counters with its amount, and the kinds the origin can
+    /// move to all of them now; a recipient that cannot is left out, so
+    /// its counters stay on the origin. Read from the operands so an
+    /// optional can ask before it runs.
     fn transfer_kinds(
         &self,
         txn: &RulesTxn,
         verb: &Verb,
-    ) -> Result<Option<(ObjectId, ObjectId, Vec<CounterKind>)>, String> {
+    ) -> Result<Option<(ObjectId, Vec<(ObjectId, Quantity)>, Vec<CounterKind>)>, String> {
         let Verb::TransferCounters {
             from,
             to,
@@ -62,34 +65,45 @@ impl Task {
         else {
             return Err("missing counter transfer verb".into());
         };
-        let resolve = |object| -> Result<Option<ObjectId>, String> {
-            Ok(match txn.evaluated_object(self, object)? {
-                Resolved::Present(id)
-                    if txn.is_battlefield_object(id) && txn.counter_recipient(id) =>
-                {
-                    Some(id)
-                }
-                _ => None,
-            })
+        let from = match txn.evaluated_object(self, from)? {
+            Resolved::Present(id) if txn.is_battlefield_object(id) && txn.counter_recipient(id) => {
+                id
+            }
+            _ => return Ok(None),
         };
-        let (Some(from), Some(object)) = (resolve(from)?, resolve(to)?) else {
-            return Ok(None);
-        };
-        if from == object {
+        let mut credits = vec![];
+        let mut total = Quantity::zero();
+        for object in txn.counter_recipients(self, to)? {
+            if object == from || !txn.is_battlefield_object(object) {
+                continue;
+            }
+            let share = match amount {
+                Amount::Share { var } => bound_share(self, *var, object)?,
+                amount => match txn.evaluated_amount(self, amount)? {
+                    Resolved::Present(amount) => amount,
+                    Resolved::Absent(_) => return Ok(None),
+                },
+            };
+            if share > Quantity::zero() {
+                total.add(&share);
+                credits.push((object, share));
+            }
+        }
+        if credits.is_empty() {
             return Ok(None);
         }
         let source = txn.current(from)?;
         let kinds = source
             .counter_kinds()
             .filter(|kind| {
-                source.counter_count(kind) >= *amount
+                source.counter_count(kind) >= total
                     && match counter {
                         CounterSelection::Named(named) => kind == named,
                         CounterSelection::Chosen { .. } => true,
                     }
             })
             .collect();
-        Ok(Some((from, object, kinds)))
+        Ok(Some((from, credits, kinds)))
     }
 
     /// CR 122.5, 608.2d: whether `verb` can move a counter now.
@@ -100,10 +114,10 @@ impl Task {
     }
 
     fn transfers(&self, txn: &RulesTxn) -> Result<Vec<CounterTransfer>, String> {
-        let (Node::Do(verb @ Verb::TransferCounters { amount, .. }), _) = txn.node_at(self)? else {
+        let (Node::Do(verb @ Verb::TransferCounters { .. }), _) = txn.node_at(self)? else {
             return Err("missing counter transfer verb".into());
         };
-        let Some((from, object, kinds)) = self.transfer_kinds(txn, verb)? else {
+        let Some((from, credits, kinds)) = self.transfer_kinds(txn, verb)? else {
             return Ok(vec![]);
         };
         let origin = txn.step_instance(self)?;
@@ -112,11 +126,14 @@ impl Task {
             .map(|counter| CounterTransfer {
                 origin: origin.clone(),
                 from,
-                credit: CounterPlacementMember {
-                    object,
-                    counter,
-                    amount: amount.clone(),
-                },
+                credits: credits
+                    .iter()
+                    .map(|(object, amount)| CounterPlacementMember {
+                        object: *object,
+                        counter: counter.clone(),
+                        amount: amount.clone(),
+                    })
+                    .collect(),
             })
             .collect())
     }
@@ -126,7 +143,7 @@ impl Task {
             .child(0)
             .transfers(txn)?
             .into_iter()
-            .map(|t| t.credit.counter)
+            .filter_map(|t| t.credits.first().map(|credit| credit.counter.clone()))
             .collect())
     }
 
@@ -145,10 +162,11 @@ impl Task {
                 counter
             }
         };
-        Ok(self
-            .transfers(txn)?
-            .into_iter()
-            .find(|t| &t.credit.counter == kind))
+        Ok(self.transfers(txn)?.into_iter().find(|t| {
+            t.credits
+                .first()
+                .is_some_and(|credit| &credit.counter == kind)
+        }))
     }
 
     pub(super) fn start_transfer(mut self, txn: &mut RulesTxn, block: u32) -> Result<(), String> {
@@ -157,7 +175,7 @@ impl Task {
         };
         let frame = txn.kernel_root()?.clone();
         let cause = txn.instruction_cause(&frame, block)?;
-        let members = vec![transfer.credit.clone()];
+        let members = transfer.credits.clone();
         self.stage = Stage::Step(StepProgress::Transfer {
             transfer: Box::new(transfer),
         });
@@ -183,7 +201,7 @@ impl Task {
         let (_, block) = txn.node_at(self)?;
         if tx.action.is_some()
             || tx.has_players()
-            || tx.members.as_slice() != std::slice::from_ref(&transfer.credit)
+            || tx.members != transfer.credits
             || self.pending_transfer() != Some(transfer)
             || self.selected_transfer(txn)?.as_ref() != Some(transfer)
             || tx.cause != txn.instruction_cause(txn.kernel_root()?, block)?
@@ -198,36 +216,21 @@ impl Task {
         txn: &mut RulesTxn,
         transfer: CounterTransfer,
         occurrences: &[OccurrenceResult],
-        mut actuals: impl Iterator<Item = &'a Actual>,
+        actuals: impl Iterator<Item = &'a Actual>,
     ) -> Result<(), String> {
-        let [removed, placed] = occurrences else {
-            return Err("expected both transfer occurrences".into());
+        let [removed, placed @ ..] = occurrences else {
+            return Err("expected every transfer occurrence".into());
         };
-        // CR 122.5, 614.1: with no replacement the credit settles at the
-        // moved amount, so the batch keeps no quantity row for it.
-        let unreplaced;
-        let application = match placed.quantities.as_slice() {
-            [application] => application,
-            [] => {
-                unreplaced = replacement::QuantityApplication {
-                    holder: Some(transfer.credit.object),
-                    player: None,
-                    counter: Some(transfer.credit.counter.clone()),
-                    original: transfer.credit.amount.clone(),
-                    amount: transfer.credit.amount.clone(),
-                    applied: vec![],
-                };
-                &unreplaced
-            }
-            _ => return Err("missing transfer application".into()),
-        };
-        let debit = actuals.next().ok_or("missing transfer debit")?;
-        let credit = actuals.next();
+        if placed.len() != transfer.credits.len() {
+            return Err("expected one occurrence per transfer credit".into());
+        }
+        let mut actuals = actuals.peekable();
+        let counter = &transfer.credits[0].counter;
         let check =
             |actual: &Actual, holder: ObjectId, placers: &[PlayerId]| -> Result<Quantity, String> {
                 let change = actual.counters().ok_or("missing transfer balance")?;
                 if !matches!(change.holder,CounterHolder::Object {object,..} if object==holder)
-                    || change.counter != transfer.credit.counter
+                    || change.counter != *counter
                     || change.placed_by != placers
                     || change.current != txn.current(holder)?.counter_count(&change.counter)
                 {
@@ -235,26 +238,51 @@ impl Task {
                 }
                 Ok(change.delta())
             };
+        let debit = actuals.next().ok_or("missing transfer debit")?;
         let debit_delta = check(debit, transfer.from, &[])?;
+        if debit.id.occurrence != removed.id || !removed.quantities.is_empty() {
+            return Err("invalid transfer debit".into());
+        }
         let player = txn.entry(transfer.origin.stack)?.controller;
-        if actuals.next().is_some()
-            || debit.id.occurrence != removed.id
-            || !removed.quantities.is_empty()
-            || credit
-                .map(|row| check(row, transfer.credit.object, &[player]))
+        let mut credits = Vec::with_capacity(placed.len());
+        for (addition, placed) in transfer.credits.iter().zip(placed) {
+            // CR 122.5, 614.1: with no replacement the credit settles at
+            // the moved amount, so the batch keeps no quantity row for it.
+            let application = match placed.quantities.as_slice() {
+                [application] => application.clone(),
+                [] => replacement::QuantityApplication {
+                    holder: Some(addition.object),
+                    player: None,
+                    counter: Some(addition.counter.clone()),
+                    original: addition.amount.clone(),
+                    amount: addition.amount.clone(),
+                    applied: vec![],
+                },
+                _ => return Err("missing transfer application".into()),
+            };
+            let credit = actuals.next_if(|actual| actual.id.occurrence == placed.id);
+            if credit
+                .map(|row| check(row, addition.object, &[player]))
                 .transpose()?
                 .unwrap_or_default()
                 != application.amount
-        {
-            return Err("invalid transfer balances".into());
+            {
+                return Err("invalid transfer balances".into());
+            }
+            credits.push(CounterCreditReceipt {
+                destination: placed.id.clone(),
+                credit: credit.map(|a| a.id.clone()),
+                application,
+            });
+        }
+        if actuals.next().is_some() {
+            return Err("surplus transfer balances".into());
         }
         let receipt = Box::new(CounterTransferReceipt {
             transfer,
             debit: debit.id.clone(),
             debit_delta,
-            destination: placed.id.clone(),
-            credit: credit.map(|a| a.id.clone()),
-            application: application.clone(),
+            credits,
         });
         if !receipt.valid() {
             return Err("invalid counter transfer lineage".into());

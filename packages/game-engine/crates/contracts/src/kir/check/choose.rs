@@ -494,6 +494,64 @@ impl Walk<'_, '_> {
                 self.bound.pop();
                 result
             }
+            // CR 608.2d: the controller divides a total among any number of
+            // the matching permanents as the instruction resolves; the body
+            // puts (or moves, CR 122.5) each chosen member's share.
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::Decision { player: chooser },
+                domain: ChoiceDomain::Division { among, total, .. },
+                body,
+            } => {
+                self.control_player(chooser, true)?;
+                self.control_set(among)?;
+                self.amount(total)?;
+                let pool = SetExpr::Pool {
+                    pool: Ref::BoundVar { id: *var },
+                };
+                let share = Amount::Share { var: *var };
+                let places = match body.as_ref() {
+                    Node::Do(Verb::PutCounters { parts }) => {
+                        matches!(parts.as_slice(), [part] if part.on == pool && part.amount == share)
+                    }
+                    Node::Do(Verb::TransferCounters {
+                        to,
+                        amount,
+                        counter: CounterSelection::Named(_),
+                        ..
+                    }) => *to == pool && *amount == share,
+                    _ => false,
+                };
+                if !places {
+                    return kind("a division places each chosen member's share");
+                }
+                if !self.scan {
+                    if !chooser.is_you() {
+                        return unaudited("division needs its controller");
+                    }
+                    if !matches!(
+                        among,
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            ..
+                        }
+                    ) {
+                        return unaudited("division among permanents");
+                    }
+                    if total.as_fixed().is_some_and(Quantity::is_negative) {
+                        return kind("negative division total");
+                    }
+                    self.audit_verb_amount(total)?;
+                }
+                self.bind(*var, RefKind::Pool)?;
+                self.permanent_choices.push((*var, among.clone(), false));
+                let outer = self.division.replace(*var);
+                let result = self.nested(body, true);
+                self.division = outer;
+                self.permanent_choices.pop();
+                self.bound.pop();
+                result
+            }
             _ => unaudited("not a resolution choice"),
         }
     }
