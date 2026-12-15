@@ -25,6 +25,7 @@
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
+//!   `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
 //!   `can_cast[_grant] <c>=<y|n|text=mana[=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
@@ -1070,6 +1071,13 @@ fn check_one(g: &Game, raw: &str) {
     let context = || g.observe_seat(parse_u8(arg)).decision_context.unwrap();
     let obj = || g.current(resolve_obj(g, arg)).unwrap();
     let permission = |name: &str| (name != "-").then(|| oracle_id(&g.prepared.catalog, name));
+    let keywords = |s: &str| -> Vec<_> {
+        if s == "-" {
+            vec![]
+        } else {
+            items(s).map(parse_keyword).collect()
+        }
+    };
     match key {
         "life" => {
             let seat = parse_u8(arg);
@@ -1235,27 +1243,26 @@ fn check_one(g: &Game, raw: &str) {
         "kw" => {
             let mut got = g.current_keywords(resolve_obj(g, arg));
             got.sort();
-            let mut want: Vec<KeywordAbility> = if rhs == "-" {
-                Vec::new()
-            } else {
-                items(rhs).map(parse_keyword).collect()
-            };
+            let mut want = keywords(rhs);
             want.sort();
             assert_eq!(got, want, "{raw}");
         }
-        "has_kw" => {
-            let kw = parse_keyword(rhs);
-            assert!(
-                g.current_keywords(resolve_obj(g, arg)).contains(&kw),
-                "{raw}"
-            );
+        "kw_changes" => {
+            let view = g.observe_seat(0).view;
+            let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
+            let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
+            match &row.keyword_changes {
+                None => assert_eq!(rhs, "-", "{raw}"),
+                Some(changes) => {
+                    let (gained, lost) = rhs.split_once('/').expect("gained/lost");
+                    assert_eq!(changes.gained, keywords(gained), "{raw}");
+                    assert_eq!(changes.lost, keywords(lost), "{raw}");
+                }
+            }
         }
-        "no_kw" => {
-            let kw = parse_keyword(rhs);
-            assert!(
-                !g.current_keywords(resolve_obj(g, arg)).contains(&kw),
-                "{raw}"
-            );
+        "has_kw" | "no_kw" => {
+            let got = g.current_keywords(resolve_obj(g, arg));
+            assert_eq!(got.contains(&parse_keyword(rhs)), key == "has_kw", "{raw}");
         }
         "col" => {
             let got = g.characteristics(resolve_obj(g, arg)).unwrap().colors;

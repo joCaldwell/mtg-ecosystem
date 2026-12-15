@@ -480,11 +480,11 @@ const RESTRICTION_WORDS: Record<string, string> = {
 };
 
 /** What core states about a permanent now and its printed card cannot show:
- * its current keywords (CR 613.1f), granted abilities (CR 113.10a), combat
+ * keyword changes (CR 613.1f, 707.2), granted abilities (CR 113.10a), combat
  * restrictions, an activation ban and a choice made as it entered. */
 function objectState(object: VisibleObject, name: (player: number) => string): string[] {
-  const live = object.zone.zone === 'battlefield' || object.zone.zone === 'stack';
-  const keywords = live ? keywordText(object.keywords ?? []) : null;
+  const gained = keywordText(object.keyword_changes?.gained ?? []);
+  const lost = keywordText(object.keyword_changes?.lost ?? []);
   // Core's granting lines (CR 113.10a); a count by kind while any lacks one.
   const grants = object.granted_abilities ?? [];
   // Identical lines (two grantors of one name) show once, counted.
@@ -495,7 +495,8 @@ function objectState(object: VisibleObject, name: (player: number) => string): s
   if ([...said.values()].reduce((a, n) => a + n, 0) < grants.length) for (const grant of grants) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
-    keywords ? `Keywords now: ${keywords}` : null,
+    gained ? `Gained: ${gained}` : null,
+    lost ? `Lost: ${lost}` : null,
     ...(granted.size ? [] : lines),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
