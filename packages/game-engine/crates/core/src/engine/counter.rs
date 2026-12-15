@@ -201,6 +201,12 @@ fn validate_counter_outcome(
                 {
                     txn.bound_object_target(entry, *slot as usize).copied()
                 }
+                // CR 603.7c: the incarnation the trigger event named.
+                mtg_contracts::kir::Ref::EventObject { role } => entry
+                    .kind
+                    .event_binding()
+                    .ok()?
+                    .captured_object_at_match(*role),
                 _ => None,
             };
             if !receipt.valid()

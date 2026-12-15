@@ -20,7 +20,7 @@ export type { PlayPanelNames } from './PlayPanel.tsx';
 export { PlayLog } from './PlayLog.tsx';
 export type { PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn, PlayLogWord } from './PlayLog.tsx';
 export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEffects, effectSubline } from './PlayEffects.tsx';
-export { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
+export { usePlay } from './play-context.ts';
 export type * from './play-model.ts';
 export { Gallery, GalleryBar } from './Gallery.tsx';
 export { GALLERY_DISPLAY, galleryDisplay, type GalleryDisplay } from './gallery-display.ts';

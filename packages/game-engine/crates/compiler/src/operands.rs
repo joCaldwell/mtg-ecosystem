@@ -293,7 +293,7 @@ pub(crate) enum Shape {
 }
 
 impl Shape {
-    fn holds(self, filter: &ast::ObjectFilter) -> bool {
+    pub(crate) fn holds(self, filter: &ast::ObjectFilter) -> bool {
         let allowed: &[&str] = match self {
             Self::Event => &[
                 "properties",
@@ -2918,27 +2918,10 @@ pub(crate) fn zone_change_history(
             }
             (HistoryZone::Any, HistoryZone::Battlefield)
         }
+        // The candidate sits in its owner's graveyard (CR 404.1), so a
+        // printed destination owner must be the set's own.
         (Event::Dies | Event::PutIntoZone, Some(set)) => {
-            let from_battlefield = matches!(
-                from.as_deref(),
-                Some(ast::ObjectFilterZoneChangeHistoryFrom::ZoneRef(zone))
-                    if zone.zone == ast::Zone::Battlefield
-                        && zone.position.is_none()
-                        && zone.depth.is_none()
-                        && zone.owner.is_none()
-            );
-            // The candidate sits in its owner's graveyard (CR 404.1), so a
-            // printed destination owner must be the set's own.
-            let to_graveyard = match to.as_deref() {
-                None => *event == Event::Dies,
-                Some(zone) => {
-                    zone.zone == ast::Zone::Graveyard
-                        && zone.position.is_none()
-                        && zone.depth.is_none()
-                        && (zone.owner.is_none() || zone.owner == set.owner)
-                }
-            };
-            if !from_battlefield || !to_graveyard {
+            if !crate::compose::departure(history, set.owner.as_deref()) {
                 return Err(unsupported("route"));
             }
             (HistoryZone::Battlefield, HistoryZone::Graveyard)
@@ -3666,6 +3649,9 @@ pub(crate) fn lower_count_with(
     lower: impl FnOnce(&ast::ObjectFilter) -> Result<Pred, Failure>,
 ) -> Result<Amount, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    if let Some(departures) = crate::compose::departures(of)? {
+        return Ok(departures);
+    }
     let mut filter = of.clone();
     let zone = match filter.zone.take().as_deref() {
         None
@@ -3754,29 +3740,32 @@ pub(crate) fn lower_each_filter(
         .zone
         .as_deref()
         .is_none_or(|zone| zone.zone == ast::Zone::Battlefield);
-    let count = lower_count_with(&filter, context, None, |filter| {
-        let mut pred = if board {
-            board_filter(filter, context, false)?
-        } else {
-            lower_filter(filter, context)?
-        };
-        if let Some(alternatives) = any {
-            if alternatives.is_empty()
-                || alternatives
-                    .iter()
-                    .any(|item| only_field(item) != Some("subtypes"))
-            {
-                return Err(operand("filter", "any_of"));
+    let count = match crate::compose::departures(printed)? {
+        Some(departures) => departures,
+        None => lower_count_with(&filter, context, None, |filter| {
+            let mut pred = if board {
+                board_filter(filter, context, false)?
+            } else {
+                lower_filter(filter, context)?
+            };
+            if let Some(alternatives) = any {
+                if alternatives.is_empty()
+                    || alternatives
+                        .iter()
+                        .any(|item| only_field(item) != Some("subtypes"))
+                {
+                    return Err(operand("filter", "any_of"));
+                }
+                pred.0.push(Atom::AnyOf {
+                    alternatives: alternatives
+                        .iter()
+                        .map(lower_card_filter)
+                        .collect::<Result<_, _>>()?,
+                });
             }
-            pred.0.push(Atom::AnyOf {
-                alternatives: alternatives
-                    .iter()
-                    .map(lower_card_filter)
-                    .collect::<Result<_, _>>()?,
-            });
-        }
-        Ok(pred)
-    })?;
+            Ok(pred)
+        })?,
+    };
     Ok(if factor == 1 {
         count
     } else {

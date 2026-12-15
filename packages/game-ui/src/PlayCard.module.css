@@ -92,7 +92,12 @@
 /* A card that takes the dragged cards (PlayAdapter.cardDrops): outlined,
    filled while the pointer is over it. */
 .card[data-eligible] { --game-ring: rgb(255 255 255 / .55); outline-style: dashed; }
-.card[data-target] { --game-ring: var(--game-accent); --game-ring-w: 3px; outline-style: solid; box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-target] { --game-ring: #ffd28b; --game-ring-w: 3px; outline-style: solid; box-shadow: 0 0 1rem #ffb34755, 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+/* A card that starts a drag takes touch for it, not for scrolling; while it
+   is in flight it stays faintly in place (play-drag.tsx). */
+.card[data-drag] { touch-action: none; }
+.card[data-drag-source] { opacity: .16; }
+.card[data-drag-landing] { opacity: 0; }
 .card[data-counting] { --game-ring: var(--game-accent); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* While any ring shows, it is the card's edge. */
 .card:is(:hover, :focus-visible, [data-selected], [data-current], [data-target], [data-counting], [data-candidate], [data-suggested], [data-eligible], [data-lit]) { --game-face-edge: transparent; }
