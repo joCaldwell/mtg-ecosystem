@@ -65,8 +65,8 @@ export function finishAnswer(undo: boolean): Answer {
 export function costWithTaps(cost: ManaCost, tapped: Produce['tapped'], printed: readonly string[]) {
   const order = (color: string) => { const i = printed.indexOf(color); return i < 0 ? printed.length : i; };
   const colored = [...cost.colored.map((color, at) => ({ color, at: at as number | null })),
-    ...tapped.flatMap(({ symbol }) => symbol && symbol !== 'generic' ? [{ color: symbol.color, at: null }] : [])];
-  return { colored: colored.sort((a, b) => order(a.color) - order(b.color)), generic: BigInt(tapped.filter(({ symbol }) => symbol === 'generic').length) };
+    ...tapped.flatMap(({ pay }) => pay && pay.symbol !== 'generic' ? [{ color: pay.symbol.color, at: null }] : [])];
+  return { colored: colored.sort((a, b) => order(a.color) - order(b.color)), generic: BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length) };
 }
 /** "{4}{G}{U}", core's exact generic amount included. */
 export function costText(cost: ManaCost): string {

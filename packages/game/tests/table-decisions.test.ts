@@ -145,7 +145,7 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
 });
 
 test('staged taps keep the printed order of the cost in the mana window', () => {
-  assert.deepEqual(costWithTaps({ generic: '2', colored: ['G'] }, [{ candidate: 4, symbol: { color: 'W' } }, { candidate: 3, symbol: 'generic' }], ['3', 'G', 'W']),
+  assert.deepEqual(costWithTaps({ generic: '2', colored: ['G'] }, [{ candidate: 4, pay: { via: 'convoke', symbol: { color: 'W' } } }, { candidate: 3, pay: { via: 'convoke', symbol: 'generic' } }], ['3', 'G', 'W']),
     { colored: [{ color: 'G', at: 0 }, { color: 'W', at: null }], generic: 1n });
 });
 

@@ -504,6 +504,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     mtg_contracts::kir::SpellRuleGift::CantBeCountered,
                                     SpellGift::CantBeCountered,
                                 ) => true,
+                                (
+                                    mtg_contracts::kir::SpellRuleGift::TapPayment { keyword },
+                                    SpellGift::TapPayment { keyword: saved },
+                                ) => keyword == saved,
                                 _ => false,
                             }
                             && txn.state.rules.original_seating.contains(caster)

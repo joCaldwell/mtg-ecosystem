@@ -1054,16 +1054,16 @@ fn complete_stack_payment(
         Some((term, _)) => txn.chosen_cost_attacks(&term.selected),
         None => vec![],
     };
-    // CR 601.2h, 602.2b, 701.21a, 702.51a. Retain the battlefield
-    // incarnation only for costs that can use it. Improvise also taps
-    // permanents, but never names them as convoking creatures.
-    let convokers = match cast.tap_payment.as_deref() {
-        Some(taps) if !taps.is_empty() && txn.stack_definition(&stack)?.convoke => taps
-            .iter()
-            .map(|&(object, _)| object)
-            .collect::<BTreeSet<_>>(),
-        _ => BTreeSet::new(),
-    };
+    // CR 601.2h, 602.2b, 701.21a, 702.51c. Retain the battlefield
+    // incarnation only for costs that can use it. An improvise tap never
+    // names its permanent as convoking.
+    let convokers = cast
+        .tap_payment
+        .iter()
+        .flatten()
+        .filter(|(_, pay)| pay.via == mtg_contracts::kir::TapKeyword::Convoke)
+        .map(|&(object, _)| object)
+        .collect::<BTreeSet<_>>();
     let sacrifices = payment.terms.iter().any(|bound| match &bound.term {
         CostTerm::Object {
             cost: ObjectCost::Source { action },

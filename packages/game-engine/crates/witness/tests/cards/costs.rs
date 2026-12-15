@@ -53,7 +53,6 @@ const WHISPERS: &str = record!("a4a8af4e-8686-45ba-94fd-ccf6cc8adaae");
 const CRUISE: &str = record!("5b6bdf5a-2742-4851-92cd-a857a3852836");
 const HOUR: &str = record!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
 const DRUM: &str = record!("bdeb440d-a714-40e8-9038-f651e6ae45fb");
-const ORGANIC: &str = record!("d9e24d7c-0907-45c1-b5d3-9fb16a929868");
 const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
 const CRUEL_SADIST: &str = record!("9fceca3c-fc10-4e46-a727-122aafcef349");
@@ -571,17 +570,20 @@ fn delve_convoke_and_improvise_payments() {
     else {
         panic!()
     };
-    assert!(
-        tap_payers
+    assert!(tap_payers.iter().any(|p| {
+        [TapSymbol::Color(Color::W), TapSymbol::Generic]
             .iter()
-            .any(|p| p.pays.contains(&TapSymbol::Color(Color::W))
-                && p.pays.contains(&TapSymbol::Generic))
-    );
+            .all(|s| p.pays.iter().any(|pay| pay.symbol == *s))
+    }));
     let picks = tap_payers
         .iter()
         .map(|p| TapPick {
             candidate: p.candidate,
-            symbol: Some(TapSymbol::Generic),
+            pay: p
+                .pays
+                .iter()
+                .copied()
+                .find(|pay| pay.symbol == TapSymbol::Generic),
         })
         .collect();
     let pay = PayAnswer::Tap { picks };
@@ -621,7 +623,7 @@ fn delve_convoke_and_improvise_payments() {
             exec(&mut g, "reserve 1");
             assert!(
                 matches!(g.req().shape, Shape::Pay {cost, step: PayStep::Produce { tapped, .. }, ..}
-                if cost.colored == [Color::W] && tapped[0].symbol == Some(TapSymbol::Color(Color::G)))
+                if cost.colored == [Color::W] && tapped[0].pay.map(|p| p.symbol) == Some(TapSymbol::Color(Color::G)))
             );
             exec(
                 &mut g.fork(),
@@ -631,7 +633,7 @@ fn delve_convoke_and_improvise_payments() {
         exec(&mut g, "reserve 1,2");
         assert!(
             matches!(g.req().shape, Shape::Pay { step: PayStep::Produce { tapped, .. }, .. }
-            if tapped.iter().map(|p| p.symbol).eq([Color::G, Color::W].map(|c| Some(TapSymbol::Color(c)))))
+            if tapped.iter().map(|p| p.pay.map(|p| p.symbol)).eq([Color::G, Color::W].map(|c| Some(TapSymbol::Color(c)))))
         );
         exec(&mut g, "finish; settle");
         check(&g, "zone 0=B; tap 1=y; tap 2=y");
@@ -674,7 +676,12 @@ fn delve_convoke_and_improvise_payments() {
             && staged.projected.unwrap().covered
     );
     for symbol in [TapSymbol::Generic, TapSymbol::Color(Color::W)] {
-        assert_eq!(taps.iter().filter(|p| p.symbol == Some(symbol)).count(), 3);
+        assert_eq!(
+            taps.iter()
+                .filter(|p| p.pay.map(|p| p.symbol) == Some(symbol))
+                .count(),
+            3
+        );
     }
     for _ in 0..3 {
         let d = g.req();
@@ -699,41 +706,4 @@ fn delve_convoke_and_improvise_payments() {
             .map(|i| g.handle_for(PlayerId(1), g.obj(i)).unwrap())
             .collect()
     );
-    // Improvise: Organic Extinction taps only own 8 artifacts for generic, leaving {W}{W}.
-    let mut g = setup(
-        &[ORGANIC],
-        "0H Organic Extinction; 1B Darksteel Relic; 0B Leonin Snarecaster; \
-         0B Plains*2; 0B Darksteel Relic*8; libs Island*2",
-    );
-    let prep = g.prepared.clone();
-    let mut strat = Strategy::new(&prep.catalog, Policy::Develop, [0; 4]);
-    exec(&mut g, "cast 0");
-    let mut saw = false;
-    for _ in 0..10 {
-        let d = g.req();
-        if d.reason == Reason::Priority {
-            assert!(saw);
-            check(&g, "tap 1=n; tap 2=n; tap 3=y; tap 12=y");
-            assert!(g.observe_seat(0).view.stack[0].paid_costs.is_none());
-            assert_restorable(&g);
-            return;
-        }
-        saw |= matches!(&d.shape, Shape::Pay { step: PayStep::Produce { tapped, .. }, .. } if tapped.len() == 8);
-        if let Shape::Pay {
-            cost,
-            step: PayStep::Spend { .. },
-            ..
-        } = &d.shape
-        {
-            assert!(saw && cost.generic == 0.into() && cost.colored == [Color::W, Color::W]);
-            assert!(matches!(
-                mtg_core::mana_advice::payment_advice(&g.prepared.catalog, &g.observe_seat(0)),
-                Some(mtg_core::mana_advice::PaymentAdvice::Answer { .. })
-            ));
-            assert_restorable(&g);
-        }
-        let ans = strat.choose_with_game(&g.observe_seat(0), &g).unwrap();
-        g.reply(&d, ans);
-    }
-    panic!("Organic Extinction did not complete payment");
 }

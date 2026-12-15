@@ -144,6 +144,7 @@ fn installed_rule_kinds(
                             })?,
                         },
                         SpellRuleGift::CantBeCountered => SpellGift::CantBeCountered,
+                        SpellRuleGift::TapPayment { keyword } => SpellGift::TapPayment { keyword },
                     },
                     spent_by: None,
                 }),
