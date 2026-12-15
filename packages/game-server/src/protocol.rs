@@ -842,17 +842,23 @@ pub enum Publication {
     ViewReplaced {
         observation: Box<Observation>,
         /// Best-effort animation facts. Never part of the view or its digest.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        events: Vec<mtg_core::VisibleTableEvent>,
+        /// Present (`[]` included) on a live view; absent where they are
+        /// unknown: a resume, an older cursor, an entry replayed by recovery, or
+        /// a view too large for them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Vec<mtg_core::VisibleTableEvent>")]
+        events: Option<Vec<mtg_core::VisibleTableEvent>>,
     },
     /// What changed since the seat's previous view (`views.rs`), and the
     /// SHA-256 of the canonical JSON of the full view after the change. A
     /// client whose applied view hashes otherwise reads a resume instead.
     ViewChanged {
         changes: Box<ViewChanges>,
-        /// Best-effort animation facts. Never part of the base or its digest.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        events: Vec<mtg_core::VisibleTableEvent>,
+        /// Best-effort animation facts, as on `ViewReplaced`. Never part of
+        /// the base or its digest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Vec<mtg_core::VisibleTableEvent>")]
+        events: Option<Vec<mtg_core::VisibleTableEvent>>,
         #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
         digest: String,
     },

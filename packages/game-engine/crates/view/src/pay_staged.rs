@@ -249,7 +249,7 @@ impl<'a> Payment<'a> {
         // matching symbols in place to keep the original colored indices.
         let mut due = self.cost.generic.clone();
         for tap in taps {
-            match tap.symbol? {
+            match tap.pay?.symbol {
                 TapSymbol::Generic => due.subtract(&1.into()),
                 TapSymbol::Color(c) => scoped.entry(c).or_default().add(&1.into()),
             }

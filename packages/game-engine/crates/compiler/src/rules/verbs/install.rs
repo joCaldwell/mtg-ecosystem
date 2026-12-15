@@ -262,13 +262,13 @@ pub(super) fn modify_spells_cast(
         },
         M::Abilities(m) => {
             let permanent = !crate::rules::statics::instant_or_sorcery(&spells);
-            let [ability] = <[_; 1]>::try_from(crate::rules::statics::granted_cast_triggers(
+            let [gift] = <[_; 1]>::try_from(crate::rules::statics::granted_cast_triggers(
                 &m.abilities,
                 permanent,
                 cx.source_block,
             )?)
             .map_err(|_| step(S, "abilities"))?;
-            SpellRuleGift::Trigger { ability }
+            gift
         }
     };
     Ok(cx.act(Verb::InstallRule {

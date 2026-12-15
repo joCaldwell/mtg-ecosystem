@@ -341,16 +341,17 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const overlayRef = useRef<HTMLDivElement>(null);
   useOverlayDismiss(overlayRef, Boolean(overlay), onOverlayDismiss);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
-  // Below FIT.seatEndUntil (the 80rem container rule) the table is narrow:
-  // its own width, which the drawer beside a wider board never changes.
-  const [narrow, setNarrow] = useState(false);
+  // The table's own width, which the drawer beside the board never changes:
+  // below FIT.seatEndUntil it is narrow, and the hand is sized for it.
+  const [tableWidth, setTableWidth] = useState<number | null>(null);
+  const narrow = tableWidth !== null && tableWidth < FIT.seatEndUntil;
   useLayoutEffect(() => {
     const element = layout.current, table = root.current;
     if (!element || !table) return;
     const measure = () => {
       const width = element.clientWidth, height = element.clientHeight;
       setBox((prev) => prev && prev.width === width && prev.height === height ? prev : { width, height });
-      setNarrow(table.clientWidth < FIT.seatEndUntil);
+      setTableWidth(table.clientWidth);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -412,7 +413,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     setRollAnnouncement((previous) => previous?.id === id ? previous : { id, message });
   }, []);
   // A narrow table's stack peeks from the band's first row instead of
-  // opening the drawer over the board's right side.
+  // opening the drawer by itself.
   const peeking = narrow && Boolean(model.stack) && seats.length > 0;
   const [listOpen, setListOpen] = useState(false);
   // Before paint, so a host never shows a frame of its own stack panel.
@@ -422,8 +423,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const split = candidateSplit(adapter);
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
-      prompt: prompted ? promptHeight : 0, rowSetting: settings.rows ?? 'auto', peek: peeking });
-  }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows, peeking]);
+      prompt: prompted ? promptHeight : 0, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
+  }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows, peeking, tableWidth]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -719,22 +720,16 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     wasListed.current = Boolean(listed);
   }, [listed]);
-  // A press on the bar or the stage leaves the list open: closing it under
-  // the press recentres them, and the click lands beside its button or card.
-  // While triggers are ordered only the peek or Esc closes it.
-  const listKept = useMemo(() => [peekButton, promptRef, stageBarRef, stageRef], []);
-  useOverlayDismiss(asideRef, Boolean(listed), closeList, listKept, ordering);
-  // The list hangs under the peek, over the board's right side; opened from
-  // the keyboard, focus moves to its first object.
-  const [listTop, setListTop] = useState(0);
+  // Only the peek or Esc closes the list: like any drawer it narrows the
+  // board, so closing it on an outside press would move the board under it.
+  useOverlayDismiss(asideRef, Boolean(listed), closeList, true);
+  // Opened from the keyboard, focus moves to the list's first object.
   const focusList = useRef(false);
   useLayoutEffect(() => {
-    const at = peekButton.current, table = root.current;
-    if (!listed || !at || !table) return;
-    setListTop(Math.round(at.getBoundingClientRect().bottom - table.getBoundingClientRect().top + 6));
+    if (!listed) return;
     if (focusList.current) asideRef.current?.querySelector<HTMLElement>('[data-play-card]')?.focus({ preventScroll: true });
     focusList.current = false;
-  }, [listed, box, fit]);
+  }, [listed]);
   const peek = peeking && stack ? <PlayStackPeek key="peek" zone={stack} order={stackOrder} busy={busy} open={Boolean(listed)} list={listId} button={peekButton}
     onToggle={(keyboard) => { focusList.current = keyboard && !listed; aimOpened.current = false; setListOpen(!listed); }} /> : null;
   // The peek closes the band's first row: one keyed list with the seats, so
@@ -745,8 +740,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const closeStack = stacked && !busy ? () => { release(); onStackClose?.(); root.current?.focus({ preventScroll: true }); } : null;
   const opened = drawer?.open ? drawer : null;
   const aside = Boolean(opened || shownStack);
-  // The stage spans the board over the battlefield, down to the bar, and
-  // ends short of a drawer lying over the board, so it centres on what shows.
+  // The stage spans the board over the battlefield, down to the bar.
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
   useLayoutEffect(() => {
     const frame = layout.current;
@@ -756,15 +750,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
       const bar = (stageBarRef.current ?? promptRef.current)?.querySelector('section')?.getBoundingClientRect();
       if (!field) return;
-      // The drawer's resting edge from layout: its slide in is a translate.
-      const over = asideRef.current, parent = over?.offsetParent?.getBoundingClientRect();
-      const edge = over && parent ? parent.left + over.offsetLeft : null;
-      const end = over && edge !== null && edge < field.right && edge + over.offsetWidth > field.left ? Math.max(field.left, edge) : field.right;
       const floor = bar?.height ? bar.top - FIT.rowGap : field.bottom;
       const top = field.top - outer.top, left = field.left - outer.left;
       const pile = origin ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
         .find((el) => el.dataset.playPile === origin)?.getBoundingClientRect() : undefined;
-      const next: CSSProperties = { left, width: end - field.left, top, height: Math.max(0, floor - field.top),
+      const next: CSSProperties = { left, width: field.width, top, height: Math.max(0, floor - field.top),
         ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} };
       setStageBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     };
@@ -772,14 +762,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(frame);
     return () => observer?.disconnect();
-  }, [staged, origin, box, model, aside]);
-  // Below 80rem the drawer lies over the board: it starts under the seat band
-  // (as the CSS container rule applies it), so every seat stays in reach.
-  const [bandEnd, setBandEnd] = useState(0);
-  useLayoutEffect(() => {
-    const at = band.current, table = root.current;
-    if (aside && at && table) setBandEnd(Math.round(at.getBoundingClientRect().bottom - table.getBoundingClientRect().top + 6));
-  }, [aside, box, fit]);
+  }, [staged, origin, box, model]);
   // A drawer or viewer opening takes over from the preview.
   const covered = Boolean(opened) || Boolean(overlay);
   useEffect(() => {
@@ -881,11 +864,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
       {aside && <aside ref={asideRef} id={opened?.id} className={styles.drawer} aria-label={opened ? opened.title : 'Stack'}
-        data-bare={!opened || opened.bare || undefined} data-peek={listed && !opened || undefined}
+        data-bare={!opened || opened.bare || undefined}
         // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
-        style={{ ...fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } : {},
-          ...bandEnd ? { '--game-band-end': `${bandEnd}px` } : {},
-          ...listed && !opened ? { insetBlockStart: Math.max(listTop, bandEnd) } : {} } as CSSProperties}
+        style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}
         onKeyDown={closeStack ? (e) => {
           // From the stack section only, and after an open overlay; a stack
           // opened from its peek closes itself instead.
@@ -895,7 +876,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         } : undefined}>
         {shownStack && <PlayStack id={listed ? listId : undefined} zone={shownStack} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
           {stackAction}
-          {closeStack && <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeStack}><PlayIcon name="close" /></button>}
+          {(closeStack ?? (listed ? closeList : null)) && <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeStack ?? closeList}><PlayIcon name="close" /></button>}
         </>} />}
         {opened && !opened.bare && <header className={styles.drawerHead}>
           <h2>{opened.title}</h2>
