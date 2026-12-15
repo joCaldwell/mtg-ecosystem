@@ -137,11 +137,7 @@ impl RulesTxn {
         before: PreEventFacts,
         out: &mut Vec<OccurrenceResult>,
         authority: BatchAuthority<'_>,
-        arg5: (
-            &Self,
-            Option<&Self>,
-            Option<replacement::QuantityApplication>,
-        ),
+        arg5: (&Self, Option<&Self>, Option<replacement::TokenRow>),
     ) -> Result<(), String> {
         apply_leaf(self, proposed, arg1, before, out, authority, arg5)
     }
@@ -1346,20 +1342,24 @@ fn apply_group(
             let mut facts = vec![];
             let mut orders = BTreeMap::new();
             // CR 614.5, 614.16: settle the complete list before allocating
-            // identities, even if multiple parts have the same creator.
-            let mut creations = if matches!(
+            // identities, even if multiple parts have the same creator. CR
+            // 608.2f: rows a replacement adds are leaves of this group,
+            // created in the same staged pass after the proposals.
+            let (mut creations, added) = if matches!(
                 occurrences.first(),
                 Some(ProposedEvent::CreateTokens { .. })
             ) {
-                let quantities =
+                let rows =
                     txn.defer_replacement(replacement::token_quantities(&common, occurrences))?;
-                let requested = quantities.iter().fold(0u32, |sum, row| {
-                    sum.saturating_add(row.amount.to_u32().unwrap_or(u32::MAX))
+                let requested = rows.iter().fold(0u32, |sum, row| {
+                    sum.saturating_add(row.application.amount.to_u32().unwrap_or(u32::MAX))
                 });
                 txn.check_token_capacity(requested)?;
-                quantities.into_iter()
+                let (proposed, added): (Vec<_>, Vec<_>) =
+                    rows.into_iter().partition(|row| row.proposal.is_some());
+                (proposed.into_iter(), added)
             } else {
-                Vec::new().into_iter()
+                (Vec::new().into_iter(), Vec::new())
             };
             for (index, event) in occurrences.iter().enumerate() {
                 let before = common.facts(&[event], authority)?;
@@ -1413,6 +1413,20 @@ fn apply_group(
                 )?;
                 path.pop();
             }
+            for (i, row) in (occurrences.len()..).zip(added) {
+                let event = row.event.clone();
+                let before = common.facts(&[&event], authority)?;
+                path.push(u32::try_from(i).map_err(|_| "event path resource limit")?);
+                txn.apply_leaf(
+                    &event,
+                    (batch, path, cause),
+                    before,
+                    out,
+                    authority,
+                    (&common, Some(&common), Some(row)),
+                )?;
+                path.pop();
+            }
             if txn.state.rules.timestamps != common.state.rules.timestamps {
                 txn.reject_simultaneous_timestamp_order()?;
             }
@@ -1444,11 +1458,7 @@ fn apply_leaf(
     before: PreEventFacts,
     out: &mut Vec<OccurrenceResult>,
     authority: BatchAuthority<'_>,
-    (prior, common, creation): (
-        &RulesTxn,
-        Option<&RulesTxn>,
-        Option<replacement::QuantityApplication>,
-    ),
+    (prior, common, creation): (&RulesTxn, Option<&RulesTxn>, Option<replacement::TokenRow>),
 ) -> Result<(), String> {
     // A procedure outside a batch (setup) records no lineage.
     txn.quantity_log.clear();
@@ -1532,29 +1542,14 @@ fn apply_leaf(
     } else {
         None
     };
-    let replaced = if let ProposedEvent::CreateTokens {
-        controller,
-        source,
-        spec,
-        tapped,
-        attacking,
-        ..
-    } = proposed
-    {
-        let placed = creation.ok_or("missing token group settlement")?;
-        let count = placed
-            .amount
-            .to_u32()
-            .ok_or("token quantity out of range")?;
-        txn.record_quantity(placed);
-        Some(ProposedEvent::CreateTokens {
-            controller: *controller,
-            source: *source,
-            count,
-            spec: spec.clone(),
-            tapped: *tapped,
-            attacking: *attacking,
-        })
+    let replaced = if let ProposedEvent::CreateTokens { controller, .. } = proposed {
+        let row = creation.ok_or("missing token group settlement")?;
+        if !matches!(&row.event, ProposedEvent::CreateTokens { controller: settled, .. } if settled == controller)
+        {
+            return Err("token settlement changed the creator".into());
+        }
+        txn.record_quantity(row.application);
+        Some(row.event)
     } else if producer.is_some()
         && let ProposedEvent::AddMana {
             player,

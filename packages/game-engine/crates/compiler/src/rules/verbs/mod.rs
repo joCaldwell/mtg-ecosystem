@@ -2046,8 +2046,8 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
             keyword_actions::fight(cx, &e.a, &e.b)
         }
         E::GetCounters(e) => {
-            reads_only(s, &["who", "counter", "count"])?;
-            counters::player(cx, &e.who, &e.counter, &e.count)
+            reads_only(s, &["who", "counter", "count", "forEach"])?;
+            counters::player(cx, e)
         }
         E::DoubleCounters(e) => {
             reads_only(s, &["counter", "on"])?;

@@ -128,6 +128,22 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
             "ctr 0:+1=2",
         ),
         (
+            // CR 105.1, 601.2h: three colours among four mana.
+            "Crystalline Crawler counts the colours spent to cast it",
+            &[record!("5ea3e672-ae14-49a4-badb-f713497dd126")],
+            "0H Crystalline Crawler; 0B Island; 0B Mountain; 0B Forest*2",
+            "play 0 pay=1..=4 check",
+            "ctr 0:+1=3",
+        ),
+        (
+            // CR 903.8: this cast from the command zone is the first.
+            "The Swarmlord counts its own command-zone cast",
+            &[record!("ead75ea4-025f-443a-824f-26fef9e424db")],
+            "0C! The Swarmlord; 0B Island; 0B Mountain; 0B Forest*4",
+            "play 0 pay=1..=6 check",
+            "ctr 0:+1=2",
+        ),
+        (
             // CR 608.2h: X counts only your Islands as the return is performed.
             "Spectral Deluge compares toughness with its controller's Islands",
             &[SPECTRAL_DELUGE],

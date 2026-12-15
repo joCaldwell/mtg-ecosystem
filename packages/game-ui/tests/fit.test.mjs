@@ -65,6 +65,17 @@ test("a drawer beside the board keeps the hand's size, so its row stays put, and
   assert.ok(open.handStep < closed.handStep && !open.handScroll);
 });
 
+test("with the drawer open at 1024, 17 permanents, mostly tapped lands, keep their joined back row on one line", () => {
+  const box = { width: 1024 - 308, handWidth: 1024, height: 596, prompt: 76, hand: 7, opening: false };
+  // A tapped card first in each lane; a slot after a tapped card shifts RATIO times as far.
+  const back = [{ ...lane(4, 1), afterTapped: 1 }, { ...lane(7, 6), afterTapped: 6 }];
+  const fit = fitCards({ ...box, rows: [[lane(6)], [back[0]], [back[1]]] });
+  const [gap] = fit.gaps[1], drawn = (l) => FIT.laneInline + (l.slots - l.tapped) * fit.card
+    + l.tapped * fit.card * RATIO + (l.slots - 1) * gap + l.afterTapped * gap * (RATIO - 1);
+  assert.ok(fit.rows === 2 && gap < 0 && !fit.wraps[1]);
+  assert.ok(drawn(back[0]) + drawn(back[1]) + FIT.laneGap <= box.width - FIT.pad * 3 - FIT.rail);
+});
+
 test("the opening hand fills the board's width in one row, fits with its choice and clearly outsizes the hand in play", () => {
   for (const box of [at1280, at1440, at1920]) {
     const opening = fitCards({ ...box, rows: [], opening: true });
@@ -90,8 +101,8 @@ function bandRows(widths, band, end = 0) {
 test("seats keep full floors only while they fit; otherwise compact cells share rows, and the first row ends in the stack peek", () => {
   // Four defeated pills and one live seat on narrowing tables, then seven seats on the narrowest.
   for (const [width, seats] of [...[1440, 1280, 1100, 1024].map((w) => [w, [out, out, out, out, live]]), [1024, Array(7).fill(live)]]) {
-    const end = width < FIT.seatEndUntil ? FIT.seatEnd : 0;
-    const fit = fitCards({ ...at1280, width, rows: small, seats, peek: end > 0 });
+    const end = FIT.seatEnd;
+    const fit = fitCards({ ...at1280, width, rows: small, seats, peek: true });
     const band = width - FIT.pad * 2 - 2 * FIT.seatGap;
     const floor = (i) => fit.seatCells ? FIT.seatCell : seats[i].out ? FIT.seatPillMin : FIT.seatFloor;
     if (!fit.seatCells) assert.ok(fit.seatWidths.every((w, i) => !seats[i].out || w <= FIT.seatPill), `${width}: ${fit.seatWidths}`);
@@ -108,10 +119,10 @@ test("seats keep full floors only while they fit; otherwise compact cells share 
 });
 test("four full seats beside the stack peek keep a 14-character name's room, dropping life steps only where they must", () => {
   // PlaySeat.module.css: padding, total and menu take 100px; the two life steps another 72px.
-  for (const [width, peek] of [[1024, true], [1100, true], [1440, false]]) {
-    const fit = fitCards({ ...at1280, width, rows: small, seats: Array(4).fill(live), peek });
+  for (const width of [1024, 1100, 1440]) {
+    const fit = fitCards({ ...at1280, width, rows: small, seats: Array(4).fill(live), peek: true });
     assert.ok(!fit.seatCells && fit.seatWidths.every((w) => w - (w < FIT.seatNamed ? 100 : 172) >= 100), `${width}: ${fit.seatWidths}`);
-    if (!peek) assert.ok(fit.seatWidths.every((w) => w >= FIT.seatNamed), `${width}: ${fit.seatWidths}`);
+    if (width === 1440) assert.ok(fit.seatWidths.every((w) => w >= FIT.seatNamed), `${width}: ${fit.seatWidths}`);
   }
 });
 test("an empty lane keeps its drop height, and a full board still fits around it", () => {

@@ -478,7 +478,7 @@ export interface PlayAdapter {
   /** `'menu'`: the card's choices open in its menu, at the card. */
   choose?(id: string): void | 'menu';
   /** The host's current choice offers only objects on the stack, such as a
-   * counterspell's target: a narrow table opens its stack peek for it and
+   * counterspell's target: the table opens its stack list for it and
    * closes it again once this is false, unless the player opened it. */
   readonly stackChoice?: boolean;
   /** An amount the viewer sets on this card for the host's current
@@ -902,6 +902,7 @@ export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): Fit
     attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
     stacked: groups.filter(({ ids }) => ids.length > 1).length,
     split: groups.filter((group) => tappedParts(group)).length,
+    afterTapped: groups.filter((_, i) => i > 0 && groups[i - 1]!.card.tapped && !tappedParts(groups[i - 1]!)).length,
   };
 }
 

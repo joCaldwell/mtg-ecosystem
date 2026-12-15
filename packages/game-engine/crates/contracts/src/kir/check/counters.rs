@@ -231,7 +231,8 @@ impl VerbDesc for Counters {
                 Ok(Tiers::EXECUTES)
             }
             (Verb::GiveCounters { player, amount, .. }, None) => {
-                walk.audit_player_counters(player, amount)?;
+                walk.audit_evaluated_player(player)?;
+                walk.audit_quantity(amount)?;
                 Ok(Tiers::EXECUTES)
             }
             // CR 122.5: the recipient is an announced permanent, or the
@@ -351,10 +352,10 @@ impl VerbDesc for Counters {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::DesignateObjects { .. } => Ok(()),
-            Verb::GiveCounters { .. } => unaudited("keyword action needs a top-level instruction"),
-            Verb::TransferCounters { .. } => Ok(()),
-            Verb::RemoveCounters { .. } => Ok(()),
+            Verb::DesignateObjects { .. }
+            | Verb::GiveCounters { .. }
+            | Verb::TransferCounters { .. }
+            | Verb::RemoveCounters { .. } => Ok(()),
             _ => nested_default(verb),
         }
     }
@@ -466,14 +467,6 @@ impl Walk<'_, '_> {
             }
             _ => unaudited("counter target domain"),
         }
-    }
-
-    fn audit_player_counters(&self, player: &PlayerExpr, amount: &Amount) -> Result<(), KirError> {
-        if !player.is_you() && !player.is_opponents_of_you() {
-            return unaudited("player counter recipient");
-        }
-        Self::fixed_at_least(amount, 1, "player counter amount")?;
-        Ok(())
     }
 }
 
