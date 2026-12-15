@@ -737,8 +737,12 @@ fn pattern_holds(
                                 && counter_pattern_holds(pattern, earlier,
                                     &observers.frozen_event_fact(holder), you, &identity)))))
         }
-        EventPattern::Enters { object: pred, from } => {
-            enters && witness.entry_from_holds(*from, you) && {
+        EventPattern::Enters {
+            object: pred,
+            from,
+            created,
+        } => {
+            enters && witness.entry_from_holds(*from, *created, you) && {
                 let subject = subject.ok_or("missing entrant identity")?;
                 if pred.reads_characteristics() || entered_role {
                     if reads.entry_facts.is_none() {

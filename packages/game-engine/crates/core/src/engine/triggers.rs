@@ -1756,7 +1756,22 @@ impl TriggerEventWitness {
 
     /// CR 603.6a, 400.7: read the move's origin even for a face-down entry
     /// from exile. A permanent cast from a graveyard enters from the stack.
-    fn entry_from_holds(&self, from: Option<kir::HistoryZone>, you: PlayerId) -> bool {
+    /// CR 111.1, 111.13: a created token enters without a zone move; a
+    /// resolving permanent-spell copy moves from the stack, uncreated.
+    fn entry_from_holds(
+        &self,
+        from: Option<kir::HistoryZone>,
+        created: bool,
+        you: PlayerId,
+    ) -> bool {
+        if created
+            && !matches!(
+                self,
+                Self::TokenEntered { .. } | Self::Entered { movement: None, .. }
+            )
+        {
+            return false;
+        }
         let Some(zone) = from else { return true };
         let origin = match self {
             Self::ZoneChange { change, .. } => Some(change.from),

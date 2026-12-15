@@ -1,10 +1,7 @@
 import { SYMBOL_BASE } from './symbol-base.ts';
 import { useState } from 'react';
-import { amountIsZero, PLAY_MANA, type PlayAmount, type PlayManaColor, type PlayManaPool } from './play-model.ts';
+import { amountIsZero, MANA_NAMES, PLAY_MANA, spokenMana, type PlayAmount, type PlayManaColor, type PlayManaPool } from './play-model.ts';
 import styles from './PlayMana.module.css';
-
-/** Each mana symbol's colour name. */
-export const MANA_NAMES: Record<PlayManaColor, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
 
 interface Slot {
   readonly color: PlayManaColor;
@@ -63,7 +60,7 @@ export function PlayManaText({ text }: { text: string }) {
   // A run of symbols ("{3}{U}") is one cost and never wraps inside.
   const parts = text.split(/((?:\{[^{}]+\})+)/g).filter(Boolean);
   if (parts.length === 1 && !parts[0]!.startsWith('{')) return <>{text}</>;
-  return <span className={styles.text} aria-label={text} role="img">
+  return <span className={styles.text} aria-label={spokenMana(text)} role="img">
     {parts.map((part, i) => /^(?:\{[^{}]+\})+$/.test(part)
       ? <span key={i} className={styles.run}>{part.match(/\{[^{}]+\}/g)!.map((symbol, j) => <PlayManaSymbol key={j} symbol={symbol} />)}</span>
       : <span key={i} aria-hidden="true">{part}</span>)}

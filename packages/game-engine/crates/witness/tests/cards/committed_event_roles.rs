@@ -200,6 +200,7 @@ fn commander_designation_on_attack_and_reanimate_entry_events() {
                 player: PlayerExpr::you(Context::Triggered),
             }]),
             from: None,
+            created: false,
         },
         Verb::SetDesignation {
             designation: PlayerDesignation::Monarch,
