@@ -876,7 +876,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         } : undefined}>
         {shownStack && <PlayStack id={listed ? listId : undefined} zone={shownStack} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
           {stackAction}
-          {closeStack && <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeStack}><PlayIcon name="close" /></button>}
+          {(closeStack ?? (listed ? closeList : null)) && <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeStack ?? closeList}><PlayIcon name="close" /></button>}
         </>} />}
         {opened && !opened.bare && <header className={styles.drawerHead}>
           <h2>{opened.title}</h2>

@@ -369,8 +369,7 @@ function rects(scope: HTMLElement): Map<string, DOMRect> {
  * or a card on a board not shown, the arrow alone under the seat's chip
  * (its divided share on the chip's corner); another
  * stack object, a bracket along the drawer's edge. Chip arrows run in the gap
- * under the chip band, never across chip text; a chip under the drawer gets
- * none. No arrow crosses the pile rail: one to the board passes over it in
+ * under the chip band, never across chip text. No arrow crosses the pile rail: one to the board passes over it in
  * that gap. A gone or illegal target's arrow is
  * dashed. A new arrow draws in, then its head and ring settle. */
 export function PlayStackArrows({ table, cards, pointed }: {
@@ -523,8 +522,8 @@ export function useStackHold(busy: boolean, turn: unknown): readonly [boolean, (
 /** The stack on a table narrower than FIT.seatEndUntil: a FIT.seatEnd slot
  * at the end of the band's first row, kept whether or not anything is on
  * the stack, naming the count and the top object (else the first the viewer
- * orders). Pressing it opens the full stack (`PlayStack`) over the table and
- * closes it again; empty, it rests quiet. A choice answered in the stack
+ * orders). Pressing it opens the full stack (`PlayStack`) in the drawer beside
+ * the board and closes it again; empty, it rests quiet. A choice answered in the stack
  * marks it; the table opens it only for triggers to order or a choice among
  * stack objects alone. A card dropped on it goes on the stack, where the host allows it. */
 export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle }: {
