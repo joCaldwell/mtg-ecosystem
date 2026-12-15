@@ -1029,6 +1029,35 @@ pub(super) fn pattern(
                 object: subject(card, &enters.what)?,
             }, true))
         }
+        // CR 111.2, 701.7a: the creator owns each token it creates, and the
+        // token enters at once, so "you create a [filtered] token" is a token
+        // you own entering; "one or more" groups one create event (608.2f).
+        T::CreatesToken(created) => tiers(None, Err(unbound()), &|| {
+            let reject = |detail: &str| {
+                Err(unsupported(
+                    "compose.block",
+                    format!("trigger:creates-token:{detail}"),
+                ))
+            };
+            if let Some(field) = trigger.first_unread_field(&["who", "what", "grouping"]) {
+                return reject(field);
+            }
+            if !matches!(created.who.as_ref(), ast::PlayerRef::You(_)) {
+                return reject("who");
+            }
+            if !matches!(created.what.as_ref(), ast::ObjectRef::Filter(_)) {
+                return reject("what");
+            }
+            let mut object = subject(card, &created.what)?;
+            if !object.0.contains(&Atom::Token) {
+                object.0.push(Atom::Token);
+            }
+            object.0.push(Atom::OwnedBy { player: you() });
+            Ok(Some(group_if_needed(
+                EventPattern::Enters { from: None, object },
+                created.grouping.is_some(),
+            )))
+        }),
         T::Enters(enters) => {
             let what = object(&enters.what);
             let attached = match what {

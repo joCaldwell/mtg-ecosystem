@@ -1140,7 +1140,8 @@ fn event_players(player: &PlayerExpr) -> bool {
 /// the event's frozen or current object facts without an invocation: card
 /// types, supertypes, subtypes, colors, keywords, fixed power, toughness,
 /// mana value and counter comparisons, tapped status, tokens, control by an event
-/// player expression and identity with the source or its host.
+/// player expression, a graveyard card's or created token's owner, and
+/// identity with the source or its host.
 fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
     let ok = match atom {
         Atom::Type { .. }
@@ -1165,7 +1166,8 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         }
         Atom::ControlledBy { player } => event_players(player),
         Atom::OwnedBy { player } => {
-            reads.graveyard_owner && *player == PlayerExpr::opponents(Context::Triggered)
+            (reads.graveyard_owner && *player == PlayerExpr::opponents(Context::Triggered))
+                || (reads.token_owner && *player == PlayerExpr::you(Context::Triggered))
         }
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
@@ -1240,6 +1242,8 @@ struct ObjectReads {
     linked_type: bool,
     /// CR 400.3: a graveyard destination identifies the card's owner.
     graveyard_owner: bool,
+    /// CR 111.2: an entering token's owner is the player who created it.
+    token_owner: bool,
 }
 
 fn event_pred(pred: &Pred, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
@@ -1711,6 +1715,10 @@ fn check_event_branches(
                         to: Some(HistoryZone::Graveyard),
                         ..
                     }
+                ),
+                token_owner: matches!(
+                    pattern,
+                    EventPattern::Enters { from: None, object } if object.0.contains(&Atom::Token)
                 ),
             },
         )?;
