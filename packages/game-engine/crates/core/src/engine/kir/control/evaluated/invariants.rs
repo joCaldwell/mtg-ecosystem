@@ -603,6 +603,16 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 {
                     return Err("invalid random pick binding".into());
                 }
+                // CR 700.3a,c: the saved subset must be drawn entirely
+                // from the public reveal, including after a move has begun.
+                if let Some((pool, subset)) = node.pile_partition()
+                    && !matches!((task.bindings.get(&pool), task.bindings.get(&subset)),
+                        (Some(Binding::Inspected { cards, shown_to: Shown::All }),
+                         Some(Binding::Inspected { cards: chosen, shown_to: Shown::All }))
+                        if chosen.iter().all(|id| cards.contains(id)))
+                {
+                    return Err("pile outside the revealed set".into());
+                }
                 let kind = if matches!(from, SetExpr::Revealed { .. }) {
                     kir::RefKind::Inspected
                 } else {
