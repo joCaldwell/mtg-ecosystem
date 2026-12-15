@@ -1521,16 +1521,22 @@ pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
 }
 
 /// CR 107.3, 614.12: a defined value reads the common prior battlefield.
-/// A multiplier scales a counted set, never another multiplier.
+/// A multiplier scales a counted set, never another multiplier. CR 105.1,
+/// 903.8: a cast history is the colours spent on the entrant's own cast or
+/// the controller's commander casts from the command zone.
 fn entry_amount(amount: &Amount, costs: &[crate::OptionalCostDeclaration]) -> bool {
     let counted = |a: &Amount| {
         matches!(a, Amount::Count { set: set @ SetExpr::Matching { .. } }
         if condition_set(set) && !graveyard_other(set))
             || matches!(a, Amount::CostPayments { identity } if costs.iter().any(|cost| cost.identity == *identity && cost.repeatable))
+            || matches!(a, Amount::History { query }
+                if **query == HistoryQuery::colors_spent() || query.command_zone_casts())
     };
     match amount {
         Amount::Fixed { value } => *value > Quantity::zero(),
-        Amount::CostPayments { .. } | Amount::Count { .. } => counted(amount),
+        Amount::CostPayments { .. } | Amount::Count { .. } | Amount::History { .. } => {
+            counted(amount)
+        }
         Amount::Times { factor, of } => *factor > Quantity::zero() && counted(of),
         Amount::Greatest { .. } | Amount::Total { .. } => cost_amount(amount),
         _ => false,
