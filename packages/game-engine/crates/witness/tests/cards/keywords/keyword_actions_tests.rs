@@ -17,6 +17,8 @@ const THRABEN_GARGOYLE: &str = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
 const AGENTS_TOOLKIT: &str = record!("a87abe7a-fee9-45fd-b3d8-896e43ed6b3c");
 const VILLAINOUS_HIDEOUT: &str = record!("cd2888aa-71f3-47ee-ba33-7bb95d5bc836");
 const KANG: &str = record!("b43350a8-fc4d-41ed-becd-f0277512bb5f");
+const WOJEK_INVESTIGATOR: &str = record!("ab41243d-b178-4ebe-a7ac-bea37427be99");
+const EXPANSION_ALGORITHM: &str = record!("afbc348a-7b27-4577-8c24-cd6d5b894dc1");
 
 #[test]
 fn object_keyword_actions() {
@@ -137,13 +139,23 @@ fn object_keyword_actions() {
 
 #[test]
 fn investigate_and_fight_bounce_scenarios() {
-    run_cases(&[(
-        "investigate clue token sacrifices and draws",
-        &[THRABEN_INSPECTOR],
-        "any; profile=r4-keyword-actions; 0H Thraben Inspector; 0B Plains*3; libs Forest*20",
-        "play 0 pay=1; recover; act T0; pay 2,3; settle_stack",
-        "zone T0=gone; lib 0=19",
-    )]);
+    run_cases(&[
+        (
+            "investigate clue token sacrifices and draws",
+            &[THRABEN_INSPECTOR],
+            "any; profile=r4-keyword-actions; 0H Thraben Inspector; 0B Plains*3; libs Forest*20",
+            "play 0 pay=1; recover; act T0; pay 2,3; settle_stack",
+            "zone T0=gone; lib 0=19",
+        ),
+        (
+            // CR 608.2c, 608.2h: once per opponent with more cards in hand than you, read at resolution.
+            "investigate once for each opponent who has more cards in hand",
+            &[WOJEK_INVESTIGATOR],
+            "any; profile=r4-keyword-actions; 0B Wojek Investigator; 0H Forest; 1H Island*2; 2H Island; libs Forest*20",
+            "to_turn 0; restore",
+            "tok 0=2",
+        ),
+    ]);
 
     for (extra, follow, expected) in [
         ("", "settle_stack", "zone 4=G0; zone 5=G1"),
@@ -363,18 +375,26 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     exec(&mut g, "settle_stack; restore");
     check(&g, "live 0=y; live 1=n; live 2=y; live 3=y; poison 2=9");
 
-    // Contagion Engine proliferates twice: 0-toughness permanent stays through pass 2, dies after resolution.
+    // Expansion Algorithm proliferates X times: X=0 does nothing; with X=2 a 0-toughness permanent stays through pass 2, dies after resolution.
     let mut g = setup(
-        &[PROLOGUE_TO_PHYRESIS, TITANIAS_BOON, CONTAGION_ENGINE],
-        "any; profile=r4-keyword-actions; 0H Prologue to Phyresis; 0H Titania's Boon; 0H Contagion Engine; 0B Grizzly Bears*3; 1B Grizzly Bears; 0B Island*12; 0B Forest*4; libs Forest*20",
+        &[
+            PROLOGUE_TO_PHYRESIS,
+            TITANIAS_BOON,
+            CONTAGION_ENGINE,
+            EXPANSION_ALGORITHM,
+        ],
+        "any; profile=r4-keyword-actions; 0H Prologue to Phyresis; 0H Titania's Boon; 0H Contagion Engine; 0H Expansion Algorithm*2; 0B Grizzly Bears*3; 1B Grizzly Bears; 0B Island*14; 0B Forest*4; libs Forest*20",
     );
     exec(
         &mut g,
-        "play 0 pay=7,8; play 1 pay=19..=22; cast 2; pay 9..=14; choice; t p1; settle_stack",
+        "play 0 pay=9,10; play 1 pay=23..=26; cast 2; pay 11..=16; choice; t p1; settle_stack",
     );
-    let [both, first, neither, shrinking] = [3, 4, 5, 6].map(|i| g.obj(i));
+    let [both, first, neither, shrinking] = [5, 6, 7, 8].map(|i| g.obj(i));
     let opps = [PlayerId(1), PlayerId(2), PlayerId(3)];
-    exec(&mut g, "chk ctr 3:+1=1; chk ctr 6:-1=1; act 2; pay 15..=18");
+    exec(
+        &mut g,
+        "play 4 x=0 pay=17,18; settle_stack; chk zone 4=G0; chk ctr 5:+1=1; chk ctr 8:-1=1; chk poison 1=1; cast 3; x 2; pay 19..=22",
+    );
     crate::proliferate(
         &mut g,
         0,
@@ -388,7 +408,7 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     );
     exec(
         &mut g,
-        "req; chk reason=OptionalEffect; chk stack=1; chk ctr 3:+1=2; chk ctr 4:+1=2; chk ctr 5:+1=1; chk ctr 6:-1=2; chk pt 6=0/0; chk poison 1=2; restore",
+        "req; chk reason=OptionalEffect; chk stack=1; chk ctr 5:+1=2; chk ctr 6:+1=2; chk ctr 7:+1=1; chk ctr 8:-1=2; chk pt 8=0/0; chk poison 1=2; restore",
     );
     crate::proliferate(
         &mut g,
@@ -404,6 +424,6 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     exec(&mut g, "settle_stack; recover");
     check(
         &g,
-        "ctr 3:+1=3; ctr 4:+1=2; ctr 5:+1=1; zone 6=G1; poison 1=3; poison 2=1; poison 3=1",
+        "ctr 5:+1=3; ctr 6:+1=2; ctr 7:+1=1; zone 8=G1; poison 1=3; poison 2=1; poison 3=1",
     );
 }

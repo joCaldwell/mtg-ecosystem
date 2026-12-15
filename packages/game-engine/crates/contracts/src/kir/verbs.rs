@@ -449,6 +449,22 @@ pub struct TokenPart {
     pub token: TokenSpec,
 }
 
+impl Verb {
+    /// CR 111.1, 111.4: the controller creates tokens whose counts and
+    /// characteristics are all printed, reading no binding.
+    pub fn fixed_token_recipe(&self) -> bool {
+        let fixed =
+            |amount: &Option<Amount>| amount.as_ref().is_none_or(|a| a.as_fixed().is_some());
+        matches!(self, Self::CreateTokens { controller, parts, .. }
+        if controller.is_you()
+            && parts.iter().all(|part| {
+                part.count.as_fixed().is_some()
+                    && matches!(&part.token, TokenSpec::Recipe(recipe)
+                        if fixed(&recipe.power) && fixed(&recipe.toughness))
+            }))
+    }
+}
+
 impl TokenPart {
     /// CR 707.2, 707.9: only a sole copy has an original and copy exceptions.
     pub fn sole_copy(parts: &[Self]) -> Option<&TokenSpec> {
