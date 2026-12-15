@@ -987,14 +987,8 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
         txn.validate_activation_condition_check(
             entry.controller,
             entry.source_id()?,
-            txn.activated_condition(
-                match entry.kind.grantor_key() {
-                    Some(grantor) => grantor,
-                    None => entry.program_key()?,
-                },
-                *ability,
-            )?
-            .as_ref(),
+            txn.activated_condition(entry.program_key()?, *ability)?
+                .as_ref(),
             condition.as_ref(),
         )?;
     }
