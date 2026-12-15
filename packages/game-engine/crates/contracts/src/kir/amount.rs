@@ -181,12 +181,18 @@ pub enum DistinctCharacteristic {
 }
 
 impl Amount {
-    /// CR 205.2a, 404.2: the union of card types in all public graveyards.
+    /// CR 205.2a, 404.2: the card types among the cards in all graveyards,
+    /// or in the graveyard of the ability's controller. Both are public.
     pub fn counts_graveyard_types(&self) -> bool {
         matches!(self, Self::Distinct {
             characteristic: DistinctCharacteristic::CardType,
-            set: SetExpr::Matching { zone: ZoneExpr::Graveyards, filter },
-        } if filter.0.is_empty())
+            set: SetExpr::Matching { zone, filter },
+        } if filter.0.is_empty()
+            && match zone {
+                ZoneExpr::Graveyards => true,
+                ZoneExpr::Graveyard { of } => of.is_you(),
+                _ => false,
+            })
     }
 
     pub fn fixed(value: impl Into<Quantity>) -> Self {

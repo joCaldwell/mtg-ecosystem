@@ -575,7 +575,7 @@ impl Resolution {
         index: usize,
         who: &str,
         implicit: &str,
-        slot: u32,
+        slot: i64,
     ) -> Result<bool, Failure> {
         let block = self
             .blocks()?
@@ -587,7 +587,7 @@ impl Resolution {
         );
         let target = block.refs.iter().any(|entry| {
             matches!(entry, RefEntry::Ref(r) if r.path == of && r.scope.is_none()
-                && matches!(&*r.r#ref, ResolvedRef::Target(t) if t.slot == i64::from(slot)))
+                && matches!(&*r.r#ref, ResolvedRef::Target(t) if t.slot == slot))
         });
         let payer = block
             .refs

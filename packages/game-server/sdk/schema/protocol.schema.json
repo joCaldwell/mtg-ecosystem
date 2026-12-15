@@ -45575,6 +45575,30 @@
         ],
         "type": "object"
       },
+      "VisibleKeywordChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "gained": {
+            "description": "CR 613.1f, 707.2: current keywords absent from copiable values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "lost": {
+            "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "gained",
+          "lost"
+        ],
+        "type": "object"
+      },
       "VisibleObject": {
         "additionalProperties": false,
         "properties": {
@@ -45712,6 +45736,17 @@
           },
           "handle": {
             "type": "string"
+          },
+          "keyword_changes": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleKeywordChanges"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 613.1f, 707.2: net keyword changes on a battlefield permanent.\nAbsent when unchanged or in another zone."
           },
           "keywords": {
             "items": {
@@ -67475,6 +67510,30 @@
         ],
         "type": "object"
       },
+      "VisibleKeywordChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "gained": {
+            "description": "CR 613.1f, 707.2: current keywords absent from copiable values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "lost": {
+            "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "gained",
+          "lost"
+        ],
+        "type": "object"
+      },
       "VisibleMoveReason": {
         "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
         "oneOf": [
@@ -67695,6 +67754,17 @@
           },
           "handle": {
             "type": "string"
+          },
+          "keyword_changes": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleKeywordChanges"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 613.1f, 707.2: net keyword changes on a battlefield permanent.\nAbsent when unchanged or in another zone."
           },
           "keywords": {
             "items": {
