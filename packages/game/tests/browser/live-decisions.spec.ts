@@ -379,7 +379,7 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // Planned sources and the proposed tap are suggested, not chosen.
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
   await expect(lit).toHaveCount(3);
-  await expect(page.getByRole('img', { name: /^\{2\}\{G\}, covered by advice/ })).toBeVisible();
+  await expect(page.getByRole('img', { name: /^2 generic, green, covered by advice/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');
@@ -408,7 +408,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   expect(await boxes()).toEqual(before);
   const talisman = page.locator('[data-play-id="' + proof.names[6] + '"]');
   await talisman.click();
-  await expect(page.getByRole('button', { name: 'B 1 damage' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'black 1 damage' })).toBeVisible();
   await page.keyboard.press('Escape');
   await talisman.click();
   await page.keyboard.press('b');
