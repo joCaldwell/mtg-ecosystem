@@ -4,8 +4,8 @@
  * go. Battlefield cards start at the largest size a row holds, never past a
  * base size for the table width (about 120px at 1440, 140px at 1920); as
  * lanes fill they shrink smoothly toward FIT.min, then a lane that still
- * overflows overlaps its cards, keeping each card's left edge and title in
- * view. The hand is never larger than the base battlefield card. Lengths are
+ * overflows overlaps its cards, keeping each card's left edge (an untapped
+ * card's title) in view; a tapped card hides as large a share. The hand is never larger than the base battlefield card. Lengths are
  * CSS px at a 16px rem; they mirror PlayTable.module.css and PlayCard.module.css. */
 
 export interface FitLane {
@@ -20,6 +20,8 @@ export interface FitLane {
   readonly stacked?: number;
   /** Stacks partly tapped: each is a tapped card wide, plus splitShift. */
   readonly split?: number;
+  /** Slots right after a wholly tapped one: past touching, each shifts RATIO times as far. */
+  readonly afterTapped?: number;
 }
 
 /** A player's chip in the band above the battlefield, the viewer's among
@@ -63,6 +65,8 @@ export interface FitResult {
   readonly handScroll: boolean;
   /** Per row and lane: the gap between card slots, negative when the lane overlaps. */
   readonly gaps: readonly (readonly number[])[];
+  /** Per row: it overlaps as far as it may and still wraps its lanes. */
+  readonly wraps: readonly boolean[];
   /** Per seat: its width, an equal share of its row. */
   readonly seatWidths: readonly number[];
   /** The seats are compact cells (FIT.seatCell floors), no life steps;
@@ -221,16 +225,29 @@ function largest(rows: FitInput['rows'], width: number, height: number, base: nu
   return FIT.min;
 }
 
-/** Slot gaps per lane: FIT.slotGap, or less (overlapping) where a row is
- * still too wide at this card size, down to showing FIT.overlapShown of each card. */
-function laneGaps(rows: FitInput['rows'], width: number, card: number): number[][] {
-  return rows.map((row) => {
+/** A lane's joins weighted as PlayTable.module.css lays them out past
+ * touching: a slot after a wholly tapped one shifts RATIO times as far. */
+function overlapJoins(lane: FitLane): number {
+  return Math.max(0, lane.slots - 1) + (RATIO - 1) * (lane.afterTapped ?? 0);
+}
+
+/** Slot gaps per lane: FIT.slotGap, or less where a row is still too wide
+ * at this card size. Past touching, the gap after an untapped card; each
+ * slot then hides the same share of the one before it, down to showing
+ * FIT.overlapShown of each card, a tapped card's whole width counted. A row
+ * still too wide there wraps its lanes. */
+function laneGaps(rows: FitInput['rows'], width: number, card: number): Pick<FitResult, 'gaps' | 'wraps'> {
+  const most = -card * (1 - FIT.overlapShown);
+  const each = rows.map((row) => {
     const need = across(row, card);
     const joins = row.reduce((sum, lane) => sum + Math.max(0, lane.slots - 1), 0);
-    if (need <= width || !joins) return row.map(() => FIT.slotGap);
-    const gap = Math.max(FIT.slotGap - (need - width) / joins, -card * (1 - FIT.overlapShown));
-    return row.map(() => Math.floor(gap));
+    if (need <= width || !joins) return { gap: FIT.slotGap, wrap: false };
+    const touching = need - FIT.slotGap * joins;
+    if (touching <= width) return { gap: FIT.slotGap - (need - width) / joins, wrap: false };
+    const gap = (width - touching) / row.reduce((sum, lane) => sum + overlapJoins(lane), 0);
+    return gap < most ? { gap: most, wrap: true } : { gap, wrap: false };
   });
+  return { gaps: rows.map((row, r) => row.map(() => Math.floor(each[r]!.gap))), wraps: each.map(({ wrap }) => wrap) };
 }
 
 interface SeatFrame { rows: number[][]; widths: number[]; cells: boolean }
@@ -317,7 +334,7 @@ export function fitCards(input: FitInput): FitResult {
   const free = unprompted - nominal * RATIO - band;
   const plain = Math.floor((rowShare(free, input.rows.length) - FIT.laneBlock) / RATIO);
   const rows = setting === 2 || (setting === 'auto' && plain < FIT.readable) ? joinRows(input.rows, 2) : joinRows(input.rows, input.rows.length);
-  if (input.opening) return { card: base, gaps: rows.map((row) => row.map(() => FIT.slotGap)), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
+  if (input.opening) return { card: base, gaps: rows.map((row) => row.map(() => FIT.slotGap)), wraps: rows.map(() => false), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   // The prompt's row comes out of the board first; once the board's rows
   // at FIT.min are still too tall, out of the hand, by at most the prompt's
   // own height and never under FIT.handMin (a board that overflows without
@@ -332,5 +349,5 @@ export function fitCards(input: FitInput): FitResult {
   }
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   const card = largest(rows, width, board(hand.hand), base);
-  return { card, gaps: laneGaps(rows, width, card), ...seatResult, rows: rows.length, ...result };
+  return { card, ...laneGaps(rows, width, card), ...seatResult, rows: rows.length, ...result };
 }

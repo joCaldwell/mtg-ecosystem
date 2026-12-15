@@ -902,6 +902,7 @@ export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): Fit
     attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
     stacked: groups.filter(({ ids }) => ids.length > 1).length,
     split: groups.filter((group) => tappedParts(group)).length,
+    afterTapped: groups.filter((_, i) => i > 0 && groups[i - 1]!.card.tapped && !tappedParts(groups[i - 1]!)).length,
   };
 }
 

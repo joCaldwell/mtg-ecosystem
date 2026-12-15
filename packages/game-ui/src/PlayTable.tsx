@@ -821,7 +821,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           <Battlefield seat={board}>
             {joinRows([front, ...rest], fit?.rows ?? (settings.rows === 2 ? 2 : 3))
               .map((row, r) => <div key={r} className={styles.row} data-play-row="">
-                {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r]?.[i]} />)}
+                {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r]?.[i]} wrap={fit?.wraps[r]} />)}
               </div>)}
           </Battlefield>
           {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt=""><TableVoid>{prompt}</TableVoid></div>}
@@ -1013,12 +1013,14 @@ function Battlefield({ children, seat }: { children: ReactNode; seat?: PlaySeat 
   </div>;
 }
 
-function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, seat }: {
+function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, seat }: {
   lane: PlayLane; zone?: string;
   /** The shown seat whose board this lane is on. */
   seat?: string | undefined;
   /** The fitted gap between slots; below FIT.slotGap the cards overlap. */
   gap?: number | undefined;
+  /** The row overlaps as far as it may and still wraps (play-fit wraps). */
+  wrap?: boolean | undefined;
 }) {
   const drop = useDrop({ zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const { adapter } = usePlay();
@@ -1037,10 +1039,11 @@ function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, seat }: {
     focused.current = null;
     slot?.querySelector<HTMLElement>(':scope > [data-play-card]')?.focus({ preventScroll: true });
   });
-  const shift = Math.min(0, gap - FIT.slotGap);
+  // Past touching, a whole tapped card's follower shifts RATIO times as far (play-fit laneGaps).
+  const shift = Math.min(0, gap - FIT.slotGap), wide = gap < 0 ? gap * RATIO - FIT.slotGap : shift;
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
-    data-overlap={shift < 0 || undefined}
-    style={shift < 0 ? { '--game-lane-shift': `${shift}px` } as CSSProperties : undefined} {...drop.state}
+    data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined}
+    style={shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px` } as CSSProperties : undefined} {...drop.state}
     onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null; }}
     onBlur={(e) => {
       // A real blur leaves the card in place; a node React removed does not count.
