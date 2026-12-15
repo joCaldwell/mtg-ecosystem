@@ -1759,10 +1759,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     name: sourceName(cardAt(lastPassed.object!)?.face.name) ?? (lastPassed.oracle ? printed.get(lastPassed.oracle)?.name : undefined) ?? 'Stack object',
     image: decisionImage(cardAt(lastPassed.object!), lastPassed.oracle ? printed.get(lastPassed.oracle) : undefined) };
   // The valve names a yield it paused (the latest) above what it targets.
+  // The valve names a yield it paused (the latest), small above "→ what it
+  // targets", in place of the image, so both lines fit a 1024 px bar.
   const paused = why?.kind === 'valve' ? why.paused.at(-1) : undefined;
-  const notice = why?.kind === 'valve' ? why.objects.length
-    ? { head: paused && pausedLabel(paused), text: `Targets your ${sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent'}`, media: thumb(why.objects[0], null) }
-    : why.player ? { head: paused && pausedLabel(paused), text: 'Targets you' } : null
+  const head = paused && pausedLabel(paused);
+  const target = why?.kind === 'valve' && why.objects.length ? sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent' : null;
+  const notice = why?.kind === 'valve' ? target
+    ? head ? { head, text: `→ ${target}`, title: `${head}: targets your ${target}` }
+      : { text: `Targets your ${target}`, media: thumb(why.objects[0], null) }
+    : why.player ? head ? { head, text: '→ you', title: `${head}: targets you` } : { text: 'Targets you' } : null
     : why?.kind === 'stop' ? { text: stopAfter ? `Your stop · after ${stopAfter.name}` : 'Your stop', media: stopAfter && picture(stopAfter.image), quiet: true } : null;
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
