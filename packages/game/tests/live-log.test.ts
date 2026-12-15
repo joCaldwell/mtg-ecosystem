@@ -315,7 +315,7 @@ test('one resolution\'s like results for several players read in APNAP order and
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...second!, events: [put('l0', 0), put('l2', 2), put('l1', 1),
     { kind: 'departed', handle: 'k', outcome: { result: 'resolved' }, destination: null }] }])), ['Seat 2: Put [Plain Land] onto the battlefield from the library',
     'Seat 3: Put [Plain Land] onto the battlefield from the library', 'You: Put [Plain Land] onto the battlefield from the library',
-    'Seat 2: Each player shuffled their library', 'Seat 2: [Relic] resolved']);
+    'Seat 2: Each player shuffled their library', 'Seat 2: [Relic] ability resolved']);
 });
 const exile: Zone = { zone: 'exile' };
 test('face-down cards pair by a shared identity, or as a face-down spell resolving', () => {
