@@ -4166,17 +4166,7 @@ fn modify(
                     keywords: m
                         .abilities
                         .iter()
-                        .map(|k| {
-                            if !bare_keyword(k, &k.keyword) {
-                                return Err(gap("modifier:parameterized-keyword"));
-                            }
-                            KeywordAbility::deserialize(serde::de::value::StrDeserializer::<
-                                serde::de::value::Error,
-                            >::new(
-                                &k.keyword
-                            ))
-                            .map_err(|_| gap(&format!("keyword:{}", k.keyword)))
-                        })
+                        .map(bare_keyword_ability)
                         .collect::<Result<_, _>>()?,
                 }
             }
@@ -4262,6 +4252,17 @@ pub(crate) fn lacks_defender_to_attack(x: &ast::CombatRuleAsThough) -> bool {
             if p.pretend == ast::CombatPretenseKeywordPretend::LacksKeyword
                 && p.of == ast::CombatPretenseKeywordOf::AffectedCreature
                 && bare_keyword(&p.keyword, "defender"))
+}
+
+/// CR 113.10–11: only the named keyword, without any quality or other parameter.
+pub(super) fn bare_keyword_ability(k: &ast::KeywordInstance) -> Result<KeywordAbility, Failure> {
+    if !bare_keyword(k, &k.keyword) {
+        return Err(gap("modifier:parameterized-keyword"));
+    }
+    KeywordAbility::deserialize(
+        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&k.keyword),
+    )
+    .map_err(|_| gap(&format!("keyword:{}", k.keyword)))
 }
 
 /// The keyword alone, with no cost, amount, filter or other parameter.

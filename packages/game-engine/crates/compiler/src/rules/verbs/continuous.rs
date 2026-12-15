@@ -733,23 +733,57 @@ fn setter(
     Ok(cx.act(effect(what, changes, until)))
 }
 
-/// CR 113.10, 613.1f: "[object] loses all abilities", for its printed
-/// duration or indefinitely.
+/// CR 113.10, 613.1f: remove all abilities or just the listed keywords.
 pub(super) fn lose_abilities(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     removal: &ast::AbilityRemoval,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    let ast::AbilityRemoval::All(_) = removal else {
-        return Err(step("lose-abilities", &variant(removal)));
+    let change = match removal {
+        ast::AbilityRemoval::All(_) => Change::RemoveAllAbilities {
+            except_own_grants: false,
+        },
+        ast::AbilityRemoval::Listed(list) => Change::RemoveKeywords {
+            keywords: list
+                .abilities
+                .iter()
+                .map(|ability| {
+                    let ast::GainedAbility::Keyword(k) = ability else {
+                        return Err(step("lose-abilities", &variant(ability)));
+                    };
+                    let ast::GainedAbilityKeyword {
+                        keyword,
+                        protection_attachment_exception: None,
+                        cost_definition: None,
+                    } = &**k
+                    else {
+                        return Err(step("lose-abilities", "qualified_keyword"));
+                    };
+                    bare_keyword_ability(keyword)
+                })
+                .collect::<Result<_, _>>()?,
+        },
+        _ => return Err(step("lose-abilities", &variant(removal))),
     };
+    setter(cx, what, vec![change], duration)
+}
+
+/// CR 113.11: the recipients cannot have any of the listed abilities.
+pub(super) fn forbid_abilities(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    abilities: &[ast::KeywordInstance],
+    duration: Option<&ast::Duration>,
+) -> Result<Instruction, Failure> {
+    let keywords = abilities
+        .iter()
+        .map(bare_keyword_ability)
+        .collect::<Result<_, _>>()?;
     setter(
         cx,
         what,
-        vec![Change::RemoveAllAbilities {
-            except_own_grants: false,
-        }],
+        vec![Change::ForbidKeywords { keywords }],
         duration,
     )
 }
