@@ -64,6 +64,28 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
     let dbg = format!("{:?}", ranks.triggered);
     assert!(dbg.contains("Half") && !dbg.contains("round_up: true") && eval_tokens(&ranks));
 
+    // CR 608.2h, 701.9a: Chemister binds the discarded card and its mana value.
+    let mut g = setup(
+        &[
+            MERCURIAL_CHEMISTER,
+            record!("19a11c33-269a-45d3-86c7-827965053f26"),
+        ],
+        "0B Mercurial Chemister; 0B Erratic Cyclops; 0H Colossal Dreadmaw; 0H Murder; 0B Swamp*3; 0B Mountain; 1B Colossal Dreadmaw; 1B Grizzly Bears",
+    );
+    exec(&mut g, "act 0.1; t 8; pay 7; pickc 2; req");
+    let view = g.observe_seat(1).view;
+    let bound = view.stack[0].bound.as_ref().unwrap();
+    let dreadmaw = g.handle_for(PlayerId(1), g.obj(2)).unwrap();
+    assert!(
+        matches!(bound.objects.as_slice(), [o] if o.announced == dreadmaw && o.current.as_ref() == Some(&dreadmaw))
+    );
+    assert_eq!(bound.amount, Some(6.into()));
+    g.checked_recoverable();
+    exec(
+        &mut g,
+        "settle; play 3 t=9 pay=4..=6 check; chk zone 2=G0; chk zone 8=G1; chk zone 9=G1; chk pt 1=3/8",
+    );
+
     run_cases(&[
         (
             "Door counts its charge counters for friendly Bears",
@@ -88,17 +110,6 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
             "0B Blazing Sunsteel; 0B Grizzly Bears; 0B Island*4",
             "use 0 t=1 pay=2..=5; chk pt 1=5/2; concede 3; req",
             "pt 1=4/2",
-        ),
-        (
-            // CR 608.2h, 701.9a: the amount reads the discarded card's and the cast spell's stats.
-            "Mercurial Chemister and Erratic Cyclops read the discarded card and the cast spell",
-            &[
-                MERCURIAL_CHEMISTER,
-                record!("19a11c33-269a-45d3-86c7-827965053f26"),
-            ],
-            "0B Mercurial Chemister; 0B Erratic Cyclops; 0H Colossal Dreadmaw; 0H Murder; 0B Swamp*3; 0B Mountain; 1B Colossal Dreadmaw; 1B Grizzly Bears",
-            "act 0.1; t 8; pay 7; pickc 2; settle; play 3 t=9 pay=4..=6 check",
-            "zone 2=G0; zone 8=G1; zone 9=G1; pt 1=3/8",
         ),
         (
             "Gatekeeper Gargoyle counts only its controller's Gates",

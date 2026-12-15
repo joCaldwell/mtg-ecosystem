@@ -13,6 +13,8 @@
 use super::*;
 
 mod handles;
+mod reads;
+pub(in crate::engine) use reads::{AmountRead, BoundReads, ObjectRead};
 pub(in crate::engine) mod table_events;
 pub(in crate::engine) use handles::HandleId;
 pub type StoredObjectHandle = HandleId<b'o'>;

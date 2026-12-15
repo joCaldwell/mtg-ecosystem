@@ -1521,3 +1521,71 @@ pub(super) fn valid_selection_prefix(prefix: &[ObjectId], eligible: &[ObjectId])
     prefix.windows(2).all(|w| w[0] < w[1])
         && prefix.iter().all(|id| eligible.binary_search(id).is_ok())
 }
+
+/// CR 601.2h, 608.2h: disclose a single paid object, but only a moved
+/// object's stat is final. A revealed or tapped object's stat can change.
+impl PaidObject {
+    pub(super) fn bound_reads(
+        &self,
+        txn: &RulesTxn,
+        program: &SpellProgram,
+        context: mtg_contracts::kir::Context,
+        action: ChosenCostAction,
+    ) -> Result<Option<Box<publish::BoundReads>>, String> {
+        use mtg_contracts::kir::{CostRead, cost_reads};
+        let (object, stat) = match &self.outcome {
+            CostOutcome::Moved(movement) => {
+                let stat = match cost_reads(program, context, false).map_err(|e| e.to_string())? {
+                    Some(CostRead::Stat(stat)) => Some(txn.stat_of(&self.before, stat)),
+                    _ => None,
+                };
+                (movement.successor, stat)
+            }
+            CostOutcome::Revealed | CostOutcome::Tapped { .. } => (self.before.object, None),
+        };
+        Ok(publish::BoundReads::payment(
+            txn,
+            object,
+            action == Sacrifice,
+            stat,
+        ))
+    }
+}
+
+pub(super) fn payment_reads(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<Box<publish::BoundReads>>, String> {
+    use mtg_contracts::kir::{Context, CostRead, cost_reads};
+    use publish::{AmountRead, BoundReads};
+    if entry.counter_removal.is_some() && entry.paid.is_some() {
+        let read = cost_reads(txn.program_for(entry)?, Context::Activated, true)
+            .map_err(|e| e.to_string())?;
+        if matches!(read, Some(CostRead::Amount)) {
+            let value = txn.paid_cost_amount(entry)?;
+            return Ok(BoundReads::new(
+                vec![],
+                Some(AmountRead {
+                    value,
+                    objects: vec![],
+                }),
+            ));
+        }
+    }
+    if entry.chosen_payment.is_empty() {
+        return Ok(None);
+    }
+    let Some(paid) = paid_object(txn, entry) else {
+        return Ok(None);
+    };
+    let action = txn
+        .paid_object_cost(entry)?
+        .ok_or("missing paid object cost")?
+        .action;
+    let context = if entry.kind.is_spell() {
+        Context::Spell
+    } else {
+        Context::Activated
+    };
+    paid.bound_reads(txn, txn.program_for(entry)?, context, action)
+}

@@ -42,6 +42,8 @@ pub struct SpellAnnouncement {
     hybrid: Vec<HybridPayment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     paid: Vec<chosen_cost::PaidObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) bound: Option<Box<publish::BoundReads>>,
     targets: Vec<AnnouncedTarget>,
     /// CR 601.2c, 707.10: a per-player pick's player for each target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -312,6 +314,7 @@ fn freeze_spell_announcement(
         hybrid: entry.hybrid_colors.clone(),
         // CR 707.10: a copy refers to the object the original paid.
         paid: txn.copied_payment(entry)?,
+        bound: entry.bound.clone(),
         targets,
         target_players: entry.target_players.clone(),
         divided: entry.divided.clone(),
@@ -503,6 +506,16 @@ fn validate_frozen_announcement(
     {
         return Ok(false);
     }
+    let expected = match (announcement.paid.as_slice(), program.printed_cost_object()) {
+        ([paid], Some(cost)) => paid.bound_reads(
+            txn,
+            program,
+            mtg_contracts::kir::Context::Spell,
+            cost.action,
+        )?,
+        _ => None,
+    };
+    publish::BoundReads::validate(txn, announcement.bound.as_deref(), expected)?;
     let objects = announcement
         .targets
         .iter()
@@ -1299,6 +1312,7 @@ fn place_spell_copies(
         entry.x.clone_from(&announcement.x);
         entry.divided.clone_from(&announcement.divided);
         entry.chosen_payment.clone_from(&announcement.paid);
+        entry.bound.clone_from(&announcement.bound);
         let targets = if selected.is_empty() {
             announcement.targets.as_slice()
         } else {
@@ -1349,6 +1363,7 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],
+        bound: None,
         paid_costs: None,
         effect_source_handles: vec![],
         source_facts: None,

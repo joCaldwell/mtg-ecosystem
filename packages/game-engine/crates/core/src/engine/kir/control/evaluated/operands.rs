@@ -2324,6 +2324,15 @@ fn commit_life_changes(
 }
 
 impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn stat_of(
+        &self,
+        facts: &ObjectBefore,
+        stat: mtg_contracts::kir::Stat,
+    ) -> Quantity {
+        stat_of(self, facts, stat)
+    }
+
     /// CR 608.2h: a resolving kernel amount's read of a referenced object's
     /// stat (the paid cost object, the event object), current in its expected
     /// zone, else last known, as the evaluated reader measures it. An event

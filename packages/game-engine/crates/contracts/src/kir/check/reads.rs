@@ -30,3 +30,32 @@ pub fn event_reads(program: &SpellProgram) -> Result<EventReads, KirError> {
     walk.program(program)?;
     Ok(walk.event_reads.expect("event read scan initialized"))
 }
+
+/// CR 601.2h, 608.2h: a scalar operand supplied by the paid cost.
+#[derive(Clone, Copy)]
+pub enum CostRead {
+    Stat(Stat),
+    Amount,
+}
+
+/// Find a single cost amount read by this invocation, never a child trigger.
+/// Only counter removal fixes a variable count at payment.
+pub fn cost_reads(
+    program: &SpellProgram,
+    context: Context,
+    counter_removal: bool,
+) -> Result<Option<CostRead>, KirError> {
+    let env = Env {
+        context,
+        ..scan_env()
+    };
+    let mut walk = Walk::scan(&env, None);
+    let mut reads = Vec::new();
+    walk.cost_reads = Some(&mut reads);
+    walk.program(program)?;
+    Ok(match reads.as_slice() {
+        [CostRead::Amount] if !counter_removal => None,
+        [read] => Some(*read),
+        _ => None,
+    })
+}

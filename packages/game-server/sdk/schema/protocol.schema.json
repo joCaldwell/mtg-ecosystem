@@ -43766,6 +43766,32 @@
         ],
         "type": "object"
       },
+      "VisibleBound": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/definitions/VisibleTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "objects",
+          "amount"
+        ],
+        "type": "object"
+      },
       "VisibleChange": {
         "description": "CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the\nKIR `Change` it came from with each amount read once at resolution and\neach player fixed.",
         "oneOf": [
@@ -45782,6 +45808,17 @@
                 "type": "null"
               }
             ]
+          },
+          "bound": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleBound"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2h, 603.2, 608.2h: what this item bound before it resolves."
           },
           "cant_be_countered": {
             "description": "CR 101.2: a counter effect would leave this spell on the stack.",
@@ -65540,6 +65577,32 @@
         ],
         "type": "object"
       },
+      "VisibleBound": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/definitions/VisibleTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "objects",
+          "amount"
+        ],
+        "type": "object"
+      },
       "VisibleChange": {
         "description": "CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the\nKIR `Change` it came from with each amount read once at resolution and\neach player fixed.",
         "oneOf": [
@@ -67639,6 +67702,17 @@
                 "type": "null"
               }
             ]
+          },
+          "bound": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleBound"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 601.2h, 603.2, 608.2h: what this item bound before it resolves."
           },
           "cant_be_countered": {
             "description": "CR 101.2: a counter effect would leave this spell on the stack.",

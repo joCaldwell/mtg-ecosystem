@@ -27,7 +27,7 @@ pub(crate) use mana::{
     mana_production_supported,
 };
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
-pub use reads::{EventReads, event_reads, reads_event_subject};
+pub use reads::{CostRead, EventReads, cost_reads, event_reads, reads_event_subject};
 pub(crate) use tokens::copy_capabilities;
 
 // ---------------------------------------------------------------------------
@@ -714,6 +714,7 @@ struct Walk<'a, 'e> {
     /// When scanning event subjects, whether any reference was found.
     event_subject: Option<bool>,
     event_reads: Option<EventReads>,
+    cost_reads: Option<&'a mut Vec<CostRead>>,
     /// When scanning, every step index read ([`step_reads`]).
     step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
@@ -1006,6 +1007,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             nested_trigger: false,
             event_subject: None,
             event_reads: None,
+            cost_reads: None,
             bound: vec![],
             divided_hit: None,
             bound_reads: BTreeSet::new(),
@@ -1046,6 +1048,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             nested_trigger: false,
             event_subject,
             event_reads: None,
+            cost_reads: None,
             bound: vec![],
             divided_hit: None,
             bound_reads: BTreeSet::new(),
@@ -2072,6 +2075,18 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn amount(&mut self, amount: &Amount) -> Result<(), KirError> {
+        if let Some(reads) = &mut self.cost_reads {
+            match amount {
+                Amount::StatOf {
+                    object: Ref::CostResult { .. },
+                    stat,
+                } => reads.push(CostRead::Stat(*stat)),
+                Amount::Var {
+                    of: Ref::CostResult { .. },
+                } => reads.push(CostRead::Amount),
+                _ => {}
+            }
+        }
         if matches!(
             amount,
             Amount::Sum { .. }
