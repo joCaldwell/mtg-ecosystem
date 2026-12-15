@@ -1163,7 +1163,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
   if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
     && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
-  const words = explanation && { name: explanation.name, prompt: explanation.prompt,
+  // Core names a decision by its source's object, so a source gone from the
+  // table (a dies trigger) comes titled by kind ("Choice"); its printed card
+  // still names it, as its stack row does. A subject core named stays.
+  const goneSource = explanation?.source && !explanation.source.object && !(asked?.shape.shape === 'pick' && asked.shape.slots.some((slot) => slot.subject != null))
+    ? printed.get(explanation.source.oracle_id)?.name : undefined;
+  const words = explanation && { name: goneSource ?? explanation.name, prompt: explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const row: Row | null = (() => {
     // Browsing a pile: the decision's row returns as it was on Close.
