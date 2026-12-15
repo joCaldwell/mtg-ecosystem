@@ -295,6 +295,11 @@ test('the open event horizon holds still while reduced motion is on, and moves a
   await expect.poll(moving).toBe(true);
 });
 
+/** Waits for the table's entrance to finish: a retargeted transition (Firefox, as the entrance fit settles) cancels
+ * its predecessor, so until none runs (the decision void's ambient loops and the rules' scroll-driven fades never end
+ * and move nothing). */
+const settled = (page: Page) => page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity && a.timeline === document.timeline); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
+
 // A pick that changes the bar moves it smoothly: no control jumps from one frame to the next.
 /** Clicks `pick`, tracing a flowing box's edges and its controls every frame
  * until the motion ends (the decision bar, or the box `place` finds): fails on
@@ -398,9 +403,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × / });
   // The table's entrance has finished; from here nothing may move, mid-animation included.
   await expect(plains).toBeVisible();
-  // A retargeted transition (Firefox, as the entrance fit settles) cancels its predecessor, so wait until none runs
-  // (the decision void's ambient loops and the rules' scroll-driven fades never end and move nothing).
-  await page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity && a.timeline === document.timeline); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
+  await settled(page);
   const before = await boxes();
   await plains.click({ position: { x: 10, y: 20 } });
   // The tapped Plains stays in its stack, counted off.
@@ -484,6 +487,9 @@ test('A hand card drags by pointer: Esc glides it home, a drop reorders the hand
     await page.mouse.move(at.x + at.width - 4, at.y + at.height / 2, { steps: 10 });
     await end();
   };
+  // Boxes are read once the hand has stopped moving in.
+  await expect(hand.locator(`[data-play-id="${proof.handle}"][data-drag]`)).toBeVisible();
+  await settled(page);
   const before = await order(), [moved] = before.filter((id) => id !== proof.handle);
   await drag(moved!, hand.locator(`[data-play-id="${before.at(-1)}"]`), async () => {
     await expect(hand.locator('[data-play-gap]')).toHaveCount(1);
