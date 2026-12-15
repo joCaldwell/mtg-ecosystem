@@ -163,7 +163,7 @@ test("Space takes the prompt's primary action only inside the table, bare and wi
   doc.open = true;
   assert.equal(takesPrimaryKey(press(el(true)), scope), false, "a native host dialog is open");
 });
-test("effects group by when they end, in a fixed order, and find the board that shows them", () => {
+test("effects group by when they end, in a fixed order, and find the board that shows them, a pile's too", () => {
   const fx = (id, ends, endsLabel, more = {}) => ({ id, text: id, source: { name: "S" }, ends, endsLabel, duration: endsLabel, ...more });
   const groups = groupEffects([fx("a", "ongoing", "Ongoing"), fx("b", "turn", "This turn"), fx("c", "until", "Until your next turn"),
     fx("d", "turn", "This turn"), fx("e", "turn", "Until end of turn 6")]);
@@ -171,10 +171,11 @@ test("effects group by when they end, in a fixed order, and find the board that 
     [["This turn", ["b", "d"]], ["Until end of turn 6", ["e"]], ["Until your next turn", ["c"]], ["Ongoing", ["a"]]]);
   const lane = (...cards) => [{ key: "l", cards }];
   const model = { player: { id: "seat:0" }, battlefield: [lane(card("mine", [card("aura")]))], opponents: [
-    { id: "seat:1", battlefield: [lane(card("theirs"))] }, { id: "seat:2", battlefield: [lane()], out: true }, { id: "seat:3" }] };
+    { id: "seat:1", battlefield: [lane(card("theirs"))], piles: [{ top: card("gone") }] }, { id: "seat:2", battlefield: [lane()], out: true }, { id: "seat:3" }] };
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { cards: ["theirs"] })), "seat:1");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { cards: ["aura"] })), null);
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { source: { name: "S", id: "theirs" } })), "seat:1");
+  assert.equal(effectBoard(model, fx("x", "turn", "This turn", { source: { name: "S", id: "gone" } })), "seat:1", "a source in an opponent's pile");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:2", "seat:1"] })), "seat:1");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:0"] })), null);
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:3"] })), undefined);
