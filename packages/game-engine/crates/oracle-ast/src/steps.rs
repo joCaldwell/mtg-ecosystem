@@ -10815,7 +10815,7 @@ impl Visit for DamagePreventionBindingsItem {
 
 impl Visit for DamagePrevention {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.printed.is_some() && self.event_scope.sources == DamagePreventionEventScopeSources::Each && self.event_scope.recipients == DamagePreventionEventScopeSources::Each { walk.clause(path, "eventScope", PrintedClause::Would); }
+        if walk.printed.is_some() && (self.event_scope.sources == DamagePreventionEventScopeSources::Each || self.event_scope.recipients == DamagePreventionEventScopeSources::Each) { walk.clause(path, "eventScope", PrintedClause::Would); }
         if walk.printed.is_some() && self.condition.is_some() { walk.clause(path, "condition", PrintedClause::Condition); }
         at(path, "eventScope", |path| self.event_scope.visit(path, walk));
         at(path, "shield", |path| self.shield.visit(path, walk));
@@ -10868,7 +10868,7 @@ impl Visit for DamageRedirectionOptional {
 impl Visit for DamageRedirection {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        if walk.printed.is_some() && self.event_scope.sources == DamagePreventionEventScopeSources::Each && self.event_scope.recipients == DamagePreventionEventScopeSources::Each { walk.clause(path, "eventScope", PrintedClause::Would); }
+        if walk.printed.is_some() && (self.event_scope.sources == DamagePreventionEventScopeSources::Each || self.event_scope.recipients == DamagePreventionEventScopeSources::Each) { walk.clause(path, "eventScope", PrintedClause::Would); }
         at(path, "eventScope", |path| self.event_scope.visit(path, walk));
         at(path, "shield", |path| self.shield.visit(path, walk));
         if let Some(value) = self.kind.spelling() { at(path, "kind", |path| walk.scalar(path, value)); }

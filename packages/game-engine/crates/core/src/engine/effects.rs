@@ -344,6 +344,9 @@ pub enum ResolvedEffectKind {
         by: Option<damage_rules::PreventedSources>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining: Option<Quantity>,
+        /// CR 615.5: the follow-up run after each event it prevents damage in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Box<mtg_contracts::kir::Node>>,
     },
     AdditionalLandPlays {
         count: Quantity,

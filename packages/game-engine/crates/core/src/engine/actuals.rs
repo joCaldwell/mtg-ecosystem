@@ -511,7 +511,9 @@ impl Origin {
             | C::ControlReconciliation
             | C::RevealAsDrawn { .. }
             | C::Fixture => (Root::Rule, None),
-            C::LinkedReturn | C::TriggeredMana { .. } => (Root::Effect, None),
+            C::LinkedReturn | C::TriggeredMana { .. } | C::PreventionFollowUp { .. } => {
+                (Root::Effect, None)
+            }
         };
         let step = match cause {
             C::Instruction {
@@ -766,7 +768,8 @@ fn committed_counter_changes(
         BatchCause::Instruction { player, .. }
         | BatchCause::AbilityActivation { player, .. }
         | BatchCause::Payment { player, .. }
-        | BatchCause::SpecialAction { player, .. } => Some(*player),
+        | BatchCause::SpecialAction { player, .. }
+        | BatchCause::PreventionFollowUp { player, .. } => Some(*player),
         BatchCause::PrecombatMainLore => prior.state.rules.active,
         _ => None,
     };
@@ -1439,8 +1442,10 @@ fn counter_placement_route(
         return Ok(Route::Damage);
     }
     let (route, placer) = match (cause, &occurrence.proposed, change.holder) {
+        // CR 615.5: a prevention's follow-up places counters as its
+        // instruction does.
         (
-            BatchCause::Instruction { player, .. },
+            BatchCause::Instruction { player, .. } | BatchCause::PreventionFollowUp { player, .. },
             ProposedEvent::PutCounters { object, counters },
             CounterHolder::Object { object: holder, .. },
         ) if *object == holder && counters.iter().any(|row| row.counter == change.counter) => {
