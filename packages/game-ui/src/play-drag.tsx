@@ -84,6 +84,8 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
   const targets = useRef(new Map<HTMLElement, { key: string; target: DropTarget }>());
   const session = useRef<Session | null>(null);
   const landing = useRef<Landing | null>(null);
+  /** The pointer moved on while a copy was still landing: hover wakes once it is down. */
+  const woke = useRef(false);
   const deps = useRef({ setDragging, setOver, hover });
   deps.current = { setDragging, setOver, hover };
 
@@ -279,18 +281,21 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
   /** Where the copy comes down: the moved card, or home. */
   function target(l: Landing) {
     const card = l.to ? find(l.to.element, l.id) ?? find(root.current, l.id) : find(root.current, l.id) ?? (l.s.source.isConnected ? l.s.source : null);
-    return card && card.getClientRects().length ? card : null;
+    const box = card?.getBoundingClientRect();
+    return card && box!.width && box!.height ? card : null;
   }
 
   /** Flies the copy from the pose it shows now onto `card`'s resting pose. */
   function aim(l: Landing, card: HTMLElement) {
     const { fly, card: lifted, w, h } = l.s.lift!;
-    l.card?.removeAttribute('data-drag-landing');
-    l.card = card;
     // A card that joined a stack lands on the stack's top card, which stays shown.
     const own = card.dataset.playId === l.id || card === l.s.source;
-    if (own) card.setAttribute('data-drag-landing', '');
     const rest = pose(card, own ? l.s.ids : null, root.current);
+    // A remount with no pose yet: the copy keeps flying to the last one.
+    if (!rest && l.motion) return;
+    l.card?.removeAttribute('data-drag-landing');
+    l.card = card;
+    if (own) card.setAttribute('data-drag-landing', '');
     if (!rest || still()) { done(l); return; }
     const [from, tilt, shadow] = [getComputedStyle(fly).transform, getComputedStyle(lifted).transform, getComputedStyle(lifted).boxShadow];
     l.motion?.cancel();
@@ -314,7 +319,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
   /** A fade where the copy fell: a menu, or a card the table does not show. */
   function fade(l: Landing) {
     const { fly, dimmed } = l.s.lift!;
-    if (landing.current === l) landing.current = null;
+    if (landing.current === l) { landing.current = null; wake(); }
     clearTimeout(l.timer);
     for (const el of dimmed) el.removeAttribute('data-drag-source');
     if (still()) { fly.remove(); return; }
@@ -325,7 +330,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
 
   /** The copy is down: the card shows in its place. `now`: cut short, by a new grab. */
   function done(l: Landing, now = false) {
-    if (landing.current === l) landing.current = null;
+    if (landing.current === l) { landing.current = null; wake(); }
     clearTimeout(l.timer);
     if (now && l.phase !== 'fly') clear(l);
     l.motion?.cancel();
@@ -340,14 +345,23 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     const table = root.current, win = s.source.ownerDocument.defaultView;
     if (!table || !win) return;
     table.setAttribute('data-drag-quiet', '');
-    const wake = (ev: PointerEvent) => {
+    woke.current = false;
+    const moved = (ev: PointerEvent) => {
       if (ev.type === 'pointermove' && Math.hypot(ev.clientX - s.x, ev.clientY - s.y) < QUIET_FROM) return;
-      win.removeEventListener('pointermove', wake, true);
-      win.removeEventListener('pointerdown', wake, true);
-      if (!session.current) table.removeAttribute('data-drag-quiet');
+      win.removeEventListener('pointermove', moved, true);
+      win.removeEventListener('pointerdown', moved, true);
+      woke.current = true;
+      // The card under the copy keeps its resting pose until the copy is down.
+      if (!landing.current) wake();
     };
-    win.addEventListener('pointermove', wake, true);
-    win.addEventListener('pointerdown', wake, true);
+    win.addEventListener('pointermove', moved, true);
+    win.addEventListener('pointerdown', moved, true);
+  }
+
+  function wake() {
+    if (!woke.current) return;
+    woke.current = false;
+    root.current?.removeAttribute('data-drag-quiet');
   }
 
   return { begin, register };

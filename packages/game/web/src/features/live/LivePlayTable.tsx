@@ -313,8 +313,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // latest view. An ended game shows its final board at once: automated
   // seats can queue turns of beats after the viewer is out.
   const tones = useMemo(() => seatTones(view), [view]);
+  const [moved, setMoved] = useState<Move | null>(null);
   const beat = useStackBeats({ scope, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
-    speed: over !== null ? 'instant' : beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects });
+    speed: over !== null ? 'instant' : beats?.speed ?? 'instant', yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,
+    played: moved?.to === 'lands' ? moved.id : '' });
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
   // Stops changed while a decision is open govern later steps only: that
@@ -859,7 +861,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   });
   // A land played, a spell cast or a pass shows its result from the click
   // until core's next decision; a refused answer drops it.
-  const [moved, setMoved] = useState<Move | null>(null);
   const move = moved && request?.token === moved.token && !refused ? moved : null;
   // A cast changes the object's handle. Pair the new spell with its
   // previous command-zone identity, even when cast through a form.
