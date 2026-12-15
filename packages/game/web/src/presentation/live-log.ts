@@ -304,7 +304,10 @@ export const ZONE_NAMES: Record<ZoneName, string> = {
 /** "Revealed from hand: A, B · Source" under the revealer, or "Looked at
  * Seat 2's hand: …" under this seat, for each reveal or look core sent it. */
 function revealed(lines: Lines, before: View | null, view: View, events: readonly VisibleTableEvent[]): void {
-  for (const { player, looked, from, cards, source } of revealsIn(events, view, before)) {
+  // Each reads at its own event: a reveal precedes the trigger it explains.
+  const at = events.flatMap((e, i) => (e.kind === 'revealed' ? [i] : []));
+  for (const [k, { player, looked, from, cards, source }] of revealsIn(events, view, before).entries()) {
+    lines.at = at[k];
     const what = looked ? `Looked at ${seatOwns(view, player)} ${from}: ` : `Revealed from ${ZONE_WORDS[from]}: `;
     lines.add(looked ? view.viewer : player, [what, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(source ? [' · ', { object: source }] : [])]);
   }

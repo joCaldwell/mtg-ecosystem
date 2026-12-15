@@ -340,11 +340,13 @@ test('face-down cards pair by a shared identity, or as a face-down spell resolvi
   const e = view({ turn: 4, active: 1, step: 'upkeep', players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] });
   const f = view({ turn: 4, active: 1, objects: [card('x1', '', field, 1, down)], players: [seat(0), seat(1, { hand_count: 4, library_count: 49 })] });
   assert.deepEqual(lines(readDraws([[1, 1]], e, f)).map((l) => l.replace(/\[.*\]/, '[card]')), ['Seat 2: Drew a card', 'Seat 2: Put [card] onto the battlefield']);
-  // A face-down source revealed as it left names its trigger by the card the row names (CR 708.9).
+  // A face-down source revealed as it left names its trigger by the card the row names (CR 708.9), after the reveal.
   const trigger = { kind: 'pushed' as const, handle: 't', controller: 1, triggered: { handle: 't', oracle_id: 'bear', ability: { origin: 'intrinsic' as const, index: 0 }, source: { announced: 'x2', current: null } } };
   const [up, gone] = steps(view({ active: 1, objects: [card('x2', '', field, 1, down)] }),
     view({ active: 1, objects: [card('e3', 'bear', exile, 1)], stack: [spell('', 1, { handle: 't', spell: null, triggered: trigger.triggered })] }));
-  assert.deepEqual(lines(observeLog(null, 'match', [up!, { ...gone!, events: [trigger] }])).filter((l) => l.includes('triggered')), ['Seat 2: [Bear] triggered']);
+  const reveal = { kind: 'revealed' as const, player: 1, from: { zone: 'battlefield' as const }, cards: ['bear'], source: null, looked: false };
+  assert.deepEqual(lines(observeLog(null, 'match', [up!, { ...gone!, events: [reveal, trigger] }])).filter((l) => /triggered|Revealed/.test(l)),
+    ['Seat 2: Revealed from the battlefield: [Bear]', 'Seat 2: [Bear] triggered']);
 });
 test('core\'s damage reads per hit before the life it costs, a line per life change; one source\'s alike hits in a resolution say each; a face-down exile reads the zone core names', () => {
   const objects = [card('x', 'alpha', field), card('w', 'alpha', field), card('v', 'alpha', field), card('y', 'bravo', field)], down = { face_down: true } as Partial<VisibleObject>, exile: Zone = { zone: 'exile' };
