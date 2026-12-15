@@ -70,9 +70,11 @@ const PICK_BUTTONS = 3;
  * it by drag or, focused, by ←/→, and a row's key moves it there; each
  * move is announced. A click inspects the card in the table's preview;
  * with `choose` it chooses the card, as its Choose button does.
+ * With `grouped`, each row shows as its own labelled group, an empty one
+ * as an empty slot; its pick buttons move a card between them.
  * It holds no rules and sends nothing: the host answers from the
  * placement or the chosen cards. */
-export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy }: {
+export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, grouped = false }: {
   readonly title: string;
   /** What is asking, such as the trigger's card. */
   readonly source?: string | null | undefined;
@@ -83,10 +85,14 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
   readonly placement: LibraryPlacement;
   readonly onChange: (next: LibraryPlacement) => void;
   readonly choose?: undefined;
-} | { readonly choose: StageChoose; readonly rows?: undefined; readonly placement?: undefined; readonly onChange?: undefined })) {
+  readonly grouped?: boolean | undefined;
+} | { readonly choose: StageChoose; readonly rows?: undefined; readonly placement?: undefined; readonly onChange?: undefined; readonly grouped?: undefined })) {
   const play = usePlay();
   const listed = rows.map((row) => [row, placement[row.id] ?? []] as const);
   const count = choose ? choose.ids.length : listed.reduce((n, [, ids]) => n + ids.length, 0);
+  // An empty group keeps a card's room, so it reads as a pile; the room
+  // stays when it fills, so no card resizes as piles change.
+  const slots = grouped ? count + 1 : count;
   const single = count === 1;
   // One card whose every row is a move on the bar: the stage only shows it.
   const fixed = single && rows.every((row) => !!row.put);
@@ -239,14 +245,19 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     const chosen = !!choose?.chosen.includes(id);
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined}>
-      {row && !fixed && <span className={styles.place}>{place(row, index)}</span>}
+      {row && !fixed && !grouped && <span className={styles.place}>{place(row, index)}</span>}
       <button type="button" className={styles.card} data-face="" data-chosen={chosen || undefined}
         aria-label={!row || fixed ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
         aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
         onPointerEnter={(e) => { if (!drag) play.hover(shown, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
         onPointerDown={(e) => down(e, id)} onPointerMove={travel} onPointerUp={up} onPointerCancel={cancel}
-        onClick={(e) => { if (!dragged.current && !drag?.moved) { if (choose) toggle(id); else play.inspect(shown, e.currentTarget); } dragged.current = false; }} onKeyDown={(e) => key(e, id)}>
+        onClick={(e) => {
+          if (!dragged.current && !drag?.moved) {
+            if (choose) toggle(id); else play.inspect(shown, e.currentTarget);
+          }
+          dragged.current = false;
+        }} onKeyDown={(e) => key(e, id)}>
         <PlayFaceView face={shown.face} textOnly={play.settings.textCards || !shown.face.image} priority="high" />
       </button>
       {picks && rows.length > PICK_BUTTONS && <RowMenu name={shown.face.name} row={row} rows={rows.filter((to) => room(to, id))} busy={busy}
@@ -263,12 +274,20 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
   };
 
   const ghost = drag?.moved ? { face: card(drag.id).face, at: drag.moved } : null;
-  return <div ref={box} className={styles.stage} data-single={single || undefined} aria-busy={busy || undefined}
-    style={{ '--game-stage-n': count } as CSSProperties}>
+  return <div ref={box} className={styles.stage} data-single={single || undefined} data-grouped={grouped || undefined} aria-busy={busy || undefined}
+    style={{ '--game-stage-n': slots } as CSSProperties}>
     <h2 className={styles.title}><b>{title}</b>{source && <span>{source}</span>}</h2>
-    <div className={styles.row} role="group" aria-label={title}>
+    {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="">
+      {listed.map(([row, ids], r) => <div key={row.id} className={styles.group} role="group" aria-label={`${row.label}, ${ids.length} card${ids.length === 1 ? '' : 's'}`}
+        data-lower={r > 0 || undefined} data-split={r > 0 || undefined}>
+        <span className={styles.groupTitle} aria-hidden="true">{row.label}<span>{ids.length}</span></span>
+        <div className={styles.groupCards}>
+          {ids.length ? ids.map((id, i) => item(id, row, i, r > 0, false)) : <span className={styles.empty}>Empty</span>}
+        </div>
+      </div>)}
+    </div> : <div className={styles.row} role="group" aria-label={title}>
       {choose ? choose.ids.map((id) => item(id, null, 0, false, false)) : listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0, r > 0 && i === 0 && listed.slice(0, r).some(([, before]) => before.length > 0))))}
-    </div>
+    </div>}
     <span className={styles.said} role="status" aria-live="polite">{said}</span>
     {ghost && drag && <span className={`${styles.card} ${styles.ghost}`} aria-hidden="true" data-ghost={drag.id}
       style={{ left: drag.box.left + ghost.at.dx, top: drag.box.top + ghost.at.dy, inlineSize: drag.box.width } as CSSProperties}>
