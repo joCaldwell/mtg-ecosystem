@@ -261,12 +261,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // top, so it is the shown order reversed.
   const ordering = current && pick && pick.ordered && explanation?.direction === 'resolves_last_first' && asked?.shape.shape === 'order'
     && asked.shape.min === asked.shape.items.length && asked.shape.max === asked.shape.items.length ? pick : null;
-  // Those triggers, and a pick among stack objects alone, show on the stage.
+  // Those triggers, a pick among stack objects alone and a replacement's order show on the stage.
   const stackDecision = useStackDecision({ identity, current: !!current, ordering,
-    choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, picks: state.picks,
+    choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement', picks: state.picks,
     stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, player: model.player.name, title: explanation?.prompt ?? '',
     source: explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null,
-    onTake: (id) => take(offered(id)) });
+    onTake: take });
   const { order: stackOrder, shown: orderShown } = stackDecision;
 
   const picture = (image: string | null | undefined) =>
