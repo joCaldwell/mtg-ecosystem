@@ -9368,6 +9368,11 @@
             "type": "object"
           },
           {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
+          },
+          {
             "additionalProperties": false,
             "properties": {
               "additional_blocks": {
@@ -29313,6 +29318,11 @@
             "type": "object"
           },
           {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
+          },
+          {
             "additionalProperties": false,
             "properties": {
               "additional_blocks": {
@@ -29385,6 +29395,11 @@
               "designated"
             ],
             "type": "object"
+          },
+          {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
           },
           {
             "additionalProperties": false,
@@ -50905,6 +50920,11 @@
             "type": "object"
           },
           {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
+          },
+          {
             "additionalProperties": false,
             "properties": {
               "additional_blocks": {
@@ -50977,6 +50997,11 @@
               "designated"
             ],
             "type": "object"
+          },
+          {
+            "const": "assign_as_though_unblocked",
+            "description": "CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.",
+            "type": "string"
           },
           {
             "additionalProperties": false,

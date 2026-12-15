@@ -2201,6 +2201,37 @@ fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticA
                 qualified_condition(x.condition.as_deref(), x.condition_kind)?,
             )
         }
+        C::AssignAsUnblocked(x) => {
+            // CR 609.4, 510.1: discard the chooser only when the attacker’s
+            // controller is the player granted the option.
+            let affects = scope(what, false)?;
+            let controller = match x.chooser.as_deref() {
+                Some(ast::PlayerRef::You(_)) => match &affects {
+                    Scope::Source => true,
+                    Scope::Matching { filter, .. } => {
+                        filter.only_creatures()
+                            && filter.0.contains(&kir::Atom::ControlledBy {
+                                player: PlayerExpr::static_controller(),
+                            })
+                    }
+                },
+                Some(ast::PlayerRef::Controller(c)) => {
+                    affects.attachment().is_some() && c.of.as_ref() == what
+                }
+                _ => false,
+            };
+            if !controller {
+                return Err(gap("combat-rule:assign-as-unblocked:chooser"));
+            }
+            return Ok(rule(
+                FunctioningZone::Battlefield,
+                StaticRule::Combat {
+                    affects,
+                    requirement: CombatRequirement::AssignAsThoughUnblocked,
+                },
+                qualified_condition(x.condition.as_deref(), x.condition_kind)?,
+            ));
+        }
         C::AsThough(x)
             if x.defenders.is_none() && x.attackers.is_none() && lacks_defender_to_attack(x) =>
         {

@@ -25,7 +25,7 @@ export type * from './play-model.ts';
 export { Gallery, GalleryBar } from './Gallery.tsx';
 export { GALLERY_DISPLAY, galleryDisplay, type GalleryDisplay } from './gallery-display.ts';
 export { CenterStage, type LibraryPlacement, type LibraryRow } from './CenterStage.tsx';
-export { PLAY_MANA, boardSeats, decodeHandles, effectBoard, groupEffects, markGroups, guardAdapter, PLAY_EFFECT_ENDS, readOnlyAdapter, viewerModel } from './play-model.ts';
+export { PLAY_MANA, boardSeats, decodeHandles, effectBoard, groupEffects, markGroups, guardAdapter, PLAY_EFFECT_ENDS, readOnlyAdapter, spokenMana, viewerModel } from './play-model.ts';
 export { DieShape, type PlayDieSides } from './PlayDie.tsx';
 export { coinSummary, type CoinFace, type CoinResult } from './coin-result.ts';
 export type { PlayRollOutcome } from './PlayRollNotice.tsx';

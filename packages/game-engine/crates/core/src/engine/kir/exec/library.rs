@@ -883,7 +883,7 @@ fn entry_question_decision(
             )
         }
         EntryQuestion::Pay { entrant } => {
-            txn.entry_payment_decision(player, shown.then_some(entrant))
+            txn.optional_effect_decision(player, shown.then_some(entrant))
         }
         EntryQuestion::Reveal { entrant, cards } => {
             txn.entry_reveal_decision(player, shown.then_some(entrant), &cards)
