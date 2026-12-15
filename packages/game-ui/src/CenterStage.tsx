@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
 import { FLOW_EASE, FLOW_MS } from './bar-flow.ts';
 import { PlayFaceView } from './PlayCard.tsx';
+import { stackLine } from './PlayStack.tsx';
 import { usePlay } from './play-context.ts';
 import type { PlayCard } from './play-model.ts';
 import { TableBarIcon } from './TableBar.tsx';
@@ -72,12 +73,15 @@ const PICK_BUTTONS = 3;
  * with `choose` it chooses the card, as its Choose button does.
  * It holds no rules and sends nothing: the host answers from the
  * placement or the chosen cards. */
-export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy }: {
+export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, stacked }: {
   readonly title: string;
   /** What is asking, such as the trigger's card. */
   readonly source?: string | null | undefined;
   readonly card: (id: string) => PlayCard;
   readonly busy?: boolean | undefined;
+  /** The cards are stack objects (triggers to order, spells to target):
+   * each shows its kind and stack line under it, as its stack row does. */
+  readonly stacked?: boolean | undefined;
 } & ({
   readonly rows: readonly LibraryRow[];
   readonly placement: LibraryPlacement;
@@ -236,7 +240,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
 
   const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
     const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && rows.length > 1;
-    const chosen = !!choose?.chosen.includes(id);
+    const chosen = !!choose?.chosen.includes(id), line = stacked ? stackLine(shown) : null;
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined}>
       {row && !fixed && <span className={styles.place}>{place(row, index)}</span>}
@@ -249,6 +253,10 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
         onClick={(e) => { if (!dragged.current && !drag?.moved) { if (choose) toggle(id); else play.inspect(shown, e.currentTarget); } dragged.current = false; }} onKeyDown={(e) => key(e, id)}>
         <PlayFaceView face={shown.face} textOnly={play.settings.textCards || !shown.face.image} priority="high" />
       </button>
+      {stacked && <span className={styles.note}>
+        <span>{shown.face.typeLine}</span>
+        {line && <span className={styles.line}>{line}</span>}
+      </span>}
       {picks && rows.length > PICK_BUTTONS && <RowMenu name={shown.face.name} row={row} rows={rows.filter((to) => room(to, id))} busy={busy}
         onPick={(to) => { if (to !== row) put(id, to); }} />}
       {picks && rows.length <= PICK_BUTTONS && <span className={styles.pick} role="group" aria-label={`${shown.face.name}: put on`}>
@@ -263,7 +271,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
   };
 
   const ghost = drag?.moved ? { face: card(drag.id).face, at: drag.moved } : null;
-  return <div ref={box} className={styles.stage} data-single={single || undefined} aria-busy={busy || undefined}
+  return <div ref={box} className={styles.stage} data-single={single || undefined} data-stacked={stacked || undefined} aria-busy={busy || undefined}
     style={{ '--game-stage-n': count } as CSSProperties}>
     <h2 className={styles.title}><b>{title}</b>{source && <span>{source}</span>}</h2>
     <div className={styles.row} role="group" aria-label={title}>

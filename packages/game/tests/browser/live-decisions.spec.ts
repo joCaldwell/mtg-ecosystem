@@ -559,6 +559,8 @@ test('Settings edits every stop in one dialog: presets, cells and stop rules', a
 test('pointing at a stack row previews its card, though the row is wider than the preview', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page, 'aim');
+  await page.getByRole('button', { name: 'View table', exact: true }).click();
+  await page.getByRole('button', { name: /^Stack, 2 objects/ }).click();
   await page.locator('[data-stack-rows] [data-play-card]').first().hover();
   await expect(page.locator('[data-play-popup][aria-hidden="true"]')).toBeVisible();
 });
@@ -679,13 +681,12 @@ test('a seat that watches another choice sees its announced pick and fate', asyn
   await expect(page.getByRole('button', { name: /Sacrificed for you/ })).toHaveCount(1);
 });
 
-test('a target only on the stack opens the stack list until it is picked', async ({ page }) => {
+test('a target only on the stack is chosen on the stage, never opening the stack list', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   const proof = await host(page, 'aim');
   const peek = page.getByRole('button', { name: /^Stack, 2 objects/ });
-  await expect(peek).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('button', { name: /^Choosable: Choose, / }).first().click();
-  await expect.poll(() => proof.commands).toHaveLength(1);
+  await page.locator('[data-stage-card]').first().getByRole('button', { name: /^Choose / }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
   await expect(peek).toHaveAttribute('aria-expanded', 'false');
 });
 

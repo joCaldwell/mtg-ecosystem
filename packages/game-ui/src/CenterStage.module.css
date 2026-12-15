@@ -89,6 +89,10 @@
 .chevron { inline-size: 11px; block-size: 11px; transition: rotate .16s; }
 .menu[aria-expanded="true"] .chevron { rotate: 180deg; }
 .item[data-lower] .pick button[aria-pressed="true"] { background: #654928; color: #ffe4bc; }
+/* Stack objects keep room under each card for its kind and stack line. */
+.stage[data-stacked] { --game-stage-card: clamp(4.5rem, min(17cqw, (var(--game-stage-room) - (var(--game-stage-n) - 1) * var(--game-stage-gap)) / var(--game-stage-n), (100cqh - 11.5rem) / 1.396), 14rem); }
+.note { display: flex; flex-direction: column; align-items: center; gap: .1em; inline-size: var(--game-stage-card); margin-block-start: -.4em; color: #b9bbb6; font-size: .9em; text-align: center; text-wrap: balance; }
+.line { display: -webkit-box; overflow: hidden; color: #e4e5e0; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .card { transition: none; }
