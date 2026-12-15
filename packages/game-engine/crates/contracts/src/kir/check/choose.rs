@@ -4,6 +4,12 @@
 use super::*;
 
 impl Walk<'_, '_> {
+    fn pile_actor(&self, player: &PlayerExpr) -> bool {
+        player.is_you()
+            || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
+            if Some(*id) == self.chosen_opponent)
+    }
+
     /// One `Node::Choose`, as [`Walk::node`] checks it.
     pub(super) fn choose(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         match node {
@@ -279,17 +285,23 @@ impl Walk<'_, '_> {
                 if self.scan {
                     return Ok(());
                 }
-                // CR 608.2d: the controller chooses; another chooser waits
-                // for its consumer (CAP-10 slice 5).
-                if !chooser.is_you() {
-                    return unaudited("instruction choice needs its controller");
-                }
                 if options.len() < 2 || options.len() > usize::from(u8::MAX) {
                     return kind("instruction choice needs two to 255 options");
                 }
                 // The choice binds nothing a body could read.
                 if !matches!(&**body, Node::Seq(nodes) if nodes.is_empty()) {
                     return kind("instruction choice has no body");
+                }
+                // CR 700.3d: either pile may be empty. Both options move
+                // exactly the same set of cards, in complementary groups.
+                if let Some(pair) = node.pile_pair()
+                    && self.partition == Some(pair)
+                    && self.pile_actor(chooser)
+                {
+                    return Ok(());
+                }
+                if !chooser.is_you() {
+                    return unaudited("instruction choice needs its controller");
                 }
                 // CR 608.2d: an option that is impossible now cannot be
                 // chosen, so each option is a verb whose possibility the
@@ -389,8 +401,17 @@ impl Walk<'_, '_> {
                     self.nonnegative_control_amount(maximum)?;
                 }
                 let revealed = matches!(from, SetExpr::Revealed { .. });
+                let partition = node.pile_partition();
                 if !self.scan {
-                    if revealed && !chooser.is_you() && !self.dread_actor(chooser) {
+                    if let Some((pool, _)) = partition {
+                        if !self.pile_actor(chooser)
+                            || !self.public_prefix.is_some_and(|(prefix, count)| {
+                                prefix == pool && *maximum == Amount::fixed(i64::from(count))
+                            })
+                        {
+                            return unaudited("pile choice needs the full public prefix");
+                        }
+                    } else if revealed && !chooser.is_you() && !self.dread_actor(chooser) {
                         return unaudited("revealed library choice needs its controller");
                     }
                     Self::audit_choice(from, minimum, maximum)?;
@@ -431,11 +452,13 @@ impl Walk<'_, '_> {
                 }
                 // A single attachment choice only binds an operand of
                 // this action. Its host can read the enclosing token step.
+                let outer = std::mem::replace(&mut self.partition, partition);
                 let result = if binding_attachment {
                     self.control_body(body, true)
                 } else {
                     self.nested(body, true)
                 };
+                self.partition = outer;
                 if own {
                     self.own_library.pop();
                 }
@@ -486,11 +509,16 @@ impl Walk<'_, '_> {
                     }
                 }
                 self.bind(*var, RefKind::Players)?;
+                let outer = self.chosen_opponent;
+                if let Some((member, _)) = node.chosen_opponent_action() {
+                    self.chosen_opponent = Some(member);
+                }
                 let result = if !in_control && node.distributes_selection() {
                     self.node(body, false)
                 } else {
                     self.nested(body, true)
                 };
+                self.chosen_opponent = outer;
                 self.bound.pop();
                 result
             }
@@ -554,5 +582,122 @@ impl Walk<'_, '_> {
             }
             _ => unaudited("not a resolution choice"),
         }
+    }
+}
+
+impl Node {
+    /// CR 608.2d: the bound member and its action, for exactly one opponent.
+    fn chosen_opponent_action(&self) -> Option<(u32, &Node)> {
+        let Node::Choose {
+            var,
+            domain:
+                ChoiceDomain::Players {
+                    players,
+                    minimum,
+                    maximum,
+                },
+            body,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let Node::ForEach {
+            var: member,
+            over:
+                Domain::Players {
+                    players:
+                        PlayerExpr::Is {
+                            who: Ref::BoundVar { id },
+                        },
+                },
+            body,
+        } = body.as_ref()
+        else {
+            return None;
+        };
+        (var == id
+            && players.is_opponents_of_you()
+            && *minimum == Amount::fixed(1)
+            && minimum == maximum)
+            .then_some((*member, body))
+    }
+
+    /// The pool to be divided, including when its separator is a chosen opponent.
+    pub fn pile_source(&self) -> Option<u32> {
+        let action = self
+            .chosen_opponent_action()
+            .map_or(self, |(_, action)| action);
+        action.pile_partition().map(|(pool, _)| pool)
+    }
+
+    /// CR 700.3a,c,d: the entire revealed set and the subset chosen in place.
+    pub fn pile_partition(&self) -> Option<(u32, u32)> {
+        let Node::Choose {
+            var,
+            domain:
+                ChoiceDomain::Objects {
+                    set:
+                        SetExpr::Revealed {
+                            var: pool,
+                            filter,
+                            except: None,
+                        },
+                    minimum,
+                    ..
+                },
+            body,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let disposition = body
+            .chosen_opponent_action()
+            .map_or(&**body, |(_, action)| action);
+        let pair = (*pool, *var);
+        (filter.is_empty() && *minimum == Amount::fixed(0) && disposition.pile_pair() == Some(pair))
+            .then_some(pair)
+    }
+
+    /// CR 700.3a: exchange which group goes to hand, always moving the
+    /// complement to the graveyard second (CR 608.2c,f).
+    pub fn pile_pair(&self) -> Option<(u32, u32)> {
+        let Node::Choose {
+            domain: ChoiceDomain::Instructions { options },
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let [Node::Seq(first), Node::Seq(second)] = options.as_slice() else {
+            return None;
+        };
+        let group = |node: &Node, destination| {
+            let Verb::Move {
+                what:
+                    SetExpr::Revealed {
+                        var,
+                        filter,
+                        except,
+                    },
+                to,
+            } = node.verb()?
+            else {
+                return None;
+            };
+            (filter.is_empty() && *to == destination).then_some((*var, *except))
+        };
+        let moves = |steps: &[Node]| {
+            let [hand, grave] = steps else { return None };
+            Some((
+                group(hand, Destination::OwnerHand)?,
+                group(grave, Destination::OwnerGraveyard)?,
+            ))
+        };
+        let (a @ (subset, None), b @ (pool, Some(except))) = moves(first)? else {
+            return None;
+        };
+        (subset == except && moves(second)? == (b, a)).then_some((pool, subset))
     }
 }

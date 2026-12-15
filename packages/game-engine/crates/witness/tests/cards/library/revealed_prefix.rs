@@ -100,3 +100,26 @@ fn coiling_oracle_reveals_a_land_or_nonland_or_skips_an_empty_library() {
         ),
     ]);
 }
+
+const FACT_OR_FICTION: &str = record!("437b2dab-15e0-4b9a-a204-58622d37a3b3");
+const STEAM_AUGURY: &str = record!("0aa556a6-66aa-42f1-ba41-0001e10c20a4");
+
+#[test]
+fn public_piles_include_the_empty_complement() {
+    run_cases(&[
+        (
+            "opponent separates, controller takes the other pile",
+            &[FACT_OR_FICTION],
+            "empty; 0H Fact or Fiction; 0B Island*4; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
+            "cast 0; pay 1..=4; choice; pickp 1; choice; chk reason=1:ChooseInspected; chk known 0=0/0:1,0:2,0:3,0:4,0:5; chk known 1=0/0:1,0:2,0:3,0:4,0:5; chk known 2=0/0:1,0:2,0:3,0:4,0:5; chk known 3=0/0:1,0:2,0:3,0:4,0:5; pickc 5,9; choice; chk reason=0:ChooseValue; recover; pick 1; settle",
+            "zone 5=G0; zone 6=H0; zone 7=H0; zone 8=H0; zone 9=G0",
+        ),
+        (
+            "controller separates, opponent chooses the empty pile",
+            &[STEAM_AUGURY],
+            "empty; 0H Steam Augury; 0B Island*3; 0B Mountain; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
+            "cast 0; pay 1..=4; choice; chk reason=0:ChooseInspected; pickc 5..=9; choice; pickp 1; choice; chk reason=1:ChooseValue; pick 1; settle",
+            "zone 5=G0; zone 6=G0; zone 7=G0; zone 8=G0; zone 9=G0",
+        ),
+    ]);
+}

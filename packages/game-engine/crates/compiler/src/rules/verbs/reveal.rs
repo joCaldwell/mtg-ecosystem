@@ -77,7 +77,7 @@ fn plain(sentence: &ast::Sentence) -> bool {
 }
 
 /// "Into your graveyard" / "into your hand".
-fn own_zone(to: &ast::ZoneRef, kind: ast::Zone) -> bool {
+pub(super) fn own_zone(to: &ast::ZoneRef, kind: ast::Zone) -> bool {
     matches!(
         to,
         ast::ZoneRef {

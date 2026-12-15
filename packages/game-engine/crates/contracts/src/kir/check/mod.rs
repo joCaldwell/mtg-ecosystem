@@ -748,6 +748,11 @@ struct Walk<'a, 'e> {
     /// cards: an inspection of their library's top, or a choice among one.
     /// The controller is then the owner who orders them (CR 401.4).
     own_library: Vec<u32>,
+    /// CR 700.3: public prefix and the partition in scope (pool, subset).
+    public_prefix: Option<(u32, u32)>,
+    partition: Option<(u32, u32)>,
+    /// CR 608.2d: single member bound by a choice of one opponent.
+    chosen_opponent: Option<u32>,
     /// CR 701.40a, 701.40e: the member variables of an unshown library
     /// prefix being manifested one at a time, with the manifesting player.
     manifested: Vec<(u32, PlayerExpr)>,
@@ -1025,6 +1030,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             counted_pool: None,
             attachment_choices: vec![],
             own_library: vec![],
+            public_prefix: None,
+            partition: None,
+            chosen_opponent: None,
             manifested: vec![],
             dread: None,
             player_filter: false,
@@ -1067,6 +1075,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             counted_pool: None,
             attachment_choices: vec![],
             own_library: vec![],
+            public_prefix: None,
+            partition: None,
+            chosen_opponent: None,
             manifested: vec![],
             dread: None,
             player_filter: false,
@@ -3381,7 +3392,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                         self.player_member_body(body, false)
                     }
                     (Domain::Players { .. }, _) => {
-                        distributable = false;
+                        // CR 608.2d: a single chosen opponent makes one
+                        // decision. No action is distributed across players.
+                        distributable = self.chosen_opponent == Some(*var)
+                            && (body.pile_partition().is_some() || body.pile_pair().is_some());
                         self.nested(body, true)
                     }
                     // CR 120.3, 608.2f, 608.2h: every member deals its damage,
@@ -3610,7 +3624,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.own_library.push(*var);
                     self.own_library.extend(until.map(|until| until.found));
                 }
+                let previous = self.public_prefix;
+                if own
+                    && *visibility == InspectVisibility::Public
+                    && let InspectSource::LibraryTop {
+                        count, until: None, ..
+                    } = source
+                {
+                    self.public_prefix = Some((*var, *count));
+                }
                 let result = self.nested(body, true);
+                self.public_prefix = previous;
                 if own {
                     self.own_library
                         .truncate(self.own_library.len() - 1 - usize::from(until.is_some()));

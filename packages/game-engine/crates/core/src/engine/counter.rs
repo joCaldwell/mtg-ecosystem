@@ -209,8 +209,10 @@ fn validate_counter_outcome(
                     .captured_object_at_match(*role),
                 _ => None,
             };
-            // CR 122.5, 608.2d: a fixed move has its one bound recipient;
-            // a divided move's shares are proved as its division binds them.
+            // CR 122.5, 608.2d: a fixed move has its one bound recipient.
+            // CR 608.2d, 122.5: a divided move credits distinct recipients
+            // other than its origin, each at least one. Its bound shares
+            // are not saved, so credits are not compared with them.
             let credits = &receipt.transfer.credits;
             let recipients = match (to, amount) {
                 (
@@ -221,7 +223,13 @@ fn validate_counter_outcome(
                 (
                     mtg_contracts::kir::SetExpr::Pool { .. },
                     mtg_contracts::kir::Amount::Share { .. },
-                ) => true,
+                ) => credits.iter().enumerate().all(|(index, credit)| {
+                    credit.amount >= Quantity::from(1)
+                        && credit.object != receipt.transfer.from
+                        && credits[..index]
+                            .iter()
+                            .all(|seen| seen.object != credit.object)
+                }),
                 _ => false,
             };
             if !receipt.valid()

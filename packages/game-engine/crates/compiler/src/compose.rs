@@ -1841,7 +1841,7 @@ fn compose_face(
                         }
                         // CR 702.128a, 702.129a: a creature card's graveyard
                         // token copy with the keyword's exceptions.
-                        [one] if matches!(one.keyword.as_str(), "embalm" | "eternalize") => {
+                        [one] if let Some(copy) = keywords::graveyard_copy_kind(&one.keyword) => {
                             if card.kind != CardKind::Creature || word.is_some() {
                                 let name = one.keyword.as_str();
                                 return Err(unsupported(
@@ -1851,7 +1851,7 @@ fn compose_face(
                             }
                             definition
                                 .activated
-                                .push(keywords::graveyard_copy(one, label, text)?);
+                                .push(keywords::graveyard_copy(one, copy, label, text)?);
                             labels.activated.push(label);
                         }
                         // CR 702.84a: unearth is a graveyard ability of a

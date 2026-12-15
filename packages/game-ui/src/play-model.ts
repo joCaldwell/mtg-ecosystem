@@ -285,9 +285,8 @@ export interface PlaySeat {
   /** This player takes the current turn. */
   readonly active?: boolean;
   /** The table waits on this player now, such as for a priority answer:
-   * the chip carries an Acting tag in its colour. `false` on a table that
-   * waits on players (the chip keeps room for the tag); left out where none
-   * ever shows, as in the playtester. */
+   * the chip carries an Acting tag in its colour at the end of its
+   * counters' line, which moves nothing else on the chip. */
   readonly acting?: boolean;
   /** The player's unspent mana: the chip shows it while there is any. */
   readonly pool?: PlayManaPool;
@@ -570,13 +569,20 @@ export function groupEffects(effects: readonly PlayEffect[]): { readonly label: 
 }
 
 /** The board that shows an effect: the first battlefield holding a card it
- * applies to (or its source), else the first player it applies to. Null is
- * the viewer's own board; undefined, no board. */
+ * applies to (or its source), else the first seat whose piles or command
+ * zone hold one (the table lights the pile), else the first player it
+ * applies to. Null is the viewer's own board; undefined, no board. */
 export function effectBoard(model: PlayTableModel, effect: PlayEffect): string | null | undefined {
+  const ids = [...(effect.cards ?? []), ...(effect.source.id ? [effect.source.id] : [])];
+  const board = (seat: string) => seat === ownSeat(model) ? null : seat;
   const boards = boardSeats(model);
-  for (const id of [...(effect.cards ?? []), ...(effect.source.id ? [effect.source.id] : [])]) {
+  for (const id of ids) {
     const seat = boards.get(id);
-    if (seat !== undefined) return seat === ownSeat(model) ? null : seat;
+    if (seat !== undefined) return board(seat);
+  }
+  for (const seat of [{ id: ownSeat(model), piles: model.piles, zones: model.player.zones }, ...(model.opponents ?? []).filter((s) => s.battlefield && !s.out)]) {
+    const held = closedIds(seat);
+    if (ids.some((id) => held.includes(id))) return board(seat.id);
   }
   const seats = model.opponents ?? [];
   for (const id of effect.seats ?? []) {
@@ -585,6 +591,11 @@ export function effectBoard(model: PlayTableModel, effect: PlayEffect): string |
     if (seat?.battlefield && !seat.out) return seat.id;
   }
   return undefined;
+}
+
+/** The objects a seat holds off its battlefield: its piles' and command zone's. */
+export function closedIds(seat: { readonly piles?: readonly PlayPile[] | undefined; readonly zones?: readonly PlayZone[] | undefined }): (string | undefined)[] {
+  return [...(seat.piles ?? []).flatMap((pile) => [pile.top?.id, ...pile.ids ?? []]), ...(seat.zones ?? []).flatMap((zone) => zone.cards.map((card) => card.id))];
 }
 
 /** The player's own chip id in the band. */
