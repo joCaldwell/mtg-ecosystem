@@ -3809,16 +3809,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         {
                             return unaudited("unsupported resolution object payment");
                         }
-                        // A hand payment by another player is not yet
-                        // witnessed; the payer's own hand is offered only
-                        // to them.
-                        if action.takes_hand_cards() {
-                            if !payer.is_you() {
-                                return unaudited("unsupported resolution object payment");
-                            }
-                        } else {
-                            self.decider(payer)?
-                        }
+                        // CR 400.2: a hand payment offers the payer's own
+                        // hand, privately, to them.
+                        self.decider(payer)?
                     }
                     _ => return unaudited("unsupported resolution payment"),
                 }

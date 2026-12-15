@@ -146,6 +146,17 @@ impl<'a> Paths<'a> {
         .then(|| format!("{step}/replacement/event/what"))
     }
 
+    /// CR 118.12a: a cost's payer, or its payer-owned zone, in an "unless
+    /// [a player] pays" condition repeats the condition's printed payer.
+    pub(crate) fn condition_payer(&self, path: &str) -> Option<String> {
+        let (cost, field) = path.rsplit_once('/')?;
+        let (condition, index) = cost.rsplit_once("/cost/")?;
+        (matches!(field, "payer" | "zone-owner")
+            && index.parse::<usize>().is_ok()
+            && matches!(self.condition(condition)?, ast::Condition::Pays(_)))
+        .then(|| format!("{condition}/who"))
+    }
+
     pub(crate) fn effect(&self, path: &str) -> Option<&'a ast::Effect> {
         match self.0.get(path)? {
             ast::AbilityNode::Effect(effect) => Some(effect),
@@ -558,14 +569,17 @@ pub(super) fn verify(
             }
             continue;
         };
-        if let Some(subject) = paths.installed_move_subject(path)
+        if let Some(subject) = paths
+            .installed_move_subject(path)
+            .or_else(|| paths.condition_payer(path))
             && block.refs.iter().any(|entry| {
                 matches!(entry, RefEntry::Ref(event)
                 if event.path == subject && event.scope == reference.scope
                     && event.r#ref == reference.r#ref)
             })
         {
-            // The event's own row is checked independently against its slot.
+            // The event's or the printed payer's own row is checked
+            // independently against its slot.
             continue;
         }
         let targets = match (reflexive, reference.scope.as_deref()) {
