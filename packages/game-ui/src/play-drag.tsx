@@ -31,12 +31,14 @@ interface Session {
  * copy once the table has dropped the preview, `fly` is the copy's move. */
 interface Landing {
   readonly s: Session;
-  /** The grabbed card, which the copy shows. */
-  readonly id: string;
+  /** The grabbed card, which the copy shows; the host may remake it under a new id (remade()). */
+  id: string;
   /** Its element at release; the same element later means it has not moved. */
   readonly from: HTMLElement | null;
   /** Where it was dropped; none sends it home. */
-  to: { readonly element: HTMLElement; readonly before: string | null | undefined; readonly holds: boolean } | undefined;
+  to: { readonly element: HTMLElement; readonly before: string | null | undefined; readonly holds: boolean; readonly known: ReadonlySet<string> } | undefined;
+  /** Where the copy is headed: the release point, then the card's resting centre. */
+  at: { x: number; y: number };
   phase: 'wait' | 'show' | 'fly';
   timer: ReturnType<typeof setTimeout> | undefined;
   /** The card the copy comes down on; hidden while it flies when it is the grabbed card itself. */
@@ -244,13 +246,13 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     Object.assign(card.style, { transform, boxShadow: shadow });
     quiet(s);
     const id = s.source.dataset.playId ?? s.ids[0]!;
-    const l: Landing = { s, id, from: find(root.current, id), to: undefined, phase: 'show', timer: undefined };
+    const l: Landing = { s, id, from: find(root.current, id), to: undefined, at: { x: s.x, y: s.y }, phase: 'show', timer: undefined };
     landing.current = l;
     if (release && over && over.target.takes(s.ids, s.stack)) {
       const { menu, before } = over.target.drop(s.ids, s.stack, s.x, s.y);
       // The host asks what the drop means: the copy fades where it fell.
       if (menu) { clear(l); fade(l); return; }
-      l.to = { element: over.element, before, holds: over.target.holds };
+      l.to = { element: over.element, before, holds: over.target.holds, known: new Set(ids(root.current!)) };
       l.phase = 'wait';
       // The preview holds for the host's answer (a commit, arrived()), at most WAIT_MS.
       l.timer = setTimeout(() => { if (landing.current === l && l.phase === 'wait') { l.to = undefined; l.phase = 'show'; clear(l); } }, WAIT_MS);
@@ -264,7 +266,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
   /** The table committed while a drop waits: the card has moved, has left
    * the table's view, or stays where it was. */
   function arrived(l: Landing) {
-    const to = l.to!, card = find(to.element, l.id) ?? find(root.current, l.id);
+    const to = l.to!, card = find(to.element, l.id) ?? find(root.current, l.id) ?? remade(l);
     const moved = card && (card !== l.from || (to.element.contains(card) && placed(card, to.element, to.before, l.s.ids)));
     if (moved) { l.phase = 'show'; clear(l); return; }
     // Gone from view, or sent to a seat or card: no preview to keep.
@@ -280,7 +282,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
 
   /** Where the copy comes down: the moved card, or home. */
   function target(l: Landing) {
-    const card = l.to ? find(l.to.element, l.id) ?? find(root.current, l.id) : find(root.current, l.id) ?? (l.s.source.isConnected ? l.s.source : null);
+    const card = l.to ? find(l.to.element, l.id) ?? find(root.current, l.id) ?? remade(l) : find(root.current, l.id) ?? (l.s.source.isConnected ? l.s.source : null);
     const box = card?.getBoundingClientRect();
     return card && box!.width && box!.height ? card : null;
   }
@@ -293,11 +295,15 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     const rest = pose(card, own ? l.s.ids : null, root.current);
     // A remount with no pose yet: the copy keeps flying to the last one.
     if (!rest && l.motion) return;
+    if (rest) l.at = rest;
     l.card?.removeAttribute('data-drag-landing');
     l.card = card;
     if (own) card.setAttribute('data-drag-landing', '');
     if (!rest || still()) { done(l); return; }
-    const [from, tilt, shadow] = [getComputedStyle(fly).transform, getComputedStyle(lifted).transform, getComputedStyle(lifted).boxShadow];
+    // A re-aim starts from the pose shown, the follow offset (below) included.
+    const shift = getComputedStyle(fly).translate, at = shift === 'none' ? '' : `translate(${shift.replace(' ', ', ')}) `;
+    const [from, tilt, shadow] = [at + getComputedStyle(fly).transform, getComputedStyle(lifted).transform, getComputedStyle(lifted).boxShadow];
+    fly.style.translate = '';
     l.motion?.cancel();
     for (const a of lifted.getAnimations()) a.cancel();
     const ms = l.to ? SETTLE_MS : RETURN_MS;
@@ -305,8 +311,32 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
       { duration: ms, easing: EASE, fill: 'forwards' });
     const motion = l.motion = fly.animate([{ transform: from }, { transform: place(rest.x, rest.y, { w, h }) }], { duration: ms, easing: EASE, fill: 'forwards' });
     l.phase = 'fly';
+    // The row may still settle under it (a gap closing): the copy follows the
+    // card, by as much of the way as it has flown, so it ends on it exactly.
+    const follow = () => {
+      if (l.motion !== motion || motion.playState !== 'running') return;
+      const box = card.getBoundingClientRect(), p = motion.effect?.getComputedTiming().progress ?? 0;
+      if (box.width) fly.style.translate = `${(box.x + box.width / 2 - rest.x) * p}px ${(box.y + box.height / 2 - rest.y) * p}px`;
+      requestAnimationFrame(follow);
+    };
+    requestAnimationFrame(follow);
     // Finished animations resolve before the frame paints: the copy and the card swap at one pose.
     motion.finished.then(() => { if (l.motion === motion) done(l); }, () => {});
+  }
+
+  /** The card the host remade under a new id where it was dropped (a zone
+   * change): the new one there nearest where the copy is headed. */
+  function remade(l: Landing): HTMLElement | null {
+    const to = l.to!, scope = to.element.isConnected ? to.element : root.current;
+    // Within three card widths: farther is some other new card, and the copy fades instead.
+    let best: { id: string; card: HTMLElement } | null = null, near = 3 * l.s.lift!.w;
+    for (const id of scope ? ids(scope) : []) {
+      const card = to.known.has(id) ? null : find(scope, id), box = card?.getBoundingClientRect();
+      const d = box ? Math.hypot(box.x + box.width / 2 - l.at.x, box.y + box.height / 2 - l.at.y) : Infinity;
+      if (card && d < near) { best = { id, card }; near = d; }
+    }
+    if (best) l.id = best.id;
+    return best?.card ?? null;
   }
 
   /** The drop's preview leaves the table. */
@@ -376,6 +406,12 @@ function swallowClick(win: Window) {
 
 /** Card `id`'s element under `scope`: its own, a pile's top card, or the top
  * card of the stack it joined. */
+/** Every card id shown under `scope`, grouped ones included. */
+function ids(scope: ParentNode): string[] {
+  return [...Array.from(scope.querySelectorAll<HTMLElement>('[data-play-card][data-play-id]'), (el) => el.dataset.playId!),
+    ...Array.from(scope.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]'), (el) => decodeHandles(el.dataset.playIds)).flat()];
+}
+
 function find(scope: ParentNode | null, id: string): HTMLElement | null {
   if (!scope) return null;
   const key = CSS.escape(id);
