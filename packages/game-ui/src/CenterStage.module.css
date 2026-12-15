@@ -89,6 +89,34 @@
 .chevron { inline-size: 11px; block-size: 11px; transition: rotate .16s; }
 .menu[aria-expanded="true"] .chevron { rotate: 180deg; }
 .item[data-lower] .pick button[aria-pressed="true"] { background: #654928; color: #ffe4bc; }
+/* Grouped rows (two piles): side by side, each titled with its count, a
+   hairline between them; an empty one keeps a card's dashed room. A click
+   moves a card across, so it points rather than zooms. */
+.stage[data-grouped] { --game-stage-room: calc(86cqw - var(--game-stage-gap)); }
+/* n cards share the room less one gap; the groups' wider gap takes it back. */
+.row[data-grouped] { align-items: flex-start; gap: calc(var(--game-stage-gap) * 2); max-inline-size: 86cqw; }
+.group { position: relative; display: flex; flex-direction: column; align-items: center; gap: .75em; }
+.group[data-split]::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--game-stage-gap) * -1);
+  inline-size: 1px;
+  background: linear-gradient(transparent, rgb(255 255 255 / .2), transparent);
+}
+.groupTitle { display: flex; align-items: baseline; gap: .5em; color: #e6e7e3; font-weight: 650; }
+.groupTitle span { color: #8d908a; font-weight: 500; font-variant-numeric: tabular-nums; }
+.group[data-lower] .groupTitle { color: #f6c789; }
+.groupCards { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: var(--game-stage-gap); }
+.empty {
+  display: grid;
+  place-items: center;
+  inline-size: var(--game-stage-card);
+  aspect-ratio: 1 / 1.396;
+  border: 1px dashed rgb(255 255 255 / .22);
+  border-radius: calc(var(--game-stage-card) * .048);
+  color: #8d908a;
+}
 .said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .card { transition: none; }
