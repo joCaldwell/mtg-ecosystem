@@ -1388,15 +1388,17 @@ impl Walk<'_, '_, '_> {
                     },
                 characteristic: DistinctCharacteristic::CardType,
             } => {
-                let mut types = [false; Kind::CARD_TYPES.len()];
-                for o in self.graveyard(of, filter)? {
-                    let facts = txn.object_facts(o);
-                    let c = facts.derived().ok_or("graveyard card characteristics")?;
-                    for kind in std::iter::once(c.kind).chain(c.additional_types.iter().copied()) {
-                        types[kind.card_type_index()] = true;
-                    }
-                }
-                quantity(types.iter().filter(|t| **t).count())?
+                let cards = self
+                    .graveyard(of, filter)?
+                    .into_iter()
+                    .map(|o| {
+                        txn.object_facts(o)
+                            .derived()
+                            .map(std::borrow::Cow::into_owned)
+                            .ok_or("graveyard card characteristics")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                crate::engine::effects::distinct_values(DistinctCharacteristic::CardType, &cards)?
             }
             // CR 608.2h, 702.30a: the source's current control interval, or
             // the interval it had as it departed. Absent when the player
