@@ -2929,12 +2929,20 @@ pub(super) fn encore(
     })
 }
 
-/// CR 702.128a, 702.129a: each graveyard copy keyword's printed name, the
+/// CR 702.128a, 702.129a: a graveyard copy keyword's printed name, the
 /// color its token copy is, and the base power and toughness it sets.
-const GRAVEYARD_COPIES: [(&str, Color, Option<i64>); 2] = [
+pub(super) type GraveyardCopy = (&'static str, Color, Option<i64>);
+const GRAVEYARD_COPIES: [GraveyardCopy; 2] = [
     ("Embalm", Color::W, None),
     ("Eternalize", Color::B, Some(4)),
 ];
+
+/// The graveyard copy entry `keyword` names, if any.
+pub(super) fn graveyard_copy_kind(keyword: &str) -> Option<GraveyardCopy> {
+    GRAVEYARD_COPIES
+        .into_iter()
+        .find(|(name, ..)| name.eq_ignore_ascii_case(keyword))
+}
 
 /// CR 702.128a, 702.129a: "[Cost], Exile this card from your graveyard:
 /// Create a token that's a copy of this card, except it's [color], [4/4,]
@@ -2942,18 +2950,10 @@ const GRAVEYARD_COPIES: [(&str, Color, Option<i64>); 2] = [
 /// Activate only as a sorcery."
 pub(super) fn graveyard_copy(
     keyword: &ast::KeywordInstance,
+    (name, color, size): GraveyardCopy,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
-    let Some(&(name, color, size)) = GRAVEYARD_COPIES
-        .iter()
-        .find(|(name, ..)| name.eq_ignore_ascii_case(&keyword.keyword))
-    else {
-        return Err(unsupported(
-            "keyword",
-            format!("keyword:{}", keyword.keyword),
-        ));
-    };
     let mut exceptions = vec![
         kir::CopyException::Colors {
             colors: vec![color],
