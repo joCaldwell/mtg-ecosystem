@@ -1,0 +1,67 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { seatHandle } from '../../presentation/live-play.ts';
+
+/** Where the game stands for the felt: the turn, its player, whether the
+ * viewer is out, and an ended game's winner (none on a draw). */
+export type FeltAt = {
+  readonly turn: number;
+  readonly active: number;
+  readonly viewer: number;
+  readonly out: boolean;
+  readonly ended: boolean;
+  readonly winner?: number | undefined;
+};
+
+/** A board picked by a chip, a digit key or a decision, and when. */
+export type FeltPick = { readonly key: string; readonly seat: string | null };
+
+const feltKey = (at: FeltAt) => `${at.turn}:${at.ended}`;
+
+/** The board the felt shows: null for the viewer's, else a seat's handle. A
+ * pick holds for the turn it was made in; the next turn, or the game's end,
+ * ends it. Unpicked, an ended game shows its winner's board and a viewer who
+ * is out follows the turn's player; a draw changes nothing (Josh, 2026-12-14). */
+export function shownBoard(pick: FeltPick | null, at: FeltAt): string | null {
+  if (pick?.key === feltKey(at)) return pick.seat;
+  const seat = at.ended && at.winner !== undefined ? at.winner : at.out ? at.active : at.viewer;
+  return seat === at.viewer ? null : seatHandle(seat);
+}
+
+/** The shown board as table focus (`shownBoard`). `release` drops a pick
+ * that still shows `seat`. */
+export function useBoardFocus(at: FeltAt) {
+  const now = useRef(feltKey(at));
+  now.current = feltKey(at);
+  const [pick, setPick] = useState<FeltPick | null>(null);
+  const setFocus = useCallback((seat: string | null) => setPick({ key: now.current, seat }), []);
+  const release = useCallback((seat: string) => setPick((was) => was?.seat === seat ? null : was), []);
+  return { focus: shownBoard(pick, at), setFocus, release };
+}
+
+type BoardFocus = ReturnType<typeof useBoardFocus>;
+
+/** A decision whose cards all sit on one board shows that board once per
+ * decision: `split` for card amounts (undefined when mixed or none, null for
+ * the viewer's own), `pick` for candidates on one other seat's board. A pick's
+ * board goes back once the decision moves on (`settled`: another seat
+ * decides), unless the viewer looked elsewhere. */
+export function useDecisionBoard(identity: string, split: string | null | undefined, pick: string | null | undefined, settled: boolean, { setFocus, release }: BoardFocus) {
+  const splitShown = useRef('');
+  useEffect(() => {
+    if (split === undefined || splitShown.current === identity) return;
+    splitShown.current = identity;
+    setFocus(split);
+  }, [identity, split, setFocus]);
+  const pickOpened = useRef<{ identity: string; board: string } | null>(null);
+  useEffect(() => {
+    const opened = pickOpened.current;
+    if (pick) {
+      if (opened?.identity === identity) return;
+      pickOpened.current = { identity, board: pick };
+      setFocus(pick);
+    } else if (opened && split === undefined && (opened.identity !== identity || settled)) {
+      pickOpened.current = null;
+      release(opened.board);
+    }
+  }, [identity, pick, split, settled, setFocus, release]);
+}
