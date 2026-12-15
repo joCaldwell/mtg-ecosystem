@@ -15,6 +15,8 @@ const CONTAGION_ENGINE: &str = record!("482bd55a-ba73-4722-8643-94fa12818515");
 const JIN_GITAXIAS: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
 const THRABEN_GARGOYLE: &str = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
 const AGENTS_TOOLKIT: &str = record!("a87abe7a-fee9-45fd-b3d8-896e43ed6b3c");
+const VILLAINOUS_HIDEOUT: &str = record!("cd2888aa-71f3-47ee-ba33-7bb95d5bc836");
+const KANG: &str = record!("b43350a8-fc4d-41ed-becd-f0277512bb5f");
 
 #[test]
 fn object_keyword_actions() {
@@ -104,11 +106,11 @@ fn object_keyword_actions() {
             "zone 0=H0; hand 0=2; ctr 4:+1=1; life 0=43",
         ),
         (
-            "connive counts the committed nonland discard",
-            &[record!("838c4831-7d5c-4025-92b3-46eee59d6b34")],
-            "any; 0H Raffine's Informant; 0H Grizzly Bears; 0B Plains*2; libs Forest*8",
-            "cast 0; pay 2,3; choice; chk reason=0:ResolveDiscard; recover; pickc 1; settle",
-            "ctr 0:+1=1; zone 1=G0; hand 0=1",
+            "a target and an attacker connive; only a nonland discard adds a counter",
+            &[VILLAINOUS_HIDEOUT, KANG],
+            "0B Villainous Hideout; 0B Kang, Temporal Tyrant; 0B Island*3; 0H Grizzly Bears; libs Forest*8",
+            "act 0; t 1; pay 2,3,4; choice; chk reason=0:ResolveDiscard; recover; pickc 5; settle; atk 1->1; choice; pick 0; settle",
+            "ctr 1:+1=1; zone 5=G0; gy 0=2; hand 0=1; life 0=41; life 1=39",
         ),
         (
             "a may move is offered only while the entered creature remains",
