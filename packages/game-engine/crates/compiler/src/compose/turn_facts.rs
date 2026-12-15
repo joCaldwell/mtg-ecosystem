@@ -975,9 +975,7 @@ pub(crate) fn departures(filter: &ast::ObjectFilter) -> Result<Option<kir::Amoun
     object.zone_change_history = None;
     let route = (HistoryZone::Battlefield, HistoryZone::Graveyard);
     let query = move_count(HistoryWindow::Turn, route, &object, player, &reject)?;
-    Ok(Some(kir::Amount::History {
-        query: Box::new(query),
-    }))
+    Ok(Some(query.amount()))
 }
 
 // CR 603.6a, 603.10a, 700.4: an arrival reads the new permanent and a
