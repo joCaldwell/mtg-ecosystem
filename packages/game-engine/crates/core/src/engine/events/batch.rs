@@ -1122,6 +1122,16 @@ fn commit_batch_inner(
                 return Err("unauthorized precombat main lore placement".into());
             }
             BatchAuthority::PlaceMainPhaseLore
+        } else if let (
+            BatchCause::PreventionFollowUp { .. },
+            EventGroup::Occurrence {
+                proposed: ProposedEvent::PutCounters { .. },
+            },
+        ) = (&cause, &group)
+        {
+            // CR 615.5: a prevention's follow-up places counters as an
+            // effect, outside any resolving counter step.
+            BatchAuthority::PlaceCounters
         } else if matches!(&txn.state.rules.frame,Frame::CounterPlacement{transaction} if transaction.transfer.is_some()) {
             txn.authorize_counter_batch(&cause,&group)?;
             BatchAuthority::TransferCounters

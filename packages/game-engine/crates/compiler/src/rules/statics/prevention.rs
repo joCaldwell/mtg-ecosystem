@@ -185,7 +185,6 @@ pub(super) fn static_prevention(p: &ast::DamagePrevention) -> Result<StaticAbili
         || p.condition.is_some()
         || p.optional.is_some()
         || p.bindings.is_some()
-        || p.after.is_some()
     {
         return Err(gap("prevent-damage:qualifier"));
     }
@@ -224,9 +223,25 @@ pub(super) fn static_prevention(p: &ast::DamagePrevention) -> Result<StaticAbili
         p.involving.as_deref(),
         prevent == kir::PreventionAmount::All,
     )?;
+    let after = match p.after.as_deref() {
+        None => None,
+        Some(after) => Some(crate::rules::verbs::prevention::follow_up(
+            after,
+            PlayerExpr::Is {
+                who: Ref::Controller {
+                    role: kir::ControllerRole::StaticController,
+                },
+            },
+            crate::rules::verbs::prevention::FollowUpObject::Source,
+        )?),
+    };
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::PreventDamage { event, prevent },
+        StaticRule::PreventDamage {
+            event,
+            prevent,
+            after,
+        },
         None,
     ))
 }

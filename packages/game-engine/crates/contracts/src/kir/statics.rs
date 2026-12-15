@@ -332,6 +332,9 @@ pub enum StaticRule {
     PreventDamage {
         event: DamageEvent,
         prevent: PreventionAmount,
+        /// CR 615.5: what this prevention does after it prevents damage.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Box<Node>>,
     },
     /// CR 614.9: redirect the whole event to the source or its attached host.
     RedirectDamage {
@@ -842,6 +845,44 @@ pub struct ResolvedPrevention {
     pub to: Option<DamageTo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<PreventionSources>,
+    /// CR 615.5: what this prevention does after it prevents damage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Box<Node>>,
+}
+
+/// CR 615.5, 615.12: the closed follow-up a prevention effect performs
+/// immediately after it prevents damage in one event, as its controller
+/// `you`: gain life, or put counters on one of `on`, each in the amount
+/// prevented (`Ref::EventAmount`). Every step reads that amount, so a
+/// follow-up of an event in which nothing was prevented does nothing.
+pub fn prevention_follow_up_valid(body: &Node, you: &Ref, on: &[Ref]) -> bool {
+    let prevented = |amount: &Amount| {
+        *amount
+            == Amount::Var {
+                of: Ref::EventAmount,
+            }
+    };
+    let step = |node: &Node| match node {
+        Node::Do(Verb::GainLife {
+            player: PlayerExpr::Is { who },
+            amount,
+        }) => who == you && prevented(amount),
+        Node::Do(Verb::PutCounters { parts }) => match parts.as_slice() {
+            [
+                CounterPart {
+                    on: SetExpr::One { object },
+                    amount,
+                    ..
+                },
+            ] => on.contains(object) && prevented(amount),
+            _ => false,
+        },
+        _ => false,
+    };
+    match body {
+        Node::Seq(steps) => !steps.is_empty() && steps.iter().all(step),
+        node => step(node),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -3463,19 +3504,31 @@ impl crate::StaticAbility {
                                 _ => false,
                             }
                     }
-                    StaticRule::PreventDamage { event, prevent } => {
+                    StaticRule::PreventDamage {
+                        event,
+                        prevent,
+                        after,
+                    } => {
                         // Preserve the existing per-event partial prevention
                         // shapes, including "half" to you and your permanents.
                         if *prevent == PreventionAmount::All && !damage_recipient_scope_valid(event)
                         {
                             return invalid("replacement:damage_recipient:battle");
                         }
+                        // CR 615.5: the permanent's controller performs the
+                        // follow-up, which may put counters on the permanent.
+                        let you = Ref::Controller {
+                            role: ControllerRole::StaticController,
+                        };
                         on_battlefield
                             && damage_event_valid(event, definition)
                             && match prevent {
                                 PreventionAmount::All | PreventionAmount::Half { .. } => true,
                                 PreventionAmount::UpTo { amount } => *amount > Quantity::zero(),
                             }
+                            && after.as_deref().is_none_or(|body| {
+                                prevention_follow_up_valid(body, &you, &[Ref::Source])
+                            })
                     }
                     StaticRule::ModifyDamage { event, change } => {
                         on_battlefield

@@ -3752,6 +3752,14 @@ impl<'a> Walker<'a> {
                 // "If two or more are tied, <player> chooses one": no
                 // compiled choice picks one of the tied objects.
                 Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
+                // CR 615.5: a prevention's follow-up names the object the
+                // prevented damage would have been dealt to.
+                Reference::Object(ObjectRef::PreventionEventObject(event))
+                    if event.role == ast::ObjectRefPreventionEventObjectRole::Recipient
+                        && path.contains("/prevention/after/") =>
+                {
+                    self.refer(path.to_owned(), event_object(EventObjectRole::Damaged));
+                }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
         } else if printed_ref == Some("affected-object")
@@ -4700,6 +4708,24 @@ fn spans(
                         ""
                     };
                     folded.push((a, b, vec![format!("/effects/{i}/steps/{j}/token{part}")]));
+                } else if let Some((i, j)) = kept_len
+                    .checked_sub(1)
+                    .filter(|_| sentence.contains(" prevented this way"))
+                    .and_then(|i| {
+                        let j = one_step(effects.get(i)?, |step| {
+                            matches!(step, ast::Effect::PreventDamage(prevent)
+                                if prevent.prevention.after.is_some())
+                        })?;
+                        Some((i, j))
+                    })
+                {
+                    // CR 615.5: the follow-up of the prevention the
+                    // sentence before it prints.
+                    folded.push((
+                        a,
+                        b,
+                        vec![format!("/effects/{i}/steps/{j}/prevention/after/0")],
+                    ));
                 } else if let Some(last) = kept.last_mut().filter(|_| {
                     sentence.starts_with("Otherwise, ")
                         && effects

@@ -210,8 +210,10 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       if (key === "when" && type === "Option<Box<ProhibitionWindow>>") onlyIf(present, "Condition");
       if (key === "declined" && type === "Box<StaticEffectEntryChoiceDeclined>")
         onlyIf("", "Condition");
+      // CR 615.10: a per-event prevention prints "if ... would"; either
+      // per-event scope makes it one.
       if (key === "eventScope" && type === "Box<DamagePreventionEventScope>")
-        onlyIf(`${child}.sources == DamagePreventionEventScopeSources::Each && ${child}.recipients == DamagePreventionEventScopeSources::Each`, "Would");
+        onlyIf(`(${child}.sources == DamagePreventionEventScopeSources::Each || ${child}.recipients == DamagePreventionEventScopeSources::Each)`, "Would");
     }
     return result;
   }
