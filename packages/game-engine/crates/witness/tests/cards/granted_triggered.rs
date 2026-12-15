@@ -37,7 +37,8 @@ fn stacked(g: &Game) -> Vec<(GrantedAbilityId<ObjectId, mtg_core::EffectKey>, Pl
         .collect()
 }
 
-fn drive_until(
+/// Answer default decisions until `stop` holds; returns that decision.
+pub(crate) fn drive_until(
     g: &mut Game,
     mut stop: impl FnMut(&Game, &Decision<Rules>) -> bool,
 ) -> Decision<Rules> {

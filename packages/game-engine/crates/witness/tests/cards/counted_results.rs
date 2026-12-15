@@ -1,4 +1,5 @@
 //! CR 101.4, 115.1, 608.2b-c, 701.21a: counted results ("that many"), "if you do", APNAP discard/sacrifice groups.
+use crate::granted_triggered::drive_until;
 use mtg_contracts::{
     FunctioningZone, StaticAbility,
     kir::{Destination, ReplacementRule, Scope, StaticEffect, StaticRule, Tiers, ZoneExpr},
@@ -77,13 +78,19 @@ fn tolarian_winds_and_victimize_counted_and_conditional_results() {
         ),
     ]);
 
-    // CR 113.10, 603.2c: the granted trigger counts the holder's combat damage.
+    // CR 113.10, 603.2c, 603.3: the granted trigger counts the holder's combat damage;
+    // its stacked line is the quoted ability alone, not the keyword beside it.
     let board = "any; 0B Power Fist; 0B Grizzly Bears; 0B Forest*2; libs Forest*6";
     let mut g = setup(&[POWER_FIST], board);
     exec(&mut g, "use 0 t=1 pay=2,3; atk 1->1; blk -");
-    g.pass_until(|g, _| !g.state.rules.stack.is_empty());
+    drive_until(&mut g, |g, _| !g.state.rules.stack.is_empty());
     let v = g.observe_seat(1).view;
     assert_eq!(v.stack[0].bound.as_ref().unwrap().amount, Some(2.into()));
+    let fist = "Granted by Power Fist: Whenever this creature deals combat damage to a player, put that many +1/+1 counters on it.";
+    assert_eq!(
+        v.stack[0].triggered.as_ref().unwrap().text.as_deref(),
+        Some(fist)
+    );
     exec(&mut g, "settle; chk life 1=38; chk ctr 1:+1=2");
 }
 
