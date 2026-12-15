@@ -45,17 +45,16 @@ fn revalidate_transfer_departure(txn: &mut RulesTxn) -> Result<(), String> {
     Ok(())
 }
 
+/// A move's live origin, each recipient's share and the kinds it can move.
+type TransferPlan = (ObjectId, Vec<(ObjectId, Quantity)>, Vec<CounterKind>);
+
 impl Task {
     /// CR 122.5, 608.2f: the live origin of `verb`, each recipient that
     /// can have counters with its amount, and the kinds the origin can
     /// move to all of them now; a recipient that cannot is left out, so
     /// its counters stay on the origin. Read from the operands so an
     /// optional can ask before it runs.
-    fn transfer_kinds(
-        &self,
-        txn: &RulesTxn,
-        verb: &Verb,
-    ) -> Result<Option<(ObjectId, Vec<(ObjectId, Quantity)>, Vec<CounterKind>)>, String> {
+    fn transfer_kinds(&self, txn: &RulesTxn, verb: &Verb) -> Result<Option<TransferPlan>, String> {
         let Verb::TransferCounters {
             from,
             to,
