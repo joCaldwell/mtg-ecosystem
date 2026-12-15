@@ -818,6 +818,7 @@ macro_rules! may_fields {
             E::CreatureType($effect) => $fields,
             E::Damage($effect) => $fields,
             E::DeclareTarget($effect) => $fields,
+            E::DistributeCounters($effect) => $fields,
             E::Exile($effect) => $fields,
             E::GainAbilities($effect) => $fields,
             E::MoveCounters($effect) => $fields,

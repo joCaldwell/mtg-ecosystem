@@ -149,7 +149,11 @@ fn divided_total(step: &ast::Effect) -> Option<Option<u32>> {
         ast::Effect::Damage(damage) if matches!(&*damage.to, ast::DamageTarget::Divided(to) if to.evenly.is_none()) => {
             Some(fixed(&damage.amount))
         }
-        ast::Effect::DistributeCounters(d) if plain_distribution(d) => Some(fixed(&d.count)),
+        ast::Effect::DistributeCounters(d)
+            if plain_distribution(d) && matches!(&*d.among, ast::ObjectRef::Target(_)) =>
+        {
+            Some(fixed(&d.count))
+        }
         _ => None,
     }
 }
@@ -157,8 +161,12 @@ fn divided_total(step: &ast::Effect) -> Option<Option<u32>> {
 /// CR 601.2d: "distribute N counters among ... target ..." with none of
 /// the optional, chooser, starting, per-count or duration riders.
 pub(crate) fn plain_distribution(d: &ast::EffectDistributeCounters) -> bool {
-    d.optional.is_none()
-        && d.decided_by.is_none()
+    d.optional.is_none() && unqualified_distribution(d)
+}
+
+/// A distribution with no riders beyond a printed "you may" (CR 608.2d).
+pub(crate) fn unqualified_distribution(d: &ast::EffectDistributeCounters) -> bool {
+    d.decided_by.is_none()
         && d.starting_with.is_none()
         && d.for_each.is_none()
         && d.for_each_beyond.is_none()

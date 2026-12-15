@@ -1726,6 +1726,26 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 700.5: count matching mana symbols in permanents this player controls.",
             "properties": {
               "amount": {
@@ -6495,6 +6515,26 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 700.5: count matching mana symbols in permanents this player controls.",
             "properties": {
               "amount": {
@@ -8923,6 +8963,31 @@
               "domain",
               "set",
               "types"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0\nto `total`) among any number of members of `among`, each chosen\nmember receiving at least one. The chosen members are bound as one\nset, each with its share, read through [`super::Amount::Share`].",
+            "properties": {
+              "among": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "domain": {
+                "const": "division",
+                "type": "string"
+              },
+              "total": {
+                "$ref": "#/definitions/Amount"
+              },
+              "up_to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "among",
+              "total"
             ],
             "type": "object"
           },
@@ -19885,10 +19950,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.5: remove and place in one action.",
+            "description": "CR 122.5, 608.2f: remove from `from` and place on each of `to` in\none action; `amount` is fixed or each recipient's divided share.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "counter": {
                 "$ref": "#/definitions/CounterSelection"
@@ -19897,7 +19962,7 @@
                 "$ref": "#/definitions/Ref"
               },
               "to": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "transfer_counters",
@@ -20941,6 +21006,27 @@
               "amount",
               "var",
               "word"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
             ],
             "type": "object"
           },
@@ -26138,6 +26224,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 700.5: count matching mana symbols in permanents this player controls.",
             "properties": {
               "amount": {
@@ -28644,6 +28751,31 @@
               "domain",
               "set",
               "types"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0\nto `total`) among any number of members of `among`, each chosen\nmember receiving at least one. The chosen members are bound as one\nset, each with its share, read through [`super::Amount::Share`].",
+            "properties": {
+              "among": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "domain": {
+                "const": "division",
+                "type": "string"
+              },
+              "total": {
+                "$ref": "#/definitions/Amount"
+              },
+              "up_to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "among",
+              "total"
             ],
             "type": "object"
           },
@@ -43094,10 +43226,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.5: remove and place in one action.",
+            "description": "CR 122.5, 608.2f: remove from `from` and place on each of `to` in\none action; `amount` is fixed or each recipient's divided share.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "counter": {
                 "$ref": "#/definitions/CounterSelection"
@@ -43106,7 +43238,7 @@
                 "$ref": "#/definitions/Ref"
               },
               "to": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "transfer_counters",
@@ -47530,6 +47662,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 608.2d: the share the resolution division bound as `var` gave\nthe counter recipient being placed on (or moved to). Read only as\na per-recipient counter amount inside that division's body.",
+            "properties": {
+              "amount": {
+                "const": "share",
+                "type": "string"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "amount",
+              "var"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 700.5: count matching mana symbols in permanents this player controls.",
             "properties": {
               "amount": {
@@ -50036,6 +50189,31 @@
               "domain",
               "set",
               "types"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0\nto `total`) among any number of members of `among`, each chosen\nmember receiving at least one. The chosen members are bound as one\nset, each with its share, read through [`super::Amount::Share`].",
+            "properties": {
+              "among": {
+                "$ref": "#/definitions/SetExpr"
+              },
+              "domain": {
+                "const": "division",
+                "type": "string"
+              },
+              "total": {
+                "$ref": "#/definitions/Amount"
+              },
+              "up_to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "among",
+              "total"
             ],
             "type": "object"
           },
@@ -64563,10 +64741,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 122.5: remove and place in one action.",
+            "description": "CR 122.5, 608.2f: remove from `from` and place on each of `to` in\none action; `amount` is fixed or each recipient's divided share.",
             "properties": {
               "amount": {
-                "$ref": "#/definitions/ExactQuantity"
+                "$ref": "#/definitions/Amount"
               },
               "counter": {
                 "$ref": "#/definitions/CounterSelection"
@@ -64575,7 +64753,7 @@
                 "$ref": "#/definitions/Ref"
               },
               "to": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "verb": {
                 "const": "transfer_counters",
