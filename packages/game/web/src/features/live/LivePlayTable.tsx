@@ -162,7 +162,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const scope = useRef<HTMLDivElement>(null);
   const effectsId = useId();
   const [hot, setHot] = useState<string | null>(null);
-  const boardFocus = useBoardFocus({ turn: view.turn.number, active: view.turn_owner, viewer: view.viewer, out: !!model.player.out, ended, winner });
+  // The seat still in that follows the viewer in the engine's turn order,
+  // for the felt while a turn the viewer left is still theirs.
+  const liveOrder = view.live_turn_order, mine = liveOrder.indexOf(view.viewer);
+  const after = (p: number) => (p - view.viewer + view.players.length) % view.players.length;
+  const next = mine >= 0 ? liveOrder.length > 1 ? liveOrder[(mine + 1) % liveOrder.length] : undefined
+    : [...liveOrder].sort((a, b) => after(a) - after(b))[0];
+  const boardFocus = useBoardFocus({ turn: view.turn.number, active: view.turn_owner, viewer: view.viewer, out: !!model.player.out, next, ended, winner });
   const { focus, setFocus } = boardFocus;
   // A spell's object handle finds the stack card that shows it.
   const aliases = useMemo(() => stackAliases(view), [view]);
@@ -1711,8 +1717,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     : { open: effectsShown, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); releaseStack(); setHot(null); },
     content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
-  // The table waits on another seat: its chip says so, and every other
-  // opponent says it does not, so its chip keeps room for the tag.
+  // The table waits on another seat: its chip says so.
   const table = useMemo(() => {
     const waits = !shown.opponents ? shown
       : { ...shown, opponents: shown.opponents.map((seat) => ({ ...seat, acting: acting !== null && seat.id === seatHandle(acting) })) };
@@ -1746,7 +1751,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   useMoveTitle(yourMove);
   useMoveTone(yourMove, moveSound);
   // Why the host stopped here, in the slot beside the primary: the safety
-  // valve (something targets the viewer or theirs) or the viewer's own stop.
+  // valve (something targets the viewer or theirs) or the viewer's own stop,
+  // named by its step ("Upkeep stop").
   const why = verdict?.verdict === 'stop' ? verdict.why : null;
   const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
   // A stop the stack emptied back into: the object the host passed last in
@@ -1768,7 +1774,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ? head ? { head, text: `→ ${target}`, title: `${head}: targets your ${target}` }
       : { text: `Targets your ${target}`, media: thumb(why.objects[0], null) }
     : why.player ? head ? { head, text: '→ you', title: `${head}: targets you` } : { text: 'Targets you' } : null
-    : why?.kind === 'stop' ? { text: stopAfter ? `Your stop · after ${stopAfter.name}` : 'Your stop', media: stopAfter && picture(stopAfter.image), quiet: true } : null;
+    : why?.kind === 'stop' ? { text: `${stepName(view.turn.step)} stop${stopAfter ? ` · after ${stopAfter.name}` : ''}`, media: stopAfter && picture(stopAfter.image), quiet: true } : null;
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
   const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
