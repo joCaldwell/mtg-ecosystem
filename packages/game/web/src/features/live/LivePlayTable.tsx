@@ -1753,7 +1753,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // this step, once its departure is the latest thing that happened and has
   // played, as fresh priority follows its resolution (CR 117.3b).
   const lastPassed = !view.stack.length ? turnPasses.filter((p) => p.object && p.step === view.turn.step).at(-1) : undefined;
-  const latest = (beats?.trail ?? NO_TRAIL).filter((step) => step.events.length).at(-1)?.events;
+  const latest = (beats?.trail ?? NO_TRAIL).filter((step) => step.events?.length).at(-1)?.events;
   const stopAfter = lastPassed && !beat.pending.has(lastPassed.object!)
     && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
     name: sourceName(cardAt(lastPassed.object!)?.face.name) ?? (lastPassed.oracle ? printed.get(lastPassed.oracle)?.name : undefined) ?? 'Stack object',

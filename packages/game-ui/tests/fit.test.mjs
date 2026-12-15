@@ -58,6 +58,13 @@ test("the hand is never larger than the base card; past eight it overlaps 35%, t
   assert.ok(fitCards({ ...at1440, rows: [], hand: 40 }).handScroll);
 });
 
+test("a drawer beside the board keeps the hand's size, so its row stays put, and only fans it tighter", () => {
+  const box = { width: 1024, height: 668, hand: 9, opening: false, rows: crowded };
+  const closed = fitCards(box), open = fitCards({ ...box, width: 1024 - 308, handWidth: 1024 });
+  assert.equal(open.hand, closed.hand);
+  assert.ok(open.handStep < closed.handStep && !open.handScroll);
+});
+
 test("the opening hand fills the board's width in one row, fits with its choice and clearly outsizes the hand in play", () => {
   for (const box of [at1280, at1440, at1920]) {
     const opening = fitCards({ ...box, rows: [], opening: true });

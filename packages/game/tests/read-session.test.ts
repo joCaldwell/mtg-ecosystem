@@ -83,7 +83,7 @@ test('a view change applies to the current view; a digest mismatch reads a full 
   assert.deepEqual(first.read.state.observation, base);
   assert.deepEqual(first.trail.map(step => step.cursor), [original.next, one, two]);
   assert.deepEqual(first.trail[1]!.observation, changed);
-  assert.deepEqual(first.trail.map(step => step.events), [[], [{ kind: 'drawn', player: 1, count: '2' }], []]);
+  assert.deepEqual(first.trail.map(step => step.events), [undefined, [{ kind: 'drawn', player: 1, count: '2' }], undefined]);
   r.controller.stop();
 });
 
