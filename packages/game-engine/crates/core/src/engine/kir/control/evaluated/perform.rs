@@ -1500,6 +1500,40 @@ fn counter_members(
         rows,
     ))
 }
+
+impl Task {
+    /// CR 107.1b, 608.2f/h: read one award before placing any counters.
+    pub(in crate::engine::kir::control) fn give_counters(
+        mut self,
+        txn: &mut RulesTxn,
+        player: &PlayerExpr,
+        counter: kir::PlayerCounterKind,
+        amount: &Amount,
+        block: u32,
+    ) -> Result<(), String> {
+        let Resolved::Present(players) = txn.evaluated_players(&self, player)? else {
+            return txn.return_kernel(self.resume);
+        };
+        let Resolved::Present(n) = txn.evaluated_amount(&self, amount)? else {
+            return txn.return_kernel(self.resume);
+        };
+        if players.is_empty() || n <= Quantity::zero() {
+            return txn.return_kernel(self.resume);
+        }
+        let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+        self.stage = Stage::Step(StepProgress::Counters {
+            action: self.action_parent(txn)?.cloned().map(Box::new),
+            amounts: vec![n.clone()],
+            recipients: vec![],
+            players: players.clone(),
+        });
+        let resume = txn.save_frame(Frame::Kernel {
+            task: Box::new(self),
+        });
+        txn.give_counters(&players, counter, &n, cause, resume)
+    }
+}
+
 fn begin_kernel_counters(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -1597,15 +1631,15 @@ fn finish_kernel_counters<'a>(
     let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
         return Err("missing kernel counter task".into());
     };
-    // A saved result carries only what the step's signature projects: a
-    // proliferate (`EXISTING_COUNTERS`) projects no objects, and a later step
-    // in its sequence, such as a second proliferate, reads none.
-    let projects_objects = txn
+    // Only a producer records a result for later steps. Giving player
+    // counters has no projection, and proliferating projects no objects.
+    let signature = txn
         .node_at(&task)?
         .0
         .verb()
-        .and_then(kir::producer_signature)
-        .is_some_and(|signature| signature.projections.contains(&StepRole::Objects));
+        .and_then(kir::producer_signature);
+    let projects_objects =
+        signature.is_some_and(|signature| signature.projections.contains(&StepRole::Objects));
     let mut result = StepResult::default();
     let mut amount = Quantity::zero();
     let mut events = vec![];
@@ -1624,8 +1658,6 @@ fn finish_kernel_counters<'a>(
         }
         let (object, controller) = match change.holder {
             CounterHolder::Object { object, controller } => (object, controller),
-            // CR 122.1, 701.34a: only existing counters reach a player
-            // (`validate_kernel_counters`).
             CounterHolder::Player { player } => {
                 if !result.players.contains(&player) {
                     result.players.push(player);
@@ -1647,7 +1679,7 @@ fn finish_kernel_counters<'a>(
     result.amount = Some(amount);
     txn.complete_evaluated(
         &task,
-        Some(result),
+        signature.map(|_| result),
         [InstructionOutcome::CounterPlacements { events }],
     )
 }
@@ -1683,6 +1715,28 @@ fn validate_kernel_counters(
         })
     {
         return Err("counter placement participant mismatch".into());
+    }
+    if let Some(Verb::GiveCounters {
+        player,
+        counter,
+        amount,
+    }) = node.verb()
+    {
+        // CR 104.3a, 608.2h, 800.4a: a concession can change a count.
+        // Check every recipient against the one amount frozen at application.
+        let [award] = amounts.as_slice() else {
+            return Err("missing common counter award".into());
+        };
+        if !recipients.is_empty()
+            || players.is_empty()
+            || *award <= Quantity::zero()
+            || amount.as_fixed().is_some_and(|n| n != award)
+            || !matches!(txn.evaluated_players(task, player)?, Resolved::Present(live) if live == *players)
+            || !tx.matches_award(players, *counter, award)
+        {
+            return Err("player counter allocation mismatch".into());
+        }
+        return Ok(());
     }
     let parts = match node.verb().and_then(Verb::evaluated) {
         Some((_, Evaluated::Counters { parts }))
