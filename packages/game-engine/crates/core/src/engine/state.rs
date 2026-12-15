@@ -257,6 +257,10 @@ state_layout! {
         /// attackers this combat, in seat order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         combat_defenders: Vec<PlayerId>,
+        /// CR 609.4, 510.4: both answers last only for this damage step.
+        /// Sorted by attacker, one entry each. JSON keys cannot encode ObjectId.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        assign_as_unblocked: Vec<(ObjectId, bool)>,
         damage_choices: BTreeMap<ObjectId, Vec<(ObjectId, Quantity)>>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         defender_damage_choices: BTreeMap<ObjectId, (DamageRecipient, Quantity)>,

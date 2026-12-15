@@ -262,12 +262,18 @@ impl RulesTxn {
         validate_split(self, source, assignments, defender)
     }
 
+    // CR 506.4: a blocking creature that stops being a creature is removed from combat.
     #[inline]
     pub(super) fn remove_from_combat(&mut self, object: ObjectId) {
         remove_from_combat(self, object)
     }
 
-    // CR 506.4: a blocking creature that stops being a creature is removed from combat.
+    /// CR 510.4: each damage step has its own assignment choices.
+    #[inline]
+    pub(super) fn clear_damage_choices(&mut self) {
+        clear_damage_choices(self)
+    }
+
     #[inline]
     pub(super) fn clear_combat(&mut self) {
         clear_combat(self)
@@ -931,6 +937,33 @@ fn assigns_with_toughness(txn: &RulesTxn, source: ObjectId) -> Result<bool, Stri
         .iter()
         .any(|(_, rule)| *rule == CombatRequirement::AssignCombatDamageWithToughness))
 }
+/// CR 609.4, 510.1a–c: only a blocked attacker assigning damage has this choice.
+fn offers_unblocked(txn: &RulesTxn, attack: &Attacker) -> Result<bool, String> {
+    let source = attack.attacker;
+    Ok(attack.blocked
+        && unblocked_choice(txn, source).is_none()
+        && txn.assigns_in_damage_step(source)?
+        && txn
+            .combat_statics(source, None)?
+            .iter()
+            .any(|(_, rule)| *rule == CombatRequirement::AssignAsThoughUnblocked)
+        && txn.combat_damage_amount(source)? > Quantity::zero())
+}
+/// A damage choice may instead be a distribution, including one for a blocker.
+fn is_unblocked_offer(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
+    match txn.state.rules.combat.iter().find(|a| a.attacker == source) {
+        Some(attack) => offers_unblocked(txn, attack),
+        None => Ok(false),
+    }
+}
+/// The attacker's answer, if already given in this damage step.
+fn unblocked_choice(txn: &RulesTxn, source: ObjectId) -> Option<bool> {
+    let choices = &txn.state.rules.assign_as_unblocked;
+    choices
+        .binary_search_by_key(&source, |&(id, _)| id)
+        .ok()
+        .map(|i| choices[i].1)
+}
 fn recipients(txn: &RulesTxn, source: ObjectId) -> Vec<ObjectId> {
     let combat = &txn.state.rules.combat;
     if let Some(attack) = combat.iter().find(|a| a.attacker == source) {
@@ -943,7 +976,8 @@ fn recipients(txn: &RulesTxn, source: ObjectId) -> Vec<ObjectId> {
         .collect()
 }
 fn needs_damage_split(txn: &RulesTxn, source: ObjectId, recipients: usize) -> bool {
-    recipients > 1 || (recipients == 1 && txn.trample_defender(source).is_some())
+    unblocked_choice(txn, source) != Some(true)
+        && (recipients > 1 || (recipients == 1 && txn.trample_defender(source).is_some()))
 }
 fn joint_damage_groups(
     txn: &RulesTxn,
@@ -1238,6 +1272,9 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             )
         }
         Frame::DamageChoice { source } => {
+            if is_unblocked_offer(txn, source)? {
+                return Ok(Some(txn.optional_effect_decision(player, Some(source))));
+            }
             if let Some(shape) = txn.joint_damage_groups(source, &mut candidates)? {
                 return Ok(Some(
                     txn.decision(
@@ -1448,15 +1485,23 @@ fn remove_from_combat(txn: &mut RulesTxn, object: ObjectId) {
         a.blockers.retain(|b| *b != object);
         a.defender_removed |= a.planeswalker == Some(object);
     }
+    txn.rules_mut()
+        .assign_as_unblocked
+        .retain(|&(id, _)| id != object);
     txn.rules_mut().damage_choices.remove(&object);
     txn.rules_mut().defender_damage_choices.remove(&object);
+}
+fn clear_damage_choices(txn: &mut RulesTxn) {
+    let rules = txn.rules_mut();
+    rules.assign_as_unblocked.clear();
+    rules.damage_choices.clear();
+    rules.defender_damage_choices.clear();
 }
 fn clear_combat(txn: &mut RulesTxn) {
     txn.rules_mut().combat.clear();
     txn.rules_mut().blocking_creatures.clear();
     txn.rules_mut().first_strike_participants.clear();
-    txn.rules_mut().damage_choices.clear();
-    txn.rules_mut().defender_damage_choices.clear();
+    txn.clear_damage_choices();
     txn.rules_mut().combat_defenders.clear();
 }
 fn grant_turn_priority(txn: &mut RulesTxn) -> Result<(), String> {
@@ -1496,7 +1541,13 @@ fn combat_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 .take()
                 .ok_or("missing damage assignment")?;
 
-            if let (Shape::CombatDistribute { groups, .. }, Answer::Distribute { amounts }) =
+            if input.decision.reason == Reason::OptionalEffect {
+                let choices = &mut txn.rules_mut().assign_as_unblocked;
+                let Err(index) = choices.binary_search_by_key(&source, |&(id, _)| id) else {
+                    return Err("duplicate damage assignment choice".into());
+                };
+                choices.insert(index, (source, input.flag(Flag::Accept)?));
+            } else if let (Shape::CombatDistribute { groups, .. }, Answer::Distribute { amounts }) =
                 (&input.decision.shape, &input.answer)
             {
                 let mut amounts = amounts.iter();
@@ -1640,7 +1691,9 @@ fn blocker_damage_remaining(
         .iter()
         .filter(|a| a.attacker != source && a.blockers.contains(&blocker))
     {
-        if !txn.assigns_in_damage_step(a.attacker)? {
+        if unblocked_choice(txn, a.attacker) == Some(true)
+            || !txn.assigns_in_damage_step(a.attacker)?
+        {
             continue;
         }
         let amount = if include_choices
@@ -1695,13 +1748,35 @@ fn store_damage_allocation(
     Ok(())
 }
 fn assign_damage(txn: &mut RulesTxn) -> Result<(), String> {
+    // CR 510.1e, 702.19b: settle these choices in attack order before
+    // calculating lethal for any split that shares a blocker.
+    for attack in &txn.state.rules.combat {
+        if offers_unblocked(txn, attack)? {
+            txn.rules_mut().frame = Frame::DamageChoice {
+                source: attack.attacker,
+            };
+            return Ok(());
+        }
+    }
     let mut damage = vec![];
     let mut seen = BTreeSet::new();
     for a in txn.state.rules.combat.clone() {
         let amount = txn.combat_damage_amount(a.attacker)?;
         let controller = txn.current(a.attacker)?.controller;
         if txn.assigns_in_damage_step(a.attacker)? && amount > Quantity::zero() {
-            if txn.needs_damage_split(a.attacker, a.blockers.len()) {
+            if !a.blocked
+                || unblocked_choice(txn, a.attacker) == Some(true)
+                || (a.blockers.is_empty() && txn.trample_defender(a.attacker).is_some())
+            {
+                if let Some(recipient) = txn.combat_defender(&a) {
+                    damage.push(DamageOccurrence {
+                        source: a.attacker,
+                        controller,
+                        recipient,
+                        amount,
+                    });
+                }
+            } else if txn.needs_damage_split(a.attacker, a.blockers.len()) {
                 let choice = txn.state.rules.damage_choices.get(&a.attacker).filter(|v| {
                     txn.validate_split(
                         a.attacker,
@@ -1745,15 +1820,6 @@ fn assign_damage(txn: &mut RulesTxn) -> Result<(), String> {
                     source: a.attacker,
                     controller,
                     recipient: DamageRecipient::Permanent { object: *object },
-                    amount,
-                });
-            } else if (!a.blocked || txn.trample_defender(a.attacker).is_some())
-                && let Some(recipient) = txn.combat_defender(&a)
-            {
-                damage.push(DamageOccurrence {
-                    source: a.attacker,
-                    controller,
-                    recipient,
                     amount,
                 });
             }
@@ -1814,8 +1880,7 @@ fn assign_damage(txn: &mut RulesTxn) -> Result<(), String> {
     if !damage.is_empty() {
         return txn.prepare_combat_damage(damage);
     }
-    txn.rules_mut().damage_choices.clear();
-    txn.rules_mut().defender_damage_choices.clear();
+    txn.clear_damage_choices();
     txn.grant_turn_priority()
 }
 fn stabilization_wave(
@@ -2155,9 +2220,8 @@ fn revalidate_combat_departure(txn: &mut RulesTxn) -> Result<(), String> {
         }
         Frame::DamageChoice { source }
             if txn.current(*source).is_err()
-                || (txn.recipients(*source).len() < 2
-                    && (txn.recipients(*source).is_empty()
-                        || txn.trample_defender(*source).is_none())) =>
+                || (!is_unblocked_offer(txn, *source)?
+                    && !txn.needs_damage_split(*source, txn.recipients(*source).len())) =>
         {
             txn.rules_mut().pending = None;
             txn.rules_mut().frame = Frame::Damage;
@@ -2180,6 +2244,18 @@ fn revalidate_combat_departure(txn: &mut RulesTxn) -> Result<(), String> {
     Ok(())
 }
 fn validate_combat_state(txn: &RulesTxn) -> Result<(), String> {
+    let answers = &txn.state.rules.assign_as_unblocked;
+    if answers.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        || answers.iter().any(|(id, _)| {
+            !txn.state
+                .rules
+                .combat
+                .iter()
+                .any(|a| a.attacker == *id && a.blocked)
+        })
+    {
+        return Err("combat damage choice invariant".into());
+    }
     // CR 508.6, 702.121a: this is the historical set of players attacked
     // directly by declared attackers, in seat order. Neither attackers
     // removed later nor tokens created attacking change that set.

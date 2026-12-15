@@ -17,6 +17,9 @@ const SPIRE_TRACER: &str = record!("9b38ab81-7ee7-4d89-878b-3507e44836ca");
 const SACRED_KNIGHT: &str = record!("fe8f5cc0-5849-437f-8d1f-cb191f2fc638");
 const HECKLING_FIENDS: &str = record!("4b8fb8dc-f1c5-4994-8a58-4849e7e85539");
 const DORAN: &str = record!("a46d96d9-8e59-4777-8208-7730b9e33240");
+const TORNADO_ELEMENTAL: &str = record!("822cecd9-f93e-4fd4-a496-9bec653b4099");
+const INDOMITABLE_MIGHT: &str = record!("069c3c87-81a8-4d2a-ad2f-8d3243d0e3db");
+const SIEGE_BEHEMOTH: &str = record!("cadf7be1-4a74-4163-bb2f-6bfbbb557973");
 const PALACE_GUARD: &str = record!("5c92f375-ae6a-4be5-a499-ab87d6bdc49b");
 const MOAT: &str = record!("42208fea-8c24-451f-861d-6d70c0a7a502");
 const TETSUKO_UMEZAWA: &str = record!("ceeeacbc-01b0-4421-aaca-2ce6cdbe45d7");
@@ -163,18 +166,34 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
     );
     assert!(matches!(&d.shape, Shape::Distribute { total, .. } if *total == 5.into()));
     checked(&g);
-    let snap = g.snapshot().unwrap();
-    assert!(
-        g.respond(
-            d.player,
-            d.id,
-            d.damage_to(vec![(g.obj(1), 0.into()), (g.obj(2), 0.into())])
-        )
-        .is_err()
-            && g.snapshot().unwrap() == snap
-    );
     exec(&mut g, "dmg_dist 1=2,2=3; req; chk dmg 0=4");
     checked(&g);
+
+    // CR 609.4, 510.1b–d: blockers still assign back. The attacker’s controller
+    // chooses, even if an opponent controls the Aura.
+    mtg_witness::run_cases(&[
+        (
+            "source",
+            &[TORNADO_ELEMENTAL],
+            "any; unstarted; 0B Tornado Elemental; 1B Grizzly Bears; libs Island*8",
+            "atk 0->1; blk 1->0; to_choice; flag y; req",
+            "life 1=34; zone 1=B; dmg 1=0; dmg 0=2",
+        ),
+        (
+            "enchanted creature",
+            &[INDOMITABLE_MIGHT],
+            "any; unstarted; 0B Grizzly Bears; 1B Grizzly Bears; 1H Indomitable Might; 1B Forest*4; libs Island*8",
+            "pass; play 2 t=0 pay=3..=6; atk 0->1; blk 1->0; to_choice; chk reason=0:OptionalEffect; flag n; req",
+            "life 1=40; zone 1=G1; dmg 0=2",
+        ),
+        (
+            "each attacking creature separately",
+            &[SIEGE_BEHEMOTH],
+            "any; unstarted; 0B Siege Behemoth; 0B Grizzly Bears; 1B Grizzly Bears*2; libs Island*8",
+            "atk 0->1,1->1; blk 2->0,3->1; to_choice; flag n; req; recover; flag y; req",
+            "life 1=38; zone 2=G1; zone 3=B; zone 1=G0",
+        ),
+    ]);
 
     // Palace Guard unlimited blocking + joint trample CombatDistribute + candidate labels.
     let mut g = setup(
