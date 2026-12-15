@@ -59,6 +59,7 @@
    pointer; a pointed-at attacker lights the seat it attacks. Never a seat hue. */
 .seat[data-eligible] { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }
 .seat:is([data-target], [data-lit]) { background-color: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .4); }
+.seat[data-target] { background-color: #fcb4521f; box-shadow: inset 0 0 0 1.5px #ffcc7c; }
 /* The rules host offers this player for its current choice, such as a
    target; or its candidates wait on this seat's board, which the field does
    not show: the chip lights and counts them, and the count shows the board. */

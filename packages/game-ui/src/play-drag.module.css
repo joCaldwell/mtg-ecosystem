@@ -1,0 +1,71 @@
+/* Where dragged cards will land: a faint card-sized preview in the gap. Over
+   the hand the gap is a card's step wide; in a lane it takes no room, so a
+   full lane never rewraps, and the preview lies over the cards beside it. */
+.gap {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+  inline-size: .75rem;
+  pointer-events: none;
+}
+.gap::before {
+  content: '';
+  position: absolute;
+  inset-block-end: var(--game-marker-bottom, 0);
+  inset-inline-start: 50%;
+  inline-size: var(--game-marker-w, var(--game-card-w, 8rem));
+  block-size: calc(var(--game-marker-w, var(--game-card-w, 8rem)) * 1.396);
+  translate: -50% 0;
+  border-radius: calc(var(--game-marker-w, var(--game-card-w, 8rem)) * .048);
+  border: 1px solid #ffd28bba;
+  background: linear-gradient(135deg, #ffd89c20, #ff9e260a);
+  box-shadow: inset 0 0 1rem #ffba4622, 0 0 .75rem #ffb34718;
+}
+
+/* The lifted card: the scry stage's tilt, shadow and thin gold edge, on a
+   copy that follows the pointer (play-drag.tsx moves .fly). */
+.fly {
+  position: fixed;
+  inset: 0 auto auto 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+  pointer-events: none;
+  visibility: visible;
+  z-index: 60;
+  cursor: grabbing;
+}
+.lift {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--game-card-radius, .375rem);
+  transform: rotate(-3deg) scale(1.055);
+  box-shadow: 0 14px 40px #000, 0 0 0 2px #ffdb94;
+}
+.copy {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  transform: none;
+  translate: none;
+  opacity: 1;
+  filter: none;
+  outline: 0;
+  transition: none;
+}
+.count {
+  position: absolute;
+  inset-block-start: -.625rem;
+  inset-inline-end: -.625rem;
+  min-inline-size: 1.75rem;
+  padding-inline: .375rem;
+  border-radius: 999px;
+  background: #ffe2ac;
+  color: #201605;
+  font: 700 .9375rem/1.75rem var(--game-sans, system-ui);
+  text-align: center;
+}
