@@ -650,6 +650,7 @@ fn announce_ability(
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],
+        bound: None,
         paid_costs: None,
         effect_source_handles: vec![],
         source_facts: Some(source_facts),
@@ -1154,8 +1155,9 @@ pub(super) fn validate_payment_receipt(
         || txn.is_spell_copy(entry)
         || matches!(entry.kind, StackKind::Triggered { .. })
         || (costs.convoked_by.is_empty() && costs.sacrificed.is_empty())
-        || (!costs.convoked_by.is_empty()
-            && (!entry.kind.is_spell() || !txn.stack_definition(entry)?.convoke))
+        // CR 702.51c: only a spell is convoked. Its convoke may be gone by
+        // now (a grantor left); the 601.2h payment checked it.
+        || (!costs.convoked_by.is_empty() && !entry.kind.is_spell())
     {
         return Err("invalid stack payment receipt".into());
     }

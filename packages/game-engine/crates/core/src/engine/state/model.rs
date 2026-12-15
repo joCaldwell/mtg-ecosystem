@@ -492,6 +492,8 @@ pub struct StackInstance {
     pub death_controller: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::engine) chosen_payment: Vec<chosen_cost::PaidObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) bound: Option<Box<publish::BoundReads>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effect_source_handles: Vec<publish::StoredObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

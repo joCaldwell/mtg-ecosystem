@@ -57,7 +57,7 @@ mod selection;
 mod simultaneous;
 mod tap;
 mod target_group;
-pub(crate) use target_group::plain_distribution;
+pub(crate) use target_group::{plain_distribution, unqualified_distribution};
 mod tokens;
 mod transform;
 mod vote;
@@ -2044,7 +2044,7 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
             counters::double(cx, e)
         }
         E::MoveCounters(e) => {
-            reads_only(s, &["counter", "count", "from", "to"])?;
+            reads_only(s, &["counter", "count", "from", "to", "split"])?;
             counters::transfer(cx, e)
         }
         E::RemoveCounters(e) => {
@@ -2081,6 +2081,7 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         E::Damage(action) => damage::lower(cx, action),
         E::SelfReplacement(action) => damage::replacement(cx, action),
         E::PutCounters(action) => counters::lower(cx, action),
+        E::DistributeCounters(action) => counters::distribute(cx, action),
         E::Exile(action) => exile::lower(cx, action),
         E::ReturnToHand(action) => return_to_hand::lower(cx, action),
         E::MoveZone(action) => move_zone::lower(cx, action),
@@ -2307,7 +2308,6 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::PutCountersOf(_)
-        | E::DistributeCounters(_)
         | E::ExchangeControl(_)
         | E::ExchangeLifeTotals(_)
         | E::ExchangeValues(_)

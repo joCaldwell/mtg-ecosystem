@@ -3,7 +3,7 @@ import type { Observation, PresentationArtifact, SeatResume, StreamPage, Resolve
 /** The protocol schema this bundle was built against: an SDK build constant, never server-supplied. */
 export { PROTOCOL_SCHEMA_SHA256 } from '@multiverse/game-server-sdk/browser';
 import { ReadSession, type SessionEffects } from '../controller.ts';
-import { immutable, SessionFailure, type FailureKind } from '../read-state.ts';
+import { immutable, PAGE_ENTRIES, SessionFailure, type FailureKind } from '../read-state.ts';
 import { faceOf, ownOriginImages, printedCards } from '../../presentation/live-play.ts';
 import { IndexedDBCommandJournal } from './command-journal.ts';
 import { acquireSeat, wait } from './ownership.ts';
@@ -207,7 +207,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         resume: readSignal => bounded(readSignal, deadline => sdk.resume({ signal: deadline })),
         onOpening,
         poll: async (after, readSignal, base) => {
-          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: 32, waitMs: 20_000, signal: deadline }));
+          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: PAGE_ENTRIES, waitMs: 20_000, signal: deadline }));
           return resolved(base, page);
         },
         async checkDraft(request, readSignal) {

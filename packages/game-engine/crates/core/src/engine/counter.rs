@@ -209,14 +209,28 @@ fn validate_counter_outcome(
                     .captured_object_at_match(*role),
                 _ => None,
             };
+            // CR 122.5, 608.2d: a fixed move has its one bound recipient;
+            // a divided move's shares are proved as its division binds them.
+            let credits = &receipt.transfer.credits;
+            let recipients = match (to, amount) {
+                (
+                    mtg_contracts::kir::SetExpr::One { object },
+                    mtg_contracts::kir::Amount::Fixed { value },
+                ) => matches!(credits.as_slice(), [credit]
+                    if bound(object) == Some(credit.object) && credit.amount == *value),
+                (
+                    mtg_contracts::kir::SetExpr::Pool { .. },
+                    mtg_contracts::kir::Amount::Share { .. },
+                ) => true,
+                _ => false,
+            };
             if !receipt.valid()
-                || receipt.destination.batch >= txn.state.rules.next_batch_id
+                || receipt.debit.occurrence.batch >= txn.state.rules.next_batch_id
                 || origin.stack != frame.stack_id
                 || origin.instruction != cursor
-                || amount != &receipt.transfer.credit.amount
+                || !recipients
                 || bound(from) != Some(receipt.transfer.from)
-                || bound(to) != Some(receipt.transfer.credit.object)
-                || matches!(counter,mtg_contracts::kir::CounterSelection::Named(kind) if *kind!=receipt.transfer.credit.counter)
+                || matches!(counter,mtg_contracts::kir::CounterSelection::Named(kind) if credits.iter().any(|credit| credit.counter != *kind))
             {
                 return Err("invalid retained transfer".into());
             }

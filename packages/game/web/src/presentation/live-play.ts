@@ -708,6 +708,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
   const grantor = entry.permission_oracle_id ? printed.cards.get(entry.permission_oracle_id)?.faces.map((f) => f.name).join(' // ') : null;
+  const bound = entry.bound?.objects.map(({ current }) =>
+    current ? faceOf(byHandle.get(current), printed, images).name : 'a card that left its zone');
+  const amount = entry.bound?.amount;
   // Modes, X and costs, as the stack section shows them.
   const lines = [
     entry.copy ? 'Copy' : null,
@@ -716,6 +719,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.x != null ? `X = ${entry.x}` : null,
     paidLine('Convoked by', entry.paid_costs?.convoked_by),
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
+    bound?.length ? `Bound: ${bound.join(', ')}${amount != null ? ` · Amount: ${amount}` : ''}`
+      : amount != null ? `Amount: ${amount}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,

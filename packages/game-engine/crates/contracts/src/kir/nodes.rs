@@ -261,6 +261,16 @@ pub enum ChoiceDomain {
         set: SetExpr,
         types: Vec<CardTypeName>,
     },
+    /// CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0
+    /// to `total`) among any number of members of `among`, each chosen
+    /// member receiving at least one. The chosen members are bound as one
+    /// set, each with its share, read through [`super::Amount::Share`].
+    Division {
+        among: SetExpr,
+        total: Amount,
+        #[serde(default, skip_serializing_if = "is_false")]
+        up_to: bool,
+    },
     /// CR 701.38b: one of two named words, cast as a ballot by each voter
     /// of a [`ChoiceBy::Vote`]. The tally is bound as `var` and read only
     /// through [`super::Amount::Votes`].

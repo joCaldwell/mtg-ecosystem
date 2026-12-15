@@ -215,6 +215,9 @@ pub(super) fn transfer(
     let ast::CostRemoveCountersCount::Amount(count) = &*e.count else {
         return Err(step("move-counters", "count"));
     };
+    if e.split.is_some() {
+        return divided_transfer(cx, e, count);
+    }
     let amount = fixed_positive_amount(count)?;
     let from = if cx.context != Context::Spell && crate::references::names_source(&e.from) {
         Ref::Source
@@ -237,8 +240,8 @@ pub(super) fn transfer(
     match &*e.counter {
         Kind::CounterSpec(spec) => Ok(cx.act(Verb::TransferCounters {
             from,
-            to,
-            amount,
+            to: SetExpr::One { object: to },
+            amount: Amount::Fixed { value: amount },
             counter: CounterSelection::Named(object_counter_kind(&spec.r#type)?),
         })),
         Kind::Any => {
@@ -255,12 +258,109 @@ pub(super) fn transfer(
                     },
                     body: Box::new(Node::Do(Verb::TransferCounters {
                         from,
-                        to,
-                        amount,
+                        to: SetExpr::One { object: to },
+                        amount: Amount::Fixed { value: amount },
                         counter: CounterSelection::Chosen { var },
                     })),
                 },
             })
         }
     }
+}
+
+/// CR 608.2d: "any number" with no printed maximum.
+fn any_number(count: &ast::Amount) -> bool {
+    matches!(count, ast::Amount::Chosen(n) if n.minimum == 0 && n.maximum.is_none())
+}
+
+/// CR 608.2d: the controller divides `total` among any number of `among`
+/// as the instruction resolves; `body` places each chosen member's share,
+/// read as `Amount::Share` of the division's variable.
+fn division(
+    cx: &mut StepCx<'_>,
+    among: SetExpr,
+    total: Amount,
+    up_to: bool,
+    body: impl FnOnce(SetExpr, u32) -> Verb,
+) -> Instruction {
+    let var = cx.vars.bind().id();
+    Instruction::Kernel {
+        source_block: cx.source_block,
+        node: kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::Decision {
+                player: PlayerExpr::you(cx.context),
+            },
+            domain: kir::ChoiceDomain::Division {
+                among,
+                total,
+                up_to,
+            },
+            body: Box::new(kir::Node::Do(body(
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id: var },
+                },
+                var,
+            ))),
+        },
+    }
+}
+
+/// CR 608.2d: "distribute N [kind] counters among any number of [filter]",
+/// divided as it resolves. The announced, targeted form is a target group.
+pub(super) fn distribute(
+    cx: &mut StepCx<'_>,
+    d: &ast::EffectDistributeCounters,
+) -> Result<Instruction, Failure> {
+    let ast::ObjectRef::Filter(among) = &*d.among else {
+        return Err(step("distribute-counters", "among"));
+    };
+    if !crate::rules::plain_distribution(d)
+        || !any_number(&among.count)
+        || among.up_to.is_some()
+        || among.group_constraints.is_some()
+        || among.random.is_some()
+    {
+        return Err(step("distribute-counters", "qualified"));
+    }
+    let counter = object_counter_kind(&d.counter.r#type)?;
+    let total = pilot_amount(cx, &d.count)?;
+    let among = SetExpr::battlefield(pilot_filter_relative(cx, &among.filter, None)?);
+    Ok(division(cx, among, total, false, |on, var| {
+        Verb::put_counters(on, counter, Amount::Share { var })
+    }))
+}
+
+/// CR 122.5, 608.2d: "move any number of [kind] counters from this onto
+/// [each filter], divided as you choose": the source's count of the kind
+/// bounds the total, which the controller names and then divides.
+fn divided_transfer(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectMoveCounters,
+    count: &ast::Amount,
+) -> Result<Instruction, Failure> {
+    use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
+    let (Kind::CounterSpec(spec), ast::ObjectRef::Each(to)) = (&*e.counter, &*e.to) else {
+        return Err(step("move-counters", "split"));
+    };
+    if !any_number(count)
+        || cx.context == Context::Spell
+        || !crate::references::names_source(&e.from)
+    {
+        return Err(step("move-counters", "split"));
+    }
+    let counter = object_counter_kind(&spec.r#type)?;
+    let total = Amount::CountersOn {
+        object: Ref::Source,
+        counter: Some(counter.clone()),
+    };
+    let among = SetExpr::battlefield(pilot_filter_relative(cx, &to.filter, None)?);
+    Ok(division(cx, among, total, true, |to, var| {
+        Verb::TransferCounters {
+            from: Ref::Source,
+            to,
+            counter: kir::CounterSelection::Named(counter),
+            amount: Amount::Share { var },
+        }
+    }))
 }

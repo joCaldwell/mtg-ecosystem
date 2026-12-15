@@ -2265,6 +2265,10 @@ fn project_stack_entry<
         })
         .unwrap_or_default();
     Ok(VisibleStackEntry {
+        bound: instance
+            .bound
+            .as_ref()
+            .and_then(|bound| bound.project(txn, viewer)),
         cost_changes,
         tax,
         paid_costs,
