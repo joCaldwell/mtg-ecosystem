@@ -390,9 +390,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       const board = boards.get(id);
       if (board !== undefined && board !== showing) seats.add(board);
     }
-    // A seat's closed piles holding one of them light its chip too.
-    for (const seat of [{ id: model.player.id ?? 'player', piles: model.piles }, ...model.opponents ?? []]) {
-      if (seat.id !== showing && seat.piles?.some((pile) => ids.some((id) => pile.top?.id === id || pile.ids?.includes(id)))) seats.add(seat.id);
+    // So do a seat's closed piles and command zone holding one of them.
+    for (const seat of [{ id: model.player.id ?? 'player', piles: model.piles, zones: model.player.zones }, ...model.opponents ?? []]) {
+      if (seat.id === showing) continue;
+      const held = [...(seat.piles ?? []).flatMap((pile) => [pile.top?.id, ...pile.ids ?? []]), ...(seat.zones ?? []).flatMap((zone) => zone.cards.map((card) => card.id))];
+      if (ids.some((id) => held.includes(id))) seats.add(seat.id);
     }
     return seats;
   }, [highlight, model, shownSeat]);
