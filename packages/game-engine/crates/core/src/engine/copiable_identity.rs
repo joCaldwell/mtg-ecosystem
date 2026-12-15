@@ -296,7 +296,8 @@ pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyExce
 /// (as layer 4 adds them); removed supertypes are gone; an added subtype
 /// joins only an object of its correlated card type (CR 205.3d), so it is
 /// read after the types; a set base power and toughness replace the
-/// copied ones.
+/// copied ones; set colors replace the copied ones (CR 105.1); no mana
+/// cost leaves mana value 0 (CR 202.3a).
 fn change_characteristics(characteristics: &mut Characteristics, changes: &[CopyException]) {
     for change in changes {
         if let CopyException::Types {
@@ -335,6 +336,16 @@ fn change_characteristics(characteristics: &mut Characteristics, changes: &[Copy
             CopyException::BasePowerToughness { power, toughness } => {
                 characteristics.power = Some(power.clone());
                 characteristics.toughness = Some(toughness.clone());
+            }
+            CopyException::Colors { colors } => characteristics.colors = colors.clone(),
+            CopyException::NoManaCost {} => {
+                characteristics.mana_cost = ManaCost {
+                    generic: Quantity::zero(),
+                    colored: Vec::new(),
+                };
+                characteristics.hybrid_mana.clear();
+                characteristics.mana_cost_x = 0;
+                characteristics.front_face_mana_value = None;
             }
             _ => {}
         }

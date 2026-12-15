@@ -577,9 +577,9 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
     name: own ? object.token?.name ?? f.name : f.name,
     image: f.image_url ? images(f.image_url, object.zone.zone) : null,
-    manaCost: f.mana_cost ?? null,
     // CR 707.9b: the face a copy shows is worded from its published
-    // characteristics once exceptions change them.
+    // characteristics once exceptions change them, mana cost included.
+    manaCost: object.copy_exceptions?.some((e) => e.exception === 'no_mana_cost') ? null : f.mana_cost ?? null,
     typeLine: own && typeLine && object.copy_exceptions?.length ? typeLine
       : f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,
