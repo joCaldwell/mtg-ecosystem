@@ -412,7 +412,9 @@ class Run {
     if (ms < 1) return Promise.resolve();
     return new Promise((resolve) => { const t = setTimeout(() => { this.timers.delete(t); resolve(); }, ms); this.timers.set(t, resolve); });
   }
-  depart(...args: Parameters<Effects['depart']>) { return this.stopped ? null : this.fx.depart(...args); }
+  private fade: Animation | null = null;
+  /** The fade holds its end only while this beat runs: a stop shows the row again. */
+  depart(...args: Parameters<Effects['depart']>) { return this.fade = this.stopped ? null : this.fx.depart(...args); }
   land(...args: Parameters<Effects['land']>) { if (!this.stopped) this.fx.land(...args); }
   done() { this.fx.finish(this); }
   hurry() {
@@ -421,6 +423,7 @@ class Run {
   }
   stop() {
     this.stopped = true;
+    this.fade?.cancel();
     for (const t of this.timers.keys()) clearTimeout(t);
     this.timers.clear();
     this.fx.finish(this);
