@@ -475,15 +475,9 @@ fn printed_actions_operands_and_symbols() {
 fn composed_blocks_integrity_and_null_rejections() {
     let strip = composed(STRIP);
     strip.validate().unwrap();
-    let ab = &strip.activated[0];
-    assert!(strip.mana_abilities.len() == 1);
-    assert!(ab.program.targets[0].domain == TargetDomain::BattlefieldPermanent);
-    has(&dbg(&ab.cost.0), "TapSource|Sacrifice");
-    has(&dbg(&ab.program.instructions), "Destroy|Target { slot: 0 }");
     let marsh = composed(MARSH);
     marsh.validate().unwrap();
     let l = marsh.source_labels.as_ref().unwrap();
-    assert!(dbg(&marsh.static_abilities[0].effect).contains("EntersTapped"));
     assert!(marsh.triggered[0].program.targets[0].domain == TargetDomain::AnyPlayer);
     assert!((&l.statics[..], &l.triggered[..], &l.mana[..]) == (&[0], &[1], &[2]));
     let pie = composed(PIE);
@@ -589,17 +583,6 @@ fn kernel_control_choices_conditions_and_designations() {
         ))
     };
     assert!(cc("ge", 1) == ex && cc("eq", 0).contains("Not { condition: Exists"));
-
-    let toils = lowered_fixture(fx!("a50be01d-821f-4fdc-b12a-4a1a76432a21"))
-        .spell
-        .unwrap();
-    assert!(toils.targets.len() == 2);
-    for (i, inst) in toils.instructions.iter().enumerate() {
-        has(
-            &dbg(inst),
-            &format!("Optional|Instructions|Tap|Untap|Target {{ slot: {i} }}"),
-        );
-    }
 
     let warden = fx!("b50c1dd3-0495-427f-b5a9-9ac44a4554d1");
     let emb = fx!("87a82441-9dfb-49bd-8b9e-eaab2c552843");

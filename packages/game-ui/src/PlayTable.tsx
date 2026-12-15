@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
 import { dragQuiet, SLIDE, useDragControl, useDrop } from './play-drag.tsx';
-import { attachmentTree, bandSeats, boardSeats, candidateSplit, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandSeats, boardSeats, candidateSplit, closedIds, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
 import { PlayRevealNotice, type PlayReveal } from './PlayRevealNotice.tsx';
 import { TableDice } from './TableThrow.tsx';
@@ -394,7 +394,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // So do a seat's closed piles and command zone holding one of them.
     for (const seat of [{ id: model.player.id ?? 'player', piles: model.piles, zones: model.player.zones }, ...model.opponents ?? []]) {
       if (seat.id === showing) continue;
-      const held = [...(seat.piles ?? []).flatMap((pile) => [pile.top?.id, ...pile.ids ?? []]), ...(seat.zones ?? []).flatMap((zone) => zone.cards.map((card) => card.id))];
+      const held = closedIds(seat);
       if (ids.some((id) => held.includes(id))) seats.add(seat.id);
     }
     return seats;

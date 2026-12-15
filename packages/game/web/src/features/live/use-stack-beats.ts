@@ -135,9 +135,14 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
       }
       if (phases.tag) { show({ stack: beat.stack }); await run.wait(phases.tag * pace()); }
       const fly = phases.fly * pace();
-      if (beat.departing && fly > 1) run.depart(root, beat, latest.current.view.viewer, fly);
-      show({ stack: beat.after, holder: null });
+      const fading = beat.departing && fly > 1 ? run.depart(root, beat, fly) : null;
+      if (!fading) show({ stack: beat.after, holder: null });
       await run.wait(fly);
+      if (fading) {
+        show({ stack: beat.after, holder: null });
+        // Gone with the commit; a row still listed shows again.
+        requestAnimationFrame(() => requestAnimationFrame(() => fading.cancel()));
+      }
       const land = phases.land * pace();
       run.land(root, beat, latest.current.view.viewer, latest.current.objects, land, reduced);
       show({ stack: beat.settled, landed: true });
@@ -205,7 +210,6 @@ function zoneBox(root: ParentNode, to: Zone, owner: number, viewer: number): DOM
     : to.zone === 'hand' && owner === viewer ? visible(root.querySelector('[data-play-hand]')) : null;
   return box ?? visible(seatChip(root, owner));
 }
-const ownerOf = (to: Zone, fallback: number) => 'owner' in to ? to.owner : fallback;
 const playerOf = (seat: string | undefined) => seat?.startsWith('seat:') ? Number(seat.slice(5)) : null;
 
 /** The beats' marks on the board: copies that fly in a layer over the
@@ -318,20 +322,18 @@ class Effects {
   /** Every phase waiting ends now. */
   hurry() { for (const run of this.runs) run.hurry(); }
 
-  /** The departing object lifts off the stack and flies to where it went;
+  /** The departing object leaves within its own area: in the drawer its row
+   * fades in place, and the list holds (the caller shows what is left once
+   * the returned fade ends, then cancels it), so no text slides under it;
    * while the stack only peeks, its name leaves the peek as long. */
-  depart(root: HTMLElement, beat: StackBeat, viewer: number, ms: number) {
+  depart(root: HTMLElement, beat: StackBeat, ms: number): Animation | null {
     const leaving = beat.departing!;
     const stack = root.querySelector('[data-play-stack]');
-    const element = stack?.querySelector<HTMLElement>(`[data-play-slot][data-play-first="${CSS.escape(leaving.id)}"]`) ?? null;
-    const box = visible(element), card = beat.stack.find((c) => c.id === leaving.id);
     if (!stack) for (const animation of departPeek(root, leaving.id, ms)) this.track(animation);
-    if (!element || !box || reducedMotion()) return;
-    const controller = playerOf(card?.seat) ?? viewer;
-    const to = leaving.to?.zone === 'battlefield' ? leaving.successor ? visible(boardElement(root, leaving.successor)) : null
-      : leaving.to ? zoneBox(root, leaving.to, ownerOf(leaving.to, controller), viewer)
-      : card?.onStack?.source ? visible(boardElement(root, card.onStack.source)) : null;
-    this.fly(root, copy(element), box, to, ms);
+    const element = stack?.querySelector<HTMLElement>(`[data-play-slot][data-play-first="${CSS.escape(leaving.id)}"]`) ?? null;
+    if (!element || !visible(element) || reducedMotion()) return null;
+    return this.track(element.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.96)' }],
+      { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' }));
   }
 
   /** What the beat did lands: new objects appear with a ring, counters
@@ -413,7 +415,9 @@ class Run {
     if (ms < 1) return Promise.resolve();
     return new Promise((resolve) => { const t = setTimeout(() => { this.timers.delete(t); resolve(); }, ms); this.timers.set(t, resolve); });
   }
-  depart(...args: Parameters<Effects['depart']>) { if (!this.stopped) this.fx.depart(...args); }
+  private fade: Animation | null = null;
+  /** The fade holds its end only while this beat runs: a stop shows the row again. */
+  depart(...args: Parameters<Effects['depart']>) { return this.fade = this.stopped ? null : this.fx.depart(...args); }
   land(...args: Parameters<Effects['land']>) { if (!this.stopped) this.fx.land(...args); }
   done() { this.fx.finish(this); }
   hurry() {
@@ -422,6 +426,7 @@ class Run {
   }
   stop() {
     this.stopped = true;
+    this.fade?.cancel();
     for (const t of this.timers.keys()) clearTimeout(t);
     this.timers.clear();
     this.fx.finish(this);

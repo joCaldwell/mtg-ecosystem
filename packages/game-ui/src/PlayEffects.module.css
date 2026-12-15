@@ -53,7 +53,8 @@
   border-radius: .1875rem;
   background: var(--game-card, #222);
 }
-.art > img { inline-size: 100%; block-size: 100%; object-fit: contain; }
+.art > img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
+.artName { position: absolute; inset: 0; display: grid; place-items: center; color: var(--game-soft); font: 650 .75rem/1 var(--game-sans); }
 .body { display: grid; min-inline-size: 0; }
 .text { color: var(--game-text); line-height: 1.3; }
 .sub { color: var(--game-muted); font-size: var(--game-text-small); overflow-wrap: anywhere; }
