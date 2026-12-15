@@ -42,6 +42,7 @@ mod manifest;
 mod mill;
 mod move_zone;
 mod phasing;
+mod piles;
 mod play_card;
 mod play_permission;
 pub(crate) mod prevention;
@@ -1054,6 +1055,7 @@ pub(crate) fn append_spell_effects(
     // CR 701.20a, 701.20e: an inspection's id is held for the rest of the
     // block, whose readers fold into its body.
     let _inspections = vars.scope();
+    let mut split = None;
     let mut sentences = effects.iter().peekable();
     // CR 115.1d, 601.2c: a leading declaration of a counted group ("Choose
     // two target creature cards in your graveyard") is announced by the one
@@ -1248,6 +1250,11 @@ pub(crate) fn append_spell_effects(
                 pick_player: None,
                 choice: None,
             };
+            if split.is_some() || matches!(s, ast::Effect::SeparatePiles(_)) {
+                piles::lower(&mut cx, &mut split, s)?;
+                at += 1;
+                continue;
+            }
             if let Some((range, subjects)) = &member_sequence
                 && at == *range.start()
             {
@@ -1742,6 +1749,9 @@ pub(crate) fn append_spell_effects(
             }
             at += 1;
         }
+    }
+    if split.is_some() {
+        return Err(step("separate-piles", "missing_disposition"));
     }
     // A declaration no instruction announced (a measured prefix) leaves its
     // slots unbound; the target proof then rejects the block (CR 601.2c).

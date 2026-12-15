@@ -108,6 +108,13 @@ type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
     let effect = match node {
+        Some(split) if split.pile_partition().is_some() => {
+            return (
+                "Choose cards for the first pile",
+                "Make pile",
+                "Leave pile empty",
+            );
+        }
         Some(Node::Choose {
             domain: ChoiceDomain::Players { players, .. },
             body,

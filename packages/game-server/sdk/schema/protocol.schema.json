@@ -9826,6 +9826,41 @@
               "toughness"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 105.1: the copy is exactly these colors; a color the\noriginal's characteristic-defining ability set is not copied\n(CR 707.9d).",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "colors",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 202.3a: the copy has no mana cost, so its mana value\nis 0.",
+            "properties": {
+              "exception": {
+                "const": "no_mana_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -29851,6 +29886,41 @@
               "exception",
               "power",
               "toughness"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 105.1: the copy is exactly these colors; a color the\noriginal's characteristic-defining ability set is not copied\n(CR 707.9d).",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "colors",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 202.3a: the copy has no mana cost, so its mana value\nis 0.",
+            "properties": {
+              "exception": {
+                "const": "no_mana_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception"
             ],
             "type": "object"
           }
@@ -51404,6 +51474,41 @@
               "exception",
               "power",
               "toughness"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 105.1: the copy is exactly these colors; a color the\noriginal's characteristic-defining ability set is not copied\n(CR 707.9d).",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "exception": {
+                "const": "colors",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception",
+              "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.9b, 202.3a: the copy has no mana cost, so its mana value\nis 0.",
+            "properties": {
+              "exception": {
+                "const": "no_mana_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exception"
             ],
             "type": "object"
           }
