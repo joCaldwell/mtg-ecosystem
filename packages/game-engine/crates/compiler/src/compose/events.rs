@@ -388,7 +388,11 @@ enum Kind {
 impl Kind {
     fn event(self, object: Pred) -> EventPattern {
         match self {
-            Self::Enters(from) => EventPattern::Enters { object, from },
+            Self::Enters(from) => EventPattern::Enters {
+                object,
+                from,
+                created: false,
+            },
             Self::Dies => EventPattern::Dies { object },
             Self::Attacks => EventPattern::Attacks {
                 attacker: object,
@@ -1027,8 +1031,43 @@ pub(super) fn pattern(
             Ok(group_if_needed(EventPattern::Enters {
                 from: None,
                 object: subject(card, &enters.what)?,
+                created: false,
             }, true))
         }
+        // CR 111.2, 701.7a: the creator owns each token it creates, and the
+        // token enters at once, so "you create a [filtered] token" is the
+        // creation of a token you own (never a resolving spell copy, CR
+        // 111.13); "one or more" groups one create event (608.2f).
+        T::CreatesToken(created) => tiers(None, Err(unbound()), &|| {
+            let reject = |detail: &str| {
+                Err(unsupported(
+                    "compose.block",
+                    format!("trigger:creates-token:{detail}"),
+                ))
+            };
+            if let Some(field) = trigger.first_unread_field(&["who", "what", "grouping"]) {
+                return reject(field);
+            }
+            if !matches!(created.who.as_ref(), ast::PlayerRef::You(_)) {
+                return reject("who");
+            }
+            if !matches!(created.what.as_ref(), ast::ObjectRef::Filter(_)) {
+                return reject("what");
+            }
+            let mut object = subject(card, &created.what)?;
+            if !object.0.contains(&Atom::Token) {
+                object.0.push(Atom::Token);
+            }
+            object.0.push(Atom::OwnedBy { player: you() });
+            Ok(Some(group_if_needed(
+                EventPattern::Enters {
+                    from: None,
+                    object,
+                    created: true,
+                },
+                created.grouping.is_some(),
+            )))
+        }),
         T::Enters(enters) => {
             let what = object(&enters.what);
             let attached = match what {

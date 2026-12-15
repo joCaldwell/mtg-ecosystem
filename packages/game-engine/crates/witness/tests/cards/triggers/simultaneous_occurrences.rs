@@ -192,6 +192,7 @@ fn simultaneous_occurrences_lifelink_damage_groups_and_entry_placement() {
             kind: CardKind::Creature,
         }]),
         from: None,
+        created: false,
     };
     let ctr = EventPattern::CountersPlaced {
         object: Pred::default(),

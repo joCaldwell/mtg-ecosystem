@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, commanderShort, effectBoard, groupEffects, candidateCount, pileCandidates, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, commanderShort, effectBoard, groupEffects, candidateCount, pileCandidates, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, spokenMana, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -182,4 +182,8 @@ test("effects group by when they end, in a fixed order, and find the board that 
 });
 test("a commander's short name is each partner's name before its first comma", () => {
   assert.equal(commanderShort("Thrasios, Triton Hero & Tymna the Teacher"), "Thrasios & Tymna the Teacher");
+});
+test("mana symbols read as words in accessible names, never braces", () => {
+  assert.equal(spokenMana("{3}{B}, −{2} from Price of Fame, {1}{B}"), "3 generic, black, −2 generic from Price of Fame, 1 generic, black");
+  assert.equal(spokenMana("({T}: Add {G/W} or {B/P}.)"), "(tap: Add green or white or black or 2 life.)");
 });
