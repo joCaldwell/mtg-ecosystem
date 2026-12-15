@@ -407,7 +407,7 @@ fn publications(
     after: &mut HostState,
     coherent: bool,
     terminal: Option<RulesResult>,
-    mut events: TableEvents,
+    mut events: Option<TableEvents>,
 ) -> Result<Staged, String> {
     let mut output = Staged::default();
     if coherent {
@@ -436,7 +436,7 @@ fn publications(
                     &value,
                     &text,
                     &hash,
-                    std::mem::take(&mut events[index]),
+                    events.as_mut().map(|e| std::mem::take(&mut e[index])),
                 )?);
                 after.observation_hashes[index] = Some(hash);
                 output.views[index] = Some(value);
@@ -987,7 +987,7 @@ impl Worker {
             &mut host,
             false,
             None,
-            Default::default(),
+            None,
         )?;
         self.commit(
             CandidateState {
@@ -1177,7 +1177,7 @@ impl Worker {
             &mut host,
             false,
             None,
-            Default::default(),
+            None,
         )?;
         self.commit(
             CandidateState {
@@ -1246,11 +1246,8 @@ impl Worker {
             }
         }
         let suspended = matches!(expected_return, AdvanceStop::Suspended);
-        let events = if coherent {
-            pending.take().unwrap_or_default()
-        } else {
-            Default::default()
-        };
+        // None (an animation dropped as oversized) publishes events as unknown.
+        let events = if coherent { pending.take() } else { None };
         let pubs = match publications(
             &candidate,
             &self.recent,
@@ -1282,7 +1279,7 @@ impl Worker {
                     &mut paused,
                     false,
                     None,
-                    Default::default(),
+                    None,
                 )?;
                 self.commit(
                     CandidateState {
@@ -1808,7 +1805,7 @@ impl Worker {
             &mut host,
             false,
             None,
-            Default::default(),
+            None,
         )?;
         self.commit(
             CandidateState {
@@ -2176,7 +2173,8 @@ impl ReplayCursor {
             &mut host,
             coherent,
             terminal,
-            Default::default(),
+            // A replay knows no animation facts: its views carry no events.
+            None,
         )?;
         if execution_updates != record.execution_updates
             || host != record.after_host
@@ -2890,7 +2888,7 @@ mod tests {
         let (temp, mut worker) = create();
         settle(&mut worker);
         // Each pause and resume publishes a lifecycle entry to every seat.
-        for _ in 0..40 {
+        for _ in 0..crate::recent::RECENT / 2 + 8 {
             worker.clock(ClockControl::Pause, now(&worker)).unwrap();
             worker.clock(ClockControl::Resume, now(&worker)).unwrap();
         }
@@ -2911,7 +2909,8 @@ mod tests {
             ] if cursor.get() == head
         ));
         let pages = |worker: &Worker| {
-            [0, head - 65, head - 64, head - 3]
+            let ring = crate::recent::RECENT as u64;
+            [0, head - ring - 1, head - ring, head - 3]
                 .map(|after| worker.stream_page(0, after, 32).unwrap().decode().unwrap())
         };
         let before = pages(&worker);

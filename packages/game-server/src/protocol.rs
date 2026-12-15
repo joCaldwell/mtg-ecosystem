@@ -843,7 +843,8 @@ pub enum Publication {
         observation: Box<Observation>,
         /// Best-effort animation facts. Never part of the view or its digest.
         /// Present (`[]` included) on a live view; absent where they are
-        /// unknown: a resume, an older cursor, or a view too large for them.
+        /// unknown: a resume, an older cursor, an entry replayed by recovery, or
+        /// a view too large for them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Vec<mtg_core::VisibleTableEvent>")]
         events: Option<Vec<mtg_core::VisibleTableEvent>>,

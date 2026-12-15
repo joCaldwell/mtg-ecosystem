@@ -102,9 +102,12 @@ class Lines {
   /** Where each of core's stack departures falls: a group never spans one. */
   readonly #departures: readonly number[];
   readonly #apnap: (player: number) => number;
-  constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = []) {
+  readonly #apnapEarlier: (player: number) => number;
+  constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = [], before: View | null = null) {
     this.now = now; this.earlier = earlier;
+    // A line from the earlier turn orders from that turn's active player.
     this.#apnap = apnap(view);
+    this.#apnapEarlier = before && earlier !== now ? apnap(before) : this.#apnap;
     this.#departures = events.flatMap((e, i) => (e.kind === 'departed' ? [i] : []));
   }
   add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.earlier): Draft {
@@ -151,7 +154,7 @@ class Lines {
     for (let i = 0, j = 1; i < sorted.length; i = j, j = i + 1) {
       const [first, f] = sorted[i]!, end = within(f);
       while (end !== undefined && j < sorted.length && within(sorted[j]![1]) === end && sorted[j]![0].turn === first.turn && shape(sorted[j]![0]) === shape(first)) j++;
-      if (j - i > 1) sorted.splice(i, j - i, ...sorted.slice(i, j).sort(([a], [b]) => this.#apnap(a.player) - this.#apnap(b.player)));
+      if (j - i > 1) sorted.splice(i, j - i, ...sorted.slice(i, j).sort(([a], [b]) => { const place = a.turn === this.now ? this.#apnap : this.#apnapEarlier; return place(a.player) - place(b.player); }));
     }
     return sorted.map(([entry]) => entry).reduce(alike, []);
   }
@@ -222,7 +225,7 @@ const placed = (v: View) => JSON.stringify([v.objects.flatMap((o) => (o.zone.zon
 
 function advance(log: LiveLog, cursor: string, view: View, known: readonly VisibleTableEvent[] | undefined): LiveLog {
   const before = log.view, events = known ?? [];
-  const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view), view, events);
+  const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view), view, events, before);
   let { since, rolled, casting } = log;
   if (!before) {
     // The opening is cumulative, so a view in it replays it whole; a view
@@ -804,12 +807,14 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
  * first stack object that left in it, else the active player. */
 function shuffles(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
   const shuffled = view.players.filter((p) => { const prior = before.players.find((b) => b.player === p.player); return prior && (p.library_shuffles ?? 0) > (prior.library_shuffles ?? 0); });
-  // A shuffle within a resolution reads just before its resolved line.
-  const end = events.findIndex((e) => e.kind === 'departed'), departed = before.stack.find((s) => s.handle === (events[end] as Departed | undefined)?.handle);
+  // Core sends no shuffle event: only a step with one resolution places its
+  // shuffles (just before its resolved line) and says them as one line.
+  const ends = events.flatMap((e, i) => (e.kind === 'departed' ? [i] : []));
+  const end = ends.length === 1 ? ends[0]! : -1, departed = before.stack.find((s) => s.handle === (events[end] as Departed | undefined)?.handle);
   lines.at = end < 0 ? undefined : end - 0.5;
-  if (shuffled.length === 1) lines.add(shuffled[0]!.player, ['Shuffled the library']);
-  if (shuffled.length < 2) return;
-  const place = apnap(view), names = shuffled.map((p) => p.player).sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
+  if (shuffled.length === 1 || ends.length > 1) for (const p of shuffled) lines.add(p.player, ['Shuffled the library']);
+  if (shuffled.length < 2 || ends.length > 1) return;
+  const place = apnap(lines.earlier !== lines.now ? before : view), names = shuffled.map((p) => p.player).sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
   const all = shuffled.length === view.players.filter((p) => p.status !== 'left').length;
   const who = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
   lines.add(departed?.controller ?? view.active ?? shuffled[0]!.player, [all ? 'Each player shuffled their library' : `${who[0]!.toUpperCase()}${who.slice(1)} shuffled their libraries`]);

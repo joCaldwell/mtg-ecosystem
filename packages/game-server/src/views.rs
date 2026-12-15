@@ -51,7 +51,7 @@ impl Encoded {
         next: &Value,
         canonical: &str,
         digest: &str,
-        events: Vec<mtg_core::VisibleTableEvent>,
+        events: Option<Vec<mtg_core::VisibleTableEvent>>,
     ) -> Result<Self, String> {
         let full: Arc<str> =
             format!(r#"{{"kind":"view_replaced","observation":{canonical}}}"#).into();
@@ -70,13 +70,18 @@ impl Encoded {
             Some(delta) if delta.len() < full.len() => delta.into(),
             _ => full.clone(),
         };
-        // Both forms are objects; `events` joins the winner as its last field
-        // (`,"events":` is 10 bytes).
-        let events = serde_json::to_string(&events).map_err(|e| e.to_string())?;
-        let wire = if bare.len() + 10 + events.len() > MAX_VIEW_BYTES {
-            bare
-        } else {
-            format!(r#"{},"events":{events}}}"#, &bare[..bare.len() - 1]).into()
+        // Both forms are objects; known `events` join the winner as its last
+        // field (`,"events":` is 10 bytes). None: unknown (a replay, a dropped
+        // animation), so the bare form.
+        let events = match events {
+            Some(events) => Some(serde_json::to_string(&events).map_err(|e| e.to_string())?),
+            None => None,
+        };
+        let wire = match events {
+            Some(events) if bare.len() + 10 + events.len() <= MAX_VIEW_BYTES => {
+                format!(r#"{},"events":{events}}}"#, &bare[..bare.len() - 1]).into()
+            }
+            _ => bare,
         };
         let viewer = next["view"]["viewer"]
             .as_u64()
@@ -233,11 +238,14 @@ mod tests {
             "cards": ["oracle"], "looked": true});
         let events = vec![serde_json::from_value(look.clone()).unwrap()];
         let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
-        let e = super::Encoded::view(Some(&at(1)), &at(2), &at(2).to_string(), "", events);
+        let e = super::Encoded::view(Some(&at(1)), &at(2), &at(2).to_string(), "", Some(events));
         let (wire, latest) = e.map(|e| (read(&e.wire), read(&e.latest))).unwrap();
         assert!(wire["kind"] == "view_replaced" && wire["events"] == json!([look]));
         assert!(latest.get("events").is_none() && latest["observation"] == wire["observation"]);
-        let none = super::Encoded::view(None, &at(2), &at(2).to_string(), "", Vec::new()).unwrap();
+        let none =
+            super::Encoded::view(None, &at(2), &at(2).to_string(), "", Some(Vec::new())).unwrap();
         assert_eq!(read(&none.wire)["events"], json!([]));
+        let unknown = super::Encoded::view(None, &at(2), &at(2).to_string(), "", None).unwrap();
+        assert!(read(&unknown.wire).get("events").is_none());
     }
 }
