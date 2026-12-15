@@ -1711,6 +1711,9 @@ pub fn optional_feasible(node: &Node) -> bool {
             counter: Some(_),
             amount: Some(_),
         }) => true,
+        // CR 122.5, 608.2d: core moves a counter only when both ends are
+        // live permanents and the first holds the counters.
+        Node::Do(Verb::TransferCounters { .. }) => true,
         // CR 608.2d: a value is chosen from a domain the checker keeps
         // nonempty, so the choice is always possible.
         Node::Choose {

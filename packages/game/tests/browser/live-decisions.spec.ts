@@ -472,6 +472,35 @@ test('a played land shows on the battlefield before core answers', async ({ page
   await expect(page.getByRole('group', { name: /^Hand, / }).locator(`[data-play-id="${proof.handle}"]`)).toHaveCount(0);
 });
 
+test('A hand card drags by pointer: Esc glides it home, a drop reorders the hand, the land drops onto the field', async ({ page }) => {
+  const proof = await host(page, 'land');
+  const hand = page.getByRole('group', { name: /^Hand, / });
+  const order = () => hand.locator(':scope > [data-play-slot]').evaluateAll((all) => all.map((e) => e.getAttribute('data-play-first')!));
+  const flying = () => page.evaluate(() => document.querySelectorAll('[inert][popover]').length);
+  const drag = async (id: string, to: Locator, end: () => Promise<void>) => {
+    const [from, at] = [(await hand.locator(`[data-play-id="${id}"][data-drag]`).boundingBox())!, (await to.boundingBox())!];
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width - 4, at.y + at.height / 2, { steps: 10 });
+    await end();
+  };
+  const before = await order(), [moved] = before.filter((id) => id !== proof.handle);
+  await drag(moved!, hand.locator(`[data-play-id="${before.at(-1)}"]`), async () => {
+    await expect(hand.locator('[data-play-gap]')).toHaveCount(1);
+    expect(await flying()).toBe(1);
+    await page.mouse.up();
+  });
+  await expect.poll(order).toEqual([...before.filter((id) => id !== moved), moved]);
+  // Esc cancels: the land glides home, and its release is no click that plays it.
+  const field = page.locator('[data-play-field]').last();
+  await drag(proof.handle, field, async () => { await page.keyboard.press('Escape'); await page.mouse.up(); });
+  await expect.poll(flying).toBe(0);
+  expect(proof.commands).toHaveLength(0);
+  await drag(proof.handle, field, () => page.mouse.up());
+  await expect.poll(() => proof.commands.length).toBe(1);
+  await expect(page.getByRole('group', { name: 'Lands', exact: true }).locator(`[data-play-id="${proof.handle}"]`)).toBeVisible();
+});
+
 test('Space as the first input after opening the table passes priority, once', async ({ page }) => {
   const proof = await host(page, 'priority');
   await page.keyboard.press('Space');
