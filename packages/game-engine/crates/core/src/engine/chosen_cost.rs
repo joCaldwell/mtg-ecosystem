@@ -1534,8 +1534,9 @@ pub(super) fn valid_selection_prefix(prefix: &[ObjectId], eligible: &[ObjectId])
         && prefix.iter().all(|id| eligible.binary_search(id).is_ok())
 }
 
-/// CR 601.2h, 608.2h: disclose a single paid object, but only a moved
-/// object's stat is final. A revealed or tapped object's stat can change.
+/// CR 601.2h, 608.2h, 701.20a: disclose a single paid object. A moved or
+/// revealed object's stat is the payment-time value resolution reads; a
+/// tapped object's stat is not final.
 impl PaidObject {
     pub(super) fn bound_reads(
         &self,
@@ -1545,15 +1546,18 @@ impl PaidObject {
         action: ChosenCostAction,
     ) -> Result<Option<Box<publish::BoundReads>>, String> {
         use mtg_contracts::kir::{CostRead, cost_reads};
-        let (object, stat) = match &self.outcome {
-            CostOutcome::Moved(movement) => {
-                let stat = match cost_reads(program, context, false).map_err(|e| e.to_string())? {
-                    Some(CostRead::Stat(stat)) => Some(txn.stat_of(&self.before, stat)),
-                    _ => None,
-                };
-                (movement.successor, stat)
-            }
-            CostOutcome::Revealed | CostOutcome::Tapped { .. } => (self.before.object, None),
+        let (object, stat_final) = match &self.outcome {
+            CostOutcome::Moved(movement) => (movement.successor, true),
+            CostOutcome::Revealed => (self.before.object, true),
+            CostOutcome::Tapped { .. } => (self.before.object, false),
+        };
+        let stat = match stat_final
+            .then(|| cost_reads(program, context, false))
+            .transpose()
+            .map_err(|e| e.to_string())?
+        {
+            Some(Some(CostRead::Stat(stat))) => Some(txn.stat_of(&self.before, stat)),
+            _ => None,
         };
         Ok(publish::BoundReads::payment(
             txn,

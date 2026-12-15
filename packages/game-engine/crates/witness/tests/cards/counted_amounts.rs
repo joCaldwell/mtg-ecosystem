@@ -19,6 +19,7 @@ const ZEGANA: &str = record!("311e9368-696a-47e7-aa2f-3ef1b1a92e2b");
 const SPECTRAL_DELUGE: &str = record!("bb9bb65e-504f-4edd-8d47-d0efa03e7d17");
 const GUILDGATE: &str = record!("ad1712d8-809f-410c-8b91-ffe6fb8a69a1");
 const MERCURIAL_CHEMISTER: &str = record!("4243baf6-9ac2-4f87-988d-3ebf5e177f3b");
+const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 
 fn eval_tokens(d: &Definition) -> bool {
     crate::has_verb(
@@ -81,6 +82,14 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
     );
     assert_eq!(bound.amount, Some(6.into()));
     g.checked_recoverable();
+    // CR 701.20a, 608.2h: Disaster Radius shows the revealed Dreadmaw's mana value.
+    let mut radius = setup(
+        &[DISASTER_RADIUS],
+        "empty; 0H Disaster Radius; 0H Colossal Dreadmaw; 1B Grizzly Bears; 1B Colossal Dreadmaw; 0B Mountain*7",
+    );
+    exec(&mut radius, "cast 0; pay 4,5,6,7,8,9,10; pickc 1; req");
+    let view = radius.observe_seat(1).view;
+    assert_eq!(view.stack[0].bound.as_ref().unwrap().amount, Some(6.into()));
     exec(
         &mut g,
         "settle; play 3 t=9 pay=4..=6 check; chk zone 2=G0; chk zone 8=G1; chk zone 9=G1; chk pt 1=3/8",
