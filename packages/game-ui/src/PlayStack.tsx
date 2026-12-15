@@ -506,20 +506,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
   return marks;
 }
 
-/** Whether the stack holds the side drawer open: from an object arriving on
- * an empty stack until `turn` changes or `release` (the player closed it),
- * so the board reflows at most once a turn, never per spell. */
-export function useStackHold(busy: boolean, turn: unknown): readonly [boolean, () => void] {
-  const [hold, setHold] = useState({ turn, busy, held: busy, released: false });
-  let next = hold;
-  // A release lasts the turn: the next spell this turn does not reopen it.
-  if (turn !== next.turn) next = { turn, busy, held: busy, released: false };
-  if (busy !== next.busy) next = { ...next, busy, held: !next.released && (next.held || busy) };
-  if (next !== hold) setHold(next);
-  return [next.held, () => setHold((h) => ({ ...h, held: false, released: true }))] as const;
-}
-
-/** The stack on a table narrower than FIT.seatEndUntil: a FIT.seatEnd slot
+/** The stack at every width: a FIT.seatEnd slot
  * at the end of the band's first row, kept whether or not anything is on
  * the stack, naming the count and the top object (else the first the viewer
  * orders). Pressing it opens the full stack (`PlayStack`) in the drawer beside

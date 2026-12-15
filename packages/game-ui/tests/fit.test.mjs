@@ -90,8 +90,8 @@ function bandRows(widths, band, end = 0) {
 test("seats keep full floors only while they fit; otherwise compact cells share rows, and the first row ends in the stack peek", () => {
   // Four defeated pills and one live seat on narrowing tables, then seven seats on the narrowest.
   for (const [width, seats] of [...[1440, 1280, 1100, 1024].map((w) => [w, [out, out, out, out, live]]), [1024, Array(7).fill(live)]]) {
-    const end = width < FIT.seatEndUntil ? FIT.seatEnd : 0;
-    const fit = fitCards({ ...at1280, width, rows: small, seats, peek: end > 0 });
+    const end = FIT.seatEnd;
+    const fit = fitCards({ ...at1280, width, rows: small, seats, peek: true });
     const band = width - FIT.pad * 2 - 2 * FIT.seatGap;
     const floor = (i) => fit.seatCells ? FIT.seatCell : seats[i].out ? FIT.seatPillMin : FIT.seatFloor;
     if (!fit.seatCells) assert.ok(fit.seatWidths.every((w, i) => !seats[i].out || w <= FIT.seatPill), `${width}: ${fit.seatWidths}`);
@@ -108,10 +108,10 @@ test("seats keep full floors only while they fit; otherwise compact cells share 
 });
 test("four full seats beside the stack peek keep a 14-character name's room, dropping life steps only where they must", () => {
   // PlaySeat.module.css: padding, total and menu take 100px; the two life steps another 72px.
-  for (const [width, peek] of [[1024, true], [1100, true], [1440, false]]) {
-    const fit = fitCards({ ...at1280, width, rows: small, seats: Array(4).fill(live), peek });
+  for (const width of [1024, 1100, 1440]) {
+    const fit = fitCards({ ...at1280, width, rows: small, seats: Array(4).fill(live), peek: true });
     assert.ok(!fit.seatCells && fit.seatWidths.every((w) => w - (w < FIT.seatNamed ? 100 : 172) >= 100), `${width}: ${fit.seatWidths}`);
-    if (!peek) assert.ok(fit.seatWidths.every((w) => w >= FIT.seatNamed), `${width}: ${fit.seatWidths}`);
+    if (width === 1440) assert.ok(fit.seatWidths.every((w) => w >= FIT.seatNamed), `${width}: ${fit.seatWidths}`);
   }
 });
 test("an empty lane keeps its drop height, and a full board still fits around it", () => {
