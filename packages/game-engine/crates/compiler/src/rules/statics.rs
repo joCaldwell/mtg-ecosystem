@@ -837,6 +837,9 @@ pub(crate) fn lower_static(
                                     identity: mtg_contracts::KICKER_COST.into(),
                                 }
                             }
+                            history @ (ast::Amount::ManaSpent(_) | ast::Amount::CastCount(_)) => {
+                                entry_history(history)?
+                            }
                             _ => return Err(gap("enters-with-counters:multiplier")),
                         };
                         if count == Quantity::from(1) {
@@ -1180,6 +1183,38 @@ fn entry_scope(what: &ast::ObjectRef, reason: &str) -> Result<Scope, Failure> {
         return Ok(Scope::matching(filter));
     }
     Err(gap(reason))
+}
+
+/// CR 614.1c, 105.1, 601.2h, 903.8: a cast-history multiplier read as the
+/// permanent enters: the colours of mana spent to cast it ("it" names the
+/// entrant), or your commander casts from the command zone this game.
+fn entry_history(amount: &ast::Amount) -> Result<Amount, Failure> {
+    let refused = || gap("enters-with-counters:history");
+    let query = match amount {
+        ast::Amount::ManaSpent(spent) if matches!(*spent.what, ast::ObjectRef::It(_)) => {
+            if !crate::references::names_source(&spent.what) {
+                return Err(refused());
+            }
+            let this = ast::ObjectRef::This(Box::new(ast::ObjectRefThis {
+                noun: "permanent".into(),
+            }));
+            crate::compose::history_amount(&ast::Amount::ManaSpent(Box::new(
+                ast::AmountManaSpent {
+                    what: Box::new(this),
+                    ..(**spent).clone()
+                },
+            )))
+        }
+        _ => crate::compose::history_amount(amount),
+    };
+    match query {
+        Ok(Some(query))
+            if query == kir::HistoryQuery::colors_spent() || query.command_zone_casts() =>
+        {
+            Ok(query.amount())
+        }
+        _ => Err(refused()),
+    }
 }
 
 /// CR 400.7, 614.12: both a per-object multiplier and a defined X

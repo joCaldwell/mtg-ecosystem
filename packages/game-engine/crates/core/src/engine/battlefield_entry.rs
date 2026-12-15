@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
-use mtg_contracts::kir::{CounterKind, Scope};
+use mtg_contracts::kir::{Amount, CounterKind, Scope};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -625,7 +625,7 @@ fn apply_entry_replacements(
         // read now with the entrant as Source, once per unit.
         for row in &spell.mana_entry_counters {
             let mut count = match &row.amount {
-                mtg_contracts::kir::Amount::History { query } => txn.read_history(
+                Amount::History { query } => txn.read_history(
                     query,
                     history_query::HistoryContext {
                         source: Some(entrant.id),
@@ -767,30 +767,42 @@ fn own_entry_statics(
                 amount,
                 condition,
             } => {
-                if let Some(condition) = condition {
-                    // CR 400.7d, 614.12: only this entrant's spell can
-                    // supply a cast. Spell copies carry choices without a cast.
-                    let (query, positive) = condition
-                        .entry_cast_test()
-                        .ok_or("invalid entry counter condition")?;
-                    let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
-                    let observed = txn.read_history(
+                // CR 400.7d, 614.12: only this entrant's spell can supply a
+                // cast. Spell copies carry choices without a cast.
+                let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
+                let history = |query| {
+                    txn.read_history(
                         query,
                         history_query::HistoryContext {
                             cast,
                             entrant: Some(entrant),
                             ..history_query::HistoryContext::for_controller(entrant.controller)
                         },
-                    )?;
-                    if (observed > Quantity::zero()) != positive {
+                    )
+                };
+                if let Some(condition) = condition {
+                    let (query, positive) = condition
+                        .entry_cast_test()
+                        .ok_or("invalid entry counter condition")?;
+                    if (history(query)? > Quantity::zero()) != positive {
                         continue;
                     }
                 }
-                // CR 614.12: dynamic amounts read the common prior, relative
-                // to the incoming controller checked by entry_rules.
-                let count = txn
-                    .cost_amount(entrant, amount)?
-                    .ok_or("unsupported entry counter amount")?;
+                // CR 105.1, 903.8: a cast history is read like the condition;
+                // an entry without a cast spent no mana. CR 614.12: other
+                // dynamic amounts read the common prior, relative to the
+                // incoming controller checked by entry_rules.
+                let count = match amount {
+                    Amount::History { query } => history(query)?,
+                    Amount::Times { factor, of } if let Amount::History { query } = &**of => {
+                        let mut count = history(query)?;
+                        count.multiply(factor);
+                        count
+                    }
+                    _ => txn
+                        .cost_amount(entrant, amount)?
+                        .ok_or("unsupported entry counter amount")?,
+                };
                 (kind, count)
             }
             StaticEffect::EntersWithAnnouncedXCounters { kind } => {
