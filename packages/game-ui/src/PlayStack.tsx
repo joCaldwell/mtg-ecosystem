@@ -6,7 +6,7 @@ import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import { PlayImg } from './PlayPanel.tsx';
 import { PlayManaText } from './PlayMana.tsx';
-import { chipSpan, grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
+import { grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
 
 /** From this many objects, neighbouring rows with equal `run` keys fold into one. */
@@ -459,9 +459,9 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
   const lane = Math.max(...chips.map((c) => c.y + c.height)) + LANE;
   // Shares already on each seat chip: the next one sits left of them.
   const onChip = new Map<string, number>();
-  const rail = root.querySelector('[data-play-rail]')?.getBoundingClientRect(), drawer = stack.closest('aside')?.getBoundingClientRect();
-  // Where the lane passes left of the rail, when the rail shows (not under a narrow window's drawer).
-  const past = rail && rail.width > 0 && Number.isFinite(lane) && (!drawer || drawer.left > rail.left) ? rail.left - frame.left - LANE : null;
+  const rail = root.querySelector('[data-play-rail]')?.getBoundingClientRect();
+  // Where the lane passes left of the rail, when the rail shows.
+  const past = rail && rail.width > 0 && Number.isFinite(lane) ? rail.left - frame.left - LANE : null;
   // A bend onto the lane stays in the gutter right of the rail.
   const floor = past !== null && rail ? rail.right - frame.left + 2 : undefined;
   for (const card of cards) {
@@ -477,13 +477,10 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
         marks.push({ ...base, ...toStackObject(start, local(onStack)) });
         continue;
       }
-      // A card in a closed pile of the rail: the arrow ends on the pile,
-      // unless a narrow window's stack drawer lies over it (then its seat chip).
-      let onBoard = target.card ? boardBox(layout, target.card)
+      // A card in a closed pile of the rail: the arrow ends on the pile.
+      const onBoard = target.card ? boardBox(layout, target.card)
         ?? (target.pile ? root.querySelector(`[data-play-pile="${CSS.escape(target.pile)}"] > button`)?.getBoundingClientRect() ?? null : null) : null;
       const inRail = !!onBoard && !!rail && rail.width > 0 && onBoard.left >= rail.left - 1 && onBoard.top < rail.bottom && onBoard.bottom > rail.top;
-      if (onBoard && inRail && drawer && onBoard.right > drawer.left && onBoard.left < drawer.right
-        && onBoard.bottom > drawer.top && onBoard.top < drawer.bottom) onBoard = null;
       if (onBoard) {
         const ring = grow(local(onBoard), RING);
         // Never across the pile rail: a rail pile is met from the stack's side,
@@ -496,7 +493,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       }
       const element = target.seat ? root.querySelector<HTMLElement>(`[data-play-seat="${CSS.escape(target.seat)}"]`) : null;
       const box = element?.getBoundingClientRect();
-      const chip = box && box.width > 0 ? chipSpan(start, local(box)) : null;
+      const chip = box && box.width > 0 ? local(box) : null;
       if (!chip) continue;
       // A player, or a card on a board not shown: up into the seat's chip,
       // threading a gap between the chips of a lower row when the band wraps.
