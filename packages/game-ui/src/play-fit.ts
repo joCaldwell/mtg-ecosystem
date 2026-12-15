@@ -4,8 +4,8 @@
  * go. Battlefield cards start at the largest size a row holds, never past a
  * base size for the table width (about 120px at 1440, 140px at 1920); as
  * lanes fill they shrink smoothly toward FIT.min, then a lane that still
- * overflows overlaps its cards, keeping each card's left edge and title in
- * view. The hand is never larger than the base battlefield card. Lengths are
+ * overflows overlaps its cards, keeping each card's left edge (an untapped
+ * card's title) in view; a tapped card hides as large a share. The hand is never larger than the base battlefield card. Lengths are
  * CSS px at a 16px rem; they mirror PlayTable.module.css and PlayCard.module.css. */
 
 export interface FitLane {
@@ -221,14 +221,27 @@ function largest(rows: FitInput['rows'], width: number, height: number, base: nu
   return FIT.min;
 }
 
-/** Slot gaps per lane: FIT.slotGap, or less (overlapping) where a row is
- * still too wide at this card size, down to showing FIT.overlapShown of each card. */
+/** A lane's joins weighted by the width of the slot before each: an
+ * overlapped slot after a tapped one (or a split) takes RATIO times the
+ * shift (PlayTable.module.css .lane[data-overlap]). Its last slot counts as
+ * tapped when any is, the narrowest the lane can render. */
+function overlapJoins(lane: FitLane): number {
+  if (lane.slots < 2) return 0;
+  return lane.tapped ? lane.slots - lane.tapped + (lane.tapped - 1) * RATIO : lane.slots - 1;
+}
+
+/** Slot gaps per lane: FIT.slotGap, or less where a row is still too wide
+ * at this card size. Past touching, the gap after an untapped card; each
+ * slot then hides the same share of the one before it, down to showing
+ * FIT.overlapShown of each card, a tapped card's whole width counted. */
 function laneGaps(rows: FitInput['rows'], width: number, card: number): number[][] {
   return rows.map((row) => {
     const need = across(row, card);
     const joins = row.reduce((sum, lane) => sum + Math.max(0, lane.slots - 1), 0);
     if (need <= width || !joins) return row.map(() => FIT.slotGap);
-    const gap = Math.max(FIT.slotGap - (need - width) / joins, -card * (1 - FIT.overlapShown));
+    const touching = need - FIT.slotGap * joins;
+    const gap = touching <= width ? FIT.slotGap - (need - width) / joins
+      : Math.max((width - touching) / row.reduce((sum, lane) => sum + overlapJoins(lane), 0), -card * (1 - FIT.overlapShown));
     return row.map(() => Math.floor(gap));
   });
 }

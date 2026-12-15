@@ -1037,10 +1037,11 @@ function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, seat }: {
     focused.current = null;
     slot?.querySelector<HTMLElement>(':scope > [data-play-card]')?.focus({ preventScroll: true });
   });
-  const shift = Math.min(0, gap - FIT.slotGap);
+  // Past touching, a tapped card's follower shifts RATIO times as far (play-fit laneGaps).
+  const shift = Math.min(0, gap - FIT.slotGap), wide = gap < 0 ? gap * RATIO - FIT.slotGap : shift;
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
     data-overlap={shift < 0 || undefined}
-    style={shift < 0 ? { '--game-lane-shift': `${shift}px` } as CSSProperties : undefined} {...drop.state}
+    style={shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px` } as CSSProperties : undefined} {...drop.state}
     onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null; }}
     onBlur={(e) => {
       // A real blur leaves the card in place; a node React removed does not count.

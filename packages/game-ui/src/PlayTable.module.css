@@ -148,6 +148,11 @@
    a wrapped line's first card stays inside the lane and the cards stay centred. */
 .lane[data-overlap] { padding-inline-start: calc(.25rem - var(--game-lane-shift)); }
 .lane[data-overlap] > [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+/* Past touching, a slot after a tapped card (or a split) hides as large a
+   share of it as of an untapped card: RATIO times the shift (play-fit laneGaps).
+   The caret before it shifts the same, so a drag never rewraps the lane. */
+.lane[data-overlap] > :is([data-tapped], .split) + :is([data-play-slot], [data-play-gap]),
+.lane[data-overlap] > :is([data-tapped], .split) + [data-play-gap] + [data-play-slot] { --game-lane-shift: var(--game-lane-wide); }
 /* A lane's caret takes no net room, so a full lane never rewraps under the
    pointer: it sits just before the next card's left edge, over the cards. */
 .lane > [data-play-gap] {
