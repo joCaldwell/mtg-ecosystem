@@ -29,7 +29,7 @@ async function host(page: Page, effects = true, edit?: (view: Extract<SeatResume
   const discard = view.objects.find((object) => object.zone.zone === 'hand' && object.owner === 0)!.handle;
   read.state.observation.decision = { player: 0, token: 'synthetic-effects', reason: { reason: 'discard' }, candidates: [{ candidate: 'object', object: discard }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } };
-  read.state.observation.decision_context = null;
+  read.state.observation.decision_context = { name: 'Discard', prompt: 'Discard a card', candidates: [{ text: 'Discard' }] };
   view.turn.step = 'precombat_main';
   const mine = 'v0-o0', theirs = 'v0-o8', land = 'v0-o1';
   for (const object of view.objects) if ([mine, theirs, land].includes(object.handle)) object.zone = { zone: 'battlefield' };
@@ -133,6 +133,15 @@ test('a card attached to a player marks and lights that player, from the card an
   await expect(plains).toHaveAttribute('data-lit', 'source');
   await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');
   await shoot(page, info, 'attached-effect-hovered');
+});
+test('an effect on a card in a closed pile lights that pile, or the chip of the seat it belongs to', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page, true, (view) => {
+    for (const o of view.objects) if (o.handle === 'v0-o0' || o.handle === 'v0-o8') { o.zone = { zone: 'graveyard', owner: o.owner }; view.players[o.owner]!.graveyard.push(o.handle); }
+  });
+  await page.locator('[data-effect-id="fx-pump"]').hover();
+  await expect(page.locator('[data-play-pile$="graveyard"] [data-lit]')).toHaveAttribute('data-lit', 'target');
+  await expect(page.locator('[data-play-seat][data-lit]')).toHaveAttribute('data-play-seat', 'seat:1');
 });
 test('effect marks are off until turned on, then mark cards and players with a tip', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
