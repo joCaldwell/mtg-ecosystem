@@ -906,8 +906,10 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
         const runs: { player: number; seat: number; name: string; lines: PlayLogLine[]; hidden: number }[] = [];
         for (const e of lines) {
           let run = runs.at(-1);
-          // Your lines read unnamed only as the first run of your own turn.
-          const name = e.player !== view.viewer ? `Seat ${e.player + 1}` : runs.length || ![undefined, view.viewer].includes(owner(turn)) ? 'You' : '';
+          // A player's lines read unnamed only as the first run of their own
+          // turn, under its label; any later run is named.
+          const own = !runs.length && (owner(turn) ?? view.viewer) === e.player;
+          const name = own ? '' : e.player !== view.viewer ? `Seat ${e.player + 1}` : 'You';
           if (!run || run.player !== e.player) runs.push(run = { player: e.player, seat: seat(e.player), name, lines: [], hidden: 0 });
           // Consecutive unnamed draws read as one line ("Drew 3 cards").
           if (e.hidden && run.hidden) {

@@ -215,7 +215,7 @@ function RowBody({ card, count }: { card: PlayCard; count: number }) {
   const name = count > 1 ? `${stackName(card)} · ${card.onStack?.copy ? 'copy ' : ''}×${count}` : stackName(card);
   return <span className={styles.row} style={seatStyle(card.onStack?.tone)}>
     <span className={styles.edge} aria-hidden="true" />
-    <PlayEffectArt key={art ? retry.attempt : 'face'} image={art ?? card.face.image} onError={art ? retry.error : undefined}
+    <PlayEffectArt key={art ? retry.attempt : 'face'} image={art ?? card.face.image} name={card.face.name} onError={art ? retry.error : undefined}
       className={`${styles.thumb}${ability ? ` ${styles.round}` : ''}${art ? ` ${styles.crop}` : ''}`} />
     <span className={styles.rowText}>
       <span className={styles.rowName}>{name}</span>

@@ -327,6 +327,7 @@ export const DAMAGE_KEY = "damage:";
 
 const EFFECT_MARKS: Record<"good" | "bad" | "neutral", PlayEffectMark> = {
   good: { icon: "up", tone: "good" }, bad: { icon: "down", tone: "bad" }, neutral: { icon: "shift", tone: "neutral" } };
+const CLOSED_PUBLIC = ["graveyard", "exile", "command", "companion"] as const satisfies readonly Zone[];
 /** The effects the player recorded, as the shared Effects panel and marks
  * show them. Marks sit only on cards still on the battlefield. */
 export function effectsOf(view: PlaytestView): PlayEffect[] {
@@ -335,12 +336,14 @@ export function effectsOf(view: PlaytestView): PlayEffect[] {
   return (f.effects ?? []).map((e) => {
     const cards = e.cards.filter(onField);
     const held = e.source?.id ? f.objects[e.source.id] : undefined, printed = e.source ? view.session.cards[e.source.oracle_id] : undefined;
-    // A source on the table lights with it; gone, it keeps its card's name. Without one the controller is named.
+    // A source on the table lights with it; gone, it keeps its card's name,
+    // and lights the public pile or command zone holding it face up. Without one the controller is named.
     const there = held && (onField(held.id) || f.zones.stack.includes(held.id)) ? held : undefined;
+    const kept = held && !there && !held.face_down && CLOSED_PUBLIC.some((zone) => f.zones[zone].includes(held.id)) ? held.id : null;
     const source = !printed ? { name: seatName(view, e.controller), image: null }
       // A source still face down elsewhere keeps its secret (CR 708.5).
       : held?.face_down && !there ? { name: "Face-down", image: null }
-        : { name: there ? shown(there.id) : faceOf(printed, 0).name, image: there?.face_down ? null : faceImage(printed, there?.face ?? 0), id: there?.id ?? null };
+        : { name: there ? shown(there.id) : faceOf(printed, 0).name, image: there?.face_down ? null : faceImage(printed, there?.face ?? 0), id: there?.id ?? kept };
     const affects = [...cards.map(shown), ...e.seats.map((seat) => seatName(view, seat))];
     return {
       id: e.id, text: e.text, source, affects: affects.join(", ") || null,

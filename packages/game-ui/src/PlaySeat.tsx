@@ -62,16 +62,18 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   const opened = useRef<HTMLButtonElement>(null);
   // The commander's full name shows while it fits the name's room (the free
   // space after it included), else its short name, else none (the title
-  // keeps it whole): never an ellipsis. On a table that waits on players, another
-  // seat's room reserves the Acting tag, so the choice holds as the table waits
-  // on one seat, then the next.
+  // keeps it whole): never an ellipsis. The Acting tag follows, in the
+  // free space the commander leaves, or is hidden (the hairline and a
+  // hidden label stay): the table waiting on one seat, then the next,
+  // moves no name, mark or line.
   // For one room, text and font the choice only ever shortens, so a
   // measure that shifts with what it shows settles instead of looping.
   const nameRef = useRef<HTMLElement>(null);
   const [brief, setBrief] = useState<0 | 1 | 2>(0);
+  const [tag, setTag] = useState(false);
   const [, remeasure] = useState(0);
   const settled = useRef('');
-  const fitted = !!seat.commander && !seat.out;
+  const fitted = (!!seat.commander || !!seat.acting) && !seat.out;
   useEffect(() => {
     const top = nameRef.current?.parentElement;
     if (!top || !fitted) return;
@@ -82,12 +84,10 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   }, [fitted]);
   useLayoutEffect(() => {
     const name = nameRef.current, mark = name?.querySelector<HTMLElement>('[data-play-commander]');
-    if (!name || !mark || getComputedStyle(mark).display === 'none') return;
+    if (!name || !fitted) return;
+    const marked = !!mark && getComputedStyle(mark).display !== 'none';
     const full = seat.commander ?? '', tiers = [full, commanderShort(full)];
-    // What precedes the mark, which the mark's own text and margin never change.
-    const page = name.ownerDocument, range = page.createRange();
-    range.setStart(name, 0);
-    range.setEndBefore(mark);
+    const page = name.ownerDocument;
     // Probes in the name's own styles measure what is not shown.
     const span = (className: string, text: string) => {
       const probe = page.createElement('span');
@@ -98,13 +98,20 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
       probe.remove();
       return taken;
     };
-    const rest = range.getBoundingClientRect().width + (seat.acting === false && !self ? span(styles.acting!, 'Acting') : 0);
+    // The seat's name, which neither the commander nor the tag changes.
+    const rest = span('', seat.name);
     const room = name.getBoundingClientRect().width + (parseFloat(getComputedStyle(name).marginInlineEnd) || 0);
-    const fits = tiers.findIndex((text) => rest + span(styles.commander!, text) <= room);
-    const key = [room, seat.name, full, !!seat.acting, page.fonts?.status].join('|');
-    const next = Math.max(fits < 0 ? 2 : fits, key === settled.current ? brief : 0) as 0 | 1 | 2;
-    settled.current = key;
-    if (next !== brief) setBrief(next);
+    let next = brief;
+    if (marked) {
+      const fits = tiers.findIndex((text) => rest + span(styles.commander!, text) <= room);
+      const key = [room, seat.name, full, page.fonts?.status].join('|');
+      next = Math.max(fits < 0 ? 2 : fits, key === settled.current ? brief : 0) as 0 | 1 | 2;
+      settled.current = key;
+      if (next !== brief) setBrief(next);
+    }
+    const words = marked ? [...tiers, ''][next]! : '';
+    const shows = !!seat.acting && form !== 'stack' && rest + (words ? span(styles.commander!, words) : 0) + span(styles.acting!, 'Acting') <= room;
+    if (shows !== tag) setTag(shows);
   });
   // A compact cell drops its life steps (the total still edits on click).
   const form = seatForm(cells, width);
@@ -173,8 +180,10 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
     onBlur={(e) => { if (!e.currentTarget.matches(':hover')) hover(null, null); }} onClick={(e) => peek(e.currentTarget)}>
     <PlayIcon name="eye" /><span>{revealed.length}<span className={styles.revealedOf}>/{held}</span></span>
   </button>;
-  // The commander follows the name, quieter: whole, short or none (see brief).
-  const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander="">{[seat.commander, commanderShort(seat.commander), ''][brief]}</span>}</>;
+  // The commander follows the name, quieter: whole, short or none (see brief),
+  // then the Acting tag where it fits (see tag).
+  const named = <>{seat.name}{seat.commander && <span className={styles.commander} data-play-commander="">{[seat.commander, commanderShort(seat.commander), ''][brief]}</span>}
+    {seat.acting && <span className={tag ? styles.acting : styles.hidden}>Acting</span>}</>;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
     data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} data-break={rowStart || undefined} aria-current={seat.active || undefined} {...drop.state}
