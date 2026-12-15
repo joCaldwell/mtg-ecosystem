@@ -151,7 +151,7 @@
 /* A lane's caret takes no net room, so a full lane never rewraps under the
    pointer: it sits just before the next card's left edge, over the cards. */
 .lane > [data-play-gap] {
-  z-index: 1;
+  z-index: 3;
   inline-size: 0;
   margin-inline: calc(var(--game-lane-shift, 0px) - .25rem) calc(-.25rem - var(--game-lane-shift, 0px));
 }
@@ -183,12 +183,12 @@
 .hand[data-eligible] { border-color: rgb(255 255 255 / .22); }
 .lane[data-target], .hand[data-target] {
   border-style: solid;
-  border-color: color-mix(in srgb, var(--game-accent) 70%, transparent);
-  background: color-mix(in srgb, var(--game-accent) 9%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-accent) 25%, transparent);
+  border-color: #ffd28b99;
+  background: #ffc4610d;
+  box-shadow: inset 0 0 1rem #ffba461a;
 }
-/* Between lanes the host picks the row: the field shows only a faint outline. */
-.field[data-target] { outline-color: rgb(255 255 255 / .18); }
+/* Between lanes the host picks the row: the field shows only a faint gold outline. */
+.field[data-target] { outline-color: #ffd28b66; }
 .box {
   position: absolute;
   border: 1px solid var(--game-accent);
@@ -420,9 +420,9 @@
 }
 .stack[data-target] { isolation: isolate; }
 .stack[data-target]::before {
-  border-color: color-mix(in srgb, var(--game-accent) 70%, transparent);
-  background: color-mix(in srgb, var(--game-accent) 9%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-accent) 25%, transparent);
+  border-color: #ffd28b99;
+  background: #ffc4610d;
+  box-shadow: inset 0 0 1rem #ffba461a;
 }
 .stack[data-target] .stackHead { color: var(--game-text); }
 .emblem {
@@ -483,6 +483,9 @@
   box-shadow: 0 0 0 2px var(--game-text), 0 .5rem 1.25rem rgb(0 0 0 / .55);
 }
 .pileCard:hover:not(:disabled), .pile[data-open] .pileCard { --game-face-edge: transparent; }
+.pileCard[data-drag] { touch-action: none; }
+.pileCard[data-drag-source] { opacity: .16; }
+.pileCard[data-drag-landing] { opacity: 0; }
 .pileCard:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .pileCard:disabled { cursor: default; }
 .back {
