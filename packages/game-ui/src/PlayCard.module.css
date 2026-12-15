@@ -32,7 +32,7 @@
    also stands and rises: PlayTable.module.css); the preview shows it full size. */
 .slot[data-size='hand'] { --game-w: var(--game-hand-w, var(--game-card-w, 8rem)); margin-inline-end: calc(var(--game-hand-step, calc(var(--game-w) + .375rem)) - var(--game-w)); }
 .slot[data-size='hand']:last-of-type { margin-inline-end: 0; }
-.slot[data-size='hand']:hover:where(:not([data-drag-quiet] *)), .slot[data-size='hand']:focus-within { z-index: 5; }
+.slot[data-size='hand']:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), .slot[data-size='hand']:focus-within { z-index: 5; }
 .slot[data-tapped][data-size='tucked'] { inline-size: var(--game-h); }
 
 .card {
@@ -67,7 +67,7 @@
 .slot[data-set-aside] > .card { translate: 0 1.125rem; }
 .slot[data-set-aside] .face { filter: saturate(.55) brightness(.72); }
 .slot[data-phased-out] > .card { opacity: .38; filter: grayscale(1); }
-:where(.slot:not([data-size='hand'])) > .card:hover:where(:not([data-drag-quiet] *)) { box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+:where(.slot:not([data-size='hand'])) > .card:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)) { box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-selected] { --game-ring: var(--game-accent); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card:focus-visible { --game-ring: var(--game-text); }
 /* Keyboard focus stands off the card, so it never reads as a selection. */
@@ -75,7 +75,7 @@
 .card[data-selected]:focus-visible { --game-ring: var(--game-accent); }
 /* A choice the rules host offers (a legal target, a castable card) glows;
    one already chosen in the answer being built is filled. */
-.slot[data-size='hand']:not(:hover:where(:not([data-drag-quiet] *)), :focus-within) > .card[data-quiet]:not([data-selected], [data-current], [data-lit]) { filter: brightness(.73); }
+.slot[data-size='hand']:not(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > .card[data-quiet]:not([data-selected], [data-current], [data-lit]) { filter: brightness(.73); }
 .card[data-candidate] { --game-ring: var(--game-good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-good) 30%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-candidate='picked'] { --game-ring: var(--game-good); --game-ring-w: 3px; box-shadow: 0 0 0 6px color-mix(in srgb, var(--game-good) 45%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* A chosen candidate reads at thumbnail size too: the whole face tints. */
@@ -100,12 +100,12 @@
 .card[data-drag-landing] { opacity: 0; }
 .card[data-counting] { --game-ring: var(--game-accent); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* While any ring shows, it is the card's edge. */
-.card:is(:hover:where(:not([data-drag-quiet] *)), :focus-visible, [data-selected], [data-current], [data-target], [data-counting], [data-candidate], [data-suggested], [data-eligible], [data-lit]) { --game-face-edge: transparent; }
+.card:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-visible, [data-selected], [data-current], [data-target], [data-counting], [data-candidate], [data-suggested], [data-eligible], [data-lit]) { --game-face-edge: transparent; }
 /* A hand card's ring sits inside it instead, as the face's stroke, since a
    scrolled hand clips anything outside; letting go fades it in place. */
 :where(.slot[data-size='hand']) > .card { outline-color: transparent; box-shadow: 0 .375rem 1rem rgb(0 0 0 / .45); }
-:where(.slot[data-size='hand']:is(:hover:where(:not([data-drag-quiet] *)), :focus-within)) > .card { --game-ring: var(--game-text); }
-.slot[data-size='hand']:is(:hover:where(:not([data-drag-quiet] *)), :focus-within) > .card,
+:where(.slot[data-size='hand']:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within)) > .card { --game-ring: var(--game-text); }
+.slot[data-size='hand']:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > .card,
 .slot[data-size='hand'] > .card:is([data-selected], [data-current], [data-target], [data-counting], [data-candidate]) {
   --game-face-edge: var(--game-ring); --game-face-edge-w: var(--game-ring-w, 2px);
 }
@@ -370,7 +370,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .corner:hover, .corner[aria-expanded='true'] { background: var(--game-accent); color: var(--game-ink); border-color: transparent; }
 .slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 /* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
-.slot:hover:where(:not([data-drag-quiet] *)):not(:has(.slot:hover:where(:not([data-drag-quiet] *)))) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner,
+.slot:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)):not(:has(.slot:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)))) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner,
 .corner[aria-expanded='true'] { display: inline-flex; }
 /* How many cards are attached. */
 .chain {
@@ -575,7 +575,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 /* A row is the section's width and the rows' height (PlayStack sets it). */
 .slot[data-size='row'] { --game-w: 100%; --game-h: var(--game-row-h, 2.375rem); flex: none; inline-size: 100%; transition: none; }
 .slot[data-size='row'] > .card { border-radius: .375rem; background: transparent; box-shadow: none; outline-offset: -2px; }
-.slot[data-size='row'] > .card:hover:where(:not([data-drag-quiet] *)) { background: rgb(255 255 255 / .1); box-shadow: none; }
+.slot[data-size='row'] > .card:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)) { background: rgb(255 255 255 / .1); box-shadow: none; }
 .slot[data-size='row'] > .corner { inset-block-start: 50%; translate: 0 -50%; inline-size: 1.5rem; block-size: 1.5rem; }
 
 /* A split's amount (PlayAmount) holds a fixed band low on the card: the badge

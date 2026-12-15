@@ -68,7 +68,8 @@ const SIZES = ['--game-w', '--game-h', '--game-card-radius', '--game-text-w'];
 const still = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Whether pointer hover is held off under `element`: just after a drop,
- * until the pointer moves (play-drag.tsx; CSS reads `[data-drag-quiet]`). */
+ * until the pointer moves, and on the landed card until the pointer leaves it
+ * (play-drag.tsx; CSS reads `[data-drag-quiet]`). */
 export const dragQuiet = (element: Element) => element.closest('[data-drag-quiet]') !== null;
 
 /** Card drags on the table, on pointer events: a card lifts after a small
@@ -88,6 +89,8 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
   const landing = useRef<Landing | null>(null);
   /** The pointer moved on while a copy was still landing: hover wakes once it is down. */
   const woke = useRef(false);
+  /** The card the last copy came down on: it lifts again only on a fresh pointer enter. */
+  const rested = useRef<HTMLElement | null>(null);
   const deps = useRef({ setDragging, setOver, hover });
   deps.current = { setDragging, setOver, hover };
 
@@ -362,7 +365,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
 
   /** The copy is down: the card shows in its place. `now`: cut short, by a new grab. */
   function done(l: Landing, now = false) {
-    if (landing.current === l) end();
+    if (landing.current === l) end(l.card);
     clearTimeout(l.timer);
     if (now && l.phase !== 'fly') clear(l);
     l.motion?.cancel();
@@ -379,6 +382,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     table.setAttribute('data-drag-quiet', '');
     table.setAttribute('data-drag-settling', '');
     woke.current = false;
+    rested.current = null;
     const moved = (ev: PointerEvent) => {
       if (ev.type === 'pointermove' && Math.hypot(ev.clientX - s.x, ev.clientY - s.y) < QUIET_FROM) return;
       win.removeEventListener('pointermove', moved, true);
@@ -392,8 +396,9 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
   }
 
   /** The landing is over: hand slides come back, and hover once the pointer has moved. */
-  function end() {
+  function end(card: HTMLElement | null = null) {
     landing.current = null;
+    rested.current = card;
     root.current?.removeAttribute('data-drag-settling');
     wake();
   }
@@ -402,6 +407,12 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     if (!woke.current) return;
     woke.current = false;
     root.current?.removeAttribute('data-drag-quiet');
+    // A pointer that moves off the landed card does not lift it on the way out.
+    const slot = rested.current?.closest<HTMLElement>('[data-play-slot]');
+    rested.current = null;
+    if (!slot?.matches(':hover')) return;
+    slot.setAttribute('data-drag-quiet', '');
+    slot.addEventListener('pointerleave', () => slot.removeAttribute('data-drag-quiet'), { once: true });
   }
 
   return { begin, register };
