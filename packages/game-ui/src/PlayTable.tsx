@@ -761,7 +761,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           e.preventDefault();
           closeList();
         }
-        else if (e.key === 'Escape' && !e.defaultPrevented && (selected.size || board)) {
+        // An open stage takes Esc for View table; the board under it stays.
+        else if (e.key === 'Escape' && !e.defaultPrevented && !stageOpenNow && (selected.size || board)) {
           e.preventDefault();
           if (selected.size) select([], 'replace');
           else setFocus(null);

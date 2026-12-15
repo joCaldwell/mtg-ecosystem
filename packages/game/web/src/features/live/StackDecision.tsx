@@ -73,8 +73,12 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
         onStack: { ability: true, tone: 0, controller: player, source: option.handle, lines: [option.detail || option.label] } } satisfies PlayCard }; })
     : null;
   const aimed = !effects && open && offers.every((option) => option.handle && onStack.has(option.handle))
-    ? [...stack].reverse().filter((card) => offers.some((option) => option.handle === card.id))
-      .map((card) => ({ card, options: offers.filter((option) => option.handle === card.id) }))
+    ? [...stack].reverse().flatMap((card) => {
+      // One card per candidate: a stack object offered twice shows each, by its label.
+      const mine = offers.filter((option) => option.handle === card.id), indexes = [...new Set(mine.map((option) => option.index))];
+      return indexes.map((index) => ({ options: mine.filter((option) => option.index === index), card: indexes.length === 1 ? card
+        : { ...card, id: `${card.id}:${index}`, onStack: { ...card.onStack!, lines: [mine.find((option) => option.index === index)!.label] } } }));
+    })
     : null;
   const choices = new Map((effects ?? aimed ?? []).map((choice) => [choice.card.id, choice]));
   const ids = [...choices.keys()];

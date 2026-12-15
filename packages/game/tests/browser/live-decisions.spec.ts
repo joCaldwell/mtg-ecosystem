@@ -692,9 +692,13 @@ test('a target only on the stack is chosen on the stage, never opening the stack
   await expect(peek).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('which replacement applies first is chosen on the stage, one card per effect', async ({ page }) => {
+test('which replacement applies first is chosen on the stage, which Esc sets aside at once', async ({ page }) => {
   const proof = await host(page, 'replace');
   await expect(page.locator('[data-stage-card]')).toHaveCount(2);
+  // The sources sit on another seat's board, yet the first Esc from a card sets the stage aside.
+  await page.locator('[data-stage-card] [data-face]').first().focus();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Show cards', exact: true }).click();
   await page.locator('[data-stage-card]').nth(1).getByRole('button', { name: /^Choose / }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
