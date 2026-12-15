@@ -28,7 +28,7 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
  * dots lag while a beat plays, and the board's new objects wait hidden for
  * their landing. A decision of the viewer's holds its controls while what
  * is left plays within `decisionBudget`. Esc or `skip` goes to now. */
-export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours, objects }: {
+export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours, objects, played }: {
   readonly scope: RefObject<HTMLElement | null>;
   readonly trail: readonly TrailStep[];
   /** The stack zone each committed view shows. */
@@ -38,6 +38,8 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   readonly speed: BeatSpeed;
   /** The viewer's open decision's key, or ''. */
   readonly yours: string;
+  /** The hand card the viewer's own land play already shows on the board, or '': it lands once, not again. */
+  readonly played: string;
   /** A table object by handle, for a token's name on a seat chip. */
   readonly objects: ReadonlyMap<string, PlayCard>;
 }): {
@@ -66,7 +68,8 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     if (!snap) trail.slice(from + 1).forEach((step, i) => {
       const prev = trail[from + i]!, before = stackAt(prev), after = stackAt(step);
       all = enqueue(all, prev.observation.view, step.observation.view, before && after && (step.events?.length ?? 0) + (step.observation.view.passed?.length ?? 0) > 0
-        ? stepBeats(step.cursor, { view: prev.observation.view, stack: before }, { view: step.observation.view, stack: after }, step.events ?? []) : []);
+        ? stepBeats(step.cursor, { view: prev.observation.view, stack: before }, { view: step.observation.view, stack: after }, step.events ?? [])
+          .map((b) => played ? { ...b, lands: b.lands.filter((l) => l.kind !== 'appear' || l.previous !== played) } : b) : []);
     });
     const queued = all.slice(0, state.queue.length), beats = all.slice(state.queue.length);
     const onScreen = state.queue.at(-1)?.settled ?? (from < 0 ? null : stackAt(trail[from]!)) ?? [];

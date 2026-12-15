@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { usePlay } from './play-context.ts';
-import { LONG_PRESS_MS, useDrop } from './play-drag.tsx';
+import { dragQuiet, LONG_PRESS_MS, useDrop } from './play-drag.tsx';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
@@ -279,7 +279,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     play.hover(null, null);
     if (cardRef.current) play.openCounters(card.id, cardRef.current);
   }
+  // A card under a card just dropped shows nothing until the pointer moves on.
+  const missed = useRef(false);
   function enter(element: HTMLElement) {
+    missed.current = dragQuiet(element);
+    if (missed.current) return;
     // One card looks active at a time: pointing at a card takes focus off
     // another card or its controls, onto the table.
     const active = element.ownerDocument.activeElement;
@@ -420,7 +424,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
-      onPointerLeave={() => play.hover(null, null)}
+      onPointerLeave={() => { missed.current = false; play.hover(null, null); }}
       onFocus={(e) => play.hover(card, e.currentTarget)}
       onBlur={() => play.hover(null, null)}
       onPointerDown={(e) => {
@@ -430,7 +434,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         const moving = (play.selected.has(card.id) && play.selected.size > 1 ? [...play.selected] : [card.id]).filter(play.actable);
         play.beginDrag(e, moving, moving.length === 1 && ids.length > 1 ? ids : null);
       }}
-      onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()} onPointerMove={cancelPress}>
+      onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()}
+      onPointerMove={(e) => { cancelPress(); if (missed.current) enter(e.currentTarget); }}>
       {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} />}
       {card.faceDown && (peek ? <FaceDownMark /> : <span className={styles.back} aria-hidden="true" />)}
       {size === 'hand' && overlays}
