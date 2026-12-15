@@ -6,7 +6,7 @@ use mtg_witness::{exec, setup};
 
 const NEST: &str = record!("1f21cf59-6390-44b4-ab2e-ef290dfd8c85");
 const HAPATRA: &str = record!("a8ddea1c-8d80-49c1-a5b4-630d5e51d66e");
-const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
+pub(super) const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 const HISTORY_BENALIA: &str = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
 
 fn zenith_game(watcher: &str, card: &str) -> Game {

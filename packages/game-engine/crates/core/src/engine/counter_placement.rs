@@ -860,7 +860,7 @@ fn counter_placement_group(
 ) -> Result<Option<EventGroup>, String> {
     if let Some(transfer) = &tx.transfer {
         return Ok(Some(EventGroup::Simultaneous {
-            occurrences: transfer.leaves().into(),
+            occurrences: transfer.leaves(),
         }));
     }
     let uses_existing_counters = match tx.kernel {

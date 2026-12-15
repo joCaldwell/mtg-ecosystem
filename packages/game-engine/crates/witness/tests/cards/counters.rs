@@ -22,6 +22,8 @@ const EVIL_REAWAKENED: &str = record!("264f944b-386b-4378-9764-4a8bde246809");
 const UNBREAKABLE_BOND: &str = record!("36cfdbd6-f971-4ee5-aa1b-fa3ddad5b4b1");
 const DIREGRAF_COLOSSUS: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
 const AETHER_SNAP: &str = record!("1a1a16e5-ce4f-42b8-a1c6-05dd635d83cc");
+const VASTWOOD_HYDRA: &str = record!("7f10540f-eaba-4e06-a79e-101f7409ac6c");
+const FORGOTTEN_ANCIENT: &str = record!("2ef75cf3-30dc-4852-a6d1-1d6391fad022");
 
 /// CR 107.3, 122.1a, 704.5f: X -1/-1 counters kill 2/2, shrink 6/6 to 4/4 with visible counters,
 /// shuffle Zenith into library, and reject forged zero-count counter rows.
@@ -98,6 +100,33 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "0G Spike Feeder; 0H Unbreakable Bond; 0B Swamp*5; 0H Deepglow Skate; 0B Island*5; 1B Jace Beleren",
             "play 1 t=0 pay=2..=6 check; chk ctr 0:kw:lifelink=1; chk ctr 0:+1=2; cast 7; pay 8..=12; to_choice; t 0,13; settle; recover",
             "zone 0=B; ctr 0:kw:lifelink=2; ctr 0:+1=4; has_kw 0=lifelink; ctr 13:loyalty=6",
+        ),
+    ]);
+}
+
+/// CR 122.5, 608.2d, 800.4a: a resolving division places each chosen creature's share, and a
+/// share whose recipient left during the move's replacement choice stays on the source.
+#[test]
+fn resolution_divisions_place_and_move_counter_shares() {
+    run_cases(&[
+        (
+            "vastwood hydra divides its last counters among creatures you control",
+            &[VASTWOOD_HYDRA],
+            "0H Vastwood Hydra; 0H Murder; 0B Forest*5; 0B Swamp*3; 0B Grizzly Bears*2; 0B Llanowar Elves; 1B Grizzly Bears",
+            "play 0 x=3 pay=2..=6 check; play 1 t=0 pay=7,8,9 prio; choice; flag accept; div 10,10,11; settle",
+            "zone 0=G0; ctr 10:+1=2; ctr 11:+1=1; ctr 12:+1=0; ctr 13:+1=0",
+        ),
+        (
+            "forgotten ancient keeps the share of a creature whose owner conceded",
+            &[
+                FORGOTTEN_ANCIENT,
+                record!("a1f3da21-af6d-450e-bf0b-985d158418e6"),
+                counter_placements::DOUBLING_SEASON,
+            ],
+            "0B Forgotten Ancient; 0H Llanowar Elves*2; 0B Forest*2; 0B Grizzly Bears; 1B Grizzly Bears; 1B Hardened Scales; 1B Doubling Season; libs Forest*8",
+            "play 1 pay=3 prio; choice; flag accept; settle; play 2 pay=4 prio; choice; flag accept; settle; chk ctr 0:+1=2; \
+             to_choice; flag accept; num 2; div 5,6; choice; chk reason=1:Replacement; concede 1; req; recover; settle",
+            "ctr 0:+1=1; ctr 5:+1=1; stack=0",
         ),
     ]);
 }
