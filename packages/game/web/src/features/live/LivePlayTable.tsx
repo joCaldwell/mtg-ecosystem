@@ -7,7 +7,7 @@ import { commandMessage } from '../opening/CommandStatus.tsx';
 import { bindingKey, completeDecision, draftValue, setDraftValue, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
 import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
-import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, putRule, sameKey, stepName, toggleStop, yieldLabel, type AbilityMute, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, pausedLabel, putRule, sameKey, stepName, toggleStop, yieldLabel, type AbilityMute, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { muteItems } from './ability-mutes.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
@@ -1758,9 +1758,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
     name: sourceName(cardAt(lastPassed.object!)?.face.name) ?? (lastPassed.oracle ? printed.get(lastPassed.oracle)?.name : undefined) ?? 'Stack object',
     image: decisionImage(cardAt(lastPassed.object!), lastPassed.oracle ? printed.get(lastPassed.oracle) : undefined) };
+  // The valve names a yield it paused (the latest) above what it targets.
+  const paused = why?.kind === 'valve' ? why.paused.at(-1) : undefined;
   const notice = why?.kind === 'valve' ? why.objects.length
-    ? { text: `Targets your ${sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent'}`, media: thumb(why.objects[0], null) }
-    : why.player ? { text: 'Targets you' } : null
+    ? { head: paused && pausedLabel(paused), text: `Targets your ${sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent'}`, media: thumb(why.objects[0], null) }
+    : why.player ? { head: paused && pausedLabel(paused), text: 'Targets you' } : null
     : why?.kind === 'stop' ? { text: stopAfter ? `Your stop · after ${stopAfter.name}` : 'Your stop', media: stopAfter && picture(stopAfter.image), quiet: true } : null;
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
