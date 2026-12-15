@@ -1085,11 +1085,29 @@ fn record_chosen_payment(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let revealed: Vec<_> = paid
+        .iter()
+        .filter(|p| p.outcome == CostOutcome::Revealed)
+        .map(|p| p.before.object)
+        .collect();
     txn.rules_mut()
         .stack
         .last_mut()
         .ok_or("missing chosen-cost activation")?
         .chosen_payment = paid;
+    // CR 701.20a: a cost-revealed card is revealed from announcement, so
+    // each seat that sees it gets now the alias publish keeps for it.
+    for object in revealed {
+        for seat in 0..4 {
+            let viewer = PlayerId(seat);
+            if txn
+                .current(object)
+                .is_ok_and(|o| txn.visible_to(viewer, o) && txn.object_identity_visible(viewer, o))
+            {
+                txn.reserve_object_handle(viewer, object)?;
+            }
+        }
+    }
     Ok(())
 }
 fn cost_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
