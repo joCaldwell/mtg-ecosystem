@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { seatHandle } from '../../presentation/live-play.ts';
 
 /** Where the game stands for the felt: the turn, its player, whether the
- * viewer is out, and an ended game's winner (none on a draw). */
+ * viewer is out, the next seat still in after the viewer in turn order, and
+ * an ended game's winner (none on a draw). */
 export type FeltAt = {
   readonly turn: number;
   readonly active: number;
   readonly viewer: number;
   readonly out: boolean;
+  readonly next?: number | undefined;
   readonly ended: boolean;
   readonly winner?: number | undefined;
 };
@@ -20,10 +22,11 @@ const feltKey = (at: FeltAt) => `${at.turn}:${at.ended}`;
 /** The board the felt shows: null for the viewer's, else a seat's handle. A
  * pick holds for the turn it was made in; the next turn, or the game's end,
  * ends it. Unpicked, an ended game shows its winner's board and a viewer who
- * is out follows the turn's player; a draw changes nothing (Josh, 2026-12-14). */
+ * is out follows the turn's player, or the next seat still in while the
+ * turn they left in is still theirs; a draw changes nothing (Josh, 2026-12-14). */
 export function shownBoard(pick: FeltPick | null, at: FeltAt): string | null {
   if (pick?.key === feltKey(at)) return pick.seat;
-  const seat = at.ended && at.winner !== undefined ? at.winner : at.out ? at.active : at.viewer;
+  const seat = at.ended && at.winner !== undefined ? at.winner : at.out ? at.active === at.viewer ? at.next ?? at.viewer : at.active : at.viewer;
   return seat === at.viewer ? null : seatHandle(seat);
 }
 
