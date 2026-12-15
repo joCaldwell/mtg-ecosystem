@@ -1508,7 +1508,7 @@ export interface BattlefieldEntryModifiers {
   counters?: { counter: CounterSpec; count: Amount; additional?: true; entrantType?: "creature" }[];
   /** CR 508.4 chooses a legal defending player, planeswalker, or battle for
    * each entering creature unless this instruction names its defender. */
-  attacking?: { choice: "entering-controller" } | { defender: PlayerRef | ObjectRef };
+  attacking?: { choice: "entering-controller" } | { defender: PlayerRef | ObjectRef; orPlaneswalkerTheyControl?: true };
   /** CR 509.4: enters blocking the named attacking creature. */
   blocking?: ObjectRef;
   attachedTo?: PlayerRef | ObjectRef;
@@ -1807,6 +1807,7 @@ export type TokenSpec = SpecifiedTokenSpec | {
   tapped?: boolean;
   attacking?: boolean;
   attackingDefender?: PlayerRef | ObjectRef;
+  orPlaneswalkerTheyControl?: true;
   blocking?: ObjectRef;
 } | {
   copyOf: ObjectRef;
@@ -1814,6 +1815,7 @@ export type TokenSpec = SpecifiedTokenSpec | {
   tapped?: boolean;
   attacking?: boolean;
   attackingDefender?: PlayerRef | ObjectRef;
+  orPlaneswalkerTheyControl?: true;
   blocking?: ObjectRef;
 };
 
@@ -1838,6 +1840,7 @@ export interface SpecifiedTokenSpec {
   /** CR 508.4: with `attacking`, the defending player the effect names
    * ("attacking that player"); absent, its controller chooses. */
   attackingDefender?: PlayerRef | ObjectRef;
+  orPlaneswalkerTheyControl?: true;
   /** CR 509.4: put onto the battlefield blocking the named attacking
    * creature ("that's blocking that creature"). */
   blocking?: ObjectRef;

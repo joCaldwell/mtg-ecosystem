@@ -4,12 +4,13 @@
 import type { Amount, BecomeSpec, CopyModification, GainedAbility, ObjectRef, PlayerRef,
   PredefinedTokenName, SpecifiedTokenSpec, TokenSpec } from "../ast.ts";
 import { CARD_TYPES, COLORS, SUPERTYPES, canonicalSubtypeName, singularize } from "../vocab.ts";
+import { planeswalkerAlternative } from "./entry.ts";
 import { Cursor } from "./cursor.ts";
 import { isPluralPlayerRef, parseAmount, parseObjectRef, parsePlayerRef } from "./refs.ts";
 
 type AbilityParser = (c: Cursor) => GainedAbility[] | null;
 type CharacteristicParser = (c: Cursor) => BecomeSpec | null;
-type EntryState = { tapped?: true; attacking?: true; attackingDefender?: PlayerRef | ObjectRef; blocking?: ObjectRef };
+type EntryState = { tapped?: true; attacking?: true; attackingDefender?: PlayerRef | ObjectRef; orPlaneswalkerTheyControl?: true; blocking?: ObjectRef };
 const PREDEFINED: PredefinedTokenName[] = ["Treasure", "Food", "Gold", "Walker", "Shard", "Clue", "Blood", "Powerstone", "Incubator", "Map", "Junk", "Lander", "Mutagen", "Vibranium", "Heartwood"];
 
 function parseEntryState(c: Cursor, prefix: boolean): EntryState | null {
@@ -22,7 +23,13 @@ function parseEntryState(c: Cursor, prefix: boolean): EntryState | null {
       if (state[word]) return false;
       state[word] = true;
       // CR 508.4: an effect may specify what the entering creature attacks.
-      if (word === "attacking" && !prefix) { const defender = attackedDefender(c); if (defender) state.attackingDefender = defender; }
+      if (word === "attacking" && !prefix) {
+        const defender = attackedDefender(c);
+        if (defender) {
+          state.attackingDefender = defender;
+          if (planeswalkerAlternative(c, defender)) state.orPlaneswalkerTheyControl = true;
+        }
+      }
       return true;
     };
     if (!note(first as "tapped" | "attacking" | "blocking")) return null;

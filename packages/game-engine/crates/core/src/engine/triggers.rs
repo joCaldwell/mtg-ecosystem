@@ -1636,6 +1636,13 @@ impl TriggerEventWitness {
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
             }
+            // CR 508.3e: a planeswalker attack never names its controller here.
+            (Self::AttackDeclared { .. }, Role::DefendingPlayer) => {
+                match self.attack_defender_key()? {
+                    AttackDefenderKey::Player(player) => Some(player),
+                    AttackDefenderKey::Planeswalker(_) => None,
+                }
+            }
             (Self::CreatureAttacked { defender, .. }, Role::DefendingPlayer) => {
                 Some(defender.defending_player())
             }
