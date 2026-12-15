@@ -265,7 +265,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const stackDecision = useStackDecision({ identity, current: !!current, ordering,
     choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, picks: state.picks,
     stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, player: model.player.name, title: explanation?.prompt ?? '',
-    source: sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? explanation?.name ?? null,
+    source: explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null,
     onTake: (id) => take(offered(id)) });
   const { order: stackOrder, shown: orderShown } = stackDecision;
 
