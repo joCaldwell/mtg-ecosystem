@@ -570,6 +570,28 @@ impl Resolution {
         }))
     }
 
+    /// The rows at `copy` are exactly the one unscoped reference at
+    /// `from`: the same resolved player, repeated.
+    pub(super) fn repeats_ref(
+        &self,
+        index: usize,
+        from: &str,
+        copy: &str,
+    ) -> Result<bool, Failure> {
+        let block = self
+            .blocks()?
+            .get(index)
+            .ok_or_else(|| invalid("resolution", "missing block"))?;
+        let only = |path: &str| {
+            let mut rows = block.refs.iter().filter(|entry| entry_path(entry) == path);
+            match (rows.next(), rows.next()) {
+                (Some(RefEntry::Ref(r)), None) if r.scope.is_none() => Some(&r.r#ref),
+                _ => None,
+            }
+        };
+        Ok(only(from).is_some_and(|from| only(copy) == Some(from)))
+    }
+
     pub(super) fn binds_target_player_selection(
         &self,
         index: usize,
