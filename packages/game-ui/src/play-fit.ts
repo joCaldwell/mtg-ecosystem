@@ -31,6 +31,10 @@ export interface FitSeat {
 export interface FitInput {
   readonly width: number;
   readonly height: number;
+  /** The width the in-play hand is sized for: the board's without a side
+   * drawer, so a drawer only fans the hand tighter and its row, and the
+   * prompt's above it, keep their place. Absent, `width`. */
+  readonly handWidth?: number;
   /** Battlefield rows of lanes, front first. */
   readonly rows: readonly (readonly FitLane[])[];
   readonly hand: number;
@@ -103,7 +107,7 @@ export const FIT = {
   seatSide: 190, // a compact cell this wide keeps total, name and menu side by side (a full chip's name room); narrower, they stack
   seatCell: 70, // a compact cell's narrowest: total over name over chips
   seatEnd: 128, // the stack peek's slot at the band's first row's end, on tables narrower than seatEndUntil
-  seatEndUntil: 1280, // the 80rem container rule's width: from it the stack opens in the drawer beside the board
+  seatEndUntil: 1280, // from this table width the stack opens in the drawer beside the board instead of its peek
   // Life controls, total, padding and menu take 172px before the keyword row.
   seatOneKeyword: 232,
   seatTwoKeywords: 280,
@@ -167,13 +171,14 @@ function handLayout(input: FitInput, band = 0, most = Infinity): { hand: number;
   const shown = Math.min(n, opening ? 7 : FIT.wide);
   const gap = opening ? FIT.openingGap : FIT.handGap;
   const room = fieldWidth(input.width) - (opening ? 0 : FIT.handCount);
-  const inPlay = Math.min(most, handCard(input.width, input.height));
+  const sized = opening ? input.width : input.handWidth ?? input.width;
+  const sizedRoom = fieldWidth(sized) - (opening ? 0 : FIT.handCount);
+  const inPlay = Math.min(most, handCard(sized, input.height));
   // The opening seven fill about 60% of the free height under the band in
   // one row across the board; on most screens the board's width binds first.
   const cap = opening ? (input.height - FIT.pad * 2 - FIT.promptRoom - band) * FIT.openingShare / RATIO : inPlay;
-  const hand = Math.floor(Math.max(FIT.handMin, Math.min(cap, (room - gap * (shown - 1)) / shown)));
-  if (n <= shown) return { hand, step: hand + gap, scroll: false };
-  const step = Math.min(hand * (1 - FIT.handOverlap), (room - hand) / (n - 1));
+  const hand = Math.floor(Math.max(FIT.handMin, Math.min(cap, (sizedRoom - gap * (shown - 1)) / shown)));
+  const step = Math.min(n <= shown ? hand + gap : hand * (1 - FIT.handOverlap), n > 1 ? (room - hand) / (n - 1) : Infinity);
   return step >= hand * FIT.overlapLimit ? { hand, step, scroll: false } : { hand, step: hand * FIT.overlapLimit, scroll: true };
 }
 

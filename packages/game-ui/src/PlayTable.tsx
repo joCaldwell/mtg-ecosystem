@@ -341,16 +341,17 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const overlayRef = useRef<HTMLDivElement>(null);
   useOverlayDismiss(overlayRef, Boolean(overlay), onOverlayDismiss);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
-  // Below FIT.seatEndUntil (the 80rem container rule) the table is narrow:
-  // its own width, which the drawer beside a wider board never changes.
-  const [narrow, setNarrow] = useState(false);
+  // The table's own width, which the drawer beside the board never changes:
+  // below FIT.seatEndUntil it is narrow, and the hand is sized for it.
+  const [tableWidth, setTableWidth] = useState<number | null>(null);
+  const narrow = tableWidth !== null && tableWidth < FIT.seatEndUntil;
   useLayoutEffect(() => {
     const element = layout.current, table = root.current;
     if (!element || !table) return;
     const measure = () => {
       const width = element.clientWidth, height = element.clientHeight;
       setBox((prev) => prev && prev.width === width && prev.height === height ? prev : { width, height });
-      setNarrow(table.clientWidth < FIT.seatEndUntil);
+      setTableWidth(table.clientWidth);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -422,8 +423,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const split = candidateSplit(adapter);
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
-      prompt: prompted ? promptHeight : 0, rowSetting: settings.rows ?? 'auto', peek: peeking });
-  }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows, peeking]);
+      prompt: prompted ? promptHeight : 0, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
+  }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows, peeking, tableWidth]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
