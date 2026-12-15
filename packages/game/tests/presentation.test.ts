@@ -161,7 +161,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   obj.keywords = ['haste', 'first strike'];
   obj.keyword_changes = { gained: ['first strike'], lost: ['flying'] };
   const linked = livePlayModel(fd, metadata, route)!, source = findCard(linked), copy = source.face;
-  assert.deepEqual(source.facts?.filter(f => /^(Gained|Lost|Keywords now):/.test(f)), ['Gained: First strike', 'Lost: Flying']);
+  assert.deepEqual(source.facts?.filter(f => /^(Gained|Lost|Keywords now):/.test(f)), ['Gained: First strike']);
+  assert.deepEqual(source.marks?.filter(m => m.struck).map(m => m.short), ['Flying']);
   delete obj.keyword_changes;
   assert.ok(source.facts?.includes(`Gained an activated ability from ${printed.get(obj.oracle_id)?.name}`));
   assert.ok(source.facts?.includes('Exiled: Face-down card'));
@@ -213,7 +214,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ announced: cmd.handle, current: cmd.handle, legal: false }, { announced: 'gone-1', current: null, legal: false }], player_targets: [2], x: '9007199254740993',
       paid_costs: { convoked_by: [{ handle: 'a', name: 'Rat Token' }, { handle: 'b', name: 'Rat Token' }],
         sacrificed: [{ handle: 'retired', name: 'Relentless Rats' }] },
-      mana_value: '9007199254740995', selected_additional_costs: [{ id: 'kicker', text: 'Multikicker', mana: { generic: '1', colored: ['G'] } }, { id: 'kicker', text: 'Multikicker', mana: { generic: '1', colored: ['G'] } }], hybrid_colors: ['U', 'pay_two_life'], mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, divided: ['1', '1', '2'], handle: 's1' },
+      mana_value: '9007199254740995', selected_additional_costs: [{ id: 'kicker', text: 'Multikicker', mana: { generic: '1', colored: ['G'] } }, { id: 'kicker', text: 'Multikicker', mana: { generic: '1', colored: ['G'] } }], hybrid_colors: ['U', 'pay_two_life'], mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, divided: ['1', '1', '2'], handle: 's1', tax: '2' },
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
     { spell: spell.handle, controller: 0, cast_complete: true, copy: true, targets: [], x: '2', handle: 'c1' },
   ];
@@ -248,7 +249,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(stTable.opponents!.map((seat) => seat.zones?.map((z) => [z.label, z.cards.length])), [[['Command', 1]], [['Command', 1]], [['Command', 1]]]);
   assert.deepEqual(cmdCard.counters?.map(b => [b.key, b.value, b.icon, b.label]), [['p1p1', '2', undefined, '+1/+1 counters'],
     ['loyalty', '3', 'loyalty', 'Loyalty counters'], ['shield', '1', 'shield', 'Shield counter'], ['charge', '1', undefined, 'Charge counter']]);
-  assert.deepEqual(cmdCard.marks?.map(b => [b.key, b.value]), [['tax', '4']]);
+  // Tax only as core locked it into a cast (CR 903.8), never from the cast count.
+  assert.deepEqual([cmdCard.marks, stackSpell.marks?.map(b => [b.key, b.value])], [[], [['tax', '2']]]);
   assert.deepEqual(stTable.player.damage?.map(b => [b.value, b.tone]), [['16', 'bad']]);
   assert.deepEqual(stTable.opponents!.map(s => s.damage.map(b => b.value)), [['0'], ['0'], ['0']]);
 

@@ -114,7 +114,7 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
 }) {
   const adjust = badge.adjustable && onAdjust;
   return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat}
-    style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined}
+    style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined} data-struck={badge.struck || undefined}
     data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
@@ -308,7 +308,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // A text-only face holds its badges in one row in its foot, an art face in
   // a column under its top, and a split's tapped part in a column on its edge:
   // the ones that do not fit, from the end, fold into a "⋯N" chip that opens
-  // the preview. The seat it attacks (or the player it is attached to) folds only as a split aim too wide for the badges.
+  // the preview, so marks (such as tax) give way before counters. The seat it attacks (or the player it is attached to) folds only as a split aim too wide for the badges.
   const badgesRef = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(0);
   // The sizes whose badges sit beside the card (not in it, not hidden).
@@ -373,8 +373,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {/* Badges have one place each, clear of the name line. Bottom-right:
         power/toughness. Lower-left, in one column that starts above the
         power/toughness line: the seat this card attacks (or the player it
-        is attached to), the stack count, marks, counters (the counter
-        pills open the counter panel), then how many cards are attached,
+        is attached to), the stack count, counters (the counter pills open
+        the counter panel), marks, then how many cards are attached,
         which peek out above it anyway. A
         token is a small mark in the top-left corner's notch. */}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
@@ -384,9 +384,6 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {ids.length > 1 && <span className={styles.mark} data-identity="">
         <span className={styles.count} aria-hidden="true">{spent ? `${ids.length - spent}/${ids.length}` : `×${ids.length}`}</span>
       </span>}
-      {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
-      {effects.length > 0 && <PlayEffectMarks effects={effects} place="card"
-        onTip={(group, element) => play.tip(group ? { cards: ids, group } : null, element)} />}
       {counters.length > 0 && (counterButton
         ? <button type="button" className={styles.counters} data-counters="" aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
           aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}
@@ -394,6 +391,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
           {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
         </button>
         : <span className={styles.counters} data-counters="">{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
+      {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
+      {effects.length > 0 && <PlayEffectMarks effects={effects} place="card"
+        onTip={(group, element) => play.tip(group ? { cards: ids, group } : null, element)} />}
       {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
         <PlayIcon name="link" />{tucked.length}
       </span>}

@@ -399,6 +399,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   white-space: nowrap;
 }
 .badge[data-adjustable] { pointer-events: auto; }
+.badge[data-struck] .badgeShort { color: var(--game-muted); text-decoration: line-through; }
 .badge[data-tone='good'] { border-color: var(--game-good); }
 .badge[data-tone='good'] .badgeShort, .badge[data-tone='good'] .badgeIcon { color: var(--game-good); }
 .badge[data-tone='bad'] { border-color: var(--game-bad); }

@@ -117,8 +117,9 @@ export function liveStats(
   return stats === `${printed.power}/${printed.toughness}` ? null : stats;
 }
 
+/** The playtester's own tally of casts from the command zone, {2} each (CR 903.8). */
 export function taxMark(obj: TableObject): PlayBadge | null {
-  return obj.role === "commander" ? commanderTaxMark(obj.cast_count) : null;
+  return obj.role === "commander" ? commanderTaxMark(obj.cast_count * 2) : null;
 }
 
 /** Whether a seat's deck has a companion: its companion zone stays a

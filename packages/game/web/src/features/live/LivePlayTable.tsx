@@ -1170,7 +1170,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
   if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
     && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
-  const words = explanation && { name: explanation.name, prompt: explanation.prompt,
+  // An optional effect asks in core's words for that effect, its instruction,
+  // rather than a bare "use this effect?" (CR 603.5).
+  const optional = asked?.reason.reason === 'optional_effect' ? explanation?.instruction?.text : null;
+  const words = explanation && { name: explanation.name, prompt: optional || explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const row: Row | null = (() => {
     // Browsing a pile: the decision's row returns as it was on Close.
