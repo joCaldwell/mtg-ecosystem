@@ -1854,6 +1854,18 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             body,
             ..
         } => txn.performable(task, body)?,
+        // CR 122.5, 608.2d: a move needs both live ends and the counters.
+        Node::Do(verb @ Verb::TransferCounters { .. }) => task.transfer_possible(txn, verb)?,
+        // CR 608.2d: a counter kind can be chosen only when the move it
+        // names can happen with one of them.
+        Node::Choose {
+            domain:
+                ChoiceDomain::Value {
+                    kind: ValueDomain::CounterKind,
+                },
+            body,
+            ..
+        } => txn.performable(task, body)?,
         // CR 608.2d: a value from a nonempty domain can always be chosen.
         Node::Choose {
             domain: ChoiceDomain::Value { .. },
