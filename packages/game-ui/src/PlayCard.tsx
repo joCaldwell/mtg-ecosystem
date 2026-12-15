@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace, type PlayManaColor } from './play-model.ts';
+import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -132,14 +132,14 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
 }
 
 export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks: readonly PlayAttackCount[] = [], candidate: PlayCandidate | null = null,
-  spent = 0, suggest: readonly PlayManaColor[] = []): string {
+  spent = 0, suggest: readonly string[] = []): string {
   return [
     candidate ? `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
     selected ? 'Selected' : null,
     count > 1 ? `${count} × ${card.face.name}` : seenFaceDown(card) ? `${seenFaceDown(card)!.name}, face down` : card.face.name,
     card.onStack ? `controlled by ${card.onStack.controller}` : null,
     spent ? (count > 1 ? `${count - spent} of ${count} untapped` : 'tapped for the cost') : null,
-    suggest.length ? `auto-pay would use it for ${suggest.join(' ')}` : null,
+    suggest.length ? `auto-pay would use it for ${suggest.map((s) => s === '1' ? 'generic' : s).join(' ')}` : null,
     card.tapped ? 'tapped' : null,
     card.token ? 'token' : null,
     attacks.length > 1 ? attacks.map(({ attack, count: n }) => `${n} ${attack.label.toLowerCase()}`).join(', ')

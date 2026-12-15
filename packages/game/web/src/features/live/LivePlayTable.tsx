@@ -711,6 +711,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const objectAt = (candidate: number) => { const c = asked?.candidates[candidate]; return c?.candidate === 'object' ? c.object : null; };
   const tapPayers = new Map(produce?.tap_payers.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
   const tapReserved = new Map(produce?.tapped.flatMap(p => { const id = objectAt(p.candidate); return id ? [[id, p] as const] : []; }));
+  // Core's proposed taps not yet reserved, by the symbol core assigned
+  // ("1" for generic): marked like a suggested mana source until a run pays.
+  const tapSuggest = new Map<string, string[]>();
+  for (const { candidate, symbol } of useFill && !running ? staging?.taps ?? [] : []) {
+    const id = objectAt(candidate);
+    if (id && symbol && !tapReserved.has(id)) tapSuggest.set(id, [...tapSuggest.get(id) ?? [], symbol === 'generic' ? '1' : symbol.color]);
+  }
   const reserveTaps = (picks: NonNullable<typeof produce>['tapped']) => {
     if (manual.length && carryKey) setEdit({ key: carryKey, picks: manual, chooser: null, from: identity });
     respond({ answer: 'pay', pay: { step: 'tap', picks: picks.map(({ candidate }) => ({ candidate })) } });
@@ -1009,12 +1016,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (sources) {
         if (!insufficient && tapsOnClick(id)) return tapReserved.has(id)
           ? { label: `Undo ${alternative ?? 'tap'}`, grouped: true, quiet: true, picked: true }
-          : { label: alternative ?? 'Tap', grouped: true };
+          : { label: alternative ?? 'Tap', grouped: true, ...(tapSuggest.has(id) && { suggest: tapSuggest.get(id)! }) };
         if (insufficient || !available.has(id)) return null;
         const committed = staged.find(p => p.plan.source === id);
         if (committed) return { label: `Undo ${nameOf(id)} ${committed.mana.join(' ')}`, grouped: true, quiet: true, output: committed.mana, locked: !!committed.effect };
         const suggested = fill.find(p => p.plan.source === id);
-        return { label: 'Activate mana ability', grouped: true, ...(suggested && { suggest: suggested.mana, locked: !!suggested.effect }) };
+        const suggest = [...suggested?.mana ?? [], ...tapSuggest.get(id) ?? []];
+        return { label: 'Activate mana ability', grouped: true, ...(suggest.length > 0 && { suggest }), ...(suggested && { locked: !!suggested.effect }) };
       }
       if (follow === id) return { label: 'Choose mana', grouped: true };
       if (!current || !pick || ordering) return null;

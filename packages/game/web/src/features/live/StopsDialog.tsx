@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { PlayImg } from '@multiverse/game-ui';
+import { PlayImg, PlayManaText } from '@multiverse/game-ui';
 import {
   COMBAT_STEPS, CONDITION_LABELS, PRESET_NAMES, STOP_PRESETS, STOP_STEPS, stepName, stopConditionOf, stopPreset, toggleStop,
   type AbilityMute, type PassRule, type PriorityStops, type RuleWhose, type StopPreset, type StopStep, type TurnStep,
@@ -117,7 +117,7 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
               onToggle={() => change(rule, keep, { ...rule, stopIfTargeted: !rule.stopIfTargeted })} />
             <Segments label={`Keep ${rule.name} for`} value={keep} options={[{ value: 'game', label: 'This game' }, { value: 'every', label: 'Every game' }]}
               onChange={(v) => change(rule, keep, rule, v as 'game' | 'every')} />
-            <button type="button" className={styles.remove} aria-label={`Remove ${rule.name}`} title="Remove" onClick={() => change(rule, keep, null)}>✕</button>
+            <button type="button" className={styles.remove} aria-label={`Remove ${rule.name}`} title="Remove" onClick={() => change(rule, keep, null)}>×</button>
           </li>;
         })}
       </ul>
@@ -127,9 +127,9 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
       <ul className={styles.rules}>
         {rules.mutes.map((mute) => <li key={JSON.stringify(mute.key)} className={styles.rule}>
           <span className={styles.art}><PlayImg src={rules.image(mute.key.oracle)} alt="" referrerPolicy="no-referrer" decoding="async" /></span>
-          <span className={styles.name}>{mute.name} <span className={styles.quiet}>ability</span></span>
-          <button type="button" className={styles.remove} aria-label={`Remove ${mute.name}`} title="Remove"
-            onClick={() => rules.onChange({ every: rules.every, game: rules.game, mutes: rules.mutes.filter((m) => m !== mute) })}>✕</button>
+          <span className={styles.name}>{mute.name} <span className={styles.quiet}>· <PlayManaText text={mute.label} /></span></span>
+          <button type="button" className={styles.remove} aria-label={`Remove ${mute.name}, ${mute.label}`} title="Remove"
+            onClick={() => rules.onChange({ every: rules.every, game: rules.game, mutes: rules.mutes.filter((m) => m !== mute) })}>×</button>
         </li>)}
       </ul>
     </>}
