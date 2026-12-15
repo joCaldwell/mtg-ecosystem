@@ -275,7 +275,8 @@ impl Walk<'_, '_> {
                 let abilities = &recipe.abilities;
                 let plain = abilities.mana_abilities.is_empty()
                     && abilities.activated.is_empty()
-                    && abilities.triggered.is_empty();
+                    && abilities.triggered.is_empty()
+                    && abilities.static_abilities.is_empty();
                 if !plain {
                     super::super::tiers::token_ability_tiers(&recipe.definition(String::new()))?;
                 }

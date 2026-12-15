@@ -240,7 +240,7 @@ impl TokenRecipe {
     ///   Equipment); distinct, alphabetic subtypes, at least one unless named.
     /// - Distinct real colors (CR 105.1); distinct keywords, none whose rules
     ///   a token recipe does not carry (flash, flanking, the unreviewed
-    ///   protections); statics only crew contributions.
+    ///   protections); statics as `statics_reviewed` admits.
     pub fn validate(&self) -> Result<(), String> {
         let creature = self.is_creature();
         let types_ok = match self.kind {
@@ -260,11 +260,7 @@ impl TokenRecipe {
                 .flatten()
                 .any(|stat| stat.as_fixed().is_some_and(Quantity::is_negative))
             || self.name.as_deref().is_some_and(|name| name.trim().is_empty())
-            || self.abilities.static_abilities.iter().any(|ability|!matches!(ability,
-                StaticAbility{functioning_zone:FunctioningZone::Battlefield,effect:StaticEffect::Rule{
-                    rule:kir::StaticRule::CostContribution{contribution},condition:None,
-                }} if contribution.valid()
-            ))
+            || !self.statics_reviewed()
             || ((!creature || !self.additional_types.is_empty())
                 && self.subtypes.iter().any(|s| {
                     unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
@@ -289,6 +285,27 @@ impl TokenRecipe {
             return Err("unsupported token characteristics".into());
         }
         Ok(())
+    }
+
+    /// CR 111.4, 604.3a: battlefield continuous effects and rules, and at
+    /// most one characteristic-defining power and toughness, which
+    /// functions in every zone. The checker validates each as a printed
+    /// static (`kir::check` tokens); entry statics have no recipe.
+    fn statics_reviewed(&self) -> bool {
+        let mut defining = 0;
+        self.abilities.static_abilities.iter().all(|ability| {
+            match (ability.functioning_zone, &ability.effect) {
+                (
+                    FunctioningZone::Battlefield,
+                    StaticEffect::Continuous { .. } | StaticEffect::Rule { .. },
+                ) => true,
+                (FunctioningZone::Any, StaticEffect::DefinePowerToughness { .. }) => {
+                    defining += 1;
+                    defining == 1
+                }
+                _ => false,
+            }
+        })
     }
 }
 
