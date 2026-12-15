@@ -210,7 +210,7 @@ fn validate_counter_outcome(
                 _ => None,
             };
             // CR 122.5, 608.2d: a fixed move has its one bound recipient.
-            // CR 601.2d, 122.5: a divided move credits distinct recipients
+            // CR 608.2d, 122.5: a divided move credits distinct recipients
             // other than its origin, each at least one. Its bound shares
             // are not saved, so credits are not compared with them.
             let credits = &receipt.transfer.credits;
