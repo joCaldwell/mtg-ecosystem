@@ -4553,7 +4553,7 @@ $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controlle
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,copied_oracle_id,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,counters,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,designations,handle,marked_damage,names,oracle_id,owner,tapped,zone}
-$.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,entered_this_turn,handle,keywords,marked_damage,names,oracle_id,owner,tapped,zone}
+$.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,entered_this_turn,handle,keyword_changes,keywords,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,entered_this_turn,handle,marked_damage,names,oracle_id,owner,plus_one_counters,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,granted_abilities,handle,marked_damage,names,oracle_id,owner,tapped,zone}
@@ -4611,6 +4611,9 @@ $.state.visibility[].last_view.objects[].granted_abilities[].id.grant: string
 $.state.visibility[].last_view.objects[].granted_abilities[].id.grantor: string
 $.state.visibility[].last_view.objects[].granted_abilities[].id.static_ability: number
 $.state.visibility[].last_view.objects[].handle: string
+$.state.visibility[].last_view.objects[].keyword_changes {gained,lost}
+$.state.visibility[].last_view.objects[].keyword_changes.gained[]: string
+$.state.visibility[].last_view.objects[].keyword_changes.lost: []
 $.state.visibility[].last_view.objects[].keywords[]: string
 $.state.visibility[].last_view.objects[].loyalty_counters: string
 $.state.visibility[].last_view.objects[].loyalty_used_this_turn: bool
