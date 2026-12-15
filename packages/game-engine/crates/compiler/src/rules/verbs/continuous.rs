@@ -292,8 +292,9 @@ pub(super) fn lower_become(
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     // CR 707.2, 611.2c: "becomes a copy of [permanent]", with no other
-    // change, for its printed duration, except it has the ability that made
-    // it (CR 707.9a). Other exceptions (CR 707.9) reject.
+    // change, for its printed duration. Its exceptions are the ability that
+    // made it (CR 707.9a) and the characteristics an entry copy changes
+    // (CR 707.9b); others reject.
     if let ast::BecomeSpec {
         copy_of: Some(original),
         copy_exceptions,
@@ -305,18 +306,22 @@ pub(super) fn lower_become(
         in_addition: None,
     } = spec
     {
-        let exceptions = match copy_exceptions.as_deref() {
-            None => vec![],
-            Some([ast::CopyCharacteristicChange::Abilities(change)])
-                if matches!(
-                    change.abilities.as_slice(),
-                    [ast::GainedAbility::ThisAbility(_)]
-                ) =>
-            {
-                vec![CopyException::ThisAbility {}]
+        let mut exceptions = Vec::new();
+        for change in copy_exceptions.iter().flatten() {
+            match change {
+                ast::CopyCharacteristicChange::Abilities(change)
+                    if matches!(
+                        change.abilities.as_slice(),
+                        [ast::GainedAbility::ThisAbility(_)]
+                    ) =>
+                {
+                    exceptions.push(CopyException::ThisAbility {});
+                }
+                change => exceptions.extend(crate::rules::statics::copy_change(change, &|code| {
+                    step("become", &format!("copy_exception:{code}"))
+                })?),
             }
-            Some(_) => return Err(step("become", "copy_exception")),
-        };
+        }
         let of = super::tokens::copied_permanent(cx, original, "become", false)?;
         return setter(cx, what, vec![Change::Copy { of, exceptions }], duration);
     }
