@@ -1,4 +1,4 @@
-//! CR 601.2b–c, 608.2c, 700.2a/c–d: fixed-count, target-filtered, one-or-more, and modes-before-X modal spells.
+//! CR 601.2b–c, 608.2c, 118.12, 700.2a/c–d: fixed-count, target-filtered, one-or-more, and modes-before-X modal spells.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -7,6 +7,7 @@ const INVOKE_THE_FIREMIND: &str = record!("2037659f-2efe-4321-afaf-961bbec35e9e"
 const GRIXIS_CHARM: &str = record!("387ae7be-1cb5-4ae8-bb63-edf4941945a9");
 const FAREWELL: &str = record!("4eb813fd-2d5a-4b02-8193-662681ef4e7d");
 const CLEANSING_NOVA: &str = record!("aff34f28-f707-4458-8af3-1bd5b13a6b10");
+const WITHERBLOOM_CHARM: &str = record!("ee1db746-f5c1-4dce-82eb-24b273cc9507");
 
 fn cast_modes(g: &mut Game, masks: &[u8], mask: u8) {
     exec(g, "cast 0");
@@ -43,6 +44,15 @@ fn fixed_count_target_filtered_farewell_and_x_modal_spells() {
             5,
             "1..=6",
             "zone 7=G1; zone 8=B; zone 9=G1; zone 10=B",
+        ),
+        // CR 118.12: "you may sacrifice. If you do, draw" pays inside its mode.
+        (
+            WITHERBLOOM_CHARM,
+            "0H Witherbloom Charm; 0B Swamp; 0B Forest; 0B Grizzly Bears; libs Island*2",
+            &[1, 2, 4],
+            1,
+            "1,2; pass 4; req; pickc 3; settle",
+            "zone 3=G0; lib 0=0",
         ),
     ] {
         let mut g = setup(&[raw], board);
