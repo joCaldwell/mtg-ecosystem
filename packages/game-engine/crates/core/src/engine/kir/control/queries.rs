@@ -530,8 +530,11 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         | SetExpr::Pool {
             pool: Ref::BoundVar { id },
         } => {
-            let Some(Binding::Objects(objects)) = task.bindings.get(id) else {
-                return Err("missing kernel object binding".into());
+            let objects = match task.bindings.get(id) {
+                Some(Binding::Objects(objects)) => objects.clone(),
+                // CR 608.2d: a division's chosen members.
+                Some(Binding::Shares(shares)) => shares.iter().map(|(object, _)| *object).collect(),
+                _ => return Err("missing kernel object binding".into()),
             };
             if let Some(zone) = txn.counted_zone(task, *id)? {
                 return Ok(objects
@@ -545,7 +548,7 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
                     })
                     .collect());
             }
-            objects.clone()
+            objects
         }
         _ => return Err("unsupported kernel object expression".into()),
     })
@@ -948,6 +951,9 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     if !txn.still_offered(task)? {
         return Ok(None);
     }
+    if matches!(task.stage, Stage::Ask(AskKind::Divide { .. })) {
+        return txn.division_request(task, player);
+    }
     if matches!(task.stage, Stage::Step(StepProgress::Collect { .. })) {
         return txn.collect_request(task);
     }
@@ -1058,6 +1064,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                 )
             }
             ChoiceDomain::Objects { .. }
+            | ChoiceDomain::Division { .. }
             | ChoiceDomain::PerType { .. }
             | ChoiceDomain::Players { .. }
             | ChoiceDomain::Words { .. }
@@ -1220,6 +1227,7 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         (Stage::Ask(AskKind::PickPlayers { candidates, .. }), _) => {
             Ok(candidates.iter().any(|player| txn.is_live(*player)))
         }
+        (Stage::Ask(AskKind::Divide { candidates, .. }), _) => Ok(txn.division_offered(candidates)),
         // CR 701.20e, 800.4a: asked while any inspected card remains, even
         // when none qualifies.
         (

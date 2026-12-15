@@ -162,6 +162,7 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         | Amount::SpellTargets { .. }
         | Amount::History { .. }
         | Amount::CountPlayers { .. }
-        | Amount::Votes { .. } => false,
+        | Amount::Votes { .. }
+        | Amount::Share { .. } => false,
     }
 }

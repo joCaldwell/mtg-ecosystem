@@ -1780,7 +1780,8 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
         | Amount::Difference { .. }
         | Amount::Half { .. }
         | Amount::UpkeepsInControl { .. }
-        | Amount::Votes { .. } => false,
+        | Amount::Votes { .. }
+        | Amount::Share { .. } => false,
     }
 }
 
