@@ -886,6 +886,9 @@ pub(super) fn describe(
                     "Choose colours"
                 }
                 ValueKind::Colors => "Choose a colour",
+                ValueKind::Instruction if node.is_some_and(|n| n.pile_pair().is_some()) => {
+                    "Choose a pile"
+                }
                 ValueKind::Instruction => "Choose an outcome",
                 ValueKind::Vote => "Vote for an outcome",
             };

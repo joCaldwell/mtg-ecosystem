@@ -336,9 +336,8 @@ enum AskKind {
         minimum: usize,
         maximum: usize,
     },
-    /// CR 701.20e, 608.2d: one choice among cards only the chooser looked
-    /// at, asked whenever the inspected pool is not empty, so the number of
-    /// questions does not reveal how many cards qualify.
+    /// CR 700.3, 701.20e: one subset of a public reveal for a pile or of
+    /// a private look. Ask once even when no privately seen card qualifies.
     #[serde(rename = "choose_inspected")]
     PickInspected {
         chooser: PlayerId,
@@ -862,7 +861,7 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
-    let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
+    let (node @ Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
     };
     let options = match domain {
@@ -871,6 +870,23 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
         _ => return None,
     };
+    // CR 700.3d: label even an empty pile. Read only the already
+    // revealed cards in the group this option would put in hand.
+    if node.pile_pair().is_some()
+        && let Node::Seq(steps) = options.get(usize::from(index))?
+        && let Verb::Move { what, .. } = steps.first()?.verb()?
+    {
+        let cards = txn.control_objects(task, what).ok()?;
+        let names = cards
+            .iter()
+            .map(|id| Some(txn.card_definition(id.card).ok()?.name.as_str()))
+            .collect::<Option<Vec<_>>>()?;
+        return Some(if names.is_empty() {
+            "Hand: empty pile".into()
+        } else {
+            format!("Hand: {}", names.join(", "))
+        });
+    }
     if let Some(Verb::Move { to, .. }) = options.get(usize::from(index))?.verb() {
         match to {
             mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),

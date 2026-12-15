@@ -210,6 +210,8 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Fight(_)
                 | E::FlipCoin(_)
                 | E::ChooseRandom(_)
+                | E::SeparatePiles(_)
+                | E::ChoosePile(_)
                 | E::RollDice(_)
                 | E::ForEach(_)
                 | E::GainAbilities(_)
@@ -348,4 +350,40 @@ pub(super) fn kept_choice_of(paths: &AbilityPaths<'_>, step: &str) -> Option<Str
     matches!(paths.effect(&choice), Some(ast::Effect::ChooseObject(c))
         if !matches!(c.who.as_ref(), ast::PlayerRef::You(_)) || c.r#for.is_some())
     .then_some(choice)
+}
+
+/// CR 700.3a: the paired moves read the preceding split, possibly via
+/// an explicit pile choice. Follow siblings only, including across sentences.
+pub(super) fn pile_operand(
+    paths: &AbilityPaths<'_>,
+    path: &str,
+) -> Option<(String, StepResultRole)> {
+    let (group, role) = if let Some(group) = path.strip_suffix("/steps/0/what") {
+        (group, StepResultRole::Selection)
+    } else {
+        (
+            path.strip_suffix("/steps/1/what")?,
+            StepResultRole::Remainder,
+        )
+    };
+    if !matches!(paths.effect(group), Some(ast::Effect::Simultaneous(_)))
+        || !matches!(
+            paths.object(&format!("{group}/steps/0/what")),
+            Some(ast::ObjectRef::Variant(_))
+        )
+    {
+        return None;
+    }
+    let previous = |step: &str| {
+        previous_step(step).or_else(|| {
+            let prior = prior_sentence(step.strip_suffix("/steps/0")?)?;
+            let last = paths.sentence(&prior)?.steps.len().checked_sub(1)?;
+            Some(format!("{prior}/steps/{last}"))
+        })
+    };
+    let mut split = previous(group)?;
+    if matches!(paths.effect(&split), Some(ast::Effect::ChoosePile(_))) {
+        split = previous(&split)?;
+    }
+    matches!(paths.effect(&split), Some(ast::Effect::SeparatePiles(_))).then_some((split, role))
 }

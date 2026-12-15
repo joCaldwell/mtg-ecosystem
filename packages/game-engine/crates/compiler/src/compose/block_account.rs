@@ -3631,6 +3631,13 @@ impl<'a> Walker<'a> {
                         || matches!(&named, ResolvedRef::EventObject(event) if self.is_event_source(event));
                     self.refer(path.to_owned(), named);
                 }
+                // CR 700.3: the two operands name complementary groups of
+                // the same split. Neither reference denotes a new object.
+                Reference::Object(ObjectRef::Variant(_) | ObjectRef::Rest(_))
+                    if let Some((split, role)) = admission::pile_operand(self.paths, path) =>
+                {
+                    self.refer(path.to_owned(), step_result(split, role));
+                }
                 // CR 101.4, 608.2c: "the rest" ("all other [pool]") of a
                 // kept set chosen for each player.
                 Reference::Object(ObjectRef::Rest(_))
