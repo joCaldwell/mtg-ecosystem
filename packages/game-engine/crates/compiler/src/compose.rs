@@ -273,10 +273,11 @@ fn resolving_quote(
     crate::references::resolving_quoted(|| quoted_frame(ability, site))
 }
 
-/// CR 114.4, 113.6: a quoted static ability, which only an emblem's
-/// creation admits; it lowers as a printed static does. A quote inside it,
-/// or a keyword it grants that is a triggered or activated ability, is
-/// refused by name.
+/// CR 114.4, 111.3, 113.6: a quoted static ability, which an emblem's or a
+/// token's creation admits; it lowers as a printed static does, a
+/// characteristic-defining power and toughness included (CR 604.3a). A
+/// quote inside it, or a keyword it grants that is a triggered or
+/// activated ability, is refused by name.
 fn quoted_static(
     ability: &ast::AbilityStatic,
     site: &QuotedSite<'_>,
@@ -288,6 +289,9 @@ fn quoted_static(
     else {
         return Err(unsupported("static", "static:quoted:ability-word"));
     };
+    if let Some(cda) = crate::rules::characteristic_pt(effect) {
+        return cda.map(|cda| vec![cda]);
+    }
     let quoted = |_: &ast::Ability| Err(unsupported("static", "static:quoted:nested-quote"));
     let keyword = |grant: &ast::GainedAbility, affects: &kir::Scope| match granted_keyword(
         grant,
