@@ -1144,6 +1144,13 @@ fn ability_rows<'a>(
             ResolvedChange::AddKeywords { keywords } => {
                 rows.push((order, AbilityRow::Grant(keywords)))
             }
+            ResolvedChange::RemoveKeywords { keywords } => {
+                rows.push((order, AbilityRow::Remove(keywords)))
+            }
+            // CR 113.11: a prohibition applies even to later grants and counters.
+            ResolvedChange::ForbidKeywords { keywords } => {
+                forbidden.extend(keywords.iter().copied())
+            }
             // `except_own_grants` needs no reading here: the effect's
             // own grants follow its removal in change order.
             ResolvedChange::RemoveAllAbilities { .. } => rows.push((order, AbilityRow::RemoveAll)),
