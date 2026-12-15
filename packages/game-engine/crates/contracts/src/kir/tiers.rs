@@ -340,11 +340,15 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
 }
 
 /// CR 111.3, 602.2, 603.1, 605.3: a token recipe's abilities check as the
-/// same abilities printed on a permanent: their programs, mana rows and
-/// activation and trigger surfaces. A token has no printed card shell.
+/// same abilities printed on a permanent: their programs, mana rows,
+/// activation and trigger surfaces, and statics (CR 111.4). A token has no
+/// printed card shell.
 pub(super) fn token_ability_tiers(d: &Definition) -> Result<Tiers, KirError> {
     let tiers = ability_execution_tiers(d)?;
     executes::ability_surfaces(d).map_err(KirError::Unaudited)?;
+    for a in &d.static_abilities {
+        a.validate_static(d).map_err(KirError::Unaudited)?;
+    }
     Ok(tiers)
 }
 
