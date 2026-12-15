@@ -3569,6 +3569,7 @@ pub(super) fn triggered(
             ));
             EventPattern::Enters {
                 from: None,
+                created: false,
                 object: Pred(vec![
                     creature(),
                     Atom::ControlledBy {

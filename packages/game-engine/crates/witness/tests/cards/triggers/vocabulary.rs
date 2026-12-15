@@ -251,6 +251,14 @@ fn amass_token_triggers_and_graveyard_cast_permissions() {
         "cast 0; pay 2,3; settle_order",
         "tok 0=1; ctr 0:story=1; life 1=39",
     );
+    // CR 111.13: Hatut's resolving spell copy becomes a token without being created.
+    run(
+        &[STAFF, record!("92ac307e-6531-4465-8870-07988458f5d4")],
+        "any; 0C! Isamaru, Hound of Konda; 0H Hatut Zeraze Strike Force; 0B Staff of the Storyteller; \
+         1B Sol Ring; 2B Sol Ring; 0B Plains*5",
+        "play 0 pay=5; play 1 pay=6..=9 prio; choice; t 3; choice; t 4; settle",
+        "tok 0:Hatut Zeraze Strike Force=1; ctr 2:story=0",
+    );
     let mut g = setup(
         &[REAVER, CREBAIN, LIVES],
         "0H Dunland Crebain; 0H Lazotep Reaver; 0B Parallel Lives; 0B Swamp*5; libs Island*6",

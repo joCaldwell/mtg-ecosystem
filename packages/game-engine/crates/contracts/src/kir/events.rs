@@ -160,6 +160,11 @@ pub enum EventPattern {
         object: Pred,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<HistoryZone>,
+        /// CR 111.1-2, 701.7a: only a token's creation. A resolving
+        /// permanent-spell copy becomes a token without being created
+        /// (CR 111.13).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        created: bool,
     },
     /// CR 700.4, 603.10a: a permanent is put into a graveyard from the
     /// battlefield. Its object is matched on the battlefield immediately
@@ -1032,6 +1037,7 @@ impl EventPattern {
     pub fn self_enters() -> Self {
         Self::Enters {
             from: None,
+            created: false,
             object: Pred::source(),
         }
     }
@@ -1039,6 +1045,7 @@ impl EventPattern {
     pub fn other_creature_enters() -> Self {
         Self::Enters {
             from: None,
+            created: false,
             object: Pred(vec![
                 Atom::Type {
                     kind: CardKind::Creature,
@@ -1053,6 +1060,7 @@ impl EventPattern {
     pub fn controlled_land_enters() -> Self {
         Self::Enters {
             from: None,
+            created: false,
             object: Pred::lands_you_control(Context::Triggered),
         }
     }
@@ -1242,7 +1250,7 @@ struct ObjectReads {
     linked_type: bool,
     /// CR 400.3: a graveyard destination identifies the card's owner.
     graveyard_owner: bool,
-    /// CR 111.2: an entering token's owner is the player who created it.
+    /// CR 111.2: a created token's owner is the player who created it.
     token_owner: bool,
 }
 
@@ -1381,8 +1389,16 @@ fn check_event_branches(
             };
         }
         EventPattern::Enters {
+            from: Some(_),
+            created: true,
+            ..
+        } => {
+            return Err(KirError::Scope("created entry with an origin zone".into()));
+        }
+        EventPattern::Enters {
             object,
             from: Some(zone),
+            ..
         } => {
             if !zone.is_entry_origin() {
                 return Err(KirError::Unaudited("entry origin".into()));
@@ -1716,10 +1732,7 @@ fn check_event_branches(
                         ..
                     }
                 ),
-                token_owner: matches!(
-                    pattern,
-                    EventPattern::Enters { from: None, object } if object.0.contains(&Atom::Token)
-                ),
+                token_owner: matches!(pattern, EventPattern::Enters { created: true, .. }),
             },
         )?;
         // CR 601.2i: a spell is never this permanent or its host.
