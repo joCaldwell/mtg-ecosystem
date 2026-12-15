@@ -57,16 +57,6 @@ impl RulesTxn {
         grant_step(self, stack_id, is_step)
     }
 
-    /// The face whose `Definition::grant_steps` the stack item's grant
-    /// steps are read from: its grantor's, else its program's.
-    #[inline]
-    pub(in crate::engine) fn grant_face(
-        &self,
-        stack_id: StackId,
-    ) -> Result<crate::engine::copiable_identity::ValuesKey, String> {
-        grant_face(self, stack_id)
-    }
-
     /// CR 707.2, 707.2b, 611.2c: the one recipient becomes a copy of
     /// `original`'s copiable values as they are now, with the resolving
     /// `entry`'s `exceptions` (CR 707.9); an original no longer on the
@@ -105,18 +95,6 @@ impl RulesTxn {
         source_block: u32,
     ) -> Result<(), String> {
         kernel_continuous(self, frame, verb, source_block)
-    }
-}
-
-#[inline]
-fn grant_face(
-    txn: &RulesTxn,
-    stack_id: StackId,
-) -> Result<crate::engine::copiable_identity::ValuesKey, String> {
-    let entry = txn.entry(stack_id)?;
-    match entry.kind.grantor_key() {
-        Some(key) => Ok(key),
-        None => entry.program_key(),
     }
 }
 
@@ -196,7 +174,7 @@ fn grant_step(
     is_step: impl Fn(&Verb) -> bool,
 ) -> Result<u32, String> {
     let step = txn
-        .face_definition(txn.grant_face(stack_id)?)?
+        .face_definition(txn.entry(stack_id)?.program_key()?)?
         .grant_steps()
         .into_iter()
         .position(|(_, step)| is_step(step))

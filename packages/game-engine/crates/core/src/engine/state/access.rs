@@ -275,10 +275,7 @@ fn program_face(txn: &RulesTxn, stack: &StackInstance) -> Option<copiable_identi
                 .ok(),
             EffectiveTriggerAbility::Intrinsic { .. } => stack.program_key().ok(),
         },
-        StackKind::Activated { .. } => match stack.kind.grantor_key() {
-            Some(grantor) => Some(grantor),
-            None => stack.program_key().ok(),
-        },
+        StackKind::Activated { .. } => stack.program_key().ok(),
     }
 }
 /// CR 113.7a: the labels of the face `program_for` reads, which an
