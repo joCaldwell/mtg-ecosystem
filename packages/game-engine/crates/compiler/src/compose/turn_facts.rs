@@ -677,6 +677,16 @@ pub(super) fn resolving(
                 &clause.comparison,
             )
         }
+        // CR 608.2h, 700.4: "if a creature died this turn", read as the
+        // step is performed.
+        C::ZoneChangeHistory(clause)
+            if clause.controller_at_move.is_none()
+                && clause.during == ast::PlayerFilterZoneChangeHistoryDuring::ThisTurn =>
+        {
+            return zone_change(clause, None, &|detail| {
+                unsupported("compose.control", detail)
+            });
+        }
         C::Attacked(_) if controller()? => return Ok(other(condition)),
         C::DamageHistory(_) => return Ok(other(condition)),
         _ => return Ok(None),
@@ -873,9 +883,28 @@ fn zone_change(
         (Some(who), None) => actor(who).ok_or_else(|| reject("controller_at_move"))?,
         (Some(_), Some(_)) => return Err(reject("controller_at_move")),
     };
-    let (from, to) =
+    let route =
         move_route(*event, from.as_deref(), to.as_deref()).ok_or_else(|| reject("route"))?;
-    let object = crate::operands::lower_event_filter(&subject.filter)?;
+    let query = move_count(window, route, &subject.filter, player, &reject)?;
+    count_occurrences(
+        query,
+        &subject.comparison,
+        controller_at_move.is_some() && player != HistoryPlayer::Controller,
+        &reject,
+    )
+    .map(Some)
+}
+
+/// CR 603.10a, 608.2h: the recorded moves along `route` of objects
+/// matching `object` as they last existed, under `player` at the move.
+fn move_count(
+    window: HistoryWindow,
+    (from, to): (HistoryZone, HistoryZone),
+    object: &ast::ObjectFilter,
+    player: HistoryPlayer,
+    reject: &dyn Fn(&str) -> Failure,
+) -> Result<HistoryQuery, Failure> {
+    let object = crate::operands::lower_event_filter(object)?;
     let event = HistoryEvent::Move {
         from,
         to,
@@ -884,13 +913,71 @@ fn zone_change(
     };
     let query = HistoryQuery::count(window, event, player);
     query.check().map_err(|error| reject(&error.to_string()))?;
-    count_occurrences(
-        query,
-        &subject.comparison,
-        controller_at_move.is_some() && player != HistoryPlayer::Controller,
-        &reject,
-    )
-    .map(Some)
+    Ok(query)
+}
+
+/// CR 700.4: "dies", or "put into a graveyard from the battlefield": a
+/// move from the battlefield to a graveyard. A printed destination owner
+/// must be `owner`.
+pub(crate) fn departure(
+    history: &ast::ObjectFilterZoneChangeHistory,
+    owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
+) -> bool {
+    use ast::ObjectFilterZoneChangeHistoryEvent as Event;
+    let from_battlefield = matches!(
+        history.from.as_deref(),
+        Some(ast::ObjectFilterZoneChangeHistoryFrom::ZoneRef(zone))
+            if zone.zone == ast::Zone::Battlefield
+                && zone.position.is_none()
+                && zone.depth.is_none()
+                && zone.owner.is_none()
+    );
+    let to_graveyard = match history.to.as_deref() {
+        None => history.event == Event::Dies,
+        Some(zone) => {
+            zone.zone == ast::Zone::Graveyard
+                && zone.position.is_none()
+                && zone.depth.is_none()
+                && (zone.owner.is_none() || zone.owner.as_deref() == owner)
+        }
+    };
+    matches!(history.event, Event::Dies | Event::PutIntoZone) && from_battlefield && to_graveyard
+}
+
+/// CR 608.2h, 700.4: "the number of [creatures] that died [under your
+/// control] this turn", one count of recorded departures read as the step
+/// is performed. `Ok(None)`: the filter counts no departures.
+pub(crate) fn departures(filter: &ast::ObjectFilter) -> Result<Option<kir::Amount>, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryEvent as Event;
+    let Some(history) = filter.zone_change_history.as_deref() else {
+        return Ok(None);
+    };
+    if filter.zone.is_some() || history.event == Event::Enters {
+        return Ok(None);
+    }
+    let reject = |detail: &str| {
+        crate::operands::operand("amount", format!("count:zone_change_history:{detail}"))
+    };
+    if !departure(
+        history,
+        Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any),
+    ) {
+        return Err(reject("route"));
+    }
+    let ast::LitThisTurn::ThisTurn = history.during;
+    // CR 608.2h: "under your control" names the controller at each move.
+    let player = match history.controller_at_move.as_deref() {
+        None => HistoryPlayer::Any,
+        Some(ast::PlayerRef::You(_)) => HistoryPlayer::Controller,
+        Some(_) => return Err(reject("controller_at_move")),
+    };
+    let mut object = filter.clone();
+    object.zone_change_history = None;
+    let route = (HistoryZone::Battlefield, HistoryZone::Graveyard);
+    let query = move_count(HistoryWindow::Turn, route, &object, player, &reject)?;
+    Ok(Some(kir::Amount::History {
+        query: Box::new(query),
+    }))
 }
 
 // CR 603.6a, 603.10a, 700.4: an arrival reads the new permanent and a
