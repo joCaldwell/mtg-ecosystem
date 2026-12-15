@@ -2117,7 +2117,7 @@ fn attack_defender_holds(
     }
 }
 
-/// CR 508.3c–d: evaluate the whole declaration, independently of how many
+/// CR 508.3a, c–d, 603.2c: evaluate the whole declaration, independently of how many
 /// separate attackers also cause ordinary attack triggers.
 fn attack_declaration_holds<'a>(
     pattern: &EventPattern,
@@ -2129,6 +2129,7 @@ fn attack_declaration_holds<'a>(
     let EventPattern::AttackDeclaration {
         player,
         attackers: pred,
+        including,
         cmp,
         count,
         defender,
@@ -2147,6 +2148,11 @@ fn attack_declaration_holds<'a>(
         return false;
     };
     if per_defender != grouped || !player_in(player, Some(*active), you) {
+        return false;
+    }
+    if let Some(required) = including
+        && !attackers.iter().any(|row| facts(&row.attacker, required))
+    {
         return false;
     }
     let matches = attackers

@@ -195,6 +195,9 @@ pub enum EventPattern {
     AttackDeclaration {
         player: PlayerExpr,
         attackers: Pred,
+        /// CR 508.3a, 603.2c: an attacker required in addition to the counted attackers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        including: Option<Pred>,
         cmp: Cmp,
         count: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -434,9 +437,6 @@ impl EventPattern {
             | Self::Attacks {
                 attacker: object, ..
             }
-            | Self::AttackDeclaration {
-                attackers: object, ..
-            }
             | Self::AttacksAlone { attacker: object }
             | Self::AttacksWithGreaterPower { attacker: object }
             | Self::AttacksUnblocked { attacker: object }
@@ -453,6 +453,16 @@ impl EventPattern {
             | Self::Blocks { blocker: object }
             | Self::BecomesBlocked { attacker: object }
             | Self::IsDealtDamage { object, .. } => f(object),
+            Self::AttackDeclaration {
+                attackers,
+                including,
+                ..
+            } => {
+                f(attackers);
+                if let Some(required) = including {
+                    f(required);
+                }
+            }
             Self::Cast { spell, target, .. } => {
                 f(spell);
                 f(target);
@@ -1568,6 +1578,8 @@ fn check_event_branches(
         }
     }
     if let EventPattern::AttackDeclaration {
+        attackers,
+        including,
         cmp,
         count,
         per_defender,
@@ -1577,6 +1589,16 @@ fn check_event_branches(
     {
         if *count == 0 || *cmp == Cmp::AtMost {
             return Err(KirError::Unaudited("attack declaration count".into()));
+        }
+        // CR 508.3a, 603.2c: the source must attack in this declaration
+        // and cannot itself satisfy any part of the count of other attackers.
+        if let Some(required) = including
+            && (*required != Pred::source()
+                || *per_defender
+                || defender.is_some()
+                || !excludes_source(attackers))
+        {
+            return Err(KirError::Unaudited("attack declaration inclusion".into()));
         }
         if *per_defender && defender.is_none() {
             return Err(KirError::Unaudited(
