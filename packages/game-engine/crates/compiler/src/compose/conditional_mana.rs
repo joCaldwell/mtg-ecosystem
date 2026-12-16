@@ -176,7 +176,7 @@ mod tests {
         let result = &row["faces"][0]["result"];
         let effects = result["abilities"][0]["effects"].as_array().unwrap();
         let attempt = |effects: &[Value]| {
-            let effects = Vec::<ast::Sentence>::deserialize(json!(effects)).unwrap();
+            let effects = ast::decode_sentences_value(json!(effects)).unwrap();
             lower(
                 &effects,
                 &[ast::Cost::TapSelf(Box::new(ast::CostTapSelf {}))],

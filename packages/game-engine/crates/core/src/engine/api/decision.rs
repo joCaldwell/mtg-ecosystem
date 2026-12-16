@@ -12,8 +12,6 @@ pub(in crate::engine) use selected::PendingInput;
 pub use selected::PendingInput;
 mod model;
 pub use model::*;
-#[cfg(test)]
-mod tests;
 
 use crate::engine::*;
 

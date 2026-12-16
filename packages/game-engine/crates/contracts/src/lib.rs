@@ -62,8 +62,8 @@ pub mod kir;
 mod strict_io;
 pub mod strict_value;
 pub use strict_io::{
-    JsonByteProof, strict_read_seekable, strict_read_seekable_for_build,
-    strict_read_seekable_verified,
+    BUFFER as STRICT_IO_BUFFER, JsonByteProof, strict_read_seekable,
+    strict_read_seekable_for_build, strict_read_seekable_verified,
 };
 
 /// The sole active Card IR schema accepted and emitted by the engine.
@@ -4058,63 +4058,5 @@ impl<'de> de::Visitor<'de> for UniqueJsonVisitor<'_> {
     }
     fn visit_unit<E: de::Error>(self) -> Result<UniqueJson, E> {
         Ok(UniqueJson)
-    }
-}
-
-#[cfg(test)]
-mod catalog_lookup_tests;
-#[cfg(test)]
-mod schema_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn card_types_ir_version_and_incremental_sha256_match_contracts() {
-        use std::io::Write;
-        assert!(
-            CardKind::CARD_TYPES
-                .iter()
-                .enumerate()
-                .all(|(i, k)| k.card_type_index() == i)
-        );
-        let listed = serde_json::to_value(schemars::schema_for!(CardKind)).unwrap()["enum"]
-            .as_array()
-            .unwrap()
-            .len();
-        assert_eq!(listed, CardKind::CARD_TYPES.len());
-        assert_eq!(
-            catalog_schema()["properties"]["schema_version"]["const"],
-            CURRENT_IR_VERSION
-        );
-        assert_eq!(
-            serde_json::to_value(schemars::schema_for!(Catalog)).unwrap()["properties"]["schema_version"]
-                ["const"],
-            CURRENT_IR_VERSION
-        );
-        for v in [0, CURRENT_IR_VERSION, 2] {
-            let c = Catalog {
-                schema_version: v,
-                rules_edition: RULES_EDITION.into(),
-                rules_sha256: RULES_SHA256.into(),
-                definitions: vec![],
-            };
-            assert_eq!(c.validate().is_ok(), v == CURRENT_IR_VERSION);
-        }
-        assert_eq!(Sha256Sink::new().finalize_hex(), sha256(b""));
-        let bytes = "前半🦀\n\"quoted\"\\suffix".repeat(5).into_bytes();
-        let exp = sha256(&bytes);
-        for w in [1, 63, 64, 65] {
-            let mut s = Sha256Sink::default();
-            assert_eq!(s.write(&[]).unwrap(), 0);
-            bytes.chunks(w).for_each(|c| s.write_all(c).unwrap());
-            s.flush().unwrap();
-            assert_eq!(s.finalize_hex(), exp);
-        }
-        let val = serde_json::json!({"z":["é\u{0301}","🦀"],"a":{"q":Quantity::from(-2),"n":null}});
-        let mut s = Sha256Sink::new();
-        serde_json::to_writer(&mut s, &val).unwrap();
-        assert_eq!(s.finalize_hex(), digest(&val).unwrap());
     }
 }

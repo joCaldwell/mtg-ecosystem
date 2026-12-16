@@ -87,14 +87,16 @@ pub struct CommittedPublications {
 /// Ready-only private pins. A read never creates a writer generation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ReadDescriptor {
+#[doc(hidden)]
+pub struct ReadDescriptor {
     pub generation: u64,
     pub bootstrap_sha256: String,
 }
 
 /// The committed head's worker record, from one caller-owned snapshot; None
 /// before the first commit.
-pub(crate) fn head_record(connection: &Connection) -> Result<Option<Value>, String> {
+#[doc(hidden)]
+pub fn head_record(connection: &Connection) -> Result<Option<Value>, String> {
     let sequence = head(connection)?.sequence;
     if sequence == 0 {
         return Ok(None);
@@ -914,7 +916,8 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
         tx.commit().map_err(error)?;
         Ok(result)
     }
-    pub(crate) fn read_descriptor(&self) -> Result<ReadDescriptor, String> {
+    #[doc(hidden)]
+    pub fn read_descriptor(&self) -> Result<ReadDescriptor, String> {
         Ok(ReadDescriptor {
             generation: self.generation,
             bootstrap_sha256: self.bootstrap_sha256()?,

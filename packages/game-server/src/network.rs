@@ -22,7 +22,8 @@ const IDLE_LIMIT: Duration = Duration::from_secs(30);
 
 pub struct LimitedListener {
     listener: TcpListener,
-    slots: Arc<Semaphore>,
+    #[doc(hidden)]
+    pub slots: Arc<Semaphore>,
 }
 impl LimitedListener {
     pub fn new(listener: TcpListener) -> io::Result<Self> {
@@ -124,36 +125,5 @@ impl Listener for LimitedListener {
     }
     fn local_addr(&self) -> io::Result<SocketAddr> {
         self.listener.local_addr()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn connection_lifetime_slots_bound_accept_and_release_on_drop() {
-        let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = socket.local_addr().unwrap();
-        let mut listener = LimitedListener::new(socket).unwrap();
-        let mut clients = Vec::new();
-        let mut accepted = Vec::new();
-        for _ in 0..CONNECTION_LIMIT {
-            clients.push(TcpStream::connect(address).await.unwrap());
-            accepted.push(listener.accept().await.0);
-        }
-        clients.push(TcpStream::connect(address).await.unwrap());
-        assert!(
-            tokio::time::timeout(Duration::from_millis(20), listener.accept())
-                .await
-                .is_err()
-        );
-        accepted.pop();
-        let (stream, _) = tokio::time::timeout(Duration::from_secs(1), listener.accept())
-            .await
-            .unwrap();
-        assert_eq!(listener.slots.available_permits(), 0);
-        drop(stream);
-        assert_eq!(listener.slots.available_permits(), 1);
     }
 }

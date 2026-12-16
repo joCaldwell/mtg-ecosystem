@@ -1,7 +1,7 @@
 //! Event witnesses identify what happened. The trigger invocation's event
 //! binding owns the captured objects, their frozen facts and their seat handles.
 use super::*;
-mod collect;
+pub mod collect;
 mod invariants;
 mod order_reads;
 mod placement;

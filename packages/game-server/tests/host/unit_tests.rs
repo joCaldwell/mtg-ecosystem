@@ -1,0 +1,3213 @@
+//! Unit tests consolidated from `mtg-server` library modules so `cargo test`
+//! compiles `mtg-server` once instead of building a second `--lib (test)` copy.
+
+fn fixture_catalog() -> mtg_contracts::Catalog {
+    static CATALOG: std::sync::OnceLock<mtg_contracts::Catalog> = std::sync::OnceLock::new();
+    CATALOG
+        .get_or_init(|| {
+            mtg_contracts::Catalog::read(include_str!(
+                "../../../game-engine/tests/fixtures/expected-match-ir.json"
+            ))
+            .unwrap()
+        })
+        .clone()
+}
+
+struct TempDir(std::path::PathBuf);
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&p).unwrap();
+        Self(p)
+    }
+}
+impl std::ops::Deref for TempDir {
+    type Target = std::path::Path;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+mod admission {
+    use mtg_core::match_profile;
+    use mtg_server::admission::*;
+
+    fn request(profile: &str) -> AdmissionRequest {
+        let p = match_profile(profile).unwrap();
+        AdmissionRequest {
+            version: 1,
+            operation: "admit".into(),
+            profile: profile.into(),
+            engine_build_id: mtg_server::ENGINE_BUILD.id.into(),
+            server_build_id: mtg_server::SERVER_BUILD_ID.clone(),
+            catalog_sha256: p.catalog_sha256.clone(),
+            decks: p.decks.clone().map(|deck| SeatDeck {
+                commanders: deck.commanders,
+                cards: deck.cards,
+                fill: false,
+            }),
+        }
+    }
+    fn verdicts(response: AdmissionResponse) -> Option<Vec<bool>> {
+        match response {
+            AdmissionResponse::Answered { seats, .. } => Some(
+                seats
+                    .iter()
+                    .map(|seat| matches!(seat, SeatAnswer::Admitted { .. }))
+                    .collect(),
+            ),
+            AdmissionResponse::Rejected { .. } => None,
+        }
+    }
+    #[test]
+    fn exact_hosted_decks_and_identity_fences() {
+        let profile = "commander-foundations-v1";
+        assert_eq!(verdicts(admit(request(profile))), Some(vec![true; 4]));
+        let mut changed = request(profile);
+        changed.engine_build_id.push('0');
+        assert_eq!(verdicts(admit(changed)), None);
+        let mut changed = request(profile);
+        changed.decks[1].cards[0].count = 0;
+        changed.decks[2].commanders = vec!["unknown".into()];
+        assert_eq!(
+            verdicts(admit(changed)),
+            Some(vec![true, false, false, true])
+        );
+    }
+}
+
+mod auth {
+
+    use mtg_server::auth::*;
+
+    #[test]
+    fn random_capabilities_are_seat_match_and_operator_scoped() {
+        let (mut hashes, secrets) = CredentialHashes::issue("a123").unwrap();
+        for (seat, token) in secrets.seats.iter().enumerate() {
+            assert_eq!(hashes.authenticate_seat(token), Some(seat as u8));
+            assert!(!hashes.authenticate_operator(token));
+        }
+        assert!(hashes.authenticate_operator(&secrets.operator));
+        assert!(hashes.authenticate_seat(&secrets.operator).is_none());
+        let (other, _) = CredentialHashes::issue("b456").unwrap();
+        for token in &secrets.seats {
+            assert!(other.authenticate_seat(token).is_none());
+        }
+        let serialized = serde_json::to_string(&hashes).unwrap();
+        for token in secrets
+            .seats
+            .iter()
+            .chain(std::iter::once(&secrets.operator))
+        {
+            assert!(!serialized.contains(token));
+        }
+        let (rotated, new) = hashes.rotate(1).unwrap();
+        assert!(rotated.authenticate_seat(&secrets.seats[1]).is_none());
+        assert_eq!(rotated.authenticate_seat(&new), Some(1));
+        assert_eq!(hashes.authenticate_seat(&secrets.seats[1]), Some(1));
+        hashes.revoke(2).unwrap();
+        assert!(hashes.authenticate_seat(&secrets.seats[2]).is_none());
+        assert!(hashes.rotate(4).is_err());
+        for token in [
+            "",
+            "secret",
+            &"A".repeat(64),
+            &"a".repeat(63),
+            &"a".repeat(65),
+        ] {
+            assert!(hashes.authenticate_seat(token).is_none());
+            assert!(!hashes.authenticate_operator(token));
+        }
+    }
+}
+
+mod autopilot {
+    use mtg_contracts::Color;
+
+    use mtg_core::{
+        Action, ActivatedAbilityIdentity, Answer, Candidate, ManaHint, ObjectHandle, Observation,
+        PlayerId, Reason, TurnStep,
+    };
+    use mtg_server::autopilot::*;
+    use mtg_server::protocol::{PassStops, PilotWhy, Verdict};
+
+    use serde_json::Value;
+
+    /// The host's verdicts on the moments in tests/pass-moments.json: rules,
+    /// the safety valve and a trigger-run yield; with mana in the pool it
+    /// holds a pass back until the seat asks, and logs what it answered.
+    #[test]
+    fn host_verdicts_on_the_pass_moments() {
+        let opening: Value = serde_json::from_str(include_str!(
+            "../../../game/fixtures/foundations-opening/opening-seat0.json"
+        ))
+        .unwrap();
+        let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
+        let mut observation: Observation =
+            serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
+        observation.view.turn_owner = PlayerId(1);
+        let opened = observation.decision.as_mut().unwrap();
+        opened.reason = Reason::Priority;
+        opened.candidates[0] = Candidate::Action {
+            action: Action::ActivateMana {
+                object: ObjectHandle("land".into()),
+            },
+        };
+        opened.candidates[1] = Candidate::Action {
+            action: Action::Pass,
+        };
+        let token = opened.id.clone();
+        for case in moments["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            observation.view.turn.step =
+                serde_json::from_value(case["step"].clone()).unwrap_or(TurnStep::End);
+            observation.view.combat =
+                serde_json::from_value(case["combat"].clone()).unwrap_or_default();
+            observation.view.stack = serde_json::from_value(case["stack"].clone()).unwrap();
+            let mut stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
+            stops.idle = case["idle"] == true;
+            stops.yields = serde_json::from_value(case["yields"].clone()).unwrap_or_default();
+            stops.rules = serde_json::from_value(case["rules"].clone()).unwrap_or_default();
+            stops.mutes = serde_json::from_value(case["mutes"].clone()).unwrap_or_default();
+            let pass = case["pass"].as_bool().unwrap();
+            // A cast in hand core marks short (CR 601.2g-h) is nothing to play.
+            let opened = observation.decision.as_mut().unwrap();
+            opened.mana_hint = (case["short_cast"] == true).then(|| ManaHint::ShortCasts {
+                candidates: vec![2],
+            });
+            opened.candidates.truncate(2);
+            if opened.mana_hint.is_some() {
+                opened.candidates.push(Candidate::Action {
+                    action: Action::Cast {
+                        card: ObjectHandle("bolt".into()),
+                    },
+                });
+            }
+            if case["activation"] == true {
+                opened.candidates.push(Candidate::Action {
+                    action: Action::ActivateAbility {
+                        object: ObjectHandle("v0-o1".into()),
+                        ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                    },
+                });
+            }
+            let mut pilot = Autopilot {
+                stops: Some(stops),
+                ..Autopilot::default()
+            };
+            let status = pilot.status(Some(&observation)).unwrap();
+            // The host offers the key it matches mutes against.
+            let mutes = &pilot.stops.as_ref().unwrap().mutes;
+            let offered: Vec<_> = status.abilities.iter().map(|a| a.key.clone()).collect();
+            assert_eq!(&offered, mutes, "{name}");
+            let verdict = status.open.unwrap();
+            assert_eq!(verdict.token, token, "{name}");
+            let passes = matches!(
+                verdict.verdict,
+                Verdict::Pass {
+                    floating: false,
+                    ..
+                }
+            );
+            assert_eq!(passes, pass, "{name}");
+            if name.starts_with("Pass all") {
+                assert_eq!(status.run, Some(2), "{name}");
+            }
+            // With mana in the seat's pool the pass waits for the seat.
+            let mut floating = observation.clone();
+            let seat = floating.view.viewer;
+            let player = floating.view.players.iter_mut().find(|p| p.player == seat);
+            let mana = &mut player.unwrap().emptying_mana;
+            mana.insert(Color::G, mtg_contracts::Quantity::from_u64(1));
+            let held = pilot.status(Some(&floating)).unwrap().open.unwrap().verdict;
+            assert_eq!(
+                matches!(held, Verdict::Pass { floating: true, .. }),
+                pass,
+                "{name}"
+            );
+            assert_eq!(pilot.answer(&floating), None, "{name}");
+            pilot.asked = Some(token.clone());
+            let answered = pilot.answer(&floating);
+            assert_eq!(answered.is_some(), pass, "{name}");
+            if let Some((_, Some(logged))) = answered {
+                pilot.record(logged);
+                let passed = pilot.status(Some(&observation)).unwrap().passed;
+                assert_eq!(passed.len(), 1, "{name}");
+                assert_eq!(passed[0].times, 1, "{name}");
+            }
+            // The same pilot at a later view of the turn.
+            if let Some(then) = case.get("then") {
+                observation.view.stack = serde_json::from_value(then["stack"].clone()).unwrap();
+                let open = pilot.status(Some(&observation)).unwrap().open.unwrap();
+                let passes = matches!(open.verdict, Verdict::Pass { .. });
+                assert_eq!(passes, then["pass"] == true, "{name}, then");
+            }
+        }
+    }
+
+    /// The host announces the one payable cost outcome outside Full control.
+    #[test]
+    fn host_announces_the_only_cost_outcome() {
+        let opening: Value = serde_json::from_str(include_str!(
+            "../../../game/fixtures/foundations-opening/opening-seat0.json"
+        ))
+        .unwrap();
+        let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
+        let mut observation: Observation =
+            serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
+        let decision = observation.decision.as_mut().unwrap();
+        decision.reason = Reason::ManaCostChoices;
+        decision.mana_hint = Some(ManaHint::CostOutcomes {
+            short: vec![0],
+            only: Some(1),
+        });
+        let stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
+        let mut pilot = Autopilot {
+            stops: Some(stops),
+            ..Autopilot::default()
+        };
+        let (answer, logged) = pilot.answer(&observation).unwrap();
+        assert_eq!(
+            answer,
+            Answer::Pick {
+                picks: vec![vec![1]]
+            }
+        );
+        assert_eq!(logged.unwrap().why, PilotWhy::Announce);
+        // After the seat's Back, the seat announces again itself.
+        pilot.backed = true;
+        assert_eq!(pilot.answer(&observation), None);
+        assert_eq!(pilot.answer(&observation), None);
+        pilot.skip = None;
+        pilot.stops.as_mut().unwrap().full = true;
+        assert_eq!(pilot.answer(&observation), None);
+    }
+}
+
+mod broker {
+    use mtg_server::broker::*;
+    use mtg_server::{
+        ipc::{WorkerCommand, WorkerReply},
+        protocol::{ExecutionStatus, SeatResume},
+    };
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+    use tokio::sync::{Notify, Semaphore, oneshot, watch};
+
+    use mtg_server::protocol::{CommandBody, CommandEnvelope, Counter};
+    fn submission(id: u64) -> WorkerCommand {
+        WorkerCommand::Submit {
+            seat: 0,
+            request: CommandEnvelope {
+                protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+                command_id: format!("{id:032x}"),
+                expected_revision: Counter::new(0),
+                command: CommandBody::Concede,
+            },
+        }
+    }
+    fn idle() -> Broker {
+        Broker {
+            queue: Arc::new(Mutex::new(Queue::default())),
+            notify: Arc::new(Notify::new()),
+            reader: Arc::new(Mutex::new(None)),
+            reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
+            host_admission: Arc::new(Semaphore::new(1)),
+            supervisor_admission: Arc::new(Semaphore::new(1)),
+            advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
+            heads: Arc::new(watch::Sender::new(Some([0; 4]))),
+            running: Arc::new(watch::Sender::new(false)),
+        }
+    }
+    #[tokio::test]
+    async fn queue_bounds_are_reversible_and_shutdown_rejects_unacknowledged_work() {
+        let broker = idle();
+        let mut receivers = Vec::new();
+        for id in 0..QUEUE_LIMIT {
+            receivers.push(broker.enqueue(submission(id as u64)).unwrap());
+        }
+        assert!(matches!(
+            broker.enqueue(submission(99)),
+            Err(BrokerError::Busy)
+        ));
+        broker.finish();
+        for receiver in receivers {
+            assert_eq!(
+                receiver.await.unwrap().unwrap_err(),
+                BrokerError::Unavailable
+            );
+        }
+        assert!(matches!(
+            broker.enqueue(submission(100)),
+            Err(BrokerError::Unavailable)
+        ));
+    }
+    #[tokio::test]
+    async fn cancellation_replaces_only_unsent_owner_command_and_shares_committed_result() {
+        let broker = idle();
+        let original = broker.enqueue(submission(7)).unwrap();
+        assert!(
+            broker
+                .cancel(1, &format!("{:032x}", 7))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let cancel = {
+            let broker = broker.clone();
+            tokio::spawn(async move { broker.cancel(0, &format!("{:032x}", 7)).await })
+        };
+        tokio::task::yield_now().await;
+        let item = broker.queue.lock().unwrap().requests.pop_front().unwrap();
+        assert!(matches!(
+            item.command,
+            WorkerCommand::CancelQueued { seat: 0, .. }
+        ));
+        assert!(
+            broker
+                .cancel(0, &format!("{:032x}", 7))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let result = WorkerReply::Submission {
+            result: mtg_server::protocol::SubmissionResult::Rejected {
+                command_id: format!("{:032x}", 7),
+                reason: mtg_server::protocol::RejectionReason::Cancelled,
+            },
+            status: ExecutionStatus::Waiting,
+            heads: [0; 4],
+        };
+        for sender in item.replies {
+            sender.send(Ok(result.clone())).unwrap();
+        }
+        assert_eq!(original.await.unwrap().unwrap(), result);
+        assert_eq!(cancel.await.unwrap().unwrap(), Some(result));
+    }
+    #[tokio::test]
+    async fn long_polls_wake_on_their_seats_commit_not_a_timer() {
+        let broker = idle();
+        let commit = |heads| {
+            broker.publish_heads(&WorkerReply::Advanced {
+                status: ExecutionStatus::Waiting,
+                heads,
+            })
+        };
+        let soon = || tokio::time::Instant::now() + Duration::from_millis(50);
+        let far = tokio::time::Instant::now() + Duration::from_secs(60);
+        let waiter = tokio::spawn({
+            let broker = broker.clone();
+            async move { broker.wait_beyond(1, 4, far).await }
+        });
+        // Another seat's commit, or this seat reaching (not passing) `after`.
+        commit([9, 4, 0, 0]);
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        commit([9, 5, 0, 0]);
+        assert_eq!(waiter.await.unwrap(), Ok(true));
+        assert_eq!(broker.wait_beyond(1, 4, soon()).await, Ok(true));
+        assert_eq!(broker.wait_beyond(1, 5, soon()).await, Ok(false));
+        // A woken poll lingers while automated seats act, not past them.
+        let mut status = ExecutionStatus::Waiting;
+        let running = |status| WorkerReply::Advanced {
+            status,
+            heads: [9, 6, 0, 0],
+        };
+        broker.observe(&mut status, &running(ExecutionStatus::Running));
+        let settling = tokio::spawn({
+            let broker = broker.clone();
+            async move { broker.settle(far).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!settling.is_finished());
+        broker.observe(&mut status, &running(ExecutionStatus::Waiting));
+        settling.await.unwrap();
+        broker.finish();
+        assert_eq!(
+            broker.wait_beyond(1, 5, far).await,
+            Err(BrokerError::Unavailable)
+        );
+    }
+    #[tokio::test]
+    async fn reader_admission_and_revocation_fail_closed_without_rules_queue_fallback() {
+        let f = super::resume_reader::Fixture::new();
+        let broker = idle();
+        let reader = f.reader();
+        *broker.reader.lock().unwrap() = Some(reader.clone());
+        let permits = broker
+            .reader_admission
+            .clone()
+            .acquire_many_owned(READER_LIMIT as u32)
+            .await
+            .unwrap();
+        assert_eq!(broker.resume(0).await, Err(BrokerError::Busy));
+        // The lifecycle's reads keep their reserved permit under a full house,
+        // and supervision keeps its own while the lifecycle holds that one.
+        assert!(broker.host_resume(0).await.is_ok());
+        let host = broker.host_permit().await.unwrap();
+        assert!(broker.supervise(0).await.is_ok());
+        drop(host);
+        assert!(broker.queue.lock().unwrap().requests.is_empty());
+        drop(permits);
+        assert!(broker.resume(0).await.is_ok());
+        // Fatal reply revokes before a caller can observe the reply; recovery
+        // cannot borrow the previous Ready even though dead/stopping are false.
+        let (sender, receiver) = oneshot::channel();
+        assert!(broker.expose_reply(
+            Ok(WorkerReply::Error {
+                code: mtg_server::ipc::WorkerErrorCode::Unavailable
+            }),
+            vec![sender]
+        ));
+        assert!(matches!(
+            receiver.await.unwrap(),
+            Ok(WorkerReply::Error { .. })
+        ));
+        assert!(!broker.queue.lock().unwrap().dead);
+        assert!(reader.read(0).is_err());
+        assert_eq!(broker.resume(0).await, Err(BrokerError::Unavailable));
+        *broker.reader.lock().unwrap() = Some(f.reader());
+        assert!(broker.resume(0).await.is_ok());
+        broker.stop();
+        assert_eq!(broker.resume(0).await, Err(BrokerError::Unavailable));
+    }
+    #[tokio::test]
+    async fn payment_advice_http_is_seat_bound_read_only_and_survives_restore() {
+        use mtg_server::{
+            auth::CredentialHashes,
+            http::{Host, HostedMatch},
+            protocol::{
+                PaymentAdvice, PaymentAdviceRequest, PaymentAdviceResponse, PlannedMana,
+                PublicManifest, ResumeState,
+            },
+            resume_reader::ResumeReader,
+            worker::Worker,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let catalog = super::fixture_catalog();
+        let config = mtg_core::MatchConfig::for_profile(
+            "commander-foundations-v1",
+            [3; 32],
+            mtg_core::PlayerId(0),
+        )
+        .unwrap();
+        let mut fixture = super::resume_reader::Fixture::new();
+        fixture.settle();
+        let request_at = |resume: SeatResume| {
+            let ResumeState::Available { observation } = resume.state else {
+                panic!("expected a committed offer");
+            };
+            PaymentAdviceRequest {
+                protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+                expected_revision: resume.next,
+                token: observation.decision.unwrap().id,
+                staged: vec![],
+            }
+        };
+        let opening = request_at(fixture.worker.resume(0).unwrap());
+        let (credentials, capabilities) = CredentialHashes::issue("a1").unwrap();
+        let broker = idle();
+        *broker.reader.lock().unwrap() = Some(fixture.reader());
+        let host = Host::new(vec![
+            HostedMatch::new(
+                credentials,
+                PublicManifest::new("a1".into(), catalog.clone(), &config).unwrap(),
+                broker.clone(),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = host.router_at(address).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let ask = |seat: Option<usize>, path: &'static str, body: String| {
+            let authorization = seat
+                .map(|seat| format!("Authorization: Bearer {}\r\n", capabilities.seats[seat]))
+                .unwrap_or_default();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+                    let request = format!(
+                        "POST {path} HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len(),
+                    );
+                    stream.write_all(request.as_bytes()).await.unwrap();
+                    let mut response = String::new();
+                    stream.read_to_string(&mut response).await.unwrap();
+                    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+                    let status = head.split_ascii_whitespace().nth(1).unwrap().parse::<u16>().unwrap();
+                    (status, body.to_owned())
+                }).await.unwrap()
+            }
+        };
+        let path = "/v1/matches/a1/payment-advice";
+        let (status, response) = ask(Some(0), path, serde_json::to_string(&opening).unwrap()).await;
+        assert_eq!(status, 200);
+        let opened: PaymentAdviceResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(opened.advice, PaymentAdvice::None);
+        let check = "/v1/matches/a1/draft-check";
+        let draft = serde_json::json!({
+            "protocol_version": opening.protocol_version, "expected_revision": opening.expected_revision,
+            "token": opening.token, "draft": {"answer": "pick", "picks": [[0]]}
+        }).to_string();
+        assert_eq!(ask(Some(1), check, draft.clone()).await.0, 409);
+        fixture.begin_first_cast();
+        assert_eq!(ask(Some(0), check, draft).await.0, 409);
+        let request = request_at(fixture.worker.resume(0).unwrap());
+        let body = serde_json::to_string(&request).unwrap();
+        assert_eq!(ask(None, path, body.clone()).await.0, 401);
+        assert_eq!(ask(Some(1), path, body.clone()).await.0, 409);
+        let wrong = PaymentAdviceRequest {
+            expected_revision: Counter::new(request.expected_revision.get() - 1),
+            ..request.clone()
+        };
+        assert_eq!(
+            ask(Some(0), path, serde_json::to_string(&wrong).unwrap())
+                .await
+                .0,
+            409
+        );
+        let wrong = PaymentAdviceRequest {
+            token: opening.token,
+            ..request.clone()
+        };
+        assert_eq!(
+            ask(Some(0), path, serde_json::to_string(&wrong).unwrap())
+                .await
+                .0,
+            409
+        );
+        assert_eq!(
+            ask(
+                Some(0),
+                path,
+                format!("{{\"protocol_version\":2,{}", &body[1..])
+            )
+            .await
+            .0,
+            400
+        );
+        assert_eq!(ask(Some(0), path, " ".repeat(8193)).await.0, 413);
+        assert_eq!(
+            ask(
+                Some(0),
+                "/v1/matches/a1/payment-advice?token=wrong",
+                body.clone()
+            )
+            .await
+            .0,
+            400
+        );
+        let state = |worker: &Worker| {
+            let views: Vec<_> = (0..4).map(|seat| worker.resume(seat).unwrap()).collect();
+            let pages: Vec<_> = (0..4)
+                .map(|seat| worker.stream_page(seat, 0, 32).unwrap().json)
+                .collect();
+            (
+                (
+                    worker.head().clone(),
+                    worker.state_sha256().unwrap(),
+                    serde_json::to_vec(&views).unwrap(),
+                ),
+                pages,
+            )
+        };
+        let record_bytes = |directory: &std::path::Path| {
+            rusqlite::Connection::open_with_flags(
+                directory.join("match.sqlite3"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap()
+            .prepare("SELECT body FROM records ORDER BY sequence")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+        };
+        let before = state(&fixture.worker);
+        let records = record_bytes(&fixture.directory);
+        let (status, response) = ask(Some(0), path, body.clone()).await;
+        assert_eq!(status, 200);
+        let result: PaymentAdviceResponse = serde_json::from_str(&response).unwrap();
+        let PaymentAdvice::Plan { activations, .. } = result.advice else {
+            panic!("the first Plains must fund this commander");
+        };
+        assert_eq!(result.revision, request.expected_revision);
+        assert_eq!(result.token, request.token);
+        assert_eq!(activations.len(), 1);
+        // Core judges the staged plan: unstaged, the advice fills it; staged, it covers.
+        let staged = result.staged.unwrap();
+        assert!(!staged.paid.covered && staged.projected.is_some_and(|p| p.covered));
+        let plains = PlannedMana {
+            source: activations[0].source.clone(),
+            option: activations[0].option,
+            output: activations[0].output,
+        };
+        assert_eq!(staged.fill, std::slice::from_ref(&plains));
+        let staging = PaymentAdviceRequest {
+            staged: vec![plains],
+            ..request.clone()
+        };
+        let (_, staged) = ask(Some(0), path, serde_json::to_string(&staging).unwrap()).await;
+        let result: PaymentAdviceResponse = serde_json::from_str(&staged).unwrap();
+        assert!(
+            result
+                .staged
+                .is_some_and(|s| s.paid.covered && s.fill.is_empty())
+        );
+
+        // Stress the work bound at the committed-read boundary. Extend only
+        // the callback's owned projection. The journal and publication stay real.
+        let exhausted = broker
+            .advise(0, {
+                let catalog = catalog.clone();
+                let request = request.clone();
+                move |mut resume| {
+                    let ResumeState::Available { observation } = &mut resume.state else {
+                        panic!("expected a committed payment");
+                    };
+                    let offered = observation
+                        .view
+                        .objects
+                        .iter()
+                        .find(|row| row.zone == mtg_core::Zone::Battlefield)
+                        .unwrap()
+                        .clone();
+                    for index in 0..10_000 {
+                        let mut row = offered.clone();
+                        row.handle = mtg_core::ObjectHandle(format!("test-public-{index}"));
+                        observation.view.objects.push(row);
+                    }
+                    PaymentAdviceResponse::for_publication(&catalog, request, resume)
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(exhausted.map(|r| r.advice), Some(PaymentAdvice::None));
+        assert_eq!(before, state(&fixture.worker));
+        assert_eq!(records, record_bytes(&fixture.directory));
+
+        // Reopen the same durable match and install a new committed reader.
+        broker.revoke_reader();
+        drop(fixture.worker);
+        let recovered =
+            Worker::recover(&fixture.directory, catalog, "a1", std::time::Instant::now()).unwrap();
+        // Recovery restores every seat's full view. Live animation events
+        // on the earlier stream pages are deliberately absent after replay.
+        assert_eq!(before.0, state(&recovered).0);
+        *broker.reader.lock().unwrap() = Some(Arc::new(
+            ResumeReader::open(
+                &fixture.directory,
+                &fixture.root,
+                recovered.identity().clone(),
+                recovered.read_descriptor().unwrap(),
+                mtg_server::resume_reader::Liveness::open(std::process::id()).unwrap(),
+            )
+            .unwrap(),
+        ));
+        assert_eq!(ask(Some(0), path, body).await, (200, response));
+        assert_eq!(records, record_bytes(&fixture.directory));
+        server.abort();
+    }
+}
+
+mod bulk {
+    use mtg_contracts::{
+        Catalog,
+        bulk_catalog::{BulkProvenance, write_provenance_canonical},
+        sha256,
+    };
+    use mtg_server::bulk::*;
+    use std::fs;
+
+    #[test]
+    fn streaming_provenance_index_matches_bulk_attach() {
+        let full = super::fixture_catalog();
+        let mut detached = full.clone();
+        let sidecar = BulkProvenance::detach(&mut detached);
+        let dir = std::env::temp_dir().join(format!("mtg-pidx-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let prov_path = dir.join("provenance.json");
+        let mut prov_bytes = Vec::new();
+        write_provenance_canonical(&full, &mut prov_bytes).unwrap();
+        fs::write(&prov_path, &prov_bytes).unwrap();
+        let prov_sha = sha256(&prov_bytes);
+
+        let entries = scan_provenance_offsets(
+            &prov_path,
+            prov_bytes.len() as u64,
+            &prov_sha,
+            full.definitions.len(),
+        )
+        .unwrap();
+        let index = ProvenanceIndex {
+            provenance_bytes: prov_bytes.len() as u64,
+            entries,
+        };
+        let mut subset = Catalog {
+            definitions: detached.definitions.iter().step_by(2).cloned().collect(),
+            ..detached.clone()
+        };
+        let mut expected = subset.clone();
+        sidecar.attach_projection(&mut expected).unwrap();
+        index
+            .attach_projection(&dir, &mut subset, &detached)
+            .unwrap();
+        assert_eq!(subset, expected);
+
+        let mut bad = prov_bytes.clone();
+        bad[0] = b' ';
+        fs::write(&prov_path, &bad).unwrap();
+        assert!(
+            scan_provenance_offsets(
+                &prov_path,
+                prov_bytes.len() as u64,
+                &prov_sha,
+                full.definitions.len()
+            )
+            .is_err()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+mod codec {
+    use mtg_server::codec::*;
+
+    use mtg_server::protocol::CommandExecutionStatus;
+    #[test]
+    fn tagged_unit_rows_reject_fields_that_serde_otherwise_drops() {
+        assert!(exact::<CommandExecutionStatus>(r#"{"status":"pending"}"#).is_ok());
+        assert!(exact::<CommandExecutionStatus>(r#"{"status":"pending","ignored":true}"#).is_err());
+        assert!(
+            exact::<CommandExecutionStatus>(r#"{"status":"pending","status":"pending"}"#).is_err()
+        );
+    }
+}
+
+mod delivery {
+    use axum::http::{HeaderMap, Method, header};
+    use mtg_contracts::sha256;
+    use mtg_server::delivery::*;
+    use std::fs;
+    struct Scratch(super::TempDir);
+    impl Scratch {
+        fn new() -> Self {
+            Self(super::TempDir::new("mtg-delivery"))
+        }
+        fn put(&self, name: &str, bytes: &[u8]) {
+            fs::write(self.0.join(name), bytes).unwrap();
+        }
+    }
+    #[test]
+    fn origin_requires_exact_host_and_same_origin_and_rejects_rebinding() {
+        let policy = OriginPolicy::new("127.0.0.1:18741".parse().unwrap()).unwrap();
+        let mut h = HeaderMap::new();
+        assert!(!policy.permits(&h));
+        h.insert("host", "127.0.0.1:18741".parse().unwrap());
+        assert!(policy.permits(&h));
+        for origin in [
+            "null",
+            "https://evil.example",
+            "http://localhost:18741",
+            "http://127.0.0.1:18742",
+        ] {
+            h.insert("origin", origin.parse().unwrap());
+            assert!(!policy.permits(&h));
+        }
+        h.insert("origin", "http://127.0.0.1:18741".parse().unwrap());
+        assert!(policy.permits(&h));
+        h.append("origin", "http://127.0.0.1:18741".parse().unwrap());
+        assert!(!policy.permits(&h));
+        h.remove("origin");
+        h.insert("sec-fetch-site", "cross-site".parse().unwrap());
+        assert!(!policy.permits(&h));
+        h.remove("sec-fetch-site");
+        h.insert("host", "evil.example:18741".parse().unwrap());
+        assert!(!policy.permits(&h));
+        for addr in ["0.0.0.0:123", "127.0.0.2:123", "127.0.0.1:0"] {
+            assert!(OriginPolicy::new(addr.parse().unwrap()).is_err());
+        }
+        let p = OriginPolicy::new("[::1]:80".parse().unwrap()).unwrap();
+        h.insert("host", "[::1]".parse().unwrap());
+        h.insert("origin", "http://[::1]".parse().unwrap());
+        assert!(p.permits(&h));
+    }
+    #[test]
+    fn public_bundle_is_allowlisted_pinned_bounded_and_snapshotted() {
+        let dir = Scratch::new();
+        let registry = Scratch::new();
+        fs::create_dir(dir.0.join("assets")).unwrap();
+        dir.put("index.html", b"<html>public</html>");
+        dir.put("assets/app.js", b"export {};");
+        dir.put("operator.json", b"secret");
+        let manifest = serde_json::json!({"bundle_version":1,"files":[{"path":"index.html","sha256":sha256(b"<html>public</html>")},{"path":"assets/app.js","sha256":sha256(b"export {};")}]});
+        let bytes = serde_json::to_vec(&manifest).unwrap();
+        dir.put("client-assets.json", &bytes);
+        let loaded = Delivery::load_bundle(&dir.0, &sha256(&bytes), &registry.0).unwrap();
+        for path in SPA_PATHS {
+            assert!(loaded.response(path, &Method::GET).is_some());
+        }
+        for path in [
+            "/operator.json",
+            "/client-assets.json",
+            "/assets/app.js.map",
+            "/../operator.json",
+            "/%2e%2e/operator.json",
+            "/unknown",
+        ] {
+            assert!(loaded.response(path, &Method::GET).is_none());
+        }
+        assert_eq!(
+            loaded
+                .response("/assets/app.js", &Method::HEAD)
+                .unwrap()
+                .headers()[header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
+        dir.put("index.html", b"changed");
+        assert!(Delivery::load_bundle(&dir.0, &sha256(&bytes), &registry.0).is_err());
+        assert_eq!(&*loaded.assets["/"].bytes, b"<html>public</html>");
+        dir.put("index.html", b"<html>public</html>");
+        fs::remove_file(dir.0.join("assets/app.js")).unwrap();
+        std::os::unix::fs::symlink(dir.0.join("operator.json"), dir.0.join("assets/app.js"))
+            .unwrap();
+        assert!(Delivery::load_bundle(&dir.0, &sha256(&bytes), &registry.0).is_err());
+        assert!(Delivery::load_bundle(&dir.0, &sha256(&bytes), &dir.0).is_err());
+        assert!(pinned(&dir.0.join("operator.json"), &sha256(b"secret"), 2).is_err());
+        for path in [
+            "assets/../../secret.js",
+            "assets/file.json",
+            "assets/file.db",
+            "assets/.env.js",
+            "assets/file.js.map",
+            "assets/file.svg",
+            "catalog.json",
+            "bootstrap.json",
+        ] {
+            assert!(media(path).is_none());
+        }
+    }
+}
+
+mod http {
+    use axum::{
+        Router,
+        http::StatusCode,
+        middleware::{self},
+        routing::get,
+    };
+    use mtg_server::delivery::OriginPolicy;
+    use mtg_server::http::*;
+
+    use tokio::sync::watch;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[tokio::test]
+    async fn a_new_poll_replaces_the_held_one() {
+        let owner = watch::Sender::new(0);
+        let held = replaceable(&owner, std::future::pending());
+        let next = replaceable(&owner, async { response(StatusCode::OK, "{}".into()) });
+        let (held, next) = tokio::join!(held, next);
+        assert_eq!(held.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(next.status(), StatusCode::OK);
+    }
+    #[tokio::test]
+    async fn delivery_boundary_enforces_security_and_bounded_errors_over_http() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = Router::new()
+            .route("/", get(|| async { response(StatusCode::OK, "{}".into()) }))
+            .route(
+                "/v1/read",
+                get(|| async { response(StatusCode::OK, "{}".into()) }),
+            )
+            .fallback(|| async { failure(StatusCode::NOT_FOUND) })
+            .layer(middleware::from_fn_with_state(
+                OriginPolicy::new(address).unwrap(),
+                browser_boundary,
+            ));
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        for (target, host, origin, status) in [
+            ("/", address.to_string(), None, 200),
+            ("/", "rebind.invalid".into(), None, 403),
+            ("/", address.to_string(), Some("null"), 403),
+            ("/", address.to_string(), Some("http://evil.example"), 403),
+            ("/%2e%2e/operator.json", address.to_string(), None, 400),
+            ("/operator.json", address.to_string(), None, 404),
+            ("/assets/no.js", address.to_string(), None, 404),
+        ] {
+            let mut connection = tokio::net::TcpStream::connect(address).await.unwrap();
+            let extra = origin
+                .map(|v| format!("Origin: {v}\r\n"))
+                .unwrap_or_default();
+            connection
+                .write_all(
+                    format!(
+                        "GET {target} HTTP/1.1\r\nHost: {host}\r\n{extra}Connection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let mut raw = String::new();
+            connection.read_to_string(&mut raw).await.unwrap();
+            assert!(raw.starts_with(&format!("HTTP/1.1 {status}")), "{raw}");
+            assert!(raw.contains("cache-control: no-store\r\n"));
+            assert!(raw.contains("content-security-policy: default-src 'none'"));
+            assert!(!raw.contains("access-control-allow-origin"));
+            assert!(raw.contains("x-content-type-options: nosniff"));
+            if status != 200 {
+                assert!(raw.ends_with("{\"error\":\"request_failed\"}"));
+            }
+        }
+        task.abort();
+        let _ = task.await;
+    }
+}
+
+mod ipc {
+
+    use mtg_server::ipc::*;
+
+    use std::io::{self, Read};
+
+    #[test]
+    fn framing_roundtrip_fragmentation_and_clean_eof() {
+        let value = RequestFrame {
+            ipc_version: 1,
+            request_id: 1,
+            command: WorkerCommand::Advance,
+        };
+        struct Fragments<'a>(&'a [u8]);
+        impl Read for Fragments<'_> {
+            fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+                let n = b.len().min(self.0.len()).min(1);
+                b[..n].copy_from_slice(&self.0[..n]);
+                self.0 = &self.0[n..];
+                Ok(n)
+            }
+        }
+        let bytes = encode(&value).unwrap();
+        let mut input = Fragments(&bytes);
+        assert_eq!(
+            read_frame::<_, RequestFrame>(&mut input).unwrap(),
+            Some(value)
+        );
+        assert_eq!(read_frame::<_, RequestFrame>(&mut input).unwrap(), None);
+    }
+    #[test]
+    fn frame_limits_torn_data_duplicate_and_unknown_fields_reject() {
+        for bytes in [
+            vec![0],
+            vec![0, 0, 0],
+            vec![0, 0, 0, 2, b'{'],
+            (MAX_FRAME_BYTES as u32 + 1).to_be_bytes().to_vec(),
+            vec![0, 0, 0, 0],
+        ] {
+            assert!(read_frame::<_, RequestFrame>(&mut &bytes[..]).is_err());
+        }
+        for body in [
+            br#"{"ipc_version":1,"request_id":1,"command":{"command":"advance"},"extra":true}"#
+                .as_slice(),
+            br#"{"ipc_version":1,"ipc_version":1,"request_id":1,"command":{"command":"advance"}}"#,
+            br#"{"ipc_version":1,"request_id":1,"command":{"command":"advance","extra":true}}"#,
+        ] {
+            assert!(decode::<RequestFrame>(body).is_err());
+        }
+        assert!(encode(&"x".repeat(MAX_FRAME_BYTES)).is_err());
+    }
+}
+
+mod lifecycle {
+    use mtg_core::match_profile;
+    use mtg_server::lifecycle::*;
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+
+    fn binding() -> Binding {
+        let p = match_profile("commander-foundations-v1").unwrap();
+        Binding {
+            version: 1,
+            generation: 0,
+            id: "a".repeat(32),
+            profile: p.name.clone(),
+            engine_build_id: mtg_server::ENGINE_BUILD.id.into(),
+            server_build_id: mtg_server::SERVER_BUILD_ID.clone(),
+            catalog_sha256: p.catalog_sha256.clone(),
+            deck_sha256: "b".repeat(64),
+            decks: p.decks.clone(),
+            human_origin: "http://127.0.0.1:8787".into(),
+        }
+    }
+    #[test]
+    fn lifecycle_exact_identity_and_whole_pod_admission() {
+        assert!(check(&binding()).is_ok());
+        let mut b = binding();
+        b.engine_build_id.push('0');
+        assert!(check(&b).is_err());
+        let mut b = binding();
+        b.server_build_id.push('0');
+        assert!(check(&b).is_err());
+        let mut b = binding();
+        b.catalog_sha256.push('0');
+        assert!(check(&b).is_err());
+        let mut b = binding();
+        b.decks[3].cards[0].count = 0;
+        assert!(check(&b).is_err());
+        let mut b = binding();
+        b.id = "../bad".into();
+        assert!(check(&b).is_err());
+    }
+    #[test]
+    fn lifecycle_stop_generations_fence_old_ensure_but_allow_explicit_recovery() {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "mtg-lifecycle-fence-{}",
+            bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        ));
+        private_dir(&path).unwrap();
+        let alive = AtomicBool::new(true);
+        assert!(!fenced(&path, &alive, 0));
+        stop(&path).unwrap();
+        assert!(fenced(&path, &alive, 0));
+        assert!(!fenced(&path, &alive, 1));
+        stop(&path).unwrap();
+        assert!(fenced(&path, &alive, 1));
+        assert!(!fenced(&path, &alive, 2));
+        alive.store(false, Ordering::SeqCst);
+        assert!(fenced(&path, &alive, 2));
+        assert_eq!(
+            fs::metadata(path.join("generation.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+}
+
+mod network {
+    use axum::serve::Listener;
+    use mtg_server::network::*;
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+
+    #[tokio::test]
+    async fn connection_lifetime_slots_bound_accept_and_release_on_drop() {
+        let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let mut listener = LimitedListener::new(socket).unwrap();
+        let mut clients = Vec::new();
+        let mut accepted = Vec::new();
+        for _ in 0..CONNECTION_LIMIT {
+            clients.push(TcpStream::connect(address).await.unwrap());
+            accepted.push(listener.accept().await.0);
+        }
+        clients.push(TcpStream::connect(address).await.unwrap());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), listener.accept())
+                .await
+                .is_err()
+        );
+        accepted.pop();
+        let (stream, _) = tokio::time::timeout(Duration::from_secs(1), listener.accept())
+            .await
+            .unwrap();
+        assert_eq!(listener.slots.available_permits(), 0);
+        drop(stream);
+        assert_eq!(listener.slots.available_permits(), 1);
+    }
+}
+
+mod policy {
+
+    use mtg_core::{Answer, JointRule, Shape, Slot};
+    use mtg_server::policy::*;
+
+    #[test]
+    fn scripted_cancels_a_payment_that_keeps_rewinding() {
+        use serde_json::json;
+        let opening = include_str!("../../../game/fixtures/foundations-opening/opening-seat0.json");
+        let mut fixture: serde_json::Value = serde_json::from_str(opening).unwrap();
+        let o = &mut fixture["resume"]["state"]["observation"];
+        o["decision"]["reason"] = json!({"reason": "mana"});
+        o["decision"]["cancel"] = true.into();
+        o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "activate_mana", "object": "prism"}}]);
+        let mut seats = Seats::scripted(Automation::parse("0@0").unwrap());
+        let mut answer = |sources: serde_json::Value| {
+            o["decision"]["shape"] = json!({"shape": "pay", "cost": {"generic": "0", "colored": ["U"]}, "pool": {"unrestricted": {}},
+                "step": {"step": "produce", "sources": sources, "tap_payers": [], "tapped": [], "equivalent": false}});
+            let observation = serde_json::from_value(o.clone()).unwrap();
+            let v = serde_json::to_value(seats.decide(0, &observation, 0).unwrap()).unwrap();
+            v["pay"].get("step").unwrap_or(&v["answer"]).clone()
+        };
+        let (s, n) = (json!([{"candidate": 0, "options": []}]), json!([]));
+        for _ in 0..PAY_FINISHES {
+            assert_eq!(
+                [answer(s.clone()), answer(n.clone())],
+                ["activate", "finish"]
+            );
+        }
+        assert_eq!([answer(n), answer(s)], ["cancel", "cancel"]);
+    }
+    // Two targets that must differ (CR 115.3): each slot's first candidate
+    // collides, so the alternatives start with a distinct pair.
+    #[test]
+    fn alternatives_satisfy_joint_rules_the_minimum_pick_breaks() {
+        let slot = Slot {
+            role: mtg_core::SlotRole::Choice,
+            subject: None,
+            allowed: vec![0, 1],
+            min: 1,
+            max: 1,
+            repeat: false,
+        };
+        let shape = Shape::Pick {
+            slots: vec![slot.clone(), slot],
+            rules: vec![JointRule::Distinct { slots: vec![0, 1] }],
+        };
+        assert_eq!(
+            alternatives(&shape)[0],
+            Answer::Pick {
+                picks: vec![vec![0], vec![1]]
+            }
+        );
+    }
+}
+
+mod process {
+    use mtg_server::process::*;
+    use mtg_server::{
+        ipc::{self, WorkerReady},
+        protocol::ExecutionStatus,
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn timeouts_and_property_mismatches_fail_closed() {
+        assert_eq!(duration(Duration::ZERO), Err(BridgeError::InvalidTimeout));
+        assert_eq!(
+            duration(Duration::from_secs(121)),
+            Err(BridgeError::InvalidTimeout)
+        );
+        assert!(duration(MAX_TIMEOUT).is_ok());
+        let ready = WorkerReady {
+            identity: ipc::WorkerIdentity {
+                match_id: "a1".into(),
+                engine_build_id: "a".repeat(64),
+                server_build_id: "b".repeat(64),
+                catalog_sha256: "b".repeat(64),
+                profile_sha256: "c".repeat(64),
+            },
+            pid: 123,
+            limits: ipc::KernelLimits {
+                cgroup: "/not-a-real-worker".into(),
+                memory_max: ipc::MEMORY_MAX,
+                memory_swap_max: 0,
+                tasks_max: 32,
+            },
+            status: ExecutionStatus::Running,
+            heads: [0; 4],
+            read: mtg_server::store::ReadDescriptor {
+                generation: 1,
+                bootstrap_sha256: "a".repeat(64),
+            },
+        };
+        for properties in [
+            "MemoryMax=4294967296\n",
+            "MemoryMax=1\nMemorySwapMax=0\nTasksMax=32\nMainPID=123\nControlGroup=/not-a-real-worker\n",
+            "MemoryMax=1\nMemoryMax=1\n",
+        ] {
+            assert_eq!(
+                verify_properties(properties, &ready),
+                Err(BridgeError::Isolation)
+            );
+        }
+    }
+    #[test]
+    fn owner_drop_revokes_reader_even_after_process_cleanup() {
+        let f = super::resume_reader::Fixture::new();
+        let reader = f.reader();
+        assert!(reader.read(0).is_ok());
+        // Already-cleaned handles take the real Drop path without launching or
+        // controlling any unit. A separately cloned reader must still revoke.
+        let process = WorkerProcess {
+            child: None,
+            input: None,
+            output: None,
+            unit: String::new(),
+            ready: WorkerReady {
+                identity: f.worker.identity().clone(),
+                pid: std::process::id(),
+                limits: ipc::KernelLimits {
+                    cgroup: "/not-a-real-worker".into(),
+                    memory_max: ipc::MEMORY_MAX,
+                    memory_swap_max: 0,
+                    tasks_max: ipc::TASKS_MAX,
+                },
+                status: ExecutionStatus::Running,
+                heads: [0; 4],
+                read: f.worker.read_descriptor().unwrap(),
+            },
+            status: ExecutionStatus::Running,
+            next_id: 1,
+            usable: false,
+            cleaned: true,
+            resume_reader: reader.clone(),
+        };
+        drop(process);
+        assert!(reader.read(0).is_err());
+    }
+}
+
+mod protocol {
+
+    use mtg_server::protocol::*;
+
+    use serde_json::Value;
+
+    use serde_json::json;
+    fn command(response: Value) -> Value {
+        json!({"protocol_version":mtg_server::protocol::PROTOCOL_VERSION,"command_id":"0123456789abcdef0123456789abcdef","expected_revision":"0","command":{"kind":"decision","token":"viewer-token","answer":response}})
+    }
+    #[test]
+    fn resume_schema_rejects_extra_fields_versions_and_size_is_inclusive() {
+        let mut resume = SeatResume {
+            protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+            match_id: "a1".into(),
+            viewer: mtg_core::PlayerId(0),
+            engine_build_id: "e".into(),
+            server_build_id: "s".into(),
+            catalog_sha256: "c".into(),
+            profile: "commander-foundations-v1".into(),
+            next: Counter::new(u64::MAX),
+            state: ResumeState::Pending,
+            lifecycle: None,
+            outcome: None,
+        };
+        let validator = jsonschema::draft7::options()
+            .build(&serde_json::to_value(resume_schema()).unwrap())
+            .unwrap();
+        let original = serde_json::to_value(&resume).unwrap();
+        validator.validate(&original).unwrap();
+        for field in ["seed", "profile_sha256", "viewer_revision", "work"] {
+            let mut invalid = original.clone();
+            invalid[field] = json!(0);
+            assert!(!validator.is_valid(&invalid));
+        }
+        let mut invalid = original.clone();
+        invalid["protocol_version"] = json!(1);
+        assert!(!validator.is_valid(&invalid));
+        let mut invalid = original;
+        invalid["state"]["observation"] = json!(null);
+        assert!(!validator.is_valid(&invalid));
+        let length = checked_resume(&resume).unwrap().len();
+        resume
+            .match_id
+            .push_str(&"x".repeat(MAX_RESUME_BYTES - length));
+        assert_eq!(checked_resume(&resume).unwrap().len(), MAX_RESUME_BYTES);
+        resume.match_id.push('x');
+        assert!(checked_resume(&resume).is_err());
+    }
+    #[test]
+    fn command_boundary_rejects_duplicates_unknown_fields_and_protocol_mismatch() {
+        let decoder = CommandDecoder::new().unwrap();
+        let base = command(json!({"answer":"pick","picks":[[0]]}));
+        decoder.decode(&base.to_string()).unwrap();
+        let mut extra = base.clone();
+        extra["command"]["answer"]["seed"] = json!(1);
+        assert!(decoder.decode(&extra.to_string()).is_err());
+        let mut extra = base.clone();
+        extra["command"]["extra"] = json!(1);
+        assert!(decoder.decode(&extra.to_string()).is_err());
+        let duplicate = base.to_string().replace(
+            "\"answer\":\"pick\"",
+            "\"answer\":\"order\",\"answer\":\"pick\"",
+        );
+        assert!(decoder.decode(&duplicate).is_err());
+        let mut wrong = base.clone();
+        wrong["protocol_version"] = json!(1);
+        assert!(decoder.decode(&wrong.to_string()).is_err());
+        let mut wrong = base.clone();
+        wrong["command_id"] = json!("short");
+        assert!(decoder.decode(&wrong.to_string()).is_err());
+        let mut wrong = base.clone();
+        wrong["expected_revision"] = json!(0);
+        assert!(decoder.decode(&wrong.to_string()).is_err());
+        let mut wrong = base.clone();
+        wrong["command"]["kind"] = json!("raw_receipt");
+        assert!(decoder.decode(&wrong.to_string()).is_err());
+        assert!(decoder.decode(&" ".repeat(MAX_COMMAND_BYTES + 1)).is_err());
+    }
+    #[test]
+    fn counters_are_exact_canonical_strings_and_overflow_is_explicit() {
+        for n in [0, 1, JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_INTEGER + 1, u64::MAX] {
+            let counter = Counter::new(n);
+            let encoded = serde_json::to_string(&counter).unwrap();
+            assert_eq!(encoded, format!("\"{n}\""));
+            assert_eq!(serde_json::from_str::<Counter>(&encoded).unwrap(), counter);
+        }
+        for invalid in ["01", "-0", "+1", " 1", "1 ", "1.0", "18446744073709551616"] {
+            assert!(serde_json::from_value::<Counter>(json!(invalid)).is_err());
+        }
+        assert!(Counter::new(u64::MAX).checked_next().is_err());
+        let schema = serde_json::to_value(schema::<Counter>(false)).unwrap();
+        let validator = jsonschema::draft7::options().build(&schema).unwrap();
+        for text in [
+            "0",
+            "1",
+            "9999999999999999999",
+            "10000000000000000000",
+            "18446744073709551614",
+            "18446744073709551615",
+        ] {
+            assert!(validator.is_valid(&json!(text)), "{text}");
+        }
+        for text in [
+            "01",
+            "-1",
+            "18446744073709551616",
+            "18446744073709551619",
+            "18446744073709551620",
+            "18446744073709552000",
+            "19000000000000000000",
+            "99999999999999999999",
+        ] {
+            assert!(!validator.is_valid(&json!(text)), "{text}");
+        }
+    }
+}
+
+mod recovery_hashes {
+    use mtg_core::Game;
+    use mtg_server::recovery_hashes::*;
+    use mtg_server::store::Head;
+    use std::{
+        sync::Arc,
+        thread::{self},
+    };
+
+    use mtg_core::{MatchConfig, PlayerId, Prepared};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn game() -> Game {
+        Game::new(
+            Prepared::admit_pod(
+                super::fixture_catalog(),
+                MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap(),
+            )
+            .unwrap(),
+        )
+    }
+    fn job(game: &Game, sequence: u64) -> AfterHashJob {
+        AfterHashJob {
+            expected: Head {
+                sequence,
+                boundary: game.rule_boundary(),
+                state_sha256: Some(game.state_digest().unwrap()),
+            },
+            game: game.fork(),
+        }
+    }
+    fn pool(process: Processor) -> AfterHashPool {
+        AfterHashPool::start(process, |_, task| {
+            thread::Builder::new()
+                .spawn(task)
+                .map_err(|e| e.to_string())
+        })
+        .unwrap()
+    }
+    fn counted(count: Arc<AtomicUsize>) -> Processor {
+        Arc::new(move |job| {
+            count.fetch_add(1, Ordering::SeqCst);
+            actual_hash(job)
+        })
+    }
+    #[test]
+    fn every_record_in_full_and_partial_batches_is_actually_hashed_even_if_state_identical() {
+        let game = game();
+        for length in [0, 1, 5, 6, 7, 12, 13] {
+            let count = Arc::new(AtomicUsize::new(0));
+            let mut pool = pool(counted(count.clone()));
+            for index in 1..=length {
+                pool.enqueue(job(&game, index)).unwrap();
+                assert!(pool.pending.len() <= BATCH_SIZE);
+                if index % 6 == 0 {
+                    pool.barrier().unwrap();
+                }
+            }
+            pool.finish().unwrap();
+            assert_eq!(
+                count.load(Ordering::SeqCst),
+                usize::try_from(length).unwrap()
+            );
+        }
+    }
+    #[test]
+    fn failed_hash_identity_digest_panic_and_disconnect_all_fail_closed_and_join() {
+        let game = game();
+        for variant in 0..6 {
+            let count = Arc::new(AtomicUsize::new(0));
+            let process: Processor = {
+                let count = count.clone();
+                Arc::new(move |job| {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    if job.expected.sequence != 2 {
+                        return actual_hash(job);
+                    }
+                    if variant == 4 {
+                        panic!("injected hash panic");
+                    }
+                    if variant == 5 {
+                        return Processed::Disconnected;
+                    }
+                    let Processed::Complete(mut result) = actual_hash(job) else {
+                        unreachable!()
+                    };
+                    match variant {
+                        0 => result.sequence += 1,
+                        1 => result.boundary += 1,
+                        2 => result.digest = Ok("0".repeat(64)),
+                        3 => result.digest = Err("injected serialization failure".into()),
+                        _ => unreachable!(),
+                    }
+                    Processed::Complete(result)
+                })
+            };
+            let mut pool = pool(process);
+            for sequence in 1..=3 {
+                pool.enqueue(job(&game, sequence)).unwrap();
+            }
+            assert!(pool.barrier().is_err());
+            assert!(pool.stopped);
+            assert!(
+                pool.lanes
+                    .iter()
+                    .all(|lane| lane.input.is_none() && lane.thread.is_none())
+            );
+            assert_eq!(count.load(Ordering::SeqCst), 3);
+            assert!(pool.enqueue(job(&game, 4)).is_err());
+            assert!(pool.finish().is_err());
+        }
+    }
+}
+
+mod resume_reader {
+
+    use mtg_server::resume_reader::*;
+    use mtg_server::{
+        protocol::PROTOCOL_VERSION,
+        store::{self},
+    };
+    use rusqlite::Connection;
+    use std::{
+        fs::{self},
+        os::unix::fs::PermissionsExt,
+        path::PathBuf,
+        sync::{Arc, atomic::Ordering},
+    };
+
+    use mtg_server::{
+        protocol::{ExecutionStatus, ResumeState},
+        worker::{Worker, WorkerPhase},
+    };
+    use std::sync::atomic::AtomicU64;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    pub(super) struct Fixture {
+        pub root: PathBuf,
+        pub directory: PathBuf,
+        pub worker: Worker,
+        _cleanup: FixtureRoot,
+    }
+    impl Fixture {
+        pub(super) fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "mtg-resume-reader-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let directory = root.join("matches/a1/worker");
+            for path in [&root, &root.join("matches"), &root.join("matches/a1")] {
+                fs::create_dir(path).unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let worker = Worker::create(
+                &directory,
+                catalog(),
+                mtg_core::MatchConfig::for_profile(
+                    "commander-foundations-v1",
+                    [3; 32],
+                    mtg_core::PlayerId(0),
+                )
+                .unwrap(),
+                "a1",
+                std::time::Instant::now(),
+            )
+            .unwrap();
+            Self {
+                _cleanup: FixtureRoot(root.clone()),
+                root,
+                directory,
+                worker,
+            }
+        }
+        pub(super) fn settle(&mut self) {
+            for _ in 0..1000 {
+                if !matches!(self.worker.host_state().phase, WorkerPhase::Running) {
+                    return;
+                }
+                self.worker.advance(self.worker.test_clock()).unwrap();
+            }
+            panic!("bounded worker settle");
+        }
+        pub(super) fn reader(&self) -> Arc<ResumeReader> {
+            Arc::new(
+                ResumeReader::open(
+                    &self.directory,
+                    &self.root,
+                    self.worker.identity().clone(),
+                    self.worker.read_descriptor().unwrap(),
+                    Liveness::open(std::process::id()).unwrap(),
+                )
+                .unwrap(),
+            )
+        }
+        pub(super) fn begin_first_cast(&mut self) {
+            use mtg_core::{Action, Candidate, Flag, Reason};
+            for id in 1..=32 {
+                self.settle();
+                let (seat, commitment, observation) = (0..4)
+                    .find_map(|seat| {
+                        let resume = self.worker.resume(seat).unwrap();
+                        let ResumeState::Available { observation } = resume.state else {
+                            return None;
+                        };
+                        observation.decision.as_ref()?;
+                        Some((seat, resume.next, observation))
+                    })
+                    .expect("acting seat");
+                let decision = observation.decision.as_ref().unwrap();
+                if matches!(decision.reason, Reason::Mana { source: None }) {
+                    assert_eq!(seat, 0);
+                    return;
+                }
+                let candidate = match decision.reason {
+                    Reason::OpeningHand { .. } => Some(Candidate::Flag { flag: Flag::Keep }),
+                    // CR 103.6: take no opening-hand action.
+                    Reason::OpeningHandAction => None,
+                    Reason::Priority => decision
+                        .candidates
+                        .iter()
+                        .find(|row| matches!(row, Candidate::Action { action: Action::PlayLand { .. } }))
+                        .or_else(|| decision.candidates.iter().find(|row|
+                            matches!(row, Candidate::Action { action: Action::Cast { card } }
+                                if observation.view.objects.iter().any(|object|
+                                    &object.handle == card && matches!(object.zone, mtg_core::Zone::Command { .. })
+                                )
+                            )
+                        ))
+                        .cloned()
+                        .or(Some(Candidate::Action { action: Action::Pass })),
+                    _ => panic!("unexpected opening decision"),
+                };
+                let answer = candidate.map_or(
+                    mtg_core::Answer::Pick {
+                        picks: vec![vec![]],
+                    },
+                    |candidate| decision.pick_one(&candidate).unwrap(),
+                );
+                self.worker
+                    .submit(
+                        seat,
+                        mtg_server::protocol::CommandEnvelope {
+                            protocol_version: PROTOCOL_VERSION,
+                            command_id: format!("{id:032x}"),
+                            expected_revision: commitment,
+                            command: mtg_server::protocol::CommandBody::Decision {
+                                token: decision.id.clone(),
+                                answer,
+                            },
+                        },
+                        self.worker.test_clock(),
+                    )
+                    .unwrap();
+            }
+            panic!("opening spell payment not offered");
+        }
+        fn sql(&self) -> Connection {
+            Connection::open(self.directory.join("match.sqlite3")).unwrap()
+        }
+    }
+    struct FixtureRoot(PathBuf);
+    impl Drop for FixtureRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn catalog() -> mtg_contracts::Catalog {
+        super::fixture_catalog()
+    }
+    fn append_lifecycle(sql: &Connection, status: ExecutionStatus) {
+        for seat in 0..4 {
+            let cursor: i64 = sql
+                .query_row(
+                    "SELECT cursor FROM viewer_heads WHERE seat=?1",
+                    [seat],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let cursor = u64::try_from(cursor + 1).unwrap();
+            let page = mtg_server::protocol::StreamPage {
+                protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+                entries: vec![mtg_server::protocol::StreamEntry {
+                    cursor: mtg_server::protocol::Counter::new(cursor),
+                    publication: mtg_server::protocol::Publication::Lifecycle {
+                        status: status.clone(),
+                    },
+                }],
+                next: mtg_server::protocol::Counter::new(cursor),
+                has_more: false,
+            };
+            sql.execute(
+                "INSERT INTO latest VALUES(?1,'lifecycle',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
+                rusqlite::params![
+                    seat,
+                    i64::try_from(cursor).unwrap(),
+                    mtg_contracts::canonical(&page.entries[0].publication).unwrap()
+                ],
+            )
+            .unwrap();
+            sql.execute(
+                "UPDATE viewer_heads SET cursor=?2 WHERE seat=?1",
+                rusqlite::params![seat, i64::try_from(cursor).unwrap()],
+            )
+            .unwrap();
+        }
+    }
+    #[test]
+    fn fresh_snapshot_never_publishes_uncommitted_transition_or_rollback() {
+        let mut f = Fixture::new();
+        f.settle();
+        let reader = f.reader();
+        let prior = reader.read(0).unwrap();
+        let mut sql = f.sql();
+        let tx = sql.transaction().unwrap();
+        append_lifecycle(&tx, ExecutionStatus::Faulted);
+        assert_eq!(reader.read(0).unwrap(), prior);
+        tx.rollback().unwrap();
+        assert_eq!(reader.read(0).unwrap(), prior);
+        let tx = sql.transaction().unwrap();
+        append_lifecycle(&tx, ExecutionStatus::Finished);
+        // Add the actual typed outcome in the same transaction as the cursor
+        // and lifecycle. Neither it nor a new token may escape before commit.
+        for seat in 0..4 {
+            let cursor: i64 = tx
+                .query_row(
+                    "SELECT cursor FROM viewer_heads WHERE seat=?1",
+                    [seat],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let page = mtg_server::protocol::StreamPage {
+                protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+                next: mtg_server::protocol::Counter::new((cursor + 1) as u64),
+                has_more: false,
+                entries: vec![mtg_server::protocol::StreamEntry {
+                    cursor: mtg_server::protocol::Counter::new((cursor + 1) as u64),
+                    publication: mtg_server::protocol::Publication::Outcome {
+                        result: mtg_server::protocol::RulesResult::Draw,
+                    },
+                }],
+            };
+            tx.execute(
+                "INSERT INTO latest VALUES(?1,'outcome',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
+                rusqlite::params![
+                    seat,
+                    cursor + 1,
+                    mtg_contracts::canonical(&page.entries[0].publication).unwrap()
+                ],
+            )
+            .unwrap();
+            tx.execute(
+                "UPDATE viewer_heads SET cursor=?2 WHERE seat=?1",
+                rusqlite::params![seat, cursor + 1],
+            )
+            .unwrap();
+        }
+        for seat in 0..4 {
+            let mut next = f.worker.resume(seat).unwrap();
+            let ResumeState::Available { observation } = &mut next.state else {
+                panic!("committed view");
+            };
+            observation.view.turn.number += 1;
+            let cursor: i64 = tx
+                .query_row(
+                    "SELECT cursor FROM viewer_heads WHERE seat=?1",
+                    [seat],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let page = mtg_server::protocol::StreamPage {
+                protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+                next: mtg_server::protocol::Counter::new((cursor + 1) as u64),
+                has_more: false,
+                entries: vec![mtg_server::protocol::StreamEntry {
+                    cursor: mtg_server::protocol::Counter::new((cursor + 1) as u64),
+                    publication: mtg_server::protocol::Publication::ViewReplaced {
+                        observation: observation.clone(),
+                        events: None,
+                    },
+                }],
+            };
+            tx.execute(
+                "INSERT INTO latest VALUES(?1,'view_replaced',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
+                rusqlite::params![
+                    seat,
+                    cursor + 1,
+                    mtg_contracts::canonical(&page.entries[0].publication).unwrap()
+                ],
+            )
+            .unwrap();
+            tx.execute(
+                "UPDATE viewer_heads SET cursor=?2 WHERE seat=?1",
+                rusqlite::params![seat, cursor + 1],
+            )
+            .unwrap();
+        }
+        assert_eq!(reader.read(0).unwrap(), prior);
+        // Commit exactly between the production snapshot's pin verification
+        // and its publication queries. Removing that transaction exposes new
+        // rows here and fails this prior-snapshot oracle.
+        let pinned = reader
+            .reader
+            .lock()
+            .unwrap()
+            .read_snapshot(0, || tx.commit().unwrap())
+            .unwrap();
+        assert_eq!(
+            assemble_resume(f.worker.identity(), f.worker.profile(), 0, pinned).unwrap(),
+            prior
+        );
+        let new = reader.read(0).unwrap();
+        assert_eq!(new, f.worker.resume(0).unwrap());
+        let ResumeState::Available {
+            observation: new_view,
+        } = &new.state
+        else {
+            panic!("new view");
+        };
+        let ResumeState::Available {
+            observation: prior_view,
+        } = &prior.state
+        else {
+            panic!("prior view");
+        };
+        assert_eq!(new_view.view.turn.number, prior_view.view.turn.number + 1);
+        assert_eq!(new.next.get(), prior.next.get() + 3);
+        assert_eq!(new.lifecycle, Some(ExecutionStatus::Finished));
+        assert_eq!(new.outcome, Some(mtg_server::protocol::RulesResult::Draw));
+    }
+    #[test]
+    fn wrong_viewer_unknown_fields_and_oversized_private_publications_reject() {
+        for mutation in 0..3 {
+            let mut f = Fixture::new();
+            f.settle();
+            let reader = f.reader();
+            let sql = f.sql();
+            let (cursor, body): (i64, String) = sql
+                .query_row(
+                    "SELECT cursor,body FROM latest WHERE seat=0 AND kind='view_replaced'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            let mut body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            match mutation {
+                0 => body["observation"]["view"]["viewer"] = 1.into(),
+                1 => body["private_override"] = true.into(),
+                _ => body["oversized"] = "x".repeat(store::MAX_VIEW_BYTES).into(),
+            }
+            sql.execute(
+                "UPDATE latest SET body=?1 WHERE seat=0 AND cursor=?2",
+                rusqlite::params![body.to_string(), cursor],
+            )
+            .unwrap();
+            assert!(reader.read(0).is_err(), "mutation {mutation}");
+            assert!(f.worker.resume(0).is_err());
+            assert!(reader.read(1).is_ok());
+        }
+    }
+    #[test]
+    fn reader_never_creates_missing_files_or_accepts_replaced_or_nonprivate_files() {
+        for mutation in 0..7 {
+            let f = Fixture::new();
+            let reader = f.reader();
+            let db = f.directory.join("match.sqlite3");
+            let target = f.directory.join(match mutation {
+                0 => "match.sqlite3",
+                1 => "match.sqlite3-wal",
+                2 => "match.sqlite3-shm",
+                _ => "match.sqlite3",
+            });
+            match mutation {
+                0..=2 => fs::remove_file(&target).unwrap(),
+                3 => fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap(),
+                4 => {
+                    fs::rename(&db, f.directory.join("saved-db")).unwrap();
+                    std::os::unix::fs::symlink("saved-db", &db).unwrap();
+                }
+                5 => fs::hard_link(&db, f.directory.join("hardlink-db")).unwrap(),
+                _ => {
+                    fs::rename(&db, f.directory.join("saved-db")).unwrap();
+                    fs::copy(f.directory.join("saved-db"), &db).unwrap();
+                }
+            }
+            assert!(reader.read(0).is_err(), "mutation {mutation}");
+            if mutation <= 2 {
+                assert!(
+                    CommittedReader::open(
+                        &f.directory,
+                        &f.root,
+                        f.worker.read_descriptor().unwrap()
+                    )
+                    .is_err()
+                );
+                assert!(!target.exists(), "read must never recreate missing file");
+            }
+        }
+        let f = Fixture::new();
+        fs::set_permissions(f.root.join("matches"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            CommittedReader::open(&f.directory, &f.root, f.worker.read_descriptor().unwrap())
+                .is_err()
+        );
+    }
+}
+
+mod views {
+
+    use mtg_server::protocol::ViewChanges;
+    use serde_json::Value;
+    use serde_json::json;
+
+    /// Applies changes the way a client does (protocol.rs `ViewChanges`).
+    pub(super) fn apply(base: &mut Value, changes: &ViewChanges) {
+        let top = base.as_object_mut().unwrap();
+        changes.remove.iter().for_each(|key| drop(top.remove(key)));
+        top.extend(changes.set.clone());
+        let view = top.get_mut("view").unwrap().as_object_mut().unwrap();
+        changes
+            .view_remove
+            .iter()
+            .for_each(|key| drop(view.remove(key)));
+        view.extend(changes.view_set.clone());
+        let rows = view.get_mut("objects").unwrap().as_array_mut().unwrap();
+        rows.retain(|row| !changes.removed_objects.iter().any(|h| row["handle"] == **h));
+        for row in &changes.objects {
+            match rows.iter_mut().find(|old| old["handle"] == row["handle"]) {
+                Some(old) => *old = row.clone(),
+                None => rows.push(row.clone()),
+            }
+        }
+        if let Some(order) = &changes.object_order {
+            rows.sort_by_key(|row| order.iter().position(|h| row["handle"] == **h));
+        }
+    }
+
+    #[test]
+    fn a_live_full_view_carries_the_advance_events_and_its_resume_form_none() {
+        let at = |turn: u32| json!({"view": {"viewer": 0, "turn": {"number": turn}}});
+        let look = json!({"kind": "revealed", "player": 1, "from": {"zone": "hand", "owner": 1},
+            "cards": ["oracle"], "looked": true});
+        let events = vec![serde_json::from_value(look.clone()).unwrap()];
+        let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let e = mtg_server::views::Encoded::view(
+            Some(&at(1)),
+            &at(2),
+            &at(2).to_string(),
+            "",
+            Some(events),
+        );
+        let (wire, latest) = e.map(|e| (read(&e.wire), read(&e.latest))).unwrap();
+        assert!(wire["kind"] == "view_replaced" && wire["events"] == json!([look]));
+        assert!(latest.get("events").is_none() && latest["observation"] == wire["observation"]);
+        let none = mtg_server::views::Encoded::view(
+            None,
+            &at(2),
+            &at(2).to_string(),
+            "",
+            Some(Vec::new()),
+        )
+        .unwrap();
+        assert_eq!(read(&none.wire)["events"], json!([]));
+        let unknown =
+            mtg_server::views::Encoded::view(None, &at(2), &at(2).to_string(), "", None).unwrap();
+        assert!(read(&unknown.wire).get("events").is_none());
+    }
+}
+
+mod worker {
+    use mtg_contracts::{Catalog, canonical, digest};
+    use mtg_core::{Answer, Budget, CoreInputIdentity, Game, MatchConfig, PlayerId};
+    use mtg_server::codec::exact as strict_read;
+    use mtg_server::protocol::{
+        CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus,
+        Publication, RejectionReason, RulesResult, SubmissionResult,
+    };
+    use mtg_server::recent::Recent;
+    use mtg_server::recovery_hashes::{AfterHashPool, BATCH_SIZE};
+    use mtg_server::store::Head;
+
+    use mtg_server::worker::*;
+
+    use std::{
+        fs::OpenOptions,
+        io::Write,
+        path::{Path, PathBuf},
+        time::{Duration, Instant},
+    };
+    struct Temp(super::TempDir);
+    impl Temp {
+        fn new() -> Self {
+            Self(super::TempDir::new("mtg-worker"))
+        }
+        fn pod(&self) -> PathBuf {
+            self.0.0.join("pod")
+        }
+    }
+    fn catalog() -> Catalog {
+        super::fixture_catalog()
+    }
+    fn create() -> (Temp, Worker) {
+        let temp = Temp::new();
+        let worker = Worker::create(
+            &temp.pod(),
+            catalog(),
+            MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap(),
+            "a1",
+            Instant::now(),
+        )
+        .unwrap();
+        (temp, worker)
+    }
+    fn now(worker: &Worker) -> Instant {
+        worker.last_sample.unwrap()
+    }
+    fn settle(worker: &mut Worker) {
+        for _ in 0..1000 {
+            if !matches!(worker.host.phase, WorkerPhase::Running) {
+                return;
+            }
+            worker.advance(now(worker)).unwrap();
+        }
+        panic!("worker progress limit");
+    }
+    fn decision(worker: &Worker) -> (u8, mtg_core::Decision<mtg_core::Viewer>) {
+        for seat in 0..4u8 {
+            if let Some(request) = observe(&worker.game, seat).unwrap().decision {
+                return (seat, request);
+            }
+        }
+        panic!("no ready request")
+    }
+    fn request(worker: &Worker, seat: u8, id: u64, body: CommandBody) -> CommandEnvelope {
+        CommandEnvelope {
+            protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+            command_id: format!("{id:032x}"),
+            expected_revision: Counter::new(worker.host.viewer_cursors[usize::from(seat)]),
+            command: body,
+        }
+    }
+    fn keep(worker: &Worker, id: u64) -> (u8, CommandEnvelope) {
+        let (seat, r) = decision(worker);
+        assert!(matches!(r.reason, mtg_core::Reason::OpeningHand { .. }));
+        (
+            seat,
+            request(
+                worker,
+                seat,
+                id,
+                CommandBody::Decision {
+                    token: r.id.clone(),
+                    answer: r
+                        .pick_one(&mtg_core::Candidate::Flag {
+                            flag: mtg_core::Flag::Keep,
+                        })
+                        .unwrap(),
+                },
+            ),
+        )
+    }
+
+    fn mutate_record(directory: &Path, mutate: impl FnOnce(&mut serde_json::Value)) {
+        let db = rusqlite::Connection::open(directory.join("match.sqlite3")).unwrap();
+        let body: String = db
+            .query_row("SELECT body FROM records WHERE sequence=1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&body).unwrap();
+        mutate(&mut value);
+        db.execute(
+            "UPDATE records SET body=?1 WHERE sequence=1",
+            [canonical(&value).unwrap()],
+        )
+        .unwrap();
+    }
+    #[test]
+    fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
+        use mtg_server::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats, Threaded};
+        struct Slow(Scripted);
+        impl SeatPolicy for Slow {
+            fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
+                std::thread::sleep(Duration::from_millis(30));
+                self.0.decide(input)
+            }
+        }
+        struct Broken;
+        impl SeatPolicy for Broken {
+            fn decide(&mut self, _: &PolicyInput<'_>) -> Result<Answer, String> {
+                Err("broken".into())
+            }
+        }
+        let (temp, mut worker) = create();
+        let automation = Automation {
+            seats: [false, true, true, true],
+            pace: Duration::ZERO,
+        };
+        worker.set_automation(
+            Seats::scripted(automation)
+                .with_policy(
+                    1,
+                    Box::new(Threaded::spawn(Slow(Scripted::default()))),
+                    Duration::from_millis(2),
+                )
+                .with_policy(2, Box::new(Broken), Duration::from_millis(50)),
+        );
+        // Seat 0 follows its stream as a client does: each change rebuilds
+        // the digest it names, within one turn; each turn starts full.
+        let (mut cursor, mut view, mut changed, mut turns) = (0, None, 0, vec![]);
+        let mut follow = |worker: &Worker| loop {
+            let page = worker.stream_page(0, cursor, 32).unwrap().decode().unwrap();
+            for entry in page.entries {
+                match entry.publication {
+                    Publication::ViewReplaced { observation, .. } => {
+                        turns.push(observation.view.turn.number);
+                        view = Some(serde_json::to_value(observation).unwrap());
+                    }
+                    Publication::ViewChanged {
+                        changes, digest, ..
+                    } => {
+                        let view = view.as_mut().unwrap();
+                        super::views::apply(view, &changes);
+                        assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
+                        assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
+                        changed += 1;
+                    }
+                    _ => {}
+                }
+            }
+            cursor = page.next.get();
+            if !page.has_more {
+                return view.clone().unwrap();
+            }
+        };
+        let mut human = Scripted::default();
+        let mut status = worker.step(Instant::now(), Worker::advance).unwrap();
+        for id in 0..60 {
+            while matches!(status, ExecutionStatus::Running) {
+                status = worker.step(Instant::now(), Worker::advance).unwrap();
+            }
+            follow(&worker);
+            // Only the human seat is ever left to act.
+            assert!(matches!(status, ExecutionStatus::Waiting));
+            assert_eq!(worker.host.ready, [true, false, false, false]);
+            let observation = observe(&worker.game, 0).unwrap();
+            let token = observation.decision.as_ref().unwrap().id.clone();
+            let input = PolicyInput {
+                seat: 0,
+                observation: &observation,
+                seed: 0,
+                deadline: Instant::now(),
+            };
+            let answer = human.decide(&input).unwrap();
+            let request = request(&worker, 0, id, CommandBody::Decision { token, answer });
+            assert!(matches!(
+                worker.submit(0, request, Instant::now()).unwrap(),
+                SubmissionResult::Accepted { .. }
+            ));
+            status = ExecutionStatus::Running;
+        }
+        let mtg_server::protocol::ResumeState::Available { observation } =
+            worker.resume(0).unwrap().state
+        else {
+            panic!("committed view")
+        };
+        assert_eq!(follow(&worker), serde_json::to_value(observation).unwrap());
+        assert!(changed > 0 && turns.windows(2).any(|pair| pair[0] < pair[1]));
+        // The scripted seat plays: lands reach its battlefield.
+        assert!(
+            observe(&worker.game, 3)
+                .unwrap()
+                .view
+                .objects
+                .iter()
+                .any(|o| {
+                    o.controller == PlayerId(3)
+                        && o.zone == mtg_core::Zone::Battlefield
+                        && o.characteristics
+                            .as_ref()
+                            .is_some_and(|c| c.kind == mtg_contracts::CardKind::Land)
+                })
+        );
+        // Automated answers are ordinary durable records.
+        let head = worker.head.clone();
+        drop(worker);
+        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.head, head);
+        // A crash inside a step drops the whole step: recovery is back at
+        // the previous step's digested head.
+        let mut worker = recovered;
+        let all = Automation::parse("0123@0").unwrap();
+        worker.set_automation(Seats::scripted(all));
+        worker.store.begin_batch().unwrap();
+        worker.automate().unwrap();
+        assert!(worker.head.sequence > head.sequence + 1);
+        drop(worker);
+        let mut worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(worker.head, head);
+        // A seat answering past the streak limit in one step pauses the match.
+        worker.streak_limit = 1;
+        worker.set_automation(Seats::scripted(all));
+        while worker.step(Instant::now(), Worker::advance).unwrap() == ExecutionStatus::Running {}
+        let stalled = PauseReason::AutomationFailed;
+        assert_eq!(worker.host.phase, WorkerPhase::Paused { reason: stalled });
+    }
+    #[test]
+    fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
+        use mtg_server::policy::{Automation, Seats};
+        let temp = Temp::new();
+        let mut config =
+            MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap();
+        config.profile = mtg_core::HOSTED_DYNAMIC_PROFILE.into();
+        // The match catalog is exactly the decks' cards.
+        let mut projection = catalog();
+        projection.definitions.retain(|d| {
+            config
+                .decks
+                .iter()
+                .flat_map(|deck| &deck.cards)
+                .any(|row| row.oracle_id == d.oracle_id)
+        });
+        let mut worker = Worker::create(
+            &temp.pod(),
+            projection.clone(),
+            config,
+            "a1",
+            Instant::now(),
+        )
+        .unwrap();
+        worker.set_automation(Seats::scripted(Automation {
+            seats: [true; 4],
+            pace: Duration::ZERO,
+        }));
+        let turn = |worker: &Worker| observe(&worker.game, 0).map_or(0, |o| o.view.turn.number);
+        for _ in 0..10_000 {
+            if turn(&worker) > 4 {
+                break;
+            }
+            worker.step(Instant::now(), Worker::advance).unwrap();
+        }
+        assert!(turn(&worker) > 4);
+        let head = worker.head.clone();
+        drop(worker);
+        let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.head, head);
+    }
+    /// Hold Main 1 and every stack object for the human.
+    fn main_pilot() -> mtg_server::protocol::AutopilotRequest {
+        use mtg_core::TurnStep;
+        use mtg_server::protocol::{AutopilotRequest, PassStops, StackRule};
+        AutopilotRequest {
+            protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+            stops: Some(PassStops {
+                own: vec![TurnStep::PrecombatMain],
+                others: vec![],
+                stack: StackRule::Always,
+                attacked: false,
+                idle: false,
+                full: false,
+                yields: vec![],
+                rules: vec![],
+                mutes: vec![],
+            }),
+            pay: None,
+            answer: None,
+        }
+    }
+    #[test]
+    fn stale_autopilot_answer_does_not_install_its_yield() {
+        use mtg_server::protocol::{PassYield, YieldUntil};
+        let (_temp, mut worker) = create();
+        settle(&mut worker);
+        let (seat, keep) = keep(&worker, 1);
+        worker.set_autopilot(seat, main_pilot()).unwrap();
+        let mut late = main_pilot();
+        late.answer = worker.open_decision(seat);
+        late.stops.as_mut().unwrap().yields.push(PassYield {
+            at: late.answer.clone(),
+            until: YieldUntil::Next { turn: 1 },
+        });
+        worker.submit(seat, keep, now(&worker)).unwrap();
+        settle(&mut worker);
+        worker.set_autopilot(seat, late).unwrap();
+        assert!(worker.autopilot_status(seat).unwrap().yields.is_empty());
+    }
+    #[test]
+    fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
+        use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
+        use mtg_core::{Reason, TurnStep};
+        use mtg_server::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats};
+        use mtg_server::protocol::AutoPay;
+        let (_temp, mut worker) = create();
+        worker.set_automation(Seats::scripted(Automation {
+            seats: [false, true, true, true],
+            pace: Duration::ZERO,
+        }));
+        // Every step ends at its bound, so each can publish.
+        worker.step_budget = Duration::ZERO;
+        let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
+            let mut paying = false;
+            let mut request = main_pilot();
+            request.pay = pay;
+            let status = worker
+                .step(Instant::now(), |worker, _| {
+                    paying = worker.set_autopilot(0, request)?;
+                    Ok(worker.host_state().phase.execution_status())
+                })
+                .unwrap();
+            (status, paying)
+        };
+        let run = |worker: &mut Worker, mut status: ExecutionStatus| {
+            for _ in 0..10_000 {
+                if !matches!(status, ExecutionStatus::Running) {
+                    return status;
+                }
+                status = worker.step(Instant::now(), Worker::advance).unwrap();
+                // One stop: no committed step, bounded ones included, shows
+                // the human an empty-stack priority but its Main 1.
+                if let mtg_server::protocol::ResumeState::Available { observation: o } =
+                    worker.resume(0).unwrap().state
+                    && o.view.stack.is_empty()
+                    && o.decision
+                        .is_some_and(|d| matches!(d.reason, Reason::Priority))
+                {
+                    let turn = (o.view.turn.step, o.view.turn_owner);
+                    assert_eq!(turn, (TurnStep::PrecombatMain, o.view.viewer));
+                }
+            }
+            panic!("worker progress limit");
+        };
+        let mut human = Scripted::default();
+        let mut status = pilot(&mut worker, None).0;
+        for id in 0..60 {
+            status = run(&mut worker, status);
+            assert!(matches!(status, ExecutionStatus::Waiting));
+            let observation = observe(&worker.game, 0).unwrap();
+            let decision = observation.decision.clone().unwrap();
+            if let Some(PaymentAdvice::Plan {
+                stack, activations, ..
+            }) = payment_advice(&worker.catalog, &observation)
+            {
+                assert!(!activations.is_empty());
+                // A planned option that no longer adds what it showed hands back.
+                let pay = mtg_server::autopilot::plan(&worker.catalog, &observation, None).unwrap();
+                let mut changed = observation.clone();
+                let mut host = mtg_server::autopilot::Autopilot {
+                    pay: Some(pay),
+                    ..Default::default()
+                };
+                let Some(mtg_core::Shape::Pay {
+                    step: mtg_core::PayStep::Produce { sources, .. },
+                    ..
+                }) = changed.decision.as_mut().map(|d| &mut d.shape)
+                else {
+                    panic!("auto-pay starts at a Produce step");
+                };
+                for option in sources.iter_mut().flat_map(|s| &mut s.options) {
+                    option.reversible = !option.reversible;
+                }
+                assert_eq!(host.answer(&changed), None);
+                assert!(host.pay.is_none());
+                let expected_revision = Counter::new(worker.host.viewer_cursors[0]);
+                let (next, paying) = pilot(
+                    &mut worker,
+                    Some(AutoPay {
+                        expected_revision,
+                        token: decision.id,
+                        taps: vec![],
+                        plan: None,
+                    }),
+                );
+                assert!(paying);
+                // One request finished the payment, by any number of host steps.
+                run(&mut worker, next);
+                let after = observe(&worker.game, 0).unwrap();
+                assert!(
+                    after
+                        .view
+                        .stack
+                        .iter()
+                        .any(|row| row.handle.as_ref() == Some(&stack) && row.cast_complete)
+                );
+                return;
+            }
+            let input = PolicyInput {
+                seat: 0,
+                observation: &observation,
+                seed: 0,
+                deadline: Instant::now(),
+            };
+            // The human passes turn 1, so bot turns run before it pays.
+            let pass = mtg_server::autopilot::offered_pass(&decision);
+            let pass = pass.filter(|_| observation.view.turn.number == 1);
+            let answer = pass.unwrap_or_else(|| human.decide(&input).unwrap());
+            let request = request(
+                &worker,
+                0,
+                id,
+                CommandBody::Decision {
+                    token: decision.id.clone(),
+                    answer,
+                },
+            );
+            assert!(matches!(
+                worker.submit(0, request, Instant::now()).unwrap(),
+                SubmissionResult::Accepted { .. }
+            ));
+            status = ExecutionStatus::Running;
+        }
+        panic!("the human never paid for a spell");
+    }
+    #[test]
+    fn seat_resume_is_committed_pure_private_and_survives_recovery() {
+        use mtg_server::protocol::{ResumeState, resume_schema};
+        let (temp, mut worker) = create();
+        assert!(matches!(
+            worker.resume(0).unwrap().state,
+            ResumeState::Pending
+        ));
+        assert!(worker.resume(4).is_err());
+        settle(&mut worker);
+        let head = worker.head.clone();
+        let host = worker.host.clone();
+        let snapshot = worker.game.snapshot().unwrap();
+        let validator = jsonschema::draft7::options()
+            .build(&serde_json::to_value(resume_schema()).unwrap())
+            .unwrap();
+        for seat in 0..4 {
+            let resume = worker.resume(seat).unwrap();
+            assert_eq!(resume.next.get(), host.viewer_cursors[usize::from(seat)]);
+            assert_eq!(resume.viewer, PlayerId(seat));
+            assert_eq!(resume.match_id, "a1");
+            assert!(resume.lifecycle.is_none());
+            assert!(resume.outcome.is_none());
+            let ResumeState::Available { observation } = &resume.state else {
+                panic!("expected committed view")
+            };
+            assert_eq!(**observation, observe(&worker.game, seat).unwrap());
+            for object in &observation.view.objects {
+                if matches!(object.zone, mtg_core::Zone::Hand { .. }) {
+                    assert_eq!(object.owner, PlayerId(seat));
+                }
+            }
+            validator
+                .validate(&serde_json::to_value(&resume).unwrap())
+                .unwrap();
+            assert_eq!(
+                worker
+                    .stream_page(seat, resume.next.get(), 32)
+                    .unwrap()
+                    .entries,
+                0
+            );
+        }
+        assert_eq!(head, worker.head);
+        assert_eq!(host, worker.host);
+        assert_eq!(snapshot, worker.game.snapshot().unwrap());
+        let (seat, _) = decision(&worker);
+        let before = worker.resume(seat).unwrap();
+        let ResumeState::Available { observation } = &before.state else {
+            panic!("expected the pending decision");
+        };
+        assert!(observation.decision.is_some());
+        assert!(
+            !observation
+                .decision_context
+                .as_ref()
+                .unwrap()
+                .candidates
+                .is_empty()
+        );
+        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+        let paused = worker.resume(seat).unwrap();
+        assert_eq!(before.state, paused.state);
+        assert_eq!(paused.next.get(), before.next.get() + 1);
+        assert_eq!(paused.lifecycle, Some(ExecutionStatus::ResourcePaused));
+        assert!(paused.outcome.is_none());
+        drop(worker);
+        let worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(paused, worker.resume(seat).unwrap());
+    }
+    #[test]
+    fn pending_acceptance_is_durable_before_progress_and_retry_precedes_staleness() {
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        let (seat, input) = keep(&worker, 1);
+        let before_boundary = worker.head.boundary;
+        let cursor = worker.host.viewer_cursors;
+        let accepted = worker.submit(seat, input.clone(), now(&worker)).unwrap();
+        assert!(matches!(accepted, SubmissionResult::Accepted { .. }));
+        assert_eq!(worker.head.boundary, before_boundary);
+        assert_eq!(worker.host.viewer_cursors, cursor);
+        assert_eq!(worker.game.journal().len(), 1);
+        let digest = worker.state_sha256().unwrap();
+        let head = worker.head.clone();
+        drop(worker);
+        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.head, head);
+        assert_eq!(recovered.state_sha256().unwrap(), digest);
+        assert_eq!(recovered.game.journal().len(), 1);
+        let mut reference = recovered.game.fork();
+        let expected = AdvanceStop::from_advance(reference.advance(Budget::new(QUANTUM)));
+        recovered.advance(now(&recovered)).unwrap();
+        assert_eq!(
+            recovered.state_sha256().unwrap(),
+            reference.state_digest().unwrap()
+        );
+        assert!(matches!(
+            expected,
+            AdvanceStop::Awaiting { .. } | AdvanceStop::Suspended
+        ));
+        let after = recovered.head.clone();
+        assert_eq!(
+            recovered
+                .submit(seat, input.clone(), now(&recovered))
+                .unwrap(),
+            accepted
+        );
+        assert_eq!(recovered.head, after);
+        assert_eq!(recovered.game.journal().len(), 1);
+        let mut conflict = input;
+        conflict.command = CommandBody::Concede;
+        assert!(recovered.submit(seat, conflict, now(&recovered)).is_err());
+    }
+    #[test]
+    fn clock_debits_only_offered_ready_seat_per_decision_and_expiry_is_not_a_magic_outcome() {
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        // Every opening hand spends 10 s; the next decision starts a full budget.
+        for id in 1..=4 {
+            let (seat, input) = keep(&worker, id);
+            worker
+                .flush_clock(now(&worker) + Duration::from_secs(10))
+                .unwrap();
+            assert_eq!(
+                worker.host.remaining_ns[usize::from(seat)],
+                DECISION_CLOCK_NS - 10_000_000_000
+            );
+            worker.submit(seat, input, now(&worker)).unwrap();
+            settle(&mut worker);
+        }
+        let (seat, _) = decision(&worker);
+        let index = usize::from(seat);
+        assert_eq!(worker.host.remaining_ns[index], DECISION_CLOCK_NS);
+        let before_sha = worker.state_sha256().unwrap();
+        let before_cursor = worker.host.viewer_cursors;
+        let before_left = worker.host.remaining_ns;
+        let head = worker.head.clone();
+        // A tick that changes no phase writes nothing; the next committed
+        // operation, or a planned stop, records its elapsed time.
+        worker
+            .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(worker.head, head);
+        assert_eq!(worker.host.remaining_ns, before_left);
+        worker
+            .flush_clock(now(&worker) + Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(worker.head.sequence, head.sequence + 1);
+        for (other, (left, before)) in worker.host.remaining_ns.iter().zip(before_left).enumerate()
+        {
+            assert_eq!(
+                *left,
+                before - if other == index { 10_000_000_000 } else { 0 }
+            );
+        }
+        assert_eq!(worker.host.viewer_cursors, before_cursor);
+        assert_eq!(worker.state_sha256().unwrap(), before_sha);
+        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+        let left = worker.host.remaining_ns;
+        worker
+            .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(3600))
+            .unwrap();
+        assert_eq!(worker.host.remaining_ns, left);
+        worker.clock(ClockControl::Resume, now(&worker)).unwrap();
+        worker
+            .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(1800))
+            .unwrap();
+        assert_eq!(worker.host.remaining_ns[index], 0);
+        assert!(matches!(
+            worker.host.phase,
+            WorkerPhase::Paused {
+                reason: PauseReason::ClockExpired
+            }
+        ));
+        assert_eq!(worker.state_sha256().unwrap(), before_sha);
+        // The lifecycle reads the expired seat from the committed head.
+        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
+        let record = mtg_server::store::head_record(&db).unwrap().unwrap();
+        assert!(clock_expired(&record, index).unwrap());
+        assert!(!clock_expired(&record, (index + 1) % 4).unwrap());
+        drop(db);
+        for seat in 0..4u8 {
+            assert!(
+                worker
+                    .stream_page(seat, 0, 32)
+                    .unwrap()
+                    .decode()
+                    .unwrap()
+                    .entries
+                    .iter()
+                    .all(|entry| !matches!(entry.publication, Publication::Outcome { .. }))
+            );
+        }
+        let state = worker.host.clone();
+        drop(worker);
+        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.host, state);
+        assert!(
+            recovered
+                .clock(ClockControl::Resume, now(&recovered))
+                .is_err()
+        );
+    }
+    #[test]
+    fn events_page_from_memory_and_an_old_cursor_gets_the_latest_publications() {
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        // Each pause and resume publishes a lifecycle entry to every seat.
+        for _ in 0..mtg_server::recent::RECENT / 2 + 8 {
+            worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+            worker.clock(ClockControl::Resume, now(&worker)).unwrap();
+        }
+        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+        let head = worker.host.viewer_cursors[0];
+        let (_, stored) = worker.store.latest_entries(0).unwrap();
+        assert!(matches!(
+            stored.as_slice(),
+            [
+                mtg_server::protocol::StreamEntry {
+                    publication: Publication::ViewReplaced { .. },
+                    ..
+                },
+                mtg_server::protocol::StreamEntry {
+                    cursor,
+                    publication: Publication::Lifecycle { .. },
+                },
+            ] if cursor.get() == head
+        ));
+        let pages = |worker: &Worker| {
+            let ring = mtg_server::recent::RECENT as u64;
+            [0, head - ring - 1, head - ring, head - 3]
+                .map(|after| worker.stream_page(0, after, 32).unwrap().decode().unwrap())
+        };
+        let before = pages(&worker);
+        // Cursors older than the ring skip to the latest publication of each kind.
+        assert_eq!(before[0].entries, stored);
+        assert_eq!(before[1].entries, stored[1..]);
+        assert_eq!(before[2].entries.len(), 32);
+        assert!(before[2].has_more);
+        assert_eq!(before[3].entries.len(), 3);
+        for page in [&before[0], &before[1], &before[3]] {
+            assert_eq!(page.next.get(), head);
+            assert!(!page.has_more);
+        }
+        drop(worker);
+        let worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(pages(&worker), before);
+    }
+    fn replay_history_fixture() -> (Temp, Worker, Game, HostState, Head) {
+        let (temp, mut worker) = create();
+        let initial_game = worker.game.fork();
+        let initial_host = worker.host.clone();
+        let initial_head = worker.head.clone();
+        settle(&mut worker);
+        for id in 1..=4 {
+            let (seat, input) = keep(&worker, id);
+            worker.submit(seat, input, now(&worker)).unwrap();
+            settle(&mut worker);
+        }
+        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+        worker.clock(ClockControl::Resume, now(&worker)).unwrap();
+        let input = request(&worker, 3, 90, CommandBody::Concede);
+        worker.submit(3, input, now(&worker)).unwrap();
+        settle(&mut worker);
+        (temp, worker, initial_game, initial_host, initial_head)
+    }
+    #[test]
+    fn recovery_parallel_hash_chain_matches_old_before_oracle_for_every_record() {
+        let (temp, worker, initial_game, initial_host, initial_head) = replay_history_fixture();
+        let expected_head = worker.head.clone();
+        let expected_host = worker.host.clone();
+        let expected_sha = worker.game.state_digest().unwrap();
+        let records = worker.store.records_after(0, 128).unwrap();
+        assert!(records.len() > 12);
+        let mut reference = vec![];
+        for serial_oracle in [true, false] {
+            let mut cursor = ReplayCursor {
+                game: initial_game.fork(),
+                host: initial_host.clone(),
+                recent: Recent::default(),
+                expected_head: initial_head.clone(),
+            };
+            let mut pool = AfterHashPool::new().unwrap();
+            for (index, record) in records.iter().enumerate() {
+                if serial_oracle {
+                    // The old implementation hashed both sides of EVERY record.
+                    assert_eq!(cursor.game.state_digest().ok(), record.before_state_sha256);
+                }
+                let (job, _) = cursor
+                    .stage_record(&worker.store, &worker.decoder, record.clone())
+                    .unwrap();
+                let job = job.unwrap();
+                if serial_oracle {
+                    assert_eq!(job.game.state_digest().ok(), job.expected.state_sha256);
+                    assert_eq!(job.game.rule_boundary(), job.expected.boundary);
+                } else {
+                    pool.enqueue(job).unwrap();
+                    if (index + 1) % BATCH_SIZE == 0 {
+                        pool.barrier().unwrap();
+                    }
+                }
+                let actual = (
+                    cursor.expected_head.clone(),
+                    cursor.game.state_digest().unwrap(),
+                    digest(&cursor.host).unwrap(),
+                    cursor.game.replay_journal(),
+                );
+                if serial_oracle {
+                    reference.push(actual);
+                } else {
+                    assert_eq!(actual, reference[index]);
+                }
+            }
+            pool.finish().unwrap();
+            assert_eq!(cursor.expected_head, expected_head);
+            assert_eq!(cursor.host, expected_host);
+            assert_eq!(cursor.game.state_digest().unwrap(), expected_sha);
+        }
+        drop(worker);
+        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.head, expected_head);
+        assert_eq!(recovered.host, expected_host);
+        assert_eq!(recovered.game.state_digest().unwrap(), expected_sha);
+    }
+    #[test]
+    fn snapshot_and_tail_recovery_matches_a_full_replay() {
+        use mtg_server::policy::{Automation, Seats};
+        let (temp, mut worker) = create();
+        worker.set_automation(Seats::scripted(Automation {
+            seats: [true; 4],
+            pace: Duration::ZERO,
+        }));
+        while worker.snapshot_sequence == 0 {
+            worker
+                .step(now(&worker), |w, at| match w.host.phase {
+                    WorkerPhase::Running => w.advance(at),
+                    _ => Ok(ExecutionStatus::Waiting),
+                })
+                .unwrap();
+        }
+        // Records outside a step form the replayed tail.
+        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+        worker.clock(ClockControl::Resume, now(&worker)).unwrap();
+        drop(worker);
+        let state = |w: Worker| {
+            let latest: Vec<_> = (0..4)
+                .map(|s| w.recent.latest_entries(s).unwrap())
+                .collect();
+            (w.head, w.host, w.game.state_digest().unwrap(), latest)
+        };
+        let recover = || Worker::recover(&temp.pod(), catalog(), "a1", Instant::now());
+        let snapshot = recover().unwrap();
+        assert!(snapshot.snapshot_sequence + 2 == snapshot.head.sequence);
+        let snapshot = state(snapshot);
+        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
+        db.execute("UPDATE snapshot SET sequence=sequence-1", [])
+            .unwrap();
+        assert!(recover().is_err());
+        db.execute("DELETE FROM snapshot", []).unwrap();
+        assert_eq!(state(recover().unwrap()), snapshot);
+    }
+    #[test]
+    fn exact_recovery_rejects_version_operation_hash_host_and_checkpoint_corruption() {
+        for mutate in [
+            (|v: &mut serde_json::Value| {
+                v["record"]["worker_record_version"] = (VERSION + 1).into()
+            }) as fn(&mut serde_json::Value),
+            |v| v["record"]["action"]["operation"]["budget"] = 65.into(),
+            |v| v["before_state_sha256"] = "0".repeat(64).into(),
+            |v| v["record"]["after_host"]["remaining_ns"][0] = 1.into(),
+            |v| v["record"]["extra_private_override"] = true.into(),
+        ] {
+            let (temp, mut worker) = create();
+            worker.advance(now(&worker)).unwrap();
+            drop(worker);
+            mutate_record(&temp.pod(), mutate);
+            assert!(Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err());
+        }
+        let (temp, worker) = create();
+        drop(worker);
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(temp.pod().join("checkpoint0.json"))
+            .unwrap();
+        file.write_all(b" ").unwrap();
+        drop(file);
+        assert!(Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err());
+    }
+    #[test]
+    fn failed_transaction_never_publishes_candidate_or_acknowledges_input() {
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        let (seat, input) = keep(&worker, 4);
+        let head = worker.head.clone();
+        let cursors = worker.host.viewer_cursors;
+        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
+        db.execute_batch("CREATE TRIGGER fail_record BEFORE INSERT ON records BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
+        assert!(worker.submit(seat, input.clone(), now(&worker)).is_err());
+        assert!(worker.halted);
+        assert_eq!(worker.head, head);
+        assert_eq!(worker.state_sha256().ok(), head.state_sha256);
+        assert!(worker.game.journal().is_empty());
+        assert_eq!(worker.host.viewer_cursors, cursors);
+        db.execute_batch("DROP TRIGGER fail_record;").unwrap();
+        drop(db);
+        drop(worker);
+        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert!(matches!(
+            recovered.submit(seat, input, now(&recovered)).unwrap(),
+            SubmissionResult::Accepted { .. }
+        ));
+    }
+    #[test]
+    fn actual_concession_terminal_result_publishes_once_to_every_seat() {
+        let (_temp, mut worker) = create();
+        settle(&mut worker);
+        for seat in 1..4u8 {
+            let input = request(&worker, seat, 10 + u64::from(seat), CommandBody::Concede);
+            assert!(matches!(
+                worker.submit(seat, input, now(&worker)).unwrap(),
+                SubmissionResult::Accepted { .. }
+            ));
+        }
+        settle(&mut worker);
+        assert_eq!(
+            worker.host.phase,
+            WorkerPhase::Finished {
+                result: RulesResult::Win {
+                    player: PlayerId(0)
+                }
+            }
+        );
+        for seat in 0..4u8 {
+            let page = worker.stream_page(seat, 0, 32).unwrap().decode().unwrap();
+            assert_eq!(
+                page.entries
+                    .iter()
+                    .filter(|entry| matches!(
+                        entry.publication,
+                        Publication::Outcome {
+                            result: RulesResult::Win {
+                                player: PlayerId(0)
+                            }
+                        }
+                    ))
+                    .count(),
+                1
+            );
+        }
+        let head = worker.head.clone();
+        assert_eq!(
+            worker.advance(now(&worker)).unwrap(),
+            ExecutionStatus::Finished
+        );
+        assert_eq!(worker.head, head);
+    }
+    #[test]
+    fn queued_cancel_is_durable_immutable_and_never_applies_core_input() {
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        let (seat, mut input) = keep(&worker, 50);
+        // Cancellation is host-only and precedes viewer freshness/core validation.
+        input.expected_revision = Counter::new(0);
+        let before = worker.head.clone();
+        let journal = worker.game.journal().clone();
+        let cursor = worker.host.viewer_cursors;
+        let result = worker
+            .cancel_queued(seat, input.clone(), now(&worker) + Duration::from_secs(7))
+            .unwrap();
+        assert_eq!(
+            result,
+            SubmissionResult::Rejected {
+                command_id: input.command_id.clone(),
+                reason: RejectionReason::Cancelled,
+            }
+        );
+        assert_eq!(worker.head.boundary, before.boundary);
+        assert_eq!(worker.head.state_sha256, before.state_sha256);
+        assert_eq!(worker.game.journal(), &journal);
+        assert_eq!(worker.host.viewer_cursors, cursor);
+        for (other, remaining) in worker.host.remaining_ns.iter().enumerate() {
+            assert_eq!(
+                *remaining,
+                DECISION_CLOCK_NS
+                    - if other == usize::from(seat) {
+                        7_000_000_000
+                    } else {
+                        0
+                    }
+            );
+        }
+        let host = worker.host.clone();
+        let head = worker.head.clone();
+        drop(worker);
+        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.host, host);
+        assert_eq!(recovered.head, head);
+        assert_eq!(
+            recovered
+                .submit(seat, input.clone(), now(&recovered))
+                .unwrap(),
+            result
+        );
+        assert_eq!(
+            recovered
+                .cancel_queued(seat, input.clone(), now(&recovered))
+                .unwrap(),
+            result
+        );
+        assert_eq!(recovered.head, head);
+        assert_eq!(recovered.game.journal(), &journal);
+        let mut conflicting = input;
+        conflicting.command = CommandBody::Concede;
+        assert!(
+            recovered
+                .cancel_queued(seat, conflicting.clone(), now(&recovered))
+                .is_err()
+        );
+        assert!(
+            recovered
+                .submit(seat, conflicting, now(&recovered))
+                .is_err()
+        );
+        assert_eq!(recovered.head, head);
+    }
+    fn command_status(
+        worker: &Worker,
+        seat: u8,
+        input: &CommandEnvelope,
+    ) -> CommandExecutionStatus {
+        worker
+            .command_execution(seat, &input.command_id)
+            .unwrap()
+            .unwrap()
+            .status
+    }
+    #[test]
+    fn execution_stays_pending_until_exact_consumption_and_survives_recovery() {
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        assert_eq!(
+            worker.host.phase.execution_status(),
+            ExecutionStatus::Waiting
+        );
+        let (seat, input) = keep(&worker, 60);
+        worker.submit(seat, input.clone(), now(&worker)).unwrap();
+        assert_eq!(
+            command_status(&worker, seat, &input),
+            CommandExecutionStatus::Pending
+        );
+        assert_eq!(worker.host.outstanding.len(), 1);
+        let pending = worker.host.outstanding[0].clone();
+        assert!(
+            matches!(pending.identity, CoreInputIdentity::Decision {journal_ordinal:0,player,..} if player == PlayerId(seat))
+        );
+        drop(worker);
+        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(
+            command_status(&recovered, seat, &input),
+            CommandExecutionStatus::Pending
+        );
+        assert_eq!(recovered.host.outstanding, [pending]);
+        let mut reference = recovered.game.fork();
+        reference.advance(Budget::new(QUANTUM));
+        recovered.advance(now(&recovered)).unwrap();
+        assert_eq!(
+            recovered.state_sha256().unwrap(),
+            reference.state_digest().unwrap()
+        );
+        assert_eq!(
+            command_status(&recovered, seat, &input),
+            CommandExecutionStatus::ConsumedByRules
+        );
+        assert!(recovered.host.outstanding.is_empty());
+        let head = recovered.head.clone();
+        assert!(matches!(
+            recovered
+                .submit(seat, input.clone(), now(&recovered))
+                .unwrap(),
+            SubmissionResult::Accepted { .. }
+        ));
+        assert_eq!(recovered.head, head);
+        drop(recovered);
+        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(
+            command_status(&recovered, seat, &input),
+            CommandExecutionStatus::ConsumedByRules
+        );
+        assert!(recovered.host.outstanding.is_empty());
+        assert!(
+            recovered
+                .command_execution((seat + 1) % 4, &input.command_id)
+                .unwrap()
+                .is_none()
+        );
+    }
+    #[test]
+    fn recovery_rejects_forged_consumption_facts_and_execution_dispositions() {
+        for mutation in 0..4 {
+            let (temp, mut worker) = create();
+            settle(&mut worker);
+            let (seat, input) = keep(&worker, 66);
+            worker.submit(seat, input.clone(), now(&worker)).unwrap();
+            worker.advance(now(&worker)).unwrap();
+            drop(worker);
+            let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
+            if mutation == 3 {
+                db.execute(
+                    "UPDATE execution SET status=?1 WHERE seat=?2 AND command_id=?3",
+                    rusqlite::params![
+                        canonical(&CommandExecutionStatus::Pending).unwrap(),
+                        seat,
+                        input.command_id
+                    ],
+                )
+                .unwrap();
+            } else {
+                let (seq, body): (i64, String) = db
+                    .query_row(
+                        "SELECT sequence,body FROM records ORDER BY sequence DESC LIMIT 1",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap();
+                let mut v: serde_json::Value = serde_json::from_str(&body).unwrap();
+                match mutation {
+                    0 => v["record"]["action"]["operation"]["processed"] = serde_json::json!([]),
+                    1 => {
+                        v["record"]["action"]["operation"]["processed"][0]["cause"] =
+                            "departure_step".into()
+                    }
+                    2 => {
+                        v["record"]["execution_updates"][0]["status"] =
+                            serde_json::json!({"status":"discarded_by_departure"})
+                    }
+                    _ => unreachable!(),
+                }
+                db.execute(
+                    "UPDATE records SET body=?1 WHERE sequence=?2",
+                    rusqlite::params![canonical(&v).unwrap(), seq],
+                )
+                .unwrap();
+            }
+            drop(db);
+            assert!(
+                Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err(),
+                "mutation {mutation}"
+            );
+        }
+    }
+
+    /// CR 705, 706: a published coin flip and die roll cross the hosted
+    /// stream and resume boundaries exactly. The public schemas admit them,
+    /// the private codec reads them back unchanged, and a malformed entry is
+    /// refused. A worker admits only a reviewed profile pool
+    /// (`validate_pod`), and the Foundations pool prints no flip or roll, so
+    /// the entries are Mana Crypt's and Ancient Copper Dragon's as the engine
+    /// projects them. The engine witnesses `cards/coin_flips.rs` and
+    /// `cards/dice_and_random_picks.rs` prove that projection: every seat
+    /// sees the same entries at one boundary, and each is kept for its turn
+    /// and the next.
+    #[test]
+    fn a_published_coin_flip_and_die_roll_cross_the_stream_and_resume_schemas() {
+        use mtg_core::{
+            CoinFace, DecisionSourceKind, FlippedCoin, RandomOutcome, RandomOutcomeSource,
+            RolledDie,
+        };
+        use mtg_server::protocol::{ResumeState, StreamEntry, checked_resume, resume_schema};
+        let validator = |schema: schemars::Schema| {
+            jsonschema::draft7::options()
+                .build(&serde_json::to_value(schema).unwrap())
+                .unwrap()
+        };
+        let (stream, resume_validator) = (
+            validator(mtg_server::protocol::stream_schema()),
+            validator(resume_schema()),
+        );
+        let (_temp, mut worker) = create();
+        settle(&mut worker);
+        for id in 1..=4 {
+            let (seat, input) = keep(&worker, id);
+            worker.submit(seat, input, now(&worker)).unwrap();
+            settle(&mut worker);
+        }
+        for seat in 0..4u8 {
+            let mut resume = worker.resume(seat).unwrap();
+            let ResumeState::Available { observation } = &mut resume.state else {
+                panic!("a kept hand publishes a view");
+            };
+            let source = RandomOutcomeSource {
+                kind: DecisionSourceKind::Triggered,
+                oracle_id: Some("2c63e4e1-89d2-4bc6-a232-94e75c4b1c8a".into()),
+                object: observation.view.objects.first().map(|o| o.handle.clone()),
+                ability: Some(0),
+                gone: false,
+            };
+            observation.view.random_outcomes = vec![
+                RandomOutcome::Coin {
+                    id: 0,
+                    turn: observation.view.turn.number,
+                    player: PlayerId(seat),
+                    source: source.clone(),
+                    coins: vec![FlippedCoin {
+                        heads: true,
+                        call: Some(CoinFace::Tails),
+                        won: Some(false),
+                    }],
+                },
+                // Ancient Copper Dragon's d20 (`cards/dice_and_random_picks.rs`).
+                RandomOutcome::Dice {
+                    id: 1,
+                    turn: observation.view.turn.number,
+                    player: PlayerId(seat),
+                    source: RandomOutcomeSource {
+                        oracle_id: Some("48daee9d-ddaf-410f-8c3a-12fa1064ab56".into()),
+                        ..source
+                    },
+                    dice: vec![RolledDie {
+                        sides: 20,
+                        natural: 15,
+                    }],
+                },
+            ];
+            let page = mtg_server::protocol::StreamPage {
+                protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+                entries: vec![StreamEntry {
+                    cursor: Counter::new(1),
+                    publication: Publication::ViewReplaced {
+                        observation: observation.clone(),
+                        events: None,
+                    },
+                }],
+                next: Counter::new(1),
+                has_more: false,
+            };
+            let text = serde_json::to_string(&page).unwrap();
+            assert_eq!(
+                strict_read::<mtg_server::protocol::StreamPage>(&text).unwrap(),
+                page
+            );
+            let text = checked_resume(&resume).unwrap();
+            assert_eq!(
+                strict_read::<mtg_server::protocol::SeatResume>(&text).unwrap(),
+                resume
+            );
+            let coin = [
+                ("/kind", serde_json::json!("dice")),
+                ("/coins/0/call", serde_json::json!("edge")),
+                ("/coins/0/extra", serde_json::json!(1)),
+                ("/source/gone", serde_json::json!(false)),
+                ("/seed", serde_json::json!(0)),
+            ];
+            let dice = [
+                ("/kind", serde_json::json!("coin")),
+                ("/dice/0/sides", serde_json::json!("d20")),
+                ("/dice/0/natural", serde_json::json!(-1)),
+                ("/dice/0/extra", serde_json::json!(1)),
+                ("/source/gone", serde_json::json!(false)),
+            ];
+            for (value, validator, outcomes) in [
+                (
+                    serde_json::to_value(&page).unwrap(),
+                    &stream,
+                    "/entries/0/publication/observation/view/random_outcomes",
+                ),
+                (
+                    serde_json::to_value(&resume).unwrap(),
+                    &resume_validator,
+                    "/state/observation/view/random_outcomes",
+                ),
+            ] {
+                validator.validate(&value).unwrap();
+                for (index, kind, wrongs) in [(0, "coin", &coin), (1, "dice", &dice)] {
+                    let entry = format!("{outcomes}/{index}");
+                    assert_eq!(value.pointer(&entry).unwrap()["kind"], kind);
+                    for (path, wrong) in wrongs.iter().cloned() {
+                        let mut invalid = value.clone();
+                        let entry = invalid.pointer_mut(&entry).unwrap();
+                        let (parent, field) = path.rsplit_once('/').unwrap();
+                        entry.pointer_mut(parent).unwrap()[field] = wrong;
+                        assert!(!validator.is_valid(&invalid), "{kind}{path}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[path = "."]
+mod registry {
+    use mtg_contracts::{Catalog, canonical, digest};
+    use mtg_core::MatchConfig;
+    use mtg_server::registry::*;
+    use std::{
+        fs::{self, OpenOptions},
+        path::{Path, PathBuf},
+    };
+    #[path = "../../src/registry_tests.rs"]
+    mod tests;
+}

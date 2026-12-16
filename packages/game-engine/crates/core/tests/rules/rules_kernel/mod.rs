@@ -4,6 +4,8 @@ use std::{collections::BTreeMap, sync::Arc};
 
 mod combat_tests;
 mod commander_tests;
+mod contracts_view_tests;
+mod core_unit_tests;
 mod damage_life_tests;
 mod departure_tests;
 mod event_tests;

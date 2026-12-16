@@ -602,7 +602,7 @@ impl RulesTxn {
     /// step results. Every step runs whether or not anything matches, and
     /// none reads the trace.
     #[inline]
-    pub(super) fn publish_actuals(
+    pub fn publish_actuals(
         &mut self,
         before: &RulesTxn,
         cause: &BatchCause,

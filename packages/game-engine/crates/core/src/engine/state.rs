@@ -161,7 +161,7 @@ impl std::ops::DerefMut for RulesState {
 impl RulesTxn {
     /// Exclusive access to the rules tables: the single write path.
     #[inline]
-    pub(in crate::engine) fn rules_mut(&mut self) -> &mut RulesTables {
+    pub fn rules_mut(&mut self) -> &mut RulesTables {
         rules_mut(self)
     }
 }

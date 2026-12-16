@@ -24,6 +24,9 @@ rand_core = { version = "=0.10.0", default-features = false }
 serde_json.workspace = true
 sha2.workspace = true
 
+[lib]
+test = false
+
 [lints]
 workspace = true
 

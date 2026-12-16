@@ -3796,7 +3796,8 @@ mod tests {
     use super::*;
 
     fn kw(kind: &str, flt: &str) -> ast::KeywordInstance {
-        serde_json::from_str(&format!(r#"{{"keyword":"{kind}","filter":{flt}}}"#)).unwrap()
+        ast::decode_keyword_instance_str(&format!(r#"{{"keyword":"{kind}","filter":{flt}}}"#))
+            .unwrap()
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! KIR signatures, operand scope, and executor qualification.
-use super::*;
-use crate::{FunctioningZone as FZ, Instruction, PermanentFilter, SpellProgram, SpellTiming};
+use mtg_contracts::kir::*;
+use mtg_contracts::{FunctioningZone as FZ, *};
+use std::collections::BTreeSet;
 
 const SUBS: &str = r#"
 $FIND|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
@@ -213,7 +214,11 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     );
     let blank = || Box::new(SpellProgram::instructions(SpellTiming::Instant));
     let del = Node::Delayed {
-        event: DelayedEvent::step(crate::BeginningStep::End, PlayerExpr::EachPlayer, false),
+        event: DelayedEvent::step(
+            mtg_contracts::BeginningStep::End,
+            PlayerExpr::EachPlayer,
+            false,
+        ),
         capture_from: None,
         capture_event_object: None,
         capture_target: None,
@@ -292,7 +297,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
     );
     let ct = target(TargetDomain::BattlefieldPermanent, true);
     // Granted triggers have no printed index to record a once-per-turn use.
-    let mut a = crate::TriggeredAbility::suspend_upkeep(0);
+    let mut a = mtg_contracts::TriggeredAbility::suspend_upkeep(0);
     let TriggerCondition::Event { once_each_turn, .. } = &mut a.condition;
     *once_each_turn = true;
     let limited = Node::Seq(vec![
@@ -424,7 +429,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
     );
     assert_eq!(Tiers::HOSTING.meet(Tiers::SEARCH_HOSTING), Tiers::HOSTING);
     let raw = include_str!("../../../tests/fixtures/expected-ir.json");
-    let mut b = crate::Catalog::read(raw)
+    let mut b = mtg_contracts::Catalog::read(raw)
         .unwrap()
         .definitions
         .into_iter()
@@ -447,7 +452,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         ),
         source_block: 0,
     });
-    b.triggered.push(crate::TriggeredAbility {
+    b.triggered.push(mtg_contracts::TriggeredAbility {
         chapter: None,
         modal: None,
         functioning_zone: FZ::Battlefield,
@@ -542,7 +547,7 @@ err|open|{"cond":"all","conditions":[]}
     let env = trig(&[], Some(&enters));
     let copies = |n: &Node| {
         let mut out = BTreeSet::new();
-        crate::kir::copy_capabilities(&[], n, &mut out);
+        mtg_contracts::kir::copy_capabilities(&[], n, &mut out);
         out
     };
     let pop: Node = k(
@@ -652,11 +657,8 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         let c = Amount::Count {
             set: SetExpr::battlefield(f.clone()),
         };
-        assert!(super::statics::pt_modifier_amount(&c) && super::statics::cda_amount(&c));
-        assert!(
-            !super::statics::damage_source_pred_valid(&f)
-                && !cost_characteristic_predicate(&f, true)
-        );
+        assert!(pt_modifier_amount(&c) && cda_amount(&c));
+        assert!(!damage_source_pred_valid(&f) && !cost_characteristic_predicate(&f, true));
         assert!(matches!(
             check_event(&EventPattern::Dies { object: f.clone() }, false, false),
             Err(KirError::Unaudited(_))
@@ -672,7 +674,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
             .is_err()
         );
     }
-    let golem: crate::Characteristics = k(
+    let golem: mtg_contracts::Characteristics = k(
         r#"{"kind":"creature","subtypes":["Golem"],"basic":false,"legendary":false,"mana_cost":{"generic":"3","colored":[]},"colors":[],"color_identity":[],"power":"3","toughness":"4"}"#,
     );
     for raw in lines(

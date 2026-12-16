@@ -148,7 +148,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn mana_colors(
+    pub fn mana_colors(
         &self,
         player: PlayerId,
         production: &ManaProduction,

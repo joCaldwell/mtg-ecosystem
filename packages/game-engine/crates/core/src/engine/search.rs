@@ -3,7 +3,7 @@
 //! the sealed P5 construction whitelist and fresh active precombat priority.
 use super::*;
 pub mod capture;
-mod projection;
+pub mod projection;
 mod sample;
 #[cfg(feature = "testkit")]
 mod witness;

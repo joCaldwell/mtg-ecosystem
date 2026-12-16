@@ -680,7 +680,6 @@ dependencies = [
 name = "mtg-contracts"
 version = "0.1.0"
 dependencies = [
- "jsonschema",
  "mtg-de",
  "num-bigint",
  "num-traits",
@@ -709,6 +708,7 @@ dependencies = [
 name = "mtg-core-tests"
 version = "0.1.0"
 dependencies = [
+ "jsonschema",
  "mtg-contracts",
  "mtg-core",
  "mtg-view",

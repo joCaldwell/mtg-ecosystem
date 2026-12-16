@@ -317,7 +317,8 @@ pub struct DraftCheckResponse {
 }
 
 impl DraftCheckRequest {
-    pub(crate) fn check(self, resume: SeatResume) -> Option<DraftCheckResponse> {
+    #[doc(hidden)]
+    pub fn check(self, resume: SeatResume) -> Option<DraftCheckResponse> {
         let revision = self.expected_revision;
         let token = self.token;
         let observation = current_observation(resume, &revision, &token)?;
@@ -395,7 +396,8 @@ pub struct PaymentAdviceResponse {
     pub staged: Option<mtg_core::StagedPayment>,
 }
 impl PaymentAdviceResponse {
-    pub(crate) fn for_publication(
+    #[doc(hidden)]
+    pub fn for_publication(
         catalog: &mtg_contracts::Catalog,
         request: PaymentAdviceRequest,
         resume: SeatResume,
@@ -998,7 +1000,8 @@ pub fn resume_schema() -> Schema {
     safe_numeric_schema(schema::<SeatResume>(true))
 }
 
-fn schema<T: JsonSchema>(outbound: bool) -> Schema {
+#[doc(hidden)]
+pub fn schema<T: JsonSchema>(outbound: bool) -> Schema {
     // Draft7 has tuple items supported by our generated TypeScript consumer.
     // https://docs.rs/schemars/1.2.3/schemars/generate/struct.SchemaSettings.html
     let settings = SchemaSettings::draft07();
@@ -1131,119 +1134,4 @@ pub fn check_safe_integers(value: &Value) -> Result<(), String> {
         }
     }
     check(value)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    fn command(response: Value) -> Value {
-        json!({"protocol_version":crate::protocol::PROTOCOL_VERSION,"command_id":"0123456789abcdef0123456789abcdef","expected_revision":"0","command":{"kind":"decision","token":"viewer-token","answer":response}})
-    }
-    #[test]
-    fn resume_schema_rejects_extra_fields_versions_and_size_is_inclusive() {
-        let mut resume = SeatResume {
-            protocol_version: crate::protocol::PROTOCOL_VERSION,
-            match_id: "a1".into(),
-            viewer: mtg_core::PlayerId(0),
-            engine_build_id: "e".into(),
-            server_build_id: "s".into(),
-            catalog_sha256: "c".into(),
-            profile: "commander-foundations-v1".into(),
-            next: Counter::new(u64::MAX),
-            state: ResumeState::Pending,
-            lifecycle: None,
-            outcome: None,
-        };
-        let validator = jsonschema::draft7::options()
-            .build(&serde_json::to_value(resume_schema()).unwrap())
-            .unwrap();
-        let original = serde_json::to_value(&resume).unwrap();
-        validator.validate(&original).unwrap();
-        for field in ["seed", "profile_sha256", "viewer_revision", "work"] {
-            let mut invalid = original.clone();
-            invalid[field] = json!(0);
-            assert!(!validator.is_valid(&invalid));
-        }
-        let mut invalid = original.clone();
-        invalid["protocol_version"] = json!(1);
-        assert!(!validator.is_valid(&invalid));
-        let mut invalid = original;
-        invalid["state"]["observation"] = json!(null);
-        assert!(!validator.is_valid(&invalid));
-        let length = checked_resume(&resume).unwrap().len();
-        resume
-            .match_id
-            .push_str(&"x".repeat(MAX_RESUME_BYTES - length));
-        assert_eq!(checked_resume(&resume).unwrap().len(), MAX_RESUME_BYTES);
-        resume.match_id.push('x');
-        assert!(checked_resume(&resume).is_err());
-    }
-    #[test]
-    fn command_boundary_rejects_duplicates_unknown_fields_and_protocol_mismatch() {
-        let decoder = CommandDecoder::new().unwrap();
-        let base = command(json!({"answer":"pick","picks":[[0]]}));
-        decoder.decode(&base.to_string()).unwrap();
-        let mut extra = base.clone();
-        extra["command"]["answer"]["seed"] = json!(1);
-        assert!(decoder.decode(&extra.to_string()).is_err());
-        let mut extra = base.clone();
-        extra["command"]["extra"] = json!(1);
-        assert!(decoder.decode(&extra.to_string()).is_err());
-        let duplicate = base.to_string().replace(
-            "\"answer\":\"pick\"",
-            "\"answer\":\"order\",\"answer\":\"pick\"",
-        );
-        assert!(decoder.decode(&duplicate).is_err());
-        let mut wrong = base.clone();
-        wrong["protocol_version"] = json!(1);
-        assert!(decoder.decode(&wrong.to_string()).is_err());
-        let mut wrong = base.clone();
-        wrong["command_id"] = json!("short");
-        assert!(decoder.decode(&wrong.to_string()).is_err());
-        let mut wrong = base.clone();
-        wrong["expected_revision"] = json!(0);
-        assert!(decoder.decode(&wrong.to_string()).is_err());
-        let mut wrong = base.clone();
-        wrong["command"]["kind"] = json!("raw_receipt");
-        assert!(decoder.decode(&wrong.to_string()).is_err());
-        assert!(decoder.decode(&" ".repeat(MAX_COMMAND_BYTES + 1)).is_err());
-    }
-    #[test]
-    fn counters_are_exact_canonical_strings_and_overflow_is_explicit() {
-        for n in [0, 1, JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_INTEGER + 1, u64::MAX] {
-            let counter = Counter::new(n);
-            let encoded = serde_json::to_string(&counter).unwrap();
-            assert_eq!(encoded, format!("\"{n}\""));
-            assert_eq!(serde_json::from_str::<Counter>(&encoded).unwrap(), counter);
-        }
-        for invalid in ["01", "-0", "+1", " 1", "1 ", "1.0", "18446744073709551616"] {
-            assert!(serde_json::from_value::<Counter>(json!(invalid)).is_err());
-        }
-        assert!(Counter::new(u64::MAX).checked_next().is_err());
-        let schema = serde_json::to_value(schema::<Counter>(false)).unwrap();
-        let validator = jsonschema::draft7::options().build(&schema).unwrap();
-        for text in [
-            "0",
-            "1",
-            "9999999999999999999",
-            "10000000000000000000",
-            "18446744073709551614",
-            "18446744073709551615",
-        ] {
-            assert!(validator.is_valid(&json!(text)), "{text}");
-        }
-        for text in [
-            "01",
-            "-1",
-            "18446744073709551616",
-            "18446744073709551619",
-            "18446744073709551620",
-            "18446744073709552000",
-            "19000000000000000000",
-            "99999999999999999999",
-        ] {
-            assert!(!validator.is_valid(&json!(text)), "{text}");
-        }
-    }
 }

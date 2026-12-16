@@ -23,6 +23,27 @@ pub struct SampledWorldProjection {
     pub(super) monarch: Option<PlayerId>,
 }
 
+#[cfg(feature = "testkit")]
+pub type ProjectionTimestamps = (u64, BTreeMap<String, (Option<u64>, Option<u64>)>);
+
+#[cfg(feature = "testkit")]
+impl SampledWorldProjection {
+    pub(crate) fn projection_timestamps(&self) -> ProjectionTimestamps {
+        (
+            self.timestamp_count,
+            self.battlefield
+                .iter()
+                .map(|(h, r)| {
+                    (
+                        h.clone(),
+                        (r.battlefield_entry_timestamp, r.keyword_timestamp),
+                    )
+                })
+                .collect(),
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PublicEmblem {
@@ -404,7 +425,7 @@ fn history_rejection(path: impl Into<String>) -> SearchRejection {
 // upstream copies and ability gains. A second battlefield handle makes
 // that identity ambiguous, even if only one candidate remains now.
 #[derive(Default)]
-pub(super) struct CopyOrigins(BTreeMap<String, OriginHistory>);
+pub struct CopyOrigins(BTreeMap<String, OriginHistory>);
 
 #[derive(Default)]
 struct OriginHistory {
@@ -446,7 +467,7 @@ impl CopyOrigins {
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn project_sampled_world(
+    pub fn project_sampled_world(
         &self,
         observation: &Observation,
         origins: &CopyOrigins,
@@ -828,64 +849,4 @@ fn project_sampled_world(
             .find(|player| player.monarch)
             .map(|player| player.player),
     })
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tests {
-    use super::*;
-    use crate::testkit::{Board, FixtureCatalog};
-
-    #[test]
-    fn public_entry_ranks_preserve_order_and_simultaneity_without_clock_gaps() {
-        let b = Board::new(FixtureCatalog::Match.get().clone(), "projection-timestamps")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Plains", 1, 1, false)
-            .empty_libraries();
-        let mut g = Game::new(b.prepare());
-        let proj = |g: &Game| {
-            let QueryResult::Complete(QueryValue::Observation(o)) =
-                g.observe(PlayerId(0), Budget::unlimited())
-            else {
-                panic!()
-            };
-            g.project_sampled_world(&o, &CopyOrigins::default())
-                .unwrap()
-        };
-        let snap = proj(&g);
-        assert!(
-            snap.timestamp_count == 1
-                && snap
-                    .battlefield
-                    .values()
-                    .all(|r| r.keyword_timestamp == Some(1))
-        );
-        let shift = |g: &mut Game, gaps: usize| {
-            for card in [CardId(1), CardId(0)] {
-                for _ in 0..gaps {
-                    g.allocate_timestamp(None).unwrap();
-                }
-                let t = g.allocate_timestamp(None).unwrap();
-                let o = g.rules_mut().objects.get_mut(&card).unwrap();
-                (
-                    o.battlefield_entry_timestamp,
-                    o.battlefield_entry_turn,
-                    o.keyword_timestamp,
-                ) = (Some(t), Some(1), Some(t));
-            }
-        };
-        shift(&mut g, 0);
-        let first = proj(&g);
-        let h = |c| {
-            g.handle_for(PlayerId(0), g.object_id(CardId(c)).unwrap())
-                .unwrap()
-                .0
-        };
-        assert!(
-            first.battlefield[&h(1)].battlefield_entry_timestamp == Some(1)
-                && first.battlefield[&h(0)].battlefield_entry_timestamp == Some(2)
-        );
-        shift(&mut g, 6);
-        assert_eq!(proj(&g), first);
-    }
 }

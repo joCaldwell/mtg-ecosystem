@@ -80,7 +80,8 @@ pub struct WorkerReady {
     pub status: ExecutionStatus,
     /// Each seat's committed stream head, as in every committing reply.
     pub heads: Heads,
-    pub(crate) read: crate::store::ReadDescriptor,
+    #[doc(hidden)]
+    pub read: crate::store::ReadDescriptor,
 }
 /// Each seat's last committed own-stream cursor. Every reply to a command that
 /// can commit carries it; the broker wakes long-polls from it (no re-query).
@@ -583,54 +584,4 @@ pub fn run_child(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn framing_roundtrip_fragmentation_and_clean_eof() {
-        let value = RequestFrame {
-            ipc_version: 1,
-            request_id: 1,
-            command: WorkerCommand::Advance,
-        };
-        struct Fragments<'a>(&'a [u8]);
-        impl Read for Fragments<'_> {
-            fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-                let n = b.len().min(self.0.len()).min(1);
-                b[..n].copy_from_slice(&self.0[..n]);
-                self.0 = &self.0[n..];
-                Ok(n)
-            }
-        }
-        let bytes = encode(&value).unwrap();
-        let mut input = Fragments(&bytes);
-        assert_eq!(
-            read_frame::<_, RequestFrame>(&mut input).unwrap(),
-            Some(value)
-        );
-        assert_eq!(read_frame::<_, RequestFrame>(&mut input).unwrap(), None);
-    }
-    #[test]
-    fn frame_limits_torn_data_duplicate_and_unknown_fields_reject() {
-        for bytes in [
-            vec![0],
-            vec![0, 0, 0],
-            vec![0, 0, 0, 2, b'{'],
-            (MAX_FRAME_BYTES as u32 + 1).to_be_bytes().to_vec(),
-            vec![0, 0, 0, 0],
-        ] {
-            assert!(read_frame::<_, RequestFrame>(&mut &bytes[..]).is_err());
-        }
-        for body in [
-            br#"{"ipc_version":1,"request_id":1,"command":{"command":"advance"},"extra":true}"#
-                .as_slice(),
-            br#"{"ipc_version":1,"ipc_version":1,"request_id":1,"command":{"command":"advance"}}"#,
-            br#"{"ipc_version":1,"request_id":1,"command":{"command":"advance","extra":true}}"#,
-        ] {
-            assert!(decode::<RequestFrame>(body).is_err());
-        }
-        assert!(encode(&"x".repeat(MAX_FRAME_BYTES)).is_err());
-    }
 }

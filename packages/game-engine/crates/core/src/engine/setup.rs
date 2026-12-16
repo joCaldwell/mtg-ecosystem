@@ -8,7 +8,7 @@ pub(super) const LIBRARY_SHUFFLE: u8 = 1;
 pub(super) const SEAT_RANDOM: u8 = 2;
 const TABLE: u8 = 3;
 const ORDINAL_LIMIT: u64 = 1 << 48;
-pub(super) fn stream_id(domain: u8, seat: PlayerId, ordinal: u64) -> Result<u64, String> {
+pub fn stream_id(domain: u8, seat: PlayerId, ordinal: u64) -> Result<u64, String> {
     if ordinal >= ORDINAL_LIMIT
         || seat.0 >= 4
         || !matches!(

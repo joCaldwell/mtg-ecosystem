@@ -136,17 +136,17 @@ pub struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment_timestamp: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) keyword_timestamp: Option<u64>,
+    pub keyword_timestamp: Option<u64>,
     /// CR 613.7m: the relative order of objects timestamped together, fixed
     /// when assigned by the controller's APNAP position (owner in a graveyard).
     #[serde(default, skip_serializing_if = "is_zero_rank")]
     pub(in crate::engine) keyword_rank: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) battlefield_entry_turn: Option<u64>,
+    pub battlefield_entry_turn: Option<u64>,
     /// The original entry time for haste granted by spell or ability resolution.
     /// Refreshes of the permanent's rules timestamp do not refresh that grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) battlefield_entry_timestamp: Option<u64>,
+    pub battlefield_entry_timestamp: Option<u64>,
     /// CR 702.30a: on the battlefield, the controller's upkeep count when
     /// this permanent last came under that player's control.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -601,24 +601,5 @@ impl StackInstance {
             witness,
             binding,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn captured_rows_restore_the_complete_object() {
-        let o: Object = serde_json::from_str(r#"{"id":{"card":0,"incarnation":4},"controller":1,"default_controller":3,"zone":{"zone":"battlefield"},"tapped":true,"marked_damage":"2","deathtouch_damage":true,"exile_on_leave":true,"entry_haste":true,"attack_ready":true,"plus_one_counters":"1","loyalty_counters":"4","loyalty_used_turn":3,"counters":[{"kind":{"counter":"minus_one_minus_one"},"count":"2","timestamp":4}],"transforms":3,"exile_permission":{"player":2,"designation":"adventure","action":"play"},"face_down":"cast","phased_out":{"Indirect":{"attached_to":{"card":7,"incarnation":2}}},"attached_to":{"card":7,"incarnation":2},"attachment_timestamp":9,"keyword_timestamp":5,"keyword_rank":1,"battlefield_entry_turn":1,"battlefield_entry_timestamp":2,"control_upkeeps":2}"#).unwrap();
-        let mut v = serde_json::to_value(&o).unwrap();
-        let m = v.as_object_mut().unwrap();
-        let id = m.remove("id").unwrap();
-        m.insert("object".into(), id);
-        m.insert("owner".into(), 0.into());
-        m.insert("keywords".into(), serde_json::json!([]));
-        m.insert("characteristics".into(), serde_json::from_str(r#"{"basic":false,"color_identity":[],"colors":[],"kind":"artifact","legendary":false,"mana_cost":{"colored":[],"generic":"1"},"power":null,"subtypes":[],"toughness":null}"#).unwrap());
-        let before: ObjectBefore = serde_json::from_value(v).unwrap();
-        assert_eq!(before.restored_object(), o);
     }
 }

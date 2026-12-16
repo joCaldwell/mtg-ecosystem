@@ -96,6 +96,27 @@ pub fn decode_keyword_instance_str(json: &str) -> Result<KeywordInstance, serde_
     serde_json::from_value(value)
 }
 #[inline(never)]
+pub fn decode_sentence_str(json: &str) -> Result<Sentence, serde_json::Error> {
+    let value: Value = serde_json::from_str(json)?;
+    decode_sentence_value(value)
+}
+#[inline(never)]
+pub fn decode_activation_restriction_value(
+    value: Value,
+) -> Result<ActivationRestriction, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_object_filter_str(json: &str) -> Result<ObjectFilter, serde_json::Error> {
+    let value: Value = serde_json::from_str(json)?;
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_game_prohibition_str(json: &str) -> Result<GameProhibition, serde_json::Error> {
+    let value: Value = serde_json::from_str(json)?;
+    serde_json::from_value(value)
+}
+#[inline(never)]
 pub fn encode_abilities_value(abilities: &[Ability]) -> Result<Value, serde_json::Error> {
     serde_json::to_value(abilities)
 }

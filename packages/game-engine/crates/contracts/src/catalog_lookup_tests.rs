@@ -1,4 +1,4 @@
-use super::*;
+use mtg_contracts::*;
 
 #[test]
 fn catalog_lookup_matches_linear_reference_without_mutating_catalog() {

@@ -389,7 +389,7 @@ impl ObjectBefore {
     /// reversal that puts it back. Both rows are destructured in full, so a
     /// new `Object` or `ObjectBefore` field fails to compile until it is
     /// captured and restored here.
-    pub(in crate::engine) fn restored_object(&self) -> Object {
+    pub(crate) fn restored_object(&self) -> Object {
         let ObjectBefore {
             designations,
             effective_designations: _,
@@ -622,7 +622,7 @@ impl CommittedBatch {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum FactKey {
+pub enum FactKey {
     ManaAbilityUse(CardId),
     ActivationUse(CardId),
     TokenAllocation,
@@ -756,7 +756,7 @@ impl<'a> BatchAuthority<'a> {
     }
 }
 
-fn independent_footprints(
+pub fn independent_footprints(
     footprints: impl IntoIterator<Item = (BTreeSet<FactKey>, BTreeSet<FactKey>)>,
 ) -> bool {
     let mut prior_reads = BTreeSet::new();
@@ -1277,42 +1277,4 @@ fn collect<'a>(
         return Err("event occurrence resource limit".into());
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod footprint_tests {
-    use super::*;
-
-    #[test]
-    fn streaming_conflicts_match_pairwise_reference_exhaustively() {
-        let keys = [FactKey::Object(CardId(0)), FactKey::Mana(PlayerId(1))];
-        let sets: Vec<BTreeSet<_>> = (0..4)
-            .map(|m| {
-                keys.iter()
-                    .enumerate()
-                    .filter(|(i, _)| m & (1 << i) != 0)
-                    .map(|(_, k)| *k)
-                    .collect()
-            })
-            .collect();
-        let fps: Vec<_> = sets
-            .iter()
-            .flat_map(|r| sets.iter().map(move |w| (r.clone(), w.clone())))
-            .collect();
-        assert!(independent_footprints([]));
-        for a in &fps {
-            assert!(independent_footprints([a.clone()]));
-            for b in &fps {
-                for c in &fps {
-                    let seq = [a.clone(), b.clone(), c.clone()];
-                    let exp = (0..3).all(|i| {
-                        (i + 1..3).all(|j| {
-                            seq[i].1.is_disjoint(&seq[j].0) && seq[j].1.is_disjoint(&seq[i].0)
-                        })
-                    });
-                    assert_eq!(independent_footprints(seq), exp);
-                }
-            }
-        }
-    }
 }

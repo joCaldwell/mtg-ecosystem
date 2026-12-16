@@ -1847,7 +1847,8 @@ fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
 /// nonnegative fixed terms, counts, multiples and sums of those, the
 /// greatest mana value among permanents or graveyard cards, devotion (CR 700.5) and the number
 /// of distinct card types, basic land types or colors among a set.
-pub(super) fn cda_amount(amount: &Amount) -> bool {
+#[doc(hidden)]
+pub fn cda_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { value } => !value.is_negative(),
         Amount::Count { set } => {
@@ -1910,7 +1911,8 @@ fn pt_operand(mut amount: &Amount) -> &Amount {
     amount
 }
 
-pub(super) fn pt_modifier_amount(amount: &Amount) -> bool {
+#[doc(hidden)]
+pub fn pt_modifier_amount(amount: &Amount) -> bool {
     match pt_operand(amount) {
         Amount::History { query } => query.static_read(),
         source @ Amount::CountersOn { .. } => condition_amount(source),

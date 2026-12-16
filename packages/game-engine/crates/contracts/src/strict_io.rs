@@ -3,7 +3,8 @@ use super::*;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::marker::PhantomData;
 
-const BUFFER: usize = 64 * 1024;
+#[doc(hidden)]
+pub const BUFFER: usize = 64 * 1024;
 
 /// Raw bytes consumed by both matching decoding passes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,7 +133,3 @@ fn read_seekable<T: de::DeserializeOwned>(
     }
     Ok((typed, decoded))
 }
-
-#[cfg(test)]
-#[path = "strict_io_tests.rs"]
-mod tests;
