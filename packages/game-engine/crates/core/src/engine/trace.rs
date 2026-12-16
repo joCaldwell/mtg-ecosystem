@@ -17,6 +17,7 @@ pub struct TraceVerification {
     pub records: u64,
     pub sha256: String,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EvidenceRecord {
@@ -157,7 +158,8 @@ fn record_evidence(txn: &mut RulesTxn, record: EvidenceRecord) -> Result<(), Str
         let mut bytes = std::mem::take(&mut verification.sha256).into_bytes();
         bytes.push(0);
         let start = bytes.len();
-        serde_json::to_writer(&mut bytes, &entry).map_err(|e| e.to_string())?;
+        serde_json::to_writer(&mut bytes as &mut dyn std::io::Write, &entry)
+            .map_err(|e| e.to_string())?;
         verification.sha256 = sha256(&bytes);
         verification.records = txn.state.rules.next_event_sequence;
         bytes.len() - start

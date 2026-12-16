@@ -164,7 +164,7 @@ impl StoredStack {
                 .zip(rows)
                 .all(|(n, r)| n.value == r.clone().map_handles(|h| super::HandleId::from(&h)))
     }
-    fn write_canonical<W: Write>(&self, writer: &mut W) -> Result<(), String> {
+    fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {
         for (i, row) in self.rows().into_iter().enumerate() {
             if i != 0 {
                 writer.write_all(b",").map_err(|e| e.to_string())?;
@@ -226,6 +226,7 @@ impl<'de> Deserialize<'de> for StoredStack {
 
 // Same serialized field order and serde omission rules as public PermittedView;
 // exhaustive conversions below force future public fields to be accounted for.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredViewData {
@@ -806,7 +807,8 @@ impl StoredPermittedView {
                     if index != 0 {
                         out.push(b',');
                     }
-                    serde_json::to_writer(&mut out, key).map_err(|e| e.to_string())?;
+                    serde_json::to_writer(&mut out as &mut dyn Write, key)
+                        .map_err(|e| e.to_string())?;
                     out.push(b':');
                     let stream = match key.as_str() {
                         "commanders" => Some(StreamedRows::Commanders),
@@ -823,7 +825,8 @@ impl StoredPermittedView {
                         parts.push((std::mem::take(&mut out).into_boxed_slice(), stream));
                         out.push(b']');
                     } else {
-                        serde_json::to_writer(&mut out, value).map_err(|e| e.to_string())?;
+                        serde_json::to_writer(&mut out as &mut dyn Write, value)
+                            .map_err(|e| e.to_string())?;
                     }
                 }
                 if parts.len() != 4 {
@@ -838,9 +841,9 @@ impl StoredPermittedView {
             .as_ref()
             .map_err(Clone::clone)
     }
-    pub fn write_canonical<W: Write>(&self, writer: &mut W) -> Result<(), String> {
-        fn collection<W: Write, T: Serialize>(
-            writer: &mut W,
+    pub fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {
+        fn collection<T: Serialize>(
+            writer: &mut dyn Write,
             rows: &[T],
             memo: &CollectionBytes,
         ) -> Result<(), String> {
@@ -909,7 +912,7 @@ pub fn payload_charge(value: &impl Serialize) -> usize {
         }
     }
     let mut count = Count(0);
-    if serde_json::to_writer(&mut count, value).is_err() {
+    if serde_json::to_writer(&mut count as &mut dyn Write, value).is_err() {
         return usize::MAX;
     }
     count.0

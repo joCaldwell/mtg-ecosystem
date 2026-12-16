@@ -115,7 +115,7 @@ pub(in crate::engine) fn apply_resolved_type_change(
 }
 
 /// One layer-4 change in the order the effect lists them (CR 613.6).
-pub(in crate::engine) fn apply_type_change(
+pub fn apply_type_change(
     facts: &mut Characteristics,
     change: &Change,
     printed: &Characteristics,
@@ -208,7 +208,7 @@ pub(in crate::engine) fn members(application: &Application) -> Vec<ObjectId> {
 
 /// Whether a layer-4 change does anything to `facts` (CR 205.3d: only a
 /// creature or a land can have that kind of subtype).
-pub(in crate::engine) fn change_takes_effect(change: &Change, facts: &Characteristics) -> bool {
+pub fn change_takes_effect(change: &Change, facts: &Characteristics) -> bool {
     match change {
         Change::Subtypes {
             family: SubtypeFamily::Creature,
@@ -832,40 +832,4 @@ fn apply_layer4_effect(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn subtype_setters_take_effect_only_on_matching_types() {
-        let mut f: Characteristics = serde_json::from_str(r#"{"kind":"land","subtypes":["Forest"],"basic":false,"legendary":false,"mana_cost":{"generic":"0","colored":[]},"colors":[],"color_identity":[]}"#).unwrap();
-        let mtn: Change = serde_json::from_str(
-            r#"{"change":"subtypes","op":"set","family":"land","subtypes":["Mountain"]}"#,
-        )
-        .unwrap();
-        let elk: Change = serde_json::from_str(
-            r#"{"change":"subtypes","op":"set","family":"creature","subtypes":["Elk"]}"#,
-        )
-        .unwrap();
-        assert!(change_takes_effect(&mtn, &f) && !change_takes_effect(&elk, &f));
-        let printed = f.clone();
-        apply_type_change(
-            &mut f,
-            &Change::SetCardTypes {
-                kinds: vec![CardKind::Creature],
-            },
-            &printed,
-            &mut false,
-        );
-        assert!(f.subtypes.is_empty() && f.power.is_some());
-        assert!(!change_takes_effect(&mtn, &f) && change_takes_effect(&elk, &f));
-        assert!(!change_takes_effect(
-            &Change::RemoveCardTypes {
-                kinds: vec![CardKind::Land]
-            },
-            &f
-        ));
-    }
 }

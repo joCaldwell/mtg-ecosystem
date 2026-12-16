@@ -41,6 +41,7 @@ pub struct VisibleCounter {
 }
 
 /// A CR 614.1c choice attached to one public battlefield incarnation.
+#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -153,6 +154,7 @@ impl<H, O, E> VisibleAbility<H, O, E> {
 #[serde(transparent)]
 pub struct TriggerHandle(pub String);
 /// Public origin uses only already captured public/historical handles.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
@@ -546,6 +548,7 @@ impl<H, E> VisibleObject<H, E> {
         }
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleEmblem {
@@ -557,6 +560,7 @@ pub struct VisibleEmblem {
     /// Earned ability text, or the quoted grant for an anonymous emblem.
     pub abilities: Vec<String>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCommander {
@@ -603,12 +607,14 @@ impl<H> VisibleStackTarget<H> {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayerTargetEntity {
     Player { player: PlayerId },
     Object { object: ObjectHandle },
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(rename = "VisibleEntityTarget")]
@@ -935,6 +941,7 @@ pub struct PermittedView<O = ObjectHandle> {
     pub objects: Vec<VisibleObject>,
     pub stack: Vec<VisibleStackEntry>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Observation {
@@ -1130,6 +1137,7 @@ pub struct VisibleSetupPlayer {
     /// Accepted declaration rule-steps, including the current round before redraw.
     pub mulligans_taken: u8,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleSetup {
@@ -1228,6 +1236,7 @@ pub struct RandomOutcomeSource {
 
 /// One resolved random instruction, public to every seat. `id` is unique
 /// in the game and never reused; `turn` is the turn it happened in.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RandomOutcome {
@@ -1286,6 +1295,7 @@ pub struct TriggerSourceRef {
 }
 
 /// An event operand read by a trigger, as permitted for the chooser.
+#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -1400,6 +1410,7 @@ pub struct DeclarationProduction {
     pub exit: bool,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionContext {
@@ -1438,6 +1449,7 @@ pub struct DecisionProgress {
     pub chosen: u32,
     pub total: u32,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleToken {
@@ -1465,6 +1477,7 @@ pub struct VisibleToken {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_oracle_id: Option<String>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Zone {
@@ -1534,6 +1547,7 @@ pub enum PlayerStatus {
 /// The intrinsic ability for a basic land type, an index into this source's
 /// printed mana abilities, or a mana ability a battlefield static grants it
 /// now, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
@@ -1567,6 +1581,7 @@ impl<O, E> ManaAbilityIdentity<O, E> {
 /// `VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part
 /// of the copiable values (layer 1), not a grant (layer 6); only an action
 /// names one, and its stack item names the printed ability it is.
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -1631,6 +1646,7 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
 ///   of the face whose instruction created it, and that step's change.
 ///   Once the effect ends, its handle no longer resolves; an ability on the
 ///   stack still stands alone (CR 113.7a).
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -1785,6 +1801,7 @@ impl From<&EffectHandle> for EffectHandle {
 
 /// CR 608.2a–b, 701.6a–b. Removed includes spells returned without being countered.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleStackOutcome {
@@ -1808,6 +1825,7 @@ pub struct VisibleMoveReplacement {
 
 /// CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other
 /// effect names its source only when this viewer can see it.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleMoveReason {
@@ -1839,6 +1857,7 @@ pub struct VisibleBlock {
 }
 
 /// Cosmetic events local to one viewer's delta, in rules order.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleTableEvent {

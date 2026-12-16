@@ -202,8 +202,10 @@ const READ_BUF_BYTES: usize = 64 * 1024;
 /// Keeps ~200 KiB in RAM instead of deserializing the full ~106 MiB sidecar.
 #[derive(Clone, Debug)]
 pub struct ProvenanceIndex {
-    provenance_bytes: u64,
-    entries: Vec<(u64, u32)>,
+    #[doc(hidden)]
+    pub provenance_bytes: u64,
+    #[doc(hidden)]
+    pub entries: Vec<(u64, u32)>,
 }
 
 impl ProvenanceIndex {
@@ -298,7 +300,8 @@ impl ProvenanceIndex {
 
 /// Streaming single-pass reader for `provenance.json`: computes the full byte
 /// SHA-256 while locating each `{...}` entry inside `{"definitions":[...]}`.
-fn scan_provenance_offsets(
+#[doc(hidden)]
+pub fn scan_provenance_offsets(
     path: &Path,
     expected_bytes: u64,
     expected_sha256: &str,
@@ -467,67 +470,4 @@ fn scan_provenance_offsets(
         return Err("bulk provenance and catalog definitions differ".into());
     }
     Ok(entries)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use mtg_contracts::{
-        bulk_catalog::{BulkProvenance, write_provenance_canonical},
-        sha256,
-    };
-
-    #[test]
-    fn streaming_provenance_index_matches_bulk_attach() {
-        let full = Catalog::read(include_str!(
-            "../../game-engine/tests/fixtures/expected-match-ir.json"
-        ))
-        .unwrap();
-        let mut detached = full.clone();
-        let sidecar = BulkProvenance::detach(&mut detached);
-        let dir = std::env::temp_dir().join(format!("mtg-pidx-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let prov_path = dir.join("provenance.json");
-        let mut prov_bytes = Vec::new();
-        write_provenance_canonical(&full, &mut prov_bytes).unwrap();
-        fs::write(&prov_path, &prov_bytes).unwrap();
-        let prov_sha = sha256(&prov_bytes);
-
-        let entries = scan_provenance_offsets(
-            &prov_path,
-            prov_bytes.len() as u64,
-            &prov_sha,
-            full.definitions.len(),
-        )
-        .unwrap();
-        let index = ProvenanceIndex {
-            provenance_bytes: prov_bytes.len() as u64,
-            entries,
-        };
-        let mut subset = Catalog {
-            definitions: detached.definitions.iter().step_by(2).cloned().collect(),
-            ..detached.clone()
-        };
-        let mut expected = subset.clone();
-        sidecar.attach_projection(&mut expected).unwrap();
-        index
-            .attach_projection(&dir, &mut subset, &detached)
-            .unwrap();
-        assert_eq!(subset, expected);
-
-        let mut bad = prov_bytes.clone();
-        bad[0] = b' ';
-        fs::write(&prov_path, &bad).unwrap();
-        assert!(
-            scan_provenance_offsets(
-                &prov_path,
-                prov_bytes.len() as u64,
-                &prov_sha,
-                full.definitions.len()
-            )
-            .is_err()
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
 }

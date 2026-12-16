@@ -6,7 +6,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(in crate::engine) mod control;
-pub(in crate::engine) mod types;
+pub mod types;
 
 use super::ability_layers::StaticKey;
 use super::*;

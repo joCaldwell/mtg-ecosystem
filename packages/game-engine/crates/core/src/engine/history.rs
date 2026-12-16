@@ -105,7 +105,7 @@ impl<T> History<T> {
     }
     /// Stream canonical JSON array bytes using each immutable entry's cached
     /// canonical representation.
-    pub fn write_canonical<W: std::io::Write>(&self, writer: &mut W) -> Result<(), String>
+    pub fn write_canonical(&self, writer: &mut dyn std::io::Write) -> Result<(), String>
     where
         T: Serialize,
     {

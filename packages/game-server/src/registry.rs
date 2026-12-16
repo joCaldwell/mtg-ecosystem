@@ -72,6 +72,7 @@ struct InitialCapabilities {
     seats: [String; 4],
     operator: String,
 }
+#[mtg_de::via_value]
 #[derive(Deserialize)]
 #[serde(tag = "purpose", deny_unknown_fields)]
 enum ExportInput {
@@ -107,12 +108,15 @@ struct Entry {
 }
 pub struct MatchRegistry {
     root: PathBuf,
-    owner_uid: u32,
-    owner_lock: FileLock,
+    #[doc(hidden)]
+    pub owner_uid: u32,
+    #[doc(hidden)]
+    pub owner_lock: FileLock,
     entries: BTreeMap<String, Entry>,
     halted: bool,
 }
-fn error(value: impl std::fmt::Display) -> String {
+#[doc(hidden)]
+pub fn error(value: impl std::fmt::Display) -> String {
     value.to_string()
 }
 fn valid_id(value: &str) -> bool {
@@ -242,7 +246,8 @@ fn read_private(path: &Path, owner: u32) -> Result<String, String> {
     }
     String::from_utf8(bytes).map_err(error)
 }
-fn write_new(path: &Path, bytes: &[u8], owner: u32) -> Result<(), String> {
+#[doc(hidden)]
+pub fn write_new(path: &Path, bytes: &[u8], owner: u32) -> Result<(), String> {
     write_unsynced(path, bytes, owner)?;
     sync_directory(path.parent().ok_or("missing file parent")?)
 }
@@ -896,7 +901,3 @@ impl MatchRegistry {
         self.persist_credentials(id, next)
     }
 }
-
-#[cfg(test)]
-#[path = "registry_tests.rs"]
-mod tests;

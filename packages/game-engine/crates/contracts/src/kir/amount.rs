@@ -1,6 +1,7 @@
 //! Amounts: fixed, referenced and computed quantities (CR 107.1-107.3).
 use super::*;
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "amount", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Amount {

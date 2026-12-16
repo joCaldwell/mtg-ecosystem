@@ -73,8 +73,8 @@ fn heroic_modal_graveyard_and_ambiguous_antecedents() {
     let e = modal::append_mode(&mut new_sel(), &stun, 0, &VarIds::default()).unwrap_err();
     assert!(code(&e) == "operand:object:target:unbound");
 
-    let lose: ast::Sentence = serde_json::from_str(r#"{"steps":[{"effect":"lose-life","who":{"player":"each-opponent"},"amount":{"amount":"fixed","value":2}}]}"#).unwrap();
-    let gain: ast::Sentence = serde_json::from_str(r#"{"steps":[{"effect":"gain-life","who":{"player":"you"},"amount":{"amount":"event-quantity","event":"life-change","scope":"this-way","change":"lost"}}]}"#).unwrap();
+    let lose: ast::Sentence = ast::decode_sentence_str(r#"{"steps":[{"effect":"lose-life","who":{"player":"each-opponent"},"amount":{"amount":"fixed","value":2}}]}"#).unwrap();
+    let gain: ast::Sentence = ast::decode_sentence_str(r#"{"steps":[{"effect":"gain-life","who":{"player":"you"},"amount":{"amount":"event-quantity","event":"life-change","scope":"this-way","change":"lost"}}]}"#).unwrap();
     let mut p1 = SpellProgram::instructions(SpellTiming::Instant);
     modal::append_mode(&mut p1, std::slice::from_ref(&lose), 0, &VarIds::default()).unwrap();
     let e = modal::append_mode(&mut p1, std::slice::from_ref(&gain), 0, &VarIds::default())

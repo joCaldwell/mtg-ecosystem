@@ -59,6 +59,7 @@ testkit_fields! {
     }
 }
 testkit_fields! {
+    #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct Snapshot {
@@ -90,7 +91,7 @@ pub enum Advance {
     Suspended { required_minimum: u64 },
 }
 impl RulesTxn {
-    pub(in crate::engine) fn new(prepared: Prepared) -> Self {
+    pub fn new(prepared: Prepared) -> Self {
         let cards: BTreeMap<_, _> = prepared
             .config
             .cards
@@ -324,7 +325,7 @@ impl RulesTxn {
             .expect("admitted initial visibility");
         game
     }
-    pub(in crate::engine) fn fork(&self) -> Self {
+    pub fn fork(&self) -> Self {
         Self {
             opening_library_sizes: self.opening_library_sizes,
             prepared: self.prepared.clone(),

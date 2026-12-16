@@ -48,6 +48,11 @@ impl Quantity {
         }
     }
 
+    #[doc(hidden)]
+    pub fn is_big(&self) -> bool {
+        matches!(self.0, Big(_))
+    }
+
     pub fn add(&mut self, other: &Self) {
         self.apply(other, i64::checked_add, |left, right| *left += right);
     }
@@ -224,43 +229,5 @@ impl JsonSchema for Quantity {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({"type":"string","pattern":"^(0|[1-9][0-9]*|-[1-9][0-9]*)$"})
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quantity_halving_overflow_and_canonical_parsing() {
-        let q = |s: &str| s.parse::<Quantity>().unwrap();
-        for l in "0|0|0\n7|3|4\n-7|-4|-3\n9223372036854775807|4611686018427387903|4611686018427387904\n-9223372036854775808|-4611686018427387904|-4611686018427387904\n18446744073709551617|9223372036854775808|9223372036854775809\n-18446744073709551617|-9223372036854775809|-9223372036854775808".lines() {
-            let p: Vec<_> = l.split('|').collect();
-            assert!(q(p[0]).halved(false) == q(p[1]) && q(p[0]).halved(true) == q(p[2]));
-        }
-        #[allow(clippy::type_complexity)]
-        let ops: [(fn(&mut Quantity, &Quantity), i64, i64, &str); 4] = [
-            (Quantity::add, i64::MAX, 1, "9223372036854775808"),
-            (Quantity::subtract, i64::MIN, 1, "-9223372036854775809"),
-            (Quantity::multiply, i64::MIN, -1, "9223372036854775808"),
-            (
-                Quantity::multiply,
-                i64::MAX,
-                i64::MAX,
-                "85070591730234615847396907784232501249",
-            ),
-        ];
-        for (f, a, b, want) in ops {
-            let mut v = Quantity::from(a);
-            f(&mut v, &Quantity::from(b));
-            assert!(matches!(&v.0, Big(_)) && v.to_string() == want);
-        }
-        assert!(serde_json::from_str::<Quantity>("1").is_err());
-        for bad in ["01", "-0", "+1", " 1", "1_0", "+9223372036854775808"] {
-            assert!(
-                bad.parse::<Quantity>().is_err()
-                    && serde_json::from_str::<Quantity>(&format!("\"{bad}\"")).is_err()
-            );
-        }
     }
 }

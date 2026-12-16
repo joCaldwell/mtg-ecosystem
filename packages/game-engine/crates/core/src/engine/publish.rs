@@ -12,7 +12,7 @@
 //! equal, so every test proves the incremental path against its definition.
 use super::*;
 
-mod handles;
+pub mod handles;
 mod reads;
 pub(in crate::engine) use reads::{AmountRead, BoundReads, ObjectRead};
 pub(in crate::engine) mod table_events;

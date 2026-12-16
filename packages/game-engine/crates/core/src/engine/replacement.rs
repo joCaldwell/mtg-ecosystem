@@ -252,6 +252,7 @@ impl OrderRequest {
 
 /// CR 616.1: distinguish simultaneous gains by source, just as for
 /// damage counters. A draw is always a single event for its chooser.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "member", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuantityOrder {
@@ -270,6 +271,7 @@ pub enum QuantityOrder {
     Tokens,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplacementChoice {
@@ -308,6 +310,7 @@ pub enum ReplacementChoice {
     },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplacementAnswer {

@@ -484,7 +484,7 @@ impl RulesTxn {
     /// Keep only aliases already issued for this incarnation. CR 734.1:
     /// an exact reversal restores the old object and its disclosed identity.
     #[inline]
-    pub(in crate::engine) fn issued_object_handles(
+    pub fn issued_object_handles(
         &self,
         object: ObjectId,
     ) -> [Option<publish::StoredObjectHandle>; 4] {
@@ -501,7 +501,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn restore_issued_object_handles(
+    pub fn restore_issued_object_handles(
         &mut self,
         object: ObjectId,
         handles: &[Option<publish::StoredObjectHandle>; 4],
@@ -510,7 +510,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(crate) fn object_handle_id(
+    pub fn object_handle_id(
         &self,
         viewer: PlayerId,
         id: ObjectId,
@@ -2911,37 +2911,4 @@ fn validate_player_token(
         return Err("stale or foreign decision token".into());
     }
     Ok(())
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tests {
-    use super::*;
-    use crate::testkit::{Board, Driver, FixtureCatalog};
-
-    #[test]
-    fn reversing_an_object_departure_restores_only_issued_aliases() {
-        let game = Game::new(
-            Board::new(
-                FixtureCatalog::Witness.get().clone(),
-                "retired-object-aliases",
-            )
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .empty_libraries()
-            .prepare(),
-        );
-        let object = Driver::object(&game, 0);
-        let mut txn = RulesTxn::fork(&game);
-        txn.state.knowledge.visibility[1]
-            .handles
-            .retain_objects(&BTreeSet::new());
-        let issued = txn.issued_object_handles(object);
-        let original = issued[0].as_ref().unwrap();
-        assert!(issued[1].is_none());
-        txn.state.knowledge.visibility[0]
-            .handles
-            .retain_objects(&BTreeSet::new());
-        txn.restore_issued_object_handles(object, &issued).unwrap();
-        assert_eq!(txn.object_handle_id(PlayerId(0), object), Ok(original));
-        assert!(txn.object_handle_id(PlayerId(1), object).is_err());
-    }
 }
