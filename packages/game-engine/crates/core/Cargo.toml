@@ -11,6 +11,7 @@ autotests = false
 [dependencies]
 mtg-view.workspace = true
 mtg-contracts.workspace = true
+mtg-de.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
@@ -22,6 +23,9 @@ rand_core = { version = "=0.10.0", default-features = false }
 [build-dependencies]
 serde_json.workspace = true
 sha2.workspace = true
+
+[lib]
+test = false
 
 [lints]
 workspace = true

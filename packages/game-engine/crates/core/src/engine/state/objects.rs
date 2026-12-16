@@ -19,7 +19,7 @@ use std::{
 };
 
 /// Rows per chunk. A write clones one chunk of this many rows.
-pub const OBJECT_CHUNK: usize = 32;
+pub const OBJECT_CHUNK: usize = 8;
 
 type CanonicalEntry = (String, Box<[u8]>);
 type CanonicalEntries = Result<Vec<CanonicalEntry>, String>;
@@ -71,7 +71,7 @@ impl Chunk {
 /// dense from their own base, so both runs stay compact.
 #[derive(Clone, Default)]
 pub struct ObjectTable {
-    chunks: Vec<(u32, Arc<Chunk>)>,
+    chunks: crate::engine::state::Shared<Vec<(u32, Arc<Chunk>)>>,
     len: usize,
 }
 
@@ -108,10 +108,9 @@ impl ObjectTable {
     pub fn get_mut(&mut self, card: &CardId) -> Option<&mut Object> {
         let (chunk, offset) = slot(*card);
         let position = self.position(chunk).ok()?;
-        let chunk = &mut self.chunks[position].1;
-        // An absent row must not unshare its chunk.
-        chunk.rows[offset].as_ref()?;
-        let chunk = Arc::make_mut(chunk);
+        // An absent row must not unshare the chunk table or chunk.
+        self.chunks[position].1.rows[offset].as_ref()?;
+        let chunk = Arc::make_mut(&mut self.chunks[position].1);
         chunk.canonical.take();
         chunk.rows[offset].as_mut()
     }
@@ -136,9 +135,8 @@ impl ObjectTable {
     pub fn remove(&mut self, card: &CardId) -> Option<Object> {
         let (chunk, offset) = slot(*card);
         let position = self.position(chunk).ok()?;
-        let chunk = &mut self.chunks[position].1;
-        chunk.rows[offset].as_ref()?;
-        let chunk = Arc::make_mut(chunk);
+        self.chunks[position].1.rows[offset].as_ref()?;
+        let chunk = Arc::make_mut(&mut self.chunks[position].1);
         chunk.canonical.take();
         let previous = chunk.rows[offset].take();
         self.len -= 1;
@@ -212,7 +210,10 @@ impl ObjectTable {
         before: &Self,
     ) -> std::collections::BTreeSet<CardId> {
         let mut changed = std::collections::BTreeSet::new();
-        for (number, chunk) in &self.chunks {
+        if crate::engine::state::Shared::same(&self.chunks, &before.chunks) {
+            return changed;
+        }
+        for (number, chunk) in self.chunks.iter() {
             let old = before.position(*number).ok().map(|i| &before.chunks[i].1);
             if old.is_some_and(|old| Arc::ptr_eq(chunk, old)) {
                 continue;
@@ -223,7 +224,7 @@ impl ObjectTable {
                 }
             }
         }
-        for (number, old) in &before.chunks {
+        for (number, old) in before.chunks.iter() {
             if self.position(*number).is_err() {
                 for (offset, row) in old.rows.iter().enumerate() {
                     if row.is_some() {
@@ -237,12 +238,9 @@ impl ObjectTable {
 
     /// Streams canonical lexical-key JSON (`{"0":...,"1":...,"10":...}`) using
     /// per-chunk cached canonical bytes.
-    pub(in crate::engine) fn write_canonical<W: Write>(
-        &self,
-        writer: &mut W,
-    ) -> Result<(), String> {
+    pub(in crate::engine) fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {
         let mut entries: Vec<(&str, &[u8])> = Vec::with_capacity(self.len);
-        for (number, chunk) in &self.chunks {
+        for (number, chunk) in self.chunks.iter() {
             for (key, bytes) in chunk.canonical_entries(*number)? {
                 entries.push((key.as_str(), bytes.as_ref()));
             }
@@ -265,12 +263,13 @@ impl ObjectTable {
 
     /// True when both tables share every chunk: no row can differ.
     pub fn shares_rows(&self, other: &Self) -> bool {
-        self.chunks.len() == other.chunks.len()
-            && self
-                .chunks
-                .iter()
-                .zip(&other.chunks)
-                .all(|(a, b)| a.0 == b.0 && Arc::ptr_eq(&a.1, &b.1))
+        crate::engine::state::Shared::same(&self.chunks, &other.chunks)
+            || (self.chunks.len() == other.chunks.len()
+                && self
+                    .chunks
+                    .iter()
+                    .zip(other.chunks.iter())
+                    .all(|(a, b)| a.0 == b.0 && Arc::ptr_eq(&a.1, &b.1)))
     }
 }
 
@@ -415,90 +414,5 @@ impl<'de> Deserialize<'de> for ObjectTable {
             }
         }
         deserializer.deserialize_map(Rows)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    const CARDS: [u32; 10] = [
-        0,
-        1,
-        31,
-        32,
-        33,
-        399,
-        9_999,
-        1 << 31,
-        (1 << 31) + 64,
-        u32::MAX,
-    ];
-
-    fn obj(c: u32, inc: u32) -> Object {
-        let s = format!(
-            r#"{{"id":{{"card":{c},"incarnation":{inc}}},"controller":0,"default_controller":0,"zone":{{"zone":"exile"}},"tapped":false,"marked_damage":"0","loyalty_counters":"0","loyalty_used_turn":null,"attack_ready":false}}"#
-        );
-        serde_json::from_str(&s).unwrap()
-    }
-    fn check(t: &ObjectTable, m: &BTreeMap<CardId, Object>) {
-        assert!(t.len() == m.len() && t.is_empty() == m.is_empty());
-        assert_eq!(
-            t.first_key_value(),
-            m.first_key_value().map(|(c, o)| (*c, o))
-        );
-        assert!(
-            t.iter().eq(m.iter().map(|(c, o)| (*c, o)))
-                && t.iter().rev().eq(m.iter().rev().map(|(c, o)| (*c, o)))
-        );
-        assert!(t.keys().eq(m.keys().copied()) && t.values().eq(m.values()));
-        for c in CARDS.into_iter().chain([2, 30, 34, 1 << 30]).map(CardId) {
-            assert!(t.get(&c) == m.get(&c) && t.contains_key(&c) == m.contains_key(&c));
-            for b in [
-                (Bound::Included(c), Bound::Unbounded),
-                (Bound::Excluded(c), Bound::Unbounded),
-                (Bound::Unbounded, Bound::Included(c)),
-                (Bound::Unbounded, Bound::Excluded(c)),
-            ] {
-                assert!(t.range(b).eq(m.range(b).map(|(k, o)| (*k, o))));
-            }
-        }
-        let wire = serde_json::to_string(m).unwrap();
-        assert!(
-            serde_json::to_string(t).unwrap() == wire
-                && &serde_json::from_str::<ObjectTable>(&wire).unwrap() == t
-        );
-    }
-
-    #[test]
-    fn object_table_matches_the_ordered_map_it_replaces() {
-        let (mut t, mut m) = (ObjectTable::default(), BTreeMap::new());
-        check(&t, &m);
-        for (i, c) in CARDS.into_iter().rev().enumerate() {
-            let r = obj(c, i as u32);
-            assert_eq!(t.insert(CardId(c), r.clone()), m.insert(CardId(c), r));
-        }
-        assert_eq!(
-            t.insert(CardId(32), obj(32, 77)),
-            m.insert(CardId(32), obj(32, 77))
-        );
-        t.get_mut(&CardId(399)).unwrap().tapped = true;
-        m.get_mut(&CardId(399)).unwrap().tapped = true;
-        assert!(t.get_mut(&CardId(2)).is_none());
-        t.values_mut().for_each(|r| r.attack_ready = true);
-        m.values_mut().for_each(|r| r.attack_ready = true);
-        check(&t, &m);
-        for c in [0, 33, 1 << 31, u32::MAX, 5] {
-            assert_eq!(t.remove(&CardId(c)), m.remove(&CardId(c)));
-        }
-        let moved = t.remove(&CardId(1)).unwrap();
-        m.remove(&CardId(1));
-        t.insert(CardId(99), moved.clone());
-        m.insert(CardId(99), moved);
-        check(&t, &m);
-        t.clear();
-        m.clear();
-        check(&t, &m);
     }
 }

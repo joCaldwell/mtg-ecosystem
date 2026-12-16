@@ -14,6 +14,7 @@ const TOKEN_ID_START: u32 = 1 << 31;
 pub(super) fn quantity_is_zero(n: &Quantity) -> bool {
     *n == Quantity::zero()
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "fault", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RuleFault {
@@ -100,6 +101,7 @@ pub struct TokenOrigin {
 // Preserve the ordinary token template on the wire. A spell copy derives
 // its complete definition from a previous physical spell, including when
 // the target is itself a copy (CR 707.9b/10).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum TokenTemplate {
@@ -663,6 +665,7 @@ fn insert_token_definition(
     controller: PlayerId,
     identity: TokenIdentity,
 ) {
+    let shared_before = Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards);
     Arc::make_mut(&mut txn.rules_mut().cards).insert(
         card,
         Card {
@@ -670,6 +673,9 @@ fn insert_token_definition(
             oracle_id: identity.definition.oracle_id.clone(),
         },
     );
+    if shared_before && (card.0 as usize) >= state::CARD_INDEX_LIMIT {
+        txn.card_index.cards = txn.state.rules.cards.clone();
+    }
     Arc::make_mut(&mut txn.rules_mut().tokens).insert(card, identity);
 }
 fn token_face_admitted(txn: &RulesTxn, id: ObjectId) -> bool {

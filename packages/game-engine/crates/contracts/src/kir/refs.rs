@@ -143,6 +143,7 @@ pub enum StepRole {
 
 /// The closed reference vocabulary. Every operand that is not a literal is
 /// built from these, and the reference binder emits exactly these.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -232,6 +233,7 @@ pub enum Ref {
     PickPlayer,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "player", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayerExpr {

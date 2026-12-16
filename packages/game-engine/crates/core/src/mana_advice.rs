@@ -855,17 +855,70 @@ fn possible_ability_loss<'a>(
             );
         }
     }
+    let mut unknown_scanned_controllers = [false; 4];
     for holder in board().filter(|object| !object.face_down) {
-        let active = active_face(catalog, holder);
-        let roots = if active.is_some() {
-            &[][..]
+        let template = token_abilities(holder);
+        let (active, roots) = if template.is_some() {
+            (None, &[][..])
         } else {
-            catalog
-                .definition_by_oracle_id(holder.values_oracle_id())
-                .map_or(catalog.definitions.as_slice(), std::slice::from_ref)
+            let oracle = holder.values_oracle_id();
+            let root = if oracle.is_empty() {
+                None
+            } else {
+                catalog.definition_by_oracle_id(oracle)
+            };
+            let active = root.and_then(|root| active_face_for_root(root, holder));
+            let roots = if active.is_some() {
+                &[][..]
+            } else if let Some(root) = root {
+                std::slice::from_ref(root)
+            } else {
+                let seat = usize::from(holder.controller.0);
+                if holder.attached_to.is_none()
+                    && seat < 4
+                    && std::mem::replace(&mut unknown_scanned_controllers[seat], true)
+                {
+                    // Same controller + no attachment: only Scope::Source could differ.
+                    // Check if any catalog static has Scope::Source removal for this holder.
+                    for definition in definition_faces(catalog.definitions.as_slice()) {
+                        for ability in &definition.static_abilities {
+                            if ability.functioning_zone != FunctioningZone::Battlefield {
+                                continue;
+                            }
+                            let StaticEffect::Continuous {
+                                affects: Scope::Source,
+                                changes,
+                                ..
+                            } = &ability.effect
+                            else {
+                                continue;
+                            };
+                            if changes
+                                .iter()
+                                .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
+                            {
+                                loss.all.insert(holder.handle.0.as_str());
+                            } else if changes.iter().any(|c| {
+                                matches!(
+                                    c,
+                                    Change::Subtypes {
+                                        op: ChangeOp::Set,
+                                        family: SubtypeFamily::Land,
+                                        ..
+                                    }
+                                )
+                            }) {
+                                loss.printed.insert(holder.handle.0.as_str());
+                            }
+                        }
+                    }
+                    continue;
+                }
+                catalog.definitions.as_slice()
+            };
+            (active, roots)
         };
         // Without an active-face proof, keep every checked possibility.
-        let template = token_abilities(holder);
         let checked_faces = active
             .into_iter()
             .chain(definition_faces(roots))
@@ -938,7 +991,18 @@ fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a D
     if object.face_down {
         return None;
     }
-    let root = catalog.definition_by_oracle_id(object.values_oracle_id())?;
+    let oracle = object.values_oracle_id();
+    if oracle.is_empty() {
+        return None;
+    }
+    let root = catalog.definition_by_oracle_id(oracle)?;
+    active_face_for_root(root, object)
+}
+
+fn active_face_for_root<'a>(
+    root: &'a Definition,
+    object: &VisibleObject,
+) -> Option<&'a Definition> {
     match (&object.faces, &root.back_face) {
         (None, None) if root.layout == FaceLayout::Single => Some(root),
         (Some(faces), Some(back))

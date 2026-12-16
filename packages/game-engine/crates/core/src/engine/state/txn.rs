@@ -105,7 +105,7 @@ impl Game {
         self.committed.rules_mut().frame = Frame::Fault {
             reason: reason.clone(),
         };
-        self.committed.state_token = Arc::new(());
+        self.committed.state_token = crate::engine::next_identity_token();
         self.committed.priority_cache = Arc::default();
         Advance::Fault(reason)
     }
@@ -135,6 +135,7 @@ fn commit_staged_state(txn: &mut RulesTxn, mut staged: RulesTxn) {
         out.pending.append(&mut suffix.pending);
     }
     txn.state = staged.state;
+    txn.card_index = staged.card_index;
     txn.trace = staged.trace;
     txn.cast_reversals = staged.cast_reversals;
     txn.actual_journal = staged.actual_journal;
@@ -144,7 +145,7 @@ fn execute_step(txn: &mut RulesTxn, coalesce: bool) -> Result<(), RuleError> {
     txn.in_rule_step = coalesce;
     txn.step_first_batch = Some(txn.state.rules.next_batch_id);
     txn.step()?;
-    let rules = txn.rules_mut();
+    let rules = txn.rules_mut_preserving_layers();
     rules.rule_steps = rules
         .rule_steps
         .checked_add(1)
@@ -152,16 +153,15 @@ fn execute_step(txn: &mut RulesTxn, coalesce: bool) -> Result<(), RuleError> {
     Ok(())
 }
 fn accept_input(txn: &mut RulesTxn, input: PendingInput) -> Result<(), RuleError> {
-    let rules = txn.rules_mut();
+    let charge = stored_history::payload_charge(&input.input);
+    txn.state.audit.journal.push(input.input.clone());
+    let rules = txn.rules_mut_preserving_layers();
     rules.revision = rules
         .revision
         .checked_add(1)
         .ok_or_else(|| RuleError::resource("structural revision resource limit"))?;
-    rules.retained_auxiliary_charge = rules
-        .retained_auxiliary_charge
-        .saturating_add(stored_history::payload_charge(&input.input));
-    txn.state.audit.journal.push(input.input.clone());
-    txn.rules_mut().pending = Some(input);
+    rules.retained_auxiliary_charge = rules.retained_auxiliary_charge.saturating_add(charge);
+    rules.pending = Some(input);
     Ok(())
 }
 
@@ -201,7 +201,7 @@ impl Game {
             };
             let charge = stored_history::payload_charge(&input);
             next.state.audit.external_inputs.push(input);
-            let rules = next.rules_mut();
+            let rules = next.rules_mut_preserving_layers();
             rules.retained_auxiliary_charge =
                 rules.retained_auxiliary_charge.saturating_add(charge);
             rules.pending_concessions.push(player);
@@ -246,7 +246,7 @@ impl Game {
                 }
                 self.committed.published = staged.published.take();
                 self.committed.commit_staged_state(staged);
-                self.committed.state_token = Arc::new(());
+                self.committed.state_token = crate::engine::next_identity_token();
                 self.committed.priority_cache = Arc::default();
                 Ok(value)
             }
@@ -286,21 +286,21 @@ fn pre_event(txn: &RulesTxn) -> PreEvent {
         opening_library_sizes: txn.opening_library_sizes,
         prepared: txn.prepared.clone(),
         sampled_history_origin: txn.sampled_history_origin,
-        definition_index: txn.definition_index.clone(),
+        card_index: txn.card_index.clone(),
         state: State {
             rules: txn.state.rules.clone(),
             knowledge: txn.state.knowledge.clone(),
             audit: AuditState {
-                external_inputs: History::default(),
-                journal: History::default(),
+                external_inputs: Shared::default(),
+                journal: Shared::default(),
             },
         },
         cast_reversals: txn.cast_reversals,
         stream_buffer: Vec::new(),
         trace: TraceEvidence::new(TraceMode::Off),
         // A capture answers queries only; it never issues a receipt.
-        executor: txn.executor.clone(),
-        state_token: txn.state_token.clone(),
+        executor: txn.executor,
+        state_token: txn.state_token,
         priority_cache: Default::default(),
         in_rule_step: false,
         published: None,

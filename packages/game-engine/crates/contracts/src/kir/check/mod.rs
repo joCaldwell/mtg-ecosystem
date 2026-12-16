@@ -29,7 +29,8 @@ pub(crate) use mana::{
 };
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
 pub use reads::{CostRead, EventReads, cost_reads, event_reads, reads_event_subject};
-pub(crate) use tokens::copy_capabilities;
+#[doc(hidden)]
+pub use tokens::copy_capabilities;
 
 // ---------------------------------------------------------------------------
 // Checking

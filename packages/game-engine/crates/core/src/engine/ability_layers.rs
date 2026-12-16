@@ -265,6 +265,11 @@ pub(super) fn graveyard_grantor(definition: &Definition) -> bool {
 
 impl RulesTxn {
     #[inline]
+    pub(in crate::engine) fn static_summary(&self) -> state::StaticSummary {
+        static_summary(self)
+    }
+
+    #[inline]
     pub(in crate::engine) fn indexed_statics<'a>(
         &'a self,
         sources: Option<&'a [CardId]>,
@@ -510,7 +515,272 @@ fn any_static_change(
             .emblem_statics()
             .map_or(true, |statics| statics.iter().any(|(_, _, e)| changes(e)))
 }
+fn static_summary(txn: &RulesTxn) -> state::StaticSummary {
+    *txn.state
+        .rules
+        .static_summary_cache()
+        .get_or_init(|| compute_static_summary(txn))
+}
+
+fn pred_reads_combat(pred: &mtg_contracts::kir::Pred) -> bool {
+    use mtg_contracts::kir::Atom;
+    pred.0.iter().any(|atom| match atom {
+        Atom::Attacking { .. } | Atom::Unblocked | Atom::Blocking => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_combat),
+        _ => false,
+    })
+}
+
+pub(in crate::engine) fn pred_reads_pt(pred: &mtg_contracts::kir::Pred) -> bool {
+    use mtg_contracts::kir::Atom;
+    pred.0.iter().any(|atom| match atom {
+        Atom::Power { .. }
+        | Atom::Toughness { .. }
+        | Atom::SharesValue { .. }
+        | Atom::History { .. } => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_pt),
+        _ => false,
+    })
+}
+
+fn player_expr_reads_board(expr: &mtg_contracts::kir::PlayerExpr) -> bool {
+    use mtg_contracts::kir::{ControllerRole, PlayerExpr, Ref};
+    match expr {
+        PlayerExpr::EachPlayer
+        | PlayerExpr::Is {
+            who:
+                Ref::Controller {
+                    role: ControllerRole::StaticController,
+                },
+        }
+        | PlayerExpr::ControllerOf {
+            object: Ref::Source,
+        }
+        | PlayerExpr::OwnerOf {
+            object: Ref::Source,
+        } => false,
+        PlayerExpr::OpponentsOf { player } => player_expr_reads_board(player),
+        PlayerExpr::Union { members } => members.iter().any(player_expr_reads_board),
+        _ => true,
+    }
+}
+
+pub(in crate::engine) fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bool {
+    use mtg_contracts::kir::{Atom, Ref};
+    pred.0.iter().any(|atom| match atom {
+        Atom::SharesValue { .. } | Atom::History { .. } => true,
+        Atom::Power { value, .. }
+        | Atom::Toughness { value, .. }
+        | Atom::ManaValue { value, .. } => value.as_fixed().is_none(),
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
+            player_expr_reads_board(player)
+        }
+        Atom::Attacking {
+            defender: Some(test),
+        } => !test.filter_readable(),
+        Atom::Is { object } | Atom::IsNot { object } => {
+            !matches!(object, Ref::Source | Ref::AttachedTo)
+        }
+        Atom::AttachedTo { host } => !matches!(host, Ref::Source | Ref::AttachedTo),
+        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_board),
+        _ => false,
+    })
+}
+
+pub(in crate::engine) fn is_self_pt_only_continuous(affects: &Scope, changes: &[Change]) -> bool {
+    matches!(affects, Scope::Source)
+        && !changes.is_empty()
+        && changes.iter().all(|change| {
+            matches!(
+                change,
+                Change::PowerToughness { .. } | Change::SetPowerToughness { .. }
+            )
+        })
+}
+
+fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
+    let mut s = state::StaticSummary::default();
+    let mut record_effect = |effect: &StaticEffect| match effect {
+        StaticEffect::Continuous {
+            affects,
+            changes,
+            condition,
+        } => {
+            if affects.zone().is_some_and(|zone| !zone.is_battlefield()) {
+                s.zoned_continuous = true;
+            }
+            let self_pt_only = is_self_pt_only_continuous(affects, changes);
+            if condition.is_some() && !self_pt_only {
+                s.board_dependent_core_statics = true;
+            }
+            if let Some(filter) = affects.filter() {
+                if pred_reads_combat(&filter) {
+                    s.combat_dependent_core_statics = true;
+                }
+                if pred_reads_pt(&filter) {
+                    s.reads_pt = true;
+                }
+                if pred_reads_board(&filter) {
+                    s.board_dependent_core_statics = true;
+                }
+            }
+            for change in changes {
+                match change.layer() {
+                    Layer::Control => {
+                        s.layer_control = true;
+                        s.board_dependent_core_statics = true;
+                    }
+                    Layer::Type => s.layer_type = true,
+                    Layer::Color => s.layer_color = true,
+                    Layer::Ability => s.layer_ability = true,
+                    Layer::PowerToughnessSet => s.layer_pt_set = true,
+                    Layer::PowerToughnessModify => s.layer_pt_mod = true,
+                    Layer::Copy | Layer::Text => s.board_dependent_core_statics = true,
+                }
+                match change {
+                    Change::Subtypes {
+                        op: ChangeOp::Set,
+                        family: SubtypeFamily::Land,
+                        ..
+                    } => s.land_type_setters = true,
+                    Change::RemoveAllAbilities { .. } => s.ability_removers = true,
+                    Change::RemoveKeywords { .. } => s.remove_keywords = true,
+                    Change::GrantAbility { .. } => s.grant_ability = true,
+                    Change::PowerToughness { power, toughness }
+                        if !self_pt_only
+                            && (power.as_fixed().is_none() || toughness.as_fixed().is_none()) =>
+                    {
+                        s.board_dependent_core_statics = true;
+                    }
+                    Change::SetPowerToughness { power, toughness }
+                        if !self_pt_only
+                            && (power.as_ref().is_some_and(|a| a.as_fixed().is_none())
+                                || toughness.as_ref().is_some_and(|a| a.as_fixed().is_none())) =>
+                    {
+                        s.board_dependent_core_statics = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        StaticEffect::DefinePowerToughness { .. } => {}
+        StaticEffect::Rule { rule, condition } => match rule {
+            StaticRule::Combat { affects, .. } => {
+                s.combat_rules = true;
+                if condition.is_some() {
+                    s.board_dependent_core_statics = true;
+                }
+                if let Some(filter) = affects.filter() {
+                    if pred_reads_combat(&filter) {
+                        s.combat_dependent_core_statics = true;
+                    }
+                    if pred_reads_pt(&filter) {
+                        s.reads_pt = true;
+                    }
+                    if pred_reads_board(&filter) {
+                        s.board_dependent_core_statics = true;
+                    }
+                }
+            }
+            StaticRule::ActivationProhibition(ban) => {
+                s.activation_prohibitions = true;
+                if condition.is_some() {
+                    s.board_dependent_core_statics = true;
+                }
+                if let Some(filter) = ban.affects.filter() {
+                    if pred_reads_combat(&filter) {
+                        s.combat_dependent_core_statics = true;
+                    }
+                    if pred_reads_pt(&filter) {
+                        s.reads_pt = true;
+                    }
+                    if pred_reads_board(&filter) {
+                        s.board_dependent_core_statics = true;
+                    }
+                }
+            }
+            StaticRule::PlayerRestriction(_) => {
+                s.player_restrictions = true;
+                if condition.is_some() {
+                    s.board_dependent_core_statics = true;
+                }
+            }
+            StaticRule::PlayerKeywords { .. } => s.player_keywords = true,
+            StaticRule::SpellAbility(_) => s.spell_ability = true,
+            StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
+            StaticRule::ActivationCost { .. } => s.activation_costs = true,
+            StaticRule::PlayPermission { .. } => s.play_permissions = true,
+            _ => {}
+        },
+        _ => {}
+    };
+
+    for id in txn.static_source_index() {
+        let Some(source) = txn.state.rules.objects.get(id) else {
+            continue;
+        };
+        let (zone, definition) = if source.present_on_battlefield() {
+            match txn.copiable_definition(source.id) {
+                Ok(def) => (FunctioningZone::Battlefield, def),
+                Err(_) => {
+                    s.unresolved = true;
+                    continue;
+                }
+            }
+        } else if matches!(source.zone, Zone::Graveyard { .. }) {
+            match txn.physical_definition(*id) {
+                Ok(def) => (FunctioningZone::Graveyard, def),
+                Err(_) => {
+                    s.unresolved = true;
+                    continue;
+                }
+            }
+        } else {
+            continue;
+        };
+        for ability in &definition.static_abilities {
+            if ability.functioning_zone == zone
+                || matches!(ability.effect, StaticEffect::DefinePowerToughness { .. })
+            {
+                record_effect(&ability.effect);
+            }
+        }
+    }
+    if !txn.state.rules.emblems.is_empty() {
+        match txn.emblem_statics() {
+            Ok(emblems) => {
+                for (_, _, effect) in emblems {
+                    if !matches!(
+                        effect,
+                        StaticEffect::Rule { .. }
+                            | StaticEffect::Continuous {
+                                affects: Scope::Matching {
+                                    zone: mtg_contracts::kir::ZoneExpr::Battlefield,
+                                    ..
+                                },
+                                condition: None,
+                                ..
+                            }
+                    ) {
+                        s.unresolved = true;
+                    }
+                    record_effect(effect);
+                }
+            }
+            Err(_) => {
+                s.unresolved = true;
+            }
+        }
+    }
+    s
+}
+
 fn land_type_setters(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let summary = txn.static_summary();
+    if !summary.unresolved {
+        return summary.land_type_setters;
+    }
     txn.any_static_change(sources, |c| {
         matches!(
             c,
@@ -523,6 +793,11 @@ fn land_type_setters(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
     })
 }
 fn ability_removers(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let summary = txn.static_summary();
+    if !summary.unresolved {
+        return summary.ability_removers;
+    }
     txn.any_static_change(sources, |c| matches!(c, Change::RemoveAllAbilities { .. }))
 }
 fn apnap_rank(txn: &RulesTxn, player: PlayerId) -> u8 {
@@ -709,8 +984,8 @@ fn object_triggered_abilities(
     object: ObjectId,
 ) -> Result<Vec<(EffectiveTriggerAbility, &mtg_contracts::TriggeredAbility)>, String> {
     let mut abilities = vec![];
-    if !txn.printed_abilities_lost(object)? {
-        let definition = txn.copiable_definition(object)?;
+    let definition = txn.copiable_definition(object)?;
+    if !definition.triggered.is_empty() && !txn.printed_abilities_lost(object)? {
         // CR 614.12c, 607.2m: an ability an anchor word marks exists only
         // while that word is this object's entry choice; with no live
         // object there is no choice, so it does not exist.
@@ -740,20 +1015,25 @@ fn object_triggered_abilities(
             abilities.push((EffectiveTriggerAbility::Intrinsic { index }, ability));
         }
     }
-    for (grant, ability) in txn.granted_abilities(object, None)? {
-        if let GrantedAbility::Triggered(ability) = ability {
+    let summary = txn.static_summary();
+    if summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty() {
+        for (grant, ability) in txn.granted_abilities(object, None)? {
+            if let GrantedAbility::Triggered(ability) = ability {
+                let key = grant_face_key(txn, grant)?;
+                abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
+            }
+        }
+    }
+    if txn.current(object).is_ok_and(|o| o.zone == Zone::Stack) {
+        for (grant, ability) in spell_granted_triggers(txn, object)? {
             let key = grant_face_key(txn, grant)?;
             abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
         }
-    }
-    for (grant, ability) in spell_granted_triggers(txn, object)? {
-        let key = grant_face_key(txn, grant)?;
-        abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
-    }
-    for grant in effect_granted_triggers(txn, object)? {
-        let key = grant_face_key(txn, grant)?;
-        let ability = granted_triggered(txn.face_definition(key)?, grant)?;
-        abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
+        for grant in effect_granted_triggers(txn, object)? {
+            let key = grant_face_key(txn, grant)?;
+            let ability = granted_triggered(txn.face_definition(key)?, grant)?;
+            abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
+        }
     }
     Ok(abilities)
 }
@@ -840,6 +1120,10 @@ fn spell_granted_triggers(
     txn: &RulesTxn,
     object: ObjectId,
 ) -> Result<Vec<(GrantKey, &mtg_contracts::TriggeredAbility)>, String> {
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.spell_ability {
+        return Ok(vec![]);
+    }
     let Some((entry, cast)) = cast_spell_entry(txn, object)? else {
         return Ok(vec![]);
     };
@@ -908,9 +1192,20 @@ fn granted_abilities<'a>(
     object: ObjectId,
     sources: Option<&'a [CardId]>,
 ) -> Result<Vec<(GrantKey, &'a GrantedAbility)>, String> {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     if txn
         .current(object)
         .is_ok_and(|o| o.exiled_face_down.is_some())
+    {
+        return Ok(vec![]);
+    }
+    let summary = txn.static_summary();
+    if !summary.unresolved
+        && !summary.grant_ability
+        && !txn.state.rules.effects.iter().any(|e| {
+            matches!(&e.kind, ResolvedEffectKind::Continuous { changes, .. }
+                if changes.iter().any(|c| matches!(c, ResolvedChange::GrantAbility { .. })))
+        })
     {
         return Ok(vec![]);
     }
@@ -1076,41 +1371,46 @@ fn ability_rows<'a>(
     object: ObjectId,
     sources: Option<&'a [CardId]>,
 ) -> Result<(Vec<AbilityRow<'a>>, Vec<KeywordAbility>), String> {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     // (timestamp, static before resolved, then a static removal before
     // a static grant and resolved effects in creation order).
     let mut rows: Vec<((u64, u8, u64), AbilityRow<'a>)> = vec![];
     let mut forbidden: Vec<KeywordAbility> = vec![];
-    for (timestamp, key, change_index, change) in
-        txn.static_changes_keyed(object, Layer::Ability, sources)?
-    {
-        // CR 613.7m: simultaneous sources go in APNAP order (one
-        // controller's ties are rejected at stabilization).
-        let rank = u64::from(txn.source_rank(key.source)) << 1;
-        match change {
-            Change::AddKeywords { keywords } => {
-                rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
-            }
-            // CR 702.16a: a static names its colours (`kir::statics`).
-            Change::ColorProtection { colors } => {
-                for color in colors.listed().ok_or("static chosen colour protection")? {
-                    let keyword = mtg_contracts::fixed_color_protection::keyword_for_color(*color)
-                        .ok_or("protection colour")?;
-                    let grant = AbilityRow::Grant(std::slice::from_ref(keyword));
-                    rows.push(((timestamp, 0, rank | 1), grant));
+    let summary = txn.static_summary();
+    if summary.unresolved || summary.layer_ability {
+        for (timestamp, key, change_index, change) in
+            txn.static_changes_keyed(object, Layer::Ability, sources)?
+        {
+            // CR 613.7m: simultaneous sources go in APNAP order (one
+            // controller's ties are rejected at stabilization).
+            let rank = u64::from(txn.source_rank(key.source)) << 1;
+            match change {
+                Change::AddKeywords { keywords } => {
+                    rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
                 }
+                // CR 702.16a: a static names its colours (`kir::statics`).
+                Change::ColorProtection { colors } => {
+                    for color in colors.listed().ok_or("static chosen colour protection")? {
+                        let keyword =
+                            mtg_contracts::fixed_color_protection::keyword_for_color(*color)
+                                .ok_or("protection colour")?;
+                        let grant = AbilityRow::Grant(std::slice::from_ref(keyword));
+                        rows.push(((timestamp, 0, rank | 1), grant));
+                    }
+                }
+                Change::GrantAbility { ability } => rows.push((
+                    (timestamp, 0, rank | 1),
+                    AbilityRow::GrantAbility(key.grant(change_index)?, ability),
+                )),
+                Change::RemoveKeywords { keywords } => {
+                    rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))
+                }
+                Change::RemoveAllAbilities { .. } => {
+                    rows.push(((timestamp, 0, rank), AbilityRow::RemoveAll))
+                }
+                Change::ForbidKeywords { keywords } => forbidden.extend(keywords.iter().copied()),
+                _ => {}
             }
-            Change::GrantAbility { ability } => rows.push((
-                (timestamp, 0, rank | 1),
-                AbilityRow::GrantAbility(key.grant(change_index)?, ability),
-            )),
-            Change::RemoveKeywords { keywords } => {
-                rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))
-            }
-            Change::RemoveAllAbilities { .. } => {
-                rows.push(((timestamp, 0, rank), AbilityRow::RemoveAll))
-            }
-            Change::ForbidKeywords { keywords } => forbidden.extend(keywords.iter().copied()),
-            _ => {}
         }
     }
     let current = txn.current(object).ok();

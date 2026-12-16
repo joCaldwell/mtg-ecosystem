@@ -9,14 +9,11 @@
 //! alone. Best-effort animation events are supplied separately by core for
 //! this seat and ride only the live form (`wire`), full or changed, `[]`
 //! included: an absent list tells the reader the events are unknown.
-#[cfg(test)]
 use crate::protocol::ViewChanges;
 use crate::{protocol::Publication, store::MAX_VIEW_BYTES};
 use mtg_contracts::sha256;
 use mtg_core::CommittedObservation;
-#[cfg(test)]
 use serde_json::{Map, Value};
-#[cfg(test)]
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -42,7 +39,8 @@ impl LatestPayload {
         }
     }
 
-    pub(crate) fn render(&self) -> Result<Arc<str>, String> {
+    #[doc(hidden)]
+    pub fn render(&self) -> Result<Arc<str>, String> {
         match self {
             Self::Ready(bytes) => Ok(bytes.clone()),
             Self::Lazy { committed, len } => {
@@ -80,7 +78,8 @@ pub struct LazyView {
 }
 
 impl WirePayload {
-    pub(crate) fn render(&self) -> Result<Arc<str>, String> {
+    #[doc(hidden)]
+    pub fn render(&self) -> Result<Arc<str>, String> {
         match self {
             Self::Ready(bytes) => Ok(bytes.clone()),
             Self::Lazy(lazy) => render_view_wire(
@@ -253,8 +252,12 @@ impl Encoded {
             hash: full_hash,
         })
     }
-    #[cfg(test)]
-    pub(crate) fn view(
+    /// The stream's form for a changed view: the changes when there is a
+    /// previous view this turn and they are smaller, otherwise the full view.
+    /// The size test ignores events; the winner carries them unless that
+    /// would pass `MAX_VIEW_BYTES` (events are best-effort). `latest` never.
+    #[doc(hidden)]
+    pub fn view(
         previous: Option<&Value>,
         next: &Value,
         canonical: &str,
@@ -309,7 +312,8 @@ impl Encoded {
 
 /// One transition's publications per seat and each changed seat's new view.
 #[derive(Default)]
-pub(crate) struct Staged {
+#[doc(hidden)]
+pub struct Staged {
     pub rows: [Vec<Encoded>; 4],
     pub views: [Option<CommittedObservation>; 4],
     pub ready_observations: [Option<CommittedObservation>; 4],
@@ -321,13 +325,12 @@ impl Staged {
     }
 }
 
-#[cfg(test)]
 fn turn(view: &Map<String, Value>) -> Option<&Value> {
     view.get("turn")?.get("number")
 }
 /// None (send the full view) unless both are observations of the same turn.
-#[cfg(test)]
-pub(crate) fn changes(previous: &Value, next: &Value) -> Option<ViewChanges> {
+#[doc(hidden)]
+pub fn changes(previous: &Value, next: &Value) -> Option<ViewChanges> {
     let (Value::Object(before), Value::Object(after)) = (previous, next) else {
         return None;
     };
@@ -357,7 +360,6 @@ pub(crate) fn changes(previous: &Value, next: &Value) -> Option<ViewChanges> {
     }
     Some(changes)
 }
-#[cfg(test)]
 fn fields(
     before: &Map<String, Value>,
     after: &Map<String, Value>,
@@ -377,10 +379,8 @@ fn fields(
             .cloned(),
     );
 }
-#[cfg(test)]
 type ObjectChanges = (Vec<Value>, Vec<String>, Option<Vec<String>>);
 /// Rows keyed by their unique handle; None when a row lacks one or repeats it.
-#[cfg(test)]
 fn objects(before: Option<&Value>, after: Option<&Value>) -> Option<ObjectChanges> {
     fn keyed(rows: &[Value]) -> Option<(Vec<&str>, BTreeMap<&str, &Value>)> {
         let order: Vec<&str> = rows
@@ -413,63 +413,4 @@ fn objects(before: Option<&Value>, after: Option<&Value>) -> Option<ObjectChange
         .collect();
     let order = (applied != new_order).then(|| new_order.iter().map(|h| h.to_string()).collect());
     Some((rows, removed, order))
-}
-
-/// Applies changes the way a client does (protocol.rs `ViewChanges`).
-#[cfg(test)]
-pub(crate) fn apply(base: &mut Value, changes: &ViewChanges) {
-    let top = base.as_object_mut().unwrap();
-    changes.remove.iter().for_each(|key| drop(top.remove(key)));
-    top.extend(changes.set.clone());
-    let view = top.get_mut("view").unwrap().as_object_mut().unwrap();
-    changes
-        .view_remove
-        .iter()
-        .for_each(|key| drop(view.remove(key)));
-    view.extend(changes.view_set.clone());
-    let rows = view.get_mut("objects").unwrap().as_array_mut().unwrap();
-    rows.retain(|row| !changes.removed_objects.iter().any(|h| row["handle"] == **h));
-    for row in &changes.objects {
-        match rows.iter_mut().find(|old| old["handle"] == row["handle"]) {
-            Some(old) => *old = row.clone(),
-            None => rows.push(row.clone()),
-        }
-    }
-    if let Some(order) = &changes.object_order {
-        rows.sort_by_key(|row| order.iter().position(|h| row["handle"] == **h));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::{Value, json};
-
-    #[test]
-    fn a_live_full_view_carries_the_advance_events_and_its_resume_form_none() {
-        let at = |turn: u32| json!({"view": {"viewer": 0, "turn": {"number": turn}}});
-        let look = json!({"kind": "revealed", "player": 1, "from": {"zone": "hand", "owner": 1},
-            "cards": ["oracle"], "looked": true});
-        let events = vec![serde_json::from_value(look.clone()).unwrap()];
-        let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
-        let e = super::Encoded::view(Some(&at(1)), &at(2), &at(2).to_string(), "", Some(events));
-        let (wire, latest) = e
-            .map(|e| {
-                (
-                    read(&e.wire.render().unwrap()),
-                    read(&e.latest.render().unwrap()),
-                )
-            })
-            .unwrap();
-        assert!(wire["kind"] == "view_replaced" && wire["events"] == json!([look]));
-        assert!(latest.get("events").is_none() && latest["observation"] == wire["observation"]);
-        let none =
-            super::Encoded::view(None, &at(2), &at(2).to_string(), "", Some(Vec::new())).unwrap();
-        assert_eq!(read(&none.wire.render().unwrap())["events"], json!([]));
-        let unknown = super::Encoded::view(None, &at(2), &at(2).to_string(), "", None).unwrap();
-        assert!(
-            read(&unknown.wire.render().unwrap())
-                .get("events")
-                .is_none()
-        );
-    }
 }

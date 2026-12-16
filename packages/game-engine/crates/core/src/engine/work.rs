@@ -43,8 +43,8 @@ pub enum QueryResult {
 }
 testkit_fields! {
     pub struct Work {
-        executor: Arc<()>,
-        state_token: Arc<()>,
+        executor: u64,
+        state_token: u64,
         data: WorkData,
         cache: Box<WorkCache>,
     }
@@ -261,6 +261,7 @@ impl WorkCache {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "query", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Query {
@@ -288,6 +289,7 @@ pub struct ObservationWork {
     pub view: PermittedView,
     pub decision: Option<Decision<Viewer>>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "task", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Task {
@@ -591,8 +593,8 @@ fn start_work(txn: &RulesTxn, query: Query) -> Result<Work, QueryRejection> {
         return Err(QueryRejection::UnsupportedBoundary);
     }
     Ok(Work {
-        executor: txn.executor.clone(),
-        state_token: txn.state_token.clone(),
+        executor: txn.executor,
+        state_token: txn.state_token,
         data: WorkData {
             query,
             task: Task::Initialize,
@@ -641,9 +643,7 @@ fn begin_query(txn: &RulesTxn, query: Query, budget: Budget) -> QueryResult {
     }
 }
 fn resume_work(txn: &RulesTxn, mut work: Work, mut budget: Budget) -> QueryResult {
-    if !Arc::ptr_eq(&work.executor, &txn.executor)
-        || !Arc::ptr_eq(&work.state_token, &txn.state_token)
-    {
+    if work.executor != txn.executor || work.state_token != txn.state_token {
         return QueryResult::Rejected(QueryRejection::StaleOrForeignWork);
     }
     while budget.consume() {
@@ -833,9 +833,7 @@ fn query_unit(
     }
 }
 fn save_work(txn: &RulesTxn, work: &Work) -> Result<String, String> {
-    if !Arc::ptr_eq(&work.executor, &txn.executor)
-        || !Arc::ptr_eq(&work.state_token, &txn.state_token)
-    {
+    if work.executor != txn.executor || work.state_token != txn.state_token {
         return Err("stale or foreign work".into());
     }
     canonical(&SavedWork {

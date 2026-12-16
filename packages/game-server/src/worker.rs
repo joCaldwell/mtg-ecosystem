@@ -27,8 +27,10 @@ use std::{
     time::Instant,
 };
 
-const VERSION: u32 = 3;
-const QUANTUM: u64 = 64;
+#[doc(hidden)]
+pub const VERSION: u32 = 3;
+#[doc(hidden)]
+pub const QUANTUM: u64 = 64;
 /// Automated decisions per broker step; the broker interleaves queued
 /// commands and clock ticks between steps.
 const AUTOMATED_STEPS: usize = 64;
@@ -41,13 +43,15 @@ const INITIAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
 /// one, so recovery replays at most about this many records.
 const SNAPSHOT_RECORDS: u64 = 64;
 /// Each new decision gets this budget; it matches the site's think time.
-const DECISION_CLOCK_NS: u64 = 30 * 60 * 1_000_000_000;
+#[doc(hidden)]
+pub const DECISION_CLOCK_NS: u64 = 30 * 60 * 1_000_000_000;
 /// Automated answers one seat may give in a row within one turn step before
 /// the match pauses as stalled. A scripted step takes far fewer; a policy
 /// loop that rewinds forever would otherwise grow the journal by two
 /// records an answer.
 const AUTOMATED_STREAK: u32 = 2_000;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkerPhase {
@@ -58,7 +62,8 @@ pub enum WorkerPhase {
     Finished { result: RulesResult },
 }
 impl WorkerPhase {
-    pub(crate) fn execution_status(&self) -> ExecutionStatus {
+    #[doc(hidden)]
+    pub fn execution_status(&self) -> ExecutionStatus {
         match self {
             Self::Running => ExecutionStatus::Running,
             Self::Waiting => ExecutionStatus::Waiting,
@@ -110,6 +115,7 @@ impl Default for HostState {
         }
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stop", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AdvanceStop {
@@ -120,7 +126,8 @@ pub enum AdvanceStop {
     Fault { reason: String },
 }
 impl AdvanceStop {
-    fn from_advance(value: Advance) -> Self {
+    #[doc(hidden)]
+    pub fn from_advance(value: Advance) -> Self {
         match value {
             Advance::Suspended { .. } => Self::Suspended,
             Advance::AwaitingDecision(r) => Self::Awaiting {
@@ -133,6 +140,7 @@ impl AdvanceStop {
         }
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CoreOperation {
@@ -194,6 +202,7 @@ impl CommandStamp {
         ))
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
@@ -290,16 +299,24 @@ pub struct Worker {
     pending_events: Option<TableEvents>,
     identity: WorkerIdentity,
     profile: String,
-    decoder: crate::protocol::CommandDecoder,
-    game: Game,
-    store: MatchStore,
-    head: Head,
-    host: HostState,
+    #[doc(hidden)]
+    pub decoder: crate::protocol::CommandDecoder,
+    #[doc(hidden)]
+    pub game: Game,
+    #[doc(hidden)]
+    pub store: MatchStore,
+    #[doc(hidden)]
+    pub head: Head,
+    #[doc(hidden)]
+    pub host: HostState,
     /// Cached `digest(&self.host)` so `commit` does not re-serialize `before_host`.
     host_sha256: String,
-    recent: Recent,
-    last_sample: Option<Instant>,
-    halted: bool,
+    #[doc(hidden)]
+    pub recent: Recent,
+    #[doc(hidden)]
+    pub last_sample: Option<Instant>,
+    #[doc(hidden)]
+    pub halted: bool,
     automation: Option<crate::policy::Seats>,
     /// Mirror of `automation.seats` kept while `automate()` temporarily takes
     /// `self.automation`, so automated seats defer stream delta encoding.
@@ -309,17 +326,21 @@ pub struct Worker {
     cached_ready: Option<(u64, [Option<CommittedObservation>; 4])>,
     last_automated: Option<Instant>,
     /// STEP_BUDGET; a test shortens it to bound every step.
-    step_budget: std::time::Duration,
+    #[doc(hidden)]
+    pub step_budget: std::time::Duration,
     /// The last automated answer's (seat, turn, step) and how many answers
     /// in a row it has had; past `streak_limit` the match pauses. Volatile.
     streak: Option<((u8, u64, mtg_core::TurnStep), u32)>,
     /// AUTOMATED_STREAK; a test shortens it.
-    streak_limit: u32,
+    #[doc(hidden)]
+    pub streak_limit: u32,
     /// Answers each seat asked the host to give (autopilot.rs); volatile.
     autopilot: [crate::autopilot::Autopilot; 4],
-    catalog: std::sync::Arc<Catalog>,
+    #[doc(hidden)]
+    pub catalog: std::sync::Arc<Catalog>,
     /// The newest stored snapshot's record sequence.
-    snapshot_sequence: u64,
+    #[doc(hidden)]
+    pub snapshot_sequence: u64,
 }
 
 fn bounded_read(path: &Path, limit: u64) -> Result<String, String> {
@@ -372,7 +393,8 @@ fn query(game: &Game, mut result: QueryResult) -> Result<QueryValue, String> {
         }
     }
 }
-fn observe(game: &Game, seat: u8) -> Result<Observation, String> {
+#[doc(hidden)]
+pub fn observe(game: &Game, seat: u8) -> Result<Observation, String> {
     match game.observe(PlayerId(seat), Budget::new(QUANTUM * QUERY_LIMIT)) {
         QueryResult::Complete(QueryValue::Observation(value)) => Ok(value),
         QueryResult::Complete(_) => Err("observation query returned wrong value".into()),
@@ -409,7 +431,8 @@ fn debit(host: &mut HostState, elapsed: u64) {
 }
 /// Whether a committed worker record paused the game because `seat`'s own
 /// clock ran out while it held a decision. Resume cannot refill that clock.
-pub(crate) fn clock_expired(record: &serde_json::Value, seat: usize) -> Result<bool, String> {
+#[doc(hidden)]
+pub fn clock_expired(record: &serde_json::Value, seat: usize) -> Result<bool, String> {
     let record: WorkerRecord = strict_read(&canonical(record)?)?;
     let host = record.after_host;
     Ok(host.phase
@@ -1079,8 +1102,8 @@ impl Worker {
     pub fn state_sha256(&self) -> Result<String, String> {
         self.game.state_digest()
     }
-    #[cfg(test)]
-    pub(crate) fn test_clock(&self) -> Instant {
+    #[doc(hidden)]
+    pub fn test_clock(&self) -> Instant {
         self.last_sample.unwrap()
     }
     pub fn stream_page(&self, seat: u8, after: u64, limit: u32) -> Result<Page, String> {
@@ -1100,7 +1123,8 @@ impl Worker {
             self.store.resume_publications(seat)?,
         )
     }
-    pub(crate) fn read_descriptor(&self) -> Result<crate::store::ReadDescriptor, String> {
+    #[doc(hidden)]
+    pub fn read_descriptor(&self) -> Result<crate::store::ReadDescriptor, String> {
         self.store.read_descriptor()
     }
     pub fn command_execution(
@@ -1687,7 +1711,8 @@ impl Worker {
     /// Each answer is the seat's own submission: same decoder, revision check
     /// and core validation as a human command.
     /// True when the step bound ended it with work possibly left.
-    fn automate(&mut self) -> Result<bool, String> {
+    #[doc(hidden)]
+    pub fn automate(&mut self) -> Result<bool, String> {
         let mut seats = self
             .automation
             .take()
@@ -2293,15 +2318,22 @@ fn apply_control(host: &mut HostState, control: ClockControl) -> Result<(), Stri
     Ok(())
 }
 /// A staged record's digest proof job, if it binds one, and its command key.
-type StagedRecord = (Option<AfterHashJob>, Option<(u8, String)>);
-struct ReplayCursor {
-    game: Game,
-    host: HostState,
-    recent: Recent,
-    expected_head: Head,
+#[doc(hidden)]
+pub type StagedRecord = (Option<AfterHashJob>, Option<(u8, String)>);
+#[doc(hidden)]
+pub struct ReplayCursor {
+    #[doc(hidden)]
+    pub game: Game,
+    #[doc(hidden)]
+    pub host: HostState,
+    #[doc(hidden)]
+    pub recent: Recent,
+    #[doc(hidden)]
+    pub expected_head: Head,
 }
 impl ReplayCursor {
-    fn stage_record(
+    #[doc(hidden)]
+    pub fn stage_record(
         &mut self,
         store: &MatchStore,
         decoder: &crate::protocol::CommandDecoder,
@@ -2536,1239 +2568,5 @@ impl ReplayCursor {
         self.host = host;
         self.expected_head = durable.head;
         Ok((job, command_key))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{
-        path::PathBuf,
-        sync::atomic::{AtomicU64, Ordering},
-        time::Duration,
-    };
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    struct Temp(PathBuf);
-    impl Temp {
-        fn new() -> Self {
-            let p = std::env::temp_dir().join(format!(
-                "mtg-worker-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&p).unwrap();
-            Self(p)
-        }
-        fn pod(&self) -> PathBuf {
-            self.0.join("pod")
-        }
-    }
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    fn catalog() -> Catalog {
-        Catalog::read(include_str!(
-            "../../game-engine/tests/fixtures/expected-match-ir.json"
-        ))
-        .unwrap()
-    }
-    fn create() -> (Temp, Worker) {
-        let temp = Temp::new();
-        let worker = Worker::create(
-            &temp.pod(),
-            catalog(),
-            MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap(),
-            "a1",
-            Instant::now(),
-        )
-        .unwrap();
-        (temp, worker)
-    }
-    fn now(worker: &Worker) -> Instant {
-        worker.last_sample.unwrap()
-    }
-    fn settle(worker: &mut Worker) {
-        for _ in 0..1000 {
-            if !matches!(worker.host.phase, WorkerPhase::Running) {
-                return;
-            }
-            worker.advance(now(worker)).unwrap();
-        }
-        panic!("worker progress limit");
-    }
-    fn decision(worker: &Worker) -> (u8, mtg_core::Decision<mtg_core::Viewer>) {
-        for seat in 0..4u8 {
-            if let Some(request) = observe(&worker.game, seat).unwrap().decision {
-                return (seat, request);
-            }
-        }
-        panic!("no ready request")
-    }
-    fn request(worker: &Worker, seat: u8, id: u64, body: CommandBody) -> CommandEnvelope {
-        CommandEnvelope {
-            protocol_version: crate::protocol::PROTOCOL_VERSION,
-            command_id: format!("{id:032x}"),
-            expected_revision: Counter::new(worker.host.viewer_cursors[usize::from(seat)]),
-            command: body,
-        }
-    }
-    fn keep(worker: &Worker, id: u64) -> (u8, CommandEnvelope) {
-        let (seat, r) = decision(worker);
-        assert!(matches!(r.reason, mtg_core::Reason::OpeningHand { .. }));
-        (
-            seat,
-            request(
-                worker,
-                seat,
-                id,
-                CommandBody::Decision {
-                    token: r.id.clone(),
-                    answer: r
-                        .pick_one(&mtg_core::Candidate::Flag {
-                            flag: mtg_core::Flag::Keep,
-                        })
-                        .unwrap(),
-                },
-            ),
-        )
-    }
-
-    fn mutate_record(directory: &Path, mutate: impl FnOnce(&mut serde_json::Value)) {
-        let db = rusqlite::Connection::open(directory.join("match.sqlite3")).unwrap();
-        let body: String = db
-            .query_row("SELECT body FROM records WHERE sequence=1", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        let mut value: serde_json::Value = serde_json::from_str(&body).unwrap();
-        mutate(&mut value);
-        db.execute(
-            "UPDATE records SET body=?1 WHERE sequence=1",
-            [canonical(&value).unwrap()],
-        )
-        .unwrap();
-    }
-    #[test]
-    fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
-        use crate::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats, Threaded};
-        struct Slow(Scripted);
-        impl SeatPolicy for Slow {
-            fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
-                std::thread::sleep(Duration::from_millis(30));
-                self.0.decide(input)
-            }
-        }
-        struct Broken;
-        impl SeatPolicy for Broken {
-            fn decide(&mut self, _: &PolicyInput<'_>) -> Result<Answer, String> {
-                Err("broken".into())
-            }
-        }
-        let (temp, mut worker) = create();
-        let automation = Automation {
-            seats: [false, true, true, true],
-            pace: Duration::ZERO,
-        };
-        worker.set_automation(
-            Seats::scripted(automation)
-                .with_policy(
-                    1,
-                    Box::new(Threaded::spawn(Slow(Scripted::default()))),
-                    Duration::from_millis(2),
-                )
-                .with_policy(2, Box::new(Broken), Duration::from_millis(50)),
-        );
-        // Seat 0 follows its stream as a client does: each change rebuilds
-        // the digest it names, within one turn; each turn starts full.
-        let (mut cursor, mut view, mut changed, mut turns) = (0, None, 0, vec![]);
-        let mut follow = |worker: &Worker| loop {
-            let page = worker.stream_page(0, cursor, 32).unwrap().decode().unwrap();
-            for entry in page.entries {
-                match entry.publication {
-                    Publication::ViewReplaced { observation, .. } => {
-                        turns.push(observation.view.turn.number);
-                        view = Some(serde_json::to_value(observation).unwrap());
-                    }
-                    Publication::ViewChanged {
-                        changes, digest, ..
-                    } => {
-                        let view = view.as_mut().unwrap();
-                        crate::views::apply(view, &changes);
-                        assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
-                        assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
-                        changed += 1;
-                    }
-                    _ => {}
-                }
-            }
-            cursor = page.next.get();
-            if !page.has_more {
-                return view.clone().unwrap();
-            }
-        };
-        let mut human = Scripted::default();
-        let mut status = worker.step(Instant::now(), Worker::advance).unwrap();
-        for id in 0..60 {
-            while matches!(status, ExecutionStatus::Running) {
-                status = worker.step(Instant::now(), Worker::advance).unwrap();
-            }
-            follow(&worker);
-            // Only the human seat is ever left to act.
-            assert!(matches!(status, ExecutionStatus::Waiting));
-            assert_eq!(worker.host.ready, [true, false, false, false]);
-            let observation = observe(&worker.game, 0).unwrap();
-            let token = observation.decision.as_ref().unwrap().id.clone();
-            let input = PolicyInput {
-                seat: 0,
-                observation: &observation,
-                seed: 0,
-                deadline: Instant::now(),
-            };
-            let answer = human.decide(&input).unwrap();
-            let request = request(&worker, 0, id, CommandBody::Decision { token, answer });
-            assert!(matches!(
-                worker.submit(0, request, Instant::now()).unwrap(),
-                SubmissionResult::Accepted { .. }
-            ));
-            status = ExecutionStatus::Running;
-        }
-        let crate::protocol::ResumeState::Available { observation } =
-            worker.resume(0).unwrap().state
-        else {
-            panic!("committed view")
-        };
-        assert_eq!(follow(&worker), serde_json::to_value(observation).unwrap());
-        assert!(changed > 0 && turns.windows(2).any(|pair| pair[0] < pair[1]));
-        // The scripted seat plays: lands reach its battlefield.
-        assert!(
-            observe(&worker.game, 3)
-                .unwrap()
-                .view
-                .objects
-                .iter()
-                .any(|o| {
-                    o.controller == PlayerId(3)
-                        && o.zone == mtg_core::Zone::Battlefield
-                        && o.characteristics
-                            .as_ref()
-                            .is_some_and(|c| c.kind == mtg_contracts::CardKind::Land)
-                })
-        );
-        // Automated answers are ordinary durable records.
-        let head = worker.head.clone();
-        drop(worker);
-        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(recovered.head, head);
-        // A crash inside a step drops the whole step: recovery is back at
-        // the previous step's digested head.
-        let mut worker = recovered;
-        let all = Automation::parse("0123@0").unwrap();
-        worker.set_automation(Seats::scripted(all));
-        worker.store.begin_batch().unwrap();
-        worker.automate().unwrap();
-        assert!(worker.head.sequence > head.sequence + 1);
-        drop(worker);
-        let mut worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(worker.head, head);
-        // A seat answering past the streak limit in one step pauses the match.
-        worker.streak_limit = 1;
-        worker.set_automation(Seats::scripted(all));
-        while worker.step(Instant::now(), Worker::advance).unwrap() == ExecutionStatus::Running {}
-        let stalled = PauseReason::AutomationFailed;
-        assert_eq!(worker.host.phase, WorkerPhase::Paused { reason: stalled });
-    }
-    #[test]
-    fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
-        use crate::policy::{Automation, Seats};
-        let temp = Temp::new();
-        let mut config =
-            MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap();
-        config.profile = mtg_core::HOSTED_DYNAMIC_PROFILE.into();
-        // The match catalog is exactly the decks' cards.
-        let mut projection = catalog();
-        projection.definitions.retain(|d| {
-            config
-                .decks
-                .iter()
-                .flat_map(|deck| &deck.cards)
-                .any(|row| row.oracle_id == d.oracle_id)
-        });
-        let mut worker = Worker::create(
-            &temp.pod(),
-            projection.clone(),
-            config,
-            "a1",
-            Instant::now(),
-        )
-        .unwrap();
-        worker.set_automation(Seats::scripted(Automation {
-            seats: [true; 4],
-            pace: Duration::ZERO,
-        }));
-        let turn = |worker: &Worker| observe(&worker.game, 0).map_or(0, |o| o.view.turn.number);
-        for _ in 0..10_000 {
-            if turn(&worker) > 4 {
-                break;
-            }
-            worker.step(Instant::now(), Worker::advance).unwrap();
-        }
-        assert!(turn(&worker) > 4);
-        let head = worker.head.clone();
-        drop(worker);
-        let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
-        assert_eq!(recovered.head, head);
-    }
-    /// Hold Main 1 and every stack object for the human.
-    fn main_pilot() -> crate::protocol::AutopilotRequest {
-        use crate::protocol::{AutopilotRequest, PassStops, StackRule};
-        use mtg_core::TurnStep;
-        AutopilotRequest {
-            protocol_version: crate::protocol::PROTOCOL_VERSION,
-            stops: Some(PassStops {
-                own: vec![TurnStep::PrecombatMain],
-                others: vec![],
-                stack: StackRule::Always,
-                attacked: false,
-                idle: false,
-                full: false,
-                yields: vec![],
-                rules: vec![],
-                mutes: vec![],
-            }),
-            pay: None,
-            answer: None,
-        }
-    }
-    #[test]
-    fn stale_autopilot_answer_does_not_install_its_yield() {
-        use crate::protocol::{PassYield, YieldUntil};
-        let (_temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, keep) = keep(&worker, 1);
-        worker.set_autopilot(seat, main_pilot()).unwrap();
-        let mut late = main_pilot();
-        late.answer = worker.open_decision(seat);
-        late.stops.as_mut().unwrap().yields.push(PassYield {
-            at: late.answer.clone(),
-            until: YieldUntil::Next { turn: 1 },
-        });
-        worker.submit(seat, keep, now(&worker)).unwrap();
-        settle(&mut worker);
-        worker.set_autopilot(seat, late).unwrap();
-        assert!(worker.autopilot_status(seat).unwrap().yields.is_empty());
-    }
-    #[test]
-    fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
-        use crate::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats};
-        use crate::protocol::AutoPay;
-        use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
-        use mtg_core::{Reason, TurnStep};
-        let (_temp, mut worker) = create();
-        worker.set_automation(Seats::scripted(Automation {
-            seats: [false, true, true, true],
-            pace: Duration::ZERO,
-        }));
-        // Every step ends at its bound, so each can publish.
-        worker.step_budget = Duration::ZERO;
-        let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
-            let mut paying = false;
-            let mut request = main_pilot();
-            request.pay = pay;
-            let status = worker
-                .step(Instant::now(), |worker, _| {
-                    paying = worker.set_autopilot(0, request)?;
-                    Ok(worker.host_state().phase.execution_status())
-                })
-                .unwrap();
-            (status, paying)
-        };
-        let run = |worker: &mut Worker, mut status: ExecutionStatus| {
-            for _ in 0..10_000 {
-                if !matches!(status, ExecutionStatus::Running) {
-                    return status;
-                }
-                status = worker.step(Instant::now(), Worker::advance).unwrap();
-                // One stop: no committed step, bounded ones included, shows
-                // the human an empty-stack priority but its Main 1.
-                if let crate::protocol::ResumeState::Available { observation: o } =
-                    worker.resume(0).unwrap().state
-                    && o.view.stack.is_empty()
-                    && o.decision
-                        .is_some_and(|d| matches!(d.reason, Reason::Priority))
-                {
-                    let turn = (o.view.turn.step, o.view.turn_owner);
-                    assert_eq!(turn, (TurnStep::PrecombatMain, o.view.viewer));
-                }
-            }
-            panic!("worker progress limit");
-        };
-        let mut human = Scripted::default();
-        let mut status = pilot(&mut worker, None).0;
-        for id in 0..60 {
-            status = run(&mut worker, status);
-            assert!(matches!(status, ExecutionStatus::Waiting));
-            let observation = observe(&worker.game, 0).unwrap();
-            let decision = observation.decision.clone().unwrap();
-            if let Some(PaymentAdvice::Plan {
-                stack, activations, ..
-            }) = payment_advice(&worker.catalog, &observation)
-            {
-                assert!(!activations.is_empty());
-                // A planned option that no longer adds what it showed hands back.
-                let pay = crate::autopilot::plan(&worker.catalog, &observation, None).unwrap();
-                let mut changed = observation.clone();
-                let mut host = crate::autopilot::Autopilot {
-                    pay: Some(pay),
-                    ..Default::default()
-                };
-                let Some(mtg_core::Shape::Pay {
-                    step: mtg_core::PayStep::Produce { sources, .. },
-                    ..
-                }) = changed.decision.as_mut().map(|d| &mut d.shape)
-                else {
-                    panic!("auto-pay starts at a Produce step");
-                };
-                for option in sources.iter_mut().flat_map(|s| &mut s.options) {
-                    option.reversible = !option.reversible;
-                }
-                assert_eq!(host.answer(&changed), None);
-                assert!(host.pay.is_none());
-                let expected_revision = Counter::new(worker.host.viewer_cursors[0]);
-                let (next, paying) = pilot(
-                    &mut worker,
-                    Some(AutoPay {
-                        expected_revision,
-                        token: decision.id,
-                        taps: vec![],
-                        plan: None,
-                    }),
-                );
-                assert!(paying);
-                // One request finished the payment, by any number of host steps.
-                run(&mut worker, next);
-                let after = observe(&worker.game, 0).unwrap();
-                assert!(
-                    after
-                        .view
-                        .stack
-                        .iter()
-                        .any(|row| row.handle.as_ref() == Some(&stack) && row.cast_complete)
-                );
-                return;
-            }
-            let input = PolicyInput {
-                seat: 0,
-                observation: &observation,
-                seed: 0,
-                deadline: Instant::now(),
-            };
-            // The human passes turn 1, so bot turns run before it pays.
-            let pass = crate::autopilot::offered_pass(&decision);
-            let pass = pass.filter(|_| observation.view.turn.number == 1);
-            let answer = pass.unwrap_or_else(|| human.decide(&input).unwrap());
-            let request = request(
-                &worker,
-                0,
-                id,
-                CommandBody::Decision {
-                    token: decision.id.clone(),
-                    answer,
-                },
-            );
-            assert!(matches!(
-                worker.submit(0, request, Instant::now()).unwrap(),
-                SubmissionResult::Accepted { .. }
-            ));
-            status = ExecutionStatus::Running;
-        }
-        panic!("the human never paid for a spell");
-    }
-    #[test]
-    fn seat_resume_is_committed_pure_private_and_survives_recovery() {
-        use crate::protocol::{ResumeState, resume_schema};
-        let (temp, mut worker) = create();
-        assert!(matches!(
-            worker.resume(0).unwrap().state,
-            ResumeState::Pending
-        ));
-        assert!(worker.resume(4).is_err());
-        settle(&mut worker);
-        let head = worker.head.clone();
-        let host = worker.host.clone();
-        let snapshot = worker.game.snapshot().unwrap();
-        let validator = jsonschema::draft7::options()
-            .build(&serde_json::to_value(resume_schema()).unwrap())
-            .unwrap();
-        for seat in 0..4 {
-            let resume = worker.resume(seat).unwrap();
-            assert_eq!(resume.next.get(), host.viewer_cursors[usize::from(seat)]);
-            assert_eq!(resume.viewer, PlayerId(seat));
-            assert_eq!(resume.match_id, "a1");
-            assert!(resume.lifecycle.is_none());
-            assert!(resume.outcome.is_none());
-            let ResumeState::Available { observation } = &resume.state else {
-                panic!("expected committed view")
-            };
-            assert_eq!(**observation, observe(&worker.game, seat).unwrap());
-            for object in &observation.view.objects {
-                if matches!(object.zone, mtg_core::Zone::Hand { .. }) {
-                    assert_eq!(object.owner, PlayerId(seat));
-                }
-            }
-            validator
-                .validate(&serde_json::to_value(&resume).unwrap())
-                .unwrap();
-            assert_eq!(
-                worker
-                    .stream_page(seat, resume.next.get(), 32)
-                    .unwrap()
-                    .entries,
-                0
-            );
-        }
-        assert_eq!(head, worker.head);
-        assert_eq!(host, worker.host);
-        assert_eq!(snapshot, worker.game.snapshot().unwrap());
-        let (seat, _) = decision(&worker);
-        let before = worker.resume(seat).unwrap();
-        let ResumeState::Available { observation } = &before.state else {
-            panic!("expected the pending decision");
-        };
-        assert!(observation.decision.is_some());
-        assert!(
-            !observation
-                .decision_context
-                .as_ref()
-                .unwrap()
-                .candidates
-                .is_empty()
-        );
-        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-        let paused = worker.resume(seat).unwrap();
-        assert_eq!(before.state, paused.state);
-        assert_eq!(paused.next.get(), before.next.get() + 1);
-        assert_eq!(paused.lifecycle, Some(ExecutionStatus::ResourcePaused));
-        assert!(paused.outcome.is_none());
-        drop(worker);
-        let worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(paused, worker.resume(seat).unwrap());
-    }
-    #[test]
-    fn pending_acceptance_is_durable_before_progress_and_retry_precedes_staleness() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, input) = keep(&worker, 1);
-        let before_boundary = worker.head.boundary;
-        let cursor = worker.host.viewer_cursors;
-        let accepted = worker.submit(seat, input.clone(), now(&worker)).unwrap();
-        assert!(matches!(accepted, SubmissionResult::Accepted { .. }));
-        assert_eq!(worker.head.boundary, before_boundary);
-        assert_eq!(worker.host.viewer_cursors, cursor);
-        assert_eq!(worker.game.journal().len(), 1);
-        let digest = worker.state_sha256().unwrap();
-        let head = worker.head.clone();
-        drop(worker);
-        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(recovered.head, head);
-        assert_eq!(recovered.state_sha256().unwrap(), digest);
-        assert_eq!(recovered.game.journal().len(), 1);
-        let mut reference = recovered.game.fork();
-        let expected = AdvanceStop::from_advance(reference.advance(Budget::new(QUANTUM)));
-        recovered.advance(now(&recovered)).unwrap();
-        assert_eq!(
-            recovered.state_sha256().unwrap(),
-            reference.state_digest().unwrap()
-        );
-        assert!(matches!(
-            expected,
-            AdvanceStop::Awaiting { .. } | AdvanceStop::Suspended
-        ));
-        let after = recovered.head.clone();
-        assert_eq!(
-            recovered
-                .submit(seat, input.clone(), now(&recovered))
-                .unwrap(),
-            accepted
-        );
-        assert_eq!(recovered.head, after);
-        assert_eq!(recovered.game.journal().len(), 1);
-        let mut conflict = input;
-        conflict.command = CommandBody::Concede;
-        assert!(recovered.submit(seat, conflict, now(&recovered)).is_err());
-    }
-    #[test]
-    fn clock_debits_only_offered_ready_seat_per_decision_and_expiry_is_not_a_magic_outcome() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        // Every opening hand spends 10 s; the next decision starts a full budget.
-        for id in 1..=4 {
-            let (seat, input) = keep(&worker, id);
-            worker
-                .flush_clock(now(&worker) + Duration::from_secs(10))
-                .unwrap();
-            assert_eq!(
-                worker.host.remaining_ns[usize::from(seat)],
-                DECISION_CLOCK_NS - 10_000_000_000
-            );
-            worker.submit(seat, input, now(&worker)).unwrap();
-            settle(&mut worker);
-        }
-        let (seat, _) = decision(&worker);
-        let index = usize::from(seat);
-        assert_eq!(worker.host.remaining_ns[index], DECISION_CLOCK_NS);
-        let before_sha = worker.state_sha256().unwrap();
-        let before_cursor = worker.host.viewer_cursors;
-        let before_left = worker.host.remaining_ns;
-        let head = worker.head.clone();
-        // A tick that changes no phase writes nothing; the next committed
-        // operation, or a planned stop, records its elapsed time.
-        worker
-            .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(10))
-            .unwrap();
-        assert_eq!(worker.head, head);
-        assert_eq!(worker.host.remaining_ns, before_left);
-        worker
-            .flush_clock(now(&worker) + Duration::from_secs(10))
-            .unwrap();
-        assert_eq!(worker.head.sequence, head.sequence + 1);
-        for (other, (left, before)) in worker.host.remaining_ns.iter().zip(before_left).enumerate()
-        {
-            assert_eq!(
-                *left,
-                before - if other == index { 10_000_000_000 } else { 0 }
-            );
-        }
-        assert_eq!(worker.host.viewer_cursors, before_cursor);
-        assert_eq!(worker.state_sha256().unwrap(), before_sha);
-        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-        let left = worker.host.remaining_ns;
-        worker
-            .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(3600))
-            .unwrap();
-        assert_eq!(worker.host.remaining_ns, left);
-        worker.clock(ClockControl::Resume, now(&worker)).unwrap();
-        worker
-            .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(1800))
-            .unwrap();
-        assert_eq!(worker.host.remaining_ns[index], 0);
-        assert!(matches!(
-            worker.host.phase,
-            WorkerPhase::Paused {
-                reason: PauseReason::ClockExpired
-            }
-        ));
-        assert_eq!(worker.state_sha256().unwrap(), before_sha);
-        // The lifecycle reads the expired seat from the committed head.
-        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
-        let record = crate::store::head_record(&db).unwrap().unwrap();
-        assert!(clock_expired(&record, index).unwrap());
-        assert!(!clock_expired(&record, (index + 1) % 4).unwrap());
-        drop(db);
-        for seat in 0..4u8 {
-            assert!(
-                worker
-                    .stream_page(seat, 0, 32)
-                    .unwrap()
-                    .decode()
-                    .unwrap()
-                    .entries
-                    .iter()
-                    .all(|entry| !matches!(entry.publication, Publication::Outcome { .. }))
-            );
-        }
-        let state = worker.host.clone();
-        drop(worker);
-        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(recovered.host, state);
-        assert!(
-            recovered
-                .clock(ClockControl::Resume, now(&recovered))
-                .is_err()
-        );
-    }
-    #[test]
-    fn events_page_from_memory_and_an_old_cursor_gets_the_latest_publications() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        // Each pause and resume publishes a lifecycle entry to every seat.
-        for _ in 0..crate::recent::RECENT / 2 + 8 {
-            worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-            worker.clock(ClockControl::Resume, now(&worker)).unwrap();
-        }
-        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-        let head = worker.host.viewer_cursors[0];
-        let (_, stored) = worker.store.latest_entries(0).unwrap();
-        assert!(matches!(
-            stored.as_slice(),
-            [
-                crate::protocol::StreamEntry {
-                    publication: Publication::ViewReplaced { .. },
-                    ..
-                },
-                crate::protocol::StreamEntry {
-                    cursor,
-                    publication: Publication::Lifecycle { .. },
-                },
-            ] if cursor.get() == head
-        ));
-        let pages = |worker: &Worker| {
-            let ring = crate::recent::RECENT as u64;
-            [0, head - ring - 1, head - ring, head - 3]
-                .map(|after| worker.stream_page(0, after, 32).unwrap().decode().unwrap())
-        };
-        let before = pages(&worker);
-        // Cursors older than the ring skip to the latest publication of each kind.
-        assert_eq!(before[0].entries, stored);
-        assert_eq!(before[1].entries, stored[1..]);
-        assert_eq!(before[2].entries.len(), 32);
-        assert!(before[2].has_more);
-        assert_eq!(before[3].entries.len(), 3);
-        for page in [&before[0], &before[1], &before[3]] {
-            assert_eq!(page.next.get(), head);
-            assert!(!page.has_more);
-        }
-        drop(worker);
-        let worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(pages(&worker), before);
-    }
-    fn replay_history_fixture() -> (Temp, Worker, Game, HostState, Head) {
-        let (temp, mut worker) = create();
-        let initial_game = worker.game.fork();
-        let initial_host = worker.host.clone();
-        let initial_head = worker.head.clone();
-        settle(&mut worker);
-        for id in 1..=4 {
-            let (seat, input) = keep(&worker, id);
-            worker.submit(seat, input, now(&worker)).unwrap();
-            settle(&mut worker);
-        }
-        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-        worker.clock(ClockControl::Resume, now(&worker)).unwrap();
-        let input = request(&worker, 3, 90, CommandBody::Concede);
-        worker.submit(3, input, now(&worker)).unwrap();
-        settle(&mut worker);
-        (temp, worker, initial_game, initial_host, initial_head)
-    }
-    #[test]
-    fn recovery_parallel_hash_chain_matches_old_before_oracle_for_every_record() {
-        let (temp, worker, initial_game, initial_host, initial_head) = replay_history_fixture();
-        let expected_head = worker.head.clone();
-        let expected_host = worker.host.clone();
-        let expected_sha = worker.game.state_digest().unwrap();
-        let records = worker.store.records_after(0, 128).unwrap();
-        assert!(records.len() > 12);
-        let mut reference = vec![];
-        for serial_oracle in [true, false] {
-            let mut cursor = ReplayCursor {
-                game: initial_game.fork(),
-                host: initial_host.clone(),
-                recent: Recent::default(),
-                expected_head: initial_head.clone(),
-            };
-            let mut pool = AfterHashPool::new().unwrap();
-            for (index, record) in records.iter().enumerate() {
-                if serial_oracle {
-                    // The old implementation hashed both sides of EVERY record.
-                    assert_eq!(cursor.game.state_digest().ok(), record.before_state_sha256);
-                }
-                let (job, _) = cursor
-                    .stage_record(&worker.store, &worker.decoder, record.clone())
-                    .unwrap();
-                let job = job.unwrap();
-                if serial_oracle {
-                    assert_eq!(job.game.state_digest().ok(), job.expected.state_sha256);
-                    assert_eq!(job.game.rule_boundary(), job.expected.boundary);
-                } else {
-                    pool.enqueue(job).unwrap();
-                    if (index + 1) % BATCH_SIZE == 0 {
-                        pool.barrier().unwrap();
-                    }
-                }
-                let actual = (
-                    cursor.expected_head.clone(),
-                    cursor.game.state_digest().unwrap(),
-                    digest(&cursor.host).unwrap(),
-                    cursor.game.replay_journal(),
-                );
-                if serial_oracle {
-                    reference.push(actual);
-                } else {
-                    assert_eq!(actual, reference[index]);
-                }
-            }
-            pool.finish().unwrap();
-            assert_eq!(cursor.expected_head, expected_head);
-            assert_eq!(cursor.host, expected_host);
-            assert_eq!(cursor.game.state_digest().unwrap(), expected_sha);
-        }
-        drop(worker);
-        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(recovered.head, expected_head);
-        assert_eq!(recovered.host, expected_host);
-        assert_eq!(recovered.game.state_digest().unwrap(), expected_sha);
-    }
-    #[test]
-    fn snapshot_and_tail_recovery_matches_a_full_replay() {
-        use crate::policy::{Automation, Seats};
-        let (temp, mut worker) = create();
-        worker.set_automation(Seats::scripted(Automation {
-            seats: [true; 4],
-            pace: Duration::ZERO,
-        }));
-        while worker.snapshot_sequence == 0 {
-            worker
-                .step(now(&worker), |w, at| match w.host.phase {
-                    WorkerPhase::Running => w.advance(at),
-                    _ => Ok(ExecutionStatus::Waiting),
-                })
-                .unwrap();
-        }
-        // Records outside a step form the replayed tail.
-        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-        worker.clock(ClockControl::Resume, now(&worker)).unwrap();
-        drop(worker);
-        let state = |w: Worker| {
-            let latest: Vec<_> = (0..4)
-                .map(|s| w.recent.latest_entries(s).unwrap())
-                .collect();
-            (w.head, w.host, w.game.state_digest().unwrap(), latest)
-        };
-        let recover = || Worker::recover(&temp.pod(), catalog(), "a1", Instant::now());
-        let snapshot = recover().unwrap();
-        assert!(snapshot.snapshot_sequence + 2 == snapshot.head.sequence);
-        let snapshot = state(snapshot);
-        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
-        db.execute("UPDATE snapshot SET sequence=sequence-1", [])
-            .unwrap();
-        assert!(recover().is_err());
-        db.execute("DELETE FROM snapshot", []).unwrap();
-        assert_eq!(state(recover().unwrap()), snapshot);
-    }
-    #[test]
-    fn exact_recovery_rejects_version_operation_hash_host_and_checkpoint_corruption() {
-        for mutate in [
-            (|v: &mut serde_json::Value| {
-                v["record"]["worker_record_version"] = (VERSION + 1).into()
-            }) as fn(&mut serde_json::Value),
-            |v| v["record"]["action"]["operation"]["budget"] = 65.into(),
-            |v| v["before_state_sha256"] = "0".repeat(64).into(),
-            |v| v["record"]["after_host"]["remaining_ns"][0] = 1.into(),
-            |v| v["record"]["extra_private_override"] = true.into(),
-        ] {
-            let (temp, mut worker) = create();
-            worker.advance(now(&worker)).unwrap();
-            drop(worker);
-            mutate_record(&temp.pod(), mutate);
-            assert!(Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err());
-        }
-        let (temp, worker) = create();
-        drop(worker);
-        let mut file = OpenOptions::new()
-            .append(true)
-            .open(temp.pod().join("checkpoint0.json"))
-            .unwrap();
-        file.write_all(b" ").unwrap();
-        drop(file);
-        assert!(Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err());
-    }
-    #[test]
-    fn failed_transaction_never_publishes_candidate_or_acknowledges_input() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, input) = keep(&worker, 4);
-        let head = worker.head.clone();
-        let cursors = worker.host.viewer_cursors;
-        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
-        db.execute_batch("CREATE TRIGGER fail_record BEFORE INSERT ON records BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
-        assert!(worker.submit(seat, input.clone(), now(&worker)).is_err());
-        assert!(worker.halted);
-        assert_eq!(worker.head, head);
-        assert_eq!(worker.state_sha256().ok(), head.state_sha256);
-        assert!(worker.game.journal().is_empty());
-        assert_eq!(worker.host.viewer_cursors, cursors);
-        db.execute_batch("DROP TRIGGER fail_record;").unwrap();
-        drop(db);
-        drop(worker);
-        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert!(matches!(
-            recovered.submit(seat, input, now(&recovered)).unwrap(),
-            SubmissionResult::Accepted { .. }
-        ));
-    }
-    #[test]
-    fn actual_concession_terminal_result_publishes_once_to_every_seat() {
-        let (_temp, mut worker) = create();
-        settle(&mut worker);
-        for seat in 1..4u8 {
-            let input = request(&worker, seat, 10 + u64::from(seat), CommandBody::Concede);
-            assert!(matches!(
-                worker.submit(seat, input, now(&worker)).unwrap(),
-                SubmissionResult::Accepted { .. }
-            ));
-        }
-        settle(&mut worker);
-        assert_eq!(
-            worker.host.phase,
-            WorkerPhase::Finished {
-                result: RulesResult::Win {
-                    player: PlayerId(0)
-                }
-            }
-        );
-        for seat in 0..4u8 {
-            let page = worker.stream_page(seat, 0, 32).unwrap().decode().unwrap();
-            assert_eq!(
-                page.entries
-                    .iter()
-                    .filter(|entry| matches!(
-                        entry.publication,
-                        Publication::Outcome {
-                            result: RulesResult::Win {
-                                player: PlayerId(0)
-                            }
-                        }
-                    ))
-                    .count(),
-                1
-            );
-        }
-        let head = worker.head.clone();
-        assert_eq!(
-            worker.advance(now(&worker)).unwrap(),
-            ExecutionStatus::Finished
-        );
-        assert_eq!(worker.head, head);
-    }
-    #[test]
-    fn queued_cancel_is_durable_immutable_and_never_applies_core_input() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, mut input) = keep(&worker, 50);
-        // Cancellation is host-only and precedes viewer freshness/core validation.
-        input.expected_revision = Counter::new(0);
-        let before = worker.head.clone();
-        let journal = worker.game.journal().clone();
-        let cursor = worker.host.viewer_cursors;
-        let result = worker
-            .cancel_queued(seat, input.clone(), now(&worker) + Duration::from_secs(7))
-            .unwrap();
-        assert_eq!(
-            result,
-            SubmissionResult::Rejected {
-                command_id: input.command_id.clone(),
-                reason: RejectionReason::Cancelled,
-            }
-        );
-        assert_eq!(worker.head.boundary, before.boundary);
-        assert_eq!(worker.head.state_sha256, before.state_sha256);
-        assert_eq!(worker.game.journal(), &journal);
-        assert_eq!(worker.host.viewer_cursors, cursor);
-        for (other, remaining) in worker.host.remaining_ns.iter().enumerate() {
-            assert_eq!(
-                *remaining,
-                DECISION_CLOCK_NS
-                    - if other == usize::from(seat) {
-                        7_000_000_000
-                    } else {
-                        0
-                    }
-            );
-        }
-        let host = worker.host.clone();
-        let head = worker.head.clone();
-        drop(worker);
-        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(recovered.host, host);
-        assert_eq!(recovered.head, head);
-        assert_eq!(
-            recovered
-                .submit(seat, input.clone(), now(&recovered))
-                .unwrap(),
-            result
-        );
-        assert_eq!(
-            recovered
-                .cancel_queued(seat, input.clone(), now(&recovered))
-                .unwrap(),
-            result
-        );
-        assert_eq!(recovered.head, head);
-        assert_eq!(recovered.game.journal(), &journal);
-        let mut conflicting = input;
-        conflicting.command = CommandBody::Concede;
-        assert!(
-            recovered
-                .cancel_queued(seat, conflicting.clone(), now(&recovered))
-                .is_err()
-        );
-        assert!(
-            recovered
-                .submit(seat, conflicting, now(&recovered))
-                .is_err()
-        );
-        assert_eq!(recovered.head, head);
-    }
-    fn command_status(
-        worker: &Worker,
-        seat: u8,
-        input: &CommandEnvelope,
-    ) -> CommandExecutionStatus {
-        worker
-            .command_execution(seat, &input.command_id)
-            .unwrap()
-            .unwrap()
-            .status
-    }
-    #[test]
-    fn execution_stays_pending_until_exact_consumption_and_survives_recovery() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        assert_eq!(
-            worker.host.phase.execution_status(),
-            ExecutionStatus::Waiting
-        );
-        let (seat, input) = keep(&worker, 60);
-        worker.submit(seat, input.clone(), now(&worker)).unwrap();
-        assert_eq!(
-            command_status(&worker, seat, &input),
-            CommandExecutionStatus::Pending
-        );
-        assert_eq!(worker.host.outstanding.len(), 1);
-        let pending = worker.host.outstanding[0].clone();
-        assert!(
-            matches!(pending.identity, CoreInputIdentity::Decision {journal_ordinal:0,player,..} if player == PlayerId(seat))
-        );
-        drop(worker);
-        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(
-            command_status(&recovered, seat, &input),
-            CommandExecutionStatus::Pending
-        );
-        assert_eq!(recovered.host.outstanding, [pending]);
-        let mut reference = recovered.game.fork();
-        reference.advance(Budget::new(QUANTUM));
-        recovered.advance(now(&recovered)).unwrap();
-        assert_eq!(
-            recovered.state_sha256().unwrap(),
-            reference.state_digest().unwrap()
-        );
-        assert_eq!(
-            command_status(&recovered, seat, &input),
-            CommandExecutionStatus::ConsumedByRules
-        );
-        assert!(recovered.host.outstanding.is_empty());
-        let head = recovered.head.clone();
-        assert!(matches!(
-            recovered
-                .submit(seat, input.clone(), now(&recovered))
-                .unwrap(),
-            SubmissionResult::Accepted { .. }
-        ));
-        assert_eq!(recovered.head, head);
-        drop(recovered);
-        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(
-            command_status(&recovered, seat, &input),
-            CommandExecutionStatus::ConsumedByRules
-        );
-        assert!(recovered.host.outstanding.is_empty());
-        assert!(
-            recovered
-                .command_execution((seat + 1) % 4, &input.command_id)
-                .unwrap()
-                .is_none()
-        );
-    }
-    #[test]
-    fn recovery_rejects_forged_consumption_facts_and_execution_dispositions() {
-        for mutation in 0..4 {
-            let (temp, mut worker) = create();
-            settle(&mut worker);
-            let (seat, input) = keep(&worker, 66);
-            worker.submit(seat, input.clone(), now(&worker)).unwrap();
-            worker.advance(now(&worker)).unwrap();
-            drop(worker);
-            let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
-            if mutation == 3 {
-                db.execute(
-                    "UPDATE execution SET status=?1 WHERE seat=?2 AND command_id=?3",
-                    rusqlite::params![
-                        canonical(&CommandExecutionStatus::Pending).unwrap(),
-                        seat,
-                        input.command_id
-                    ],
-                )
-                .unwrap();
-            } else {
-                let (seq, body): (i64, String) = db
-                    .query_row(
-                        "SELECT sequence,body FROM records ORDER BY sequence DESC LIMIT 1",
-                        [],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .unwrap();
-                let mut v: serde_json::Value = serde_json::from_str(&body).unwrap();
-                match mutation {
-                    0 => v["record"]["action"]["operation"]["processed"] = serde_json::json!([]),
-                    1 => {
-                        v["record"]["action"]["operation"]["processed"][0]["cause"] =
-                            "departure_step".into()
-                    }
-                    2 => {
-                        v["record"]["execution_updates"][0]["status"] =
-                            serde_json::json!({"status":"discarded_by_departure"})
-                    }
-                    _ => unreachable!(),
-                }
-                db.execute(
-                    "UPDATE records SET body=?1 WHERE sequence=?2",
-                    rusqlite::params![canonical(&v).unwrap(), seq],
-                )
-                .unwrap();
-            }
-            drop(db);
-            assert!(
-                Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err(),
-                "mutation {mutation}"
-            );
-        }
-    }
-
-    /// CR 705, 706: a published coin flip and die roll cross the hosted
-    /// stream and resume boundaries exactly. The public schemas admit them,
-    /// the private codec reads them back unchanged, and a malformed entry is
-    /// refused. A worker admits only a reviewed profile pool
-    /// (`validate_pod`), and the Foundations pool prints no flip or roll, so
-    /// the entries are Mana Crypt's and Ancient Copper Dragon's as the engine
-    /// projects them. The engine witnesses `cards/coin_flips.rs` and
-    /// `cards/dice_and_random_picks.rs` prove that projection: every seat
-    /// sees the same entries at one boundary, and each is kept for its turn
-    /// and the next.
-    #[test]
-    fn a_published_coin_flip_and_die_roll_cross_the_stream_and_resume_schemas() {
-        use crate::protocol::{ResumeState, StreamEntry, checked_resume, resume_schema};
-        use mtg_core::{
-            CoinFace, DecisionSourceKind, FlippedCoin, RandomOutcome, RandomOutcomeSource,
-            RolledDie,
-        };
-        let validator = |schema: schemars::Schema| {
-            jsonschema::draft7::options()
-                .build(&serde_json::to_value(schema).unwrap())
-                .unwrap()
-        };
-        let (stream, resume_validator) = (
-            validator(crate::protocol::stream_schema()),
-            validator(resume_schema()),
-        );
-        let (_temp, mut worker) = create();
-        settle(&mut worker);
-        for id in 1..=4 {
-            let (seat, input) = keep(&worker, id);
-            worker.submit(seat, input, now(&worker)).unwrap();
-            settle(&mut worker);
-        }
-        for seat in 0..4u8 {
-            let mut resume = worker.resume(seat).unwrap();
-            let ResumeState::Available { observation } = &mut resume.state else {
-                panic!("a kept hand publishes a view");
-            };
-            let source = RandomOutcomeSource {
-                kind: DecisionSourceKind::Triggered,
-                oracle_id: Some("2c63e4e1-89d2-4bc6-a232-94e75c4b1c8a".into()),
-                object: observation.view.objects.first().map(|o| o.handle.clone()),
-                ability: Some(0),
-                gone: false,
-            };
-            observation.view.random_outcomes = vec![
-                RandomOutcome::Coin {
-                    id: 0,
-                    turn: observation.view.turn.number,
-                    player: PlayerId(seat),
-                    source: source.clone(),
-                    coins: vec![FlippedCoin {
-                        heads: true,
-                        call: Some(CoinFace::Tails),
-                        won: Some(false),
-                    }],
-                },
-                // Ancient Copper Dragon's d20 (`cards/dice_and_random_picks.rs`).
-                RandomOutcome::Dice {
-                    id: 1,
-                    turn: observation.view.turn.number,
-                    player: PlayerId(seat),
-                    source: RandomOutcomeSource {
-                        oracle_id: Some("48daee9d-ddaf-410f-8c3a-12fa1064ab56".into()),
-                        ..source
-                    },
-                    dice: vec![RolledDie {
-                        sides: 20,
-                        natural: 15,
-                    }],
-                },
-            ];
-            let page = crate::protocol::StreamPage {
-                protocol_version: crate::protocol::PROTOCOL_VERSION,
-                entries: vec![StreamEntry {
-                    cursor: Counter::new(1),
-                    publication: Publication::ViewReplaced {
-                        observation: observation.clone(),
-                        events: None,
-                    },
-                }],
-                next: Counter::new(1),
-                has_more: false,
-            };
-            let text = serde_json::to_string(&page).unwrap();
-            assert_eq!(
-                strict_read::<crate::protocol::StreamPage>(&text).unwrap(),
-                page
-            );
-            let text = checked_resume(&resume).unwrap();
-            assert_eq!(
-                strict_read::<crate::protocol::SeatResume>(&text).unwrap(),
-                resume
-            );
-            let coin = [
-                ("/kind", serde_json::json!("dice")),
-                ("/coins/0/call", serde_json::json!("edge")),
-                ("/coins/0/extra", serde_json::json!(1)),
-                ("/source/gone", serde_json::json!(false)),
-                ("/seed", serde_json::json!(0)),
-            ];
-            let dice = [
-                ("/kind", serde_json::json!("coin")),
-                ("/dice/0/sides", serde_json::json!("d20")),
-                ("/dice/0/natural", serde_json::json!(-1)),
-                ("/dice/0/extra", serde_json::json!(1)),
-                ("/source/gone", serde_json::json!(false)),
-            ];
-            for (value, validator, outcomes) in [
-                (
-                    serde_json::to_value(&page).unwrap(),
-                    &stream,
-                    "/entries/0/publication/observation/view/random_outcomes",
-                ),
-                (
-                    serde_json::to_value(&resume).unwrap(),
-                    &resume_validator,
-                    "/state/observation/view/random_outcomes",
-                ),
-            ] {
-                validator.validate(&value).unwrap();
-                for (index, kind, wrongs) in [(0, "coin", &coin), (1, "dice", &dice)] {
-                    let entry = format!("{outcomes}/{index}");
-                    assert_eq!(value.pointer(&entry).unwrap()["kind"], kind);
-                    for (path, wrong) in wrongs.iter().cloned() {
-                        let mut invalid = value.clone();
-                        let entry = invalid.pointer_mut(&entry).unwrap();
-                        let (parent, field) = path.rsplit_once('/').unwrap();
-                        entry.pointer_mut(parent).unwrap()[field] = wrong;
-                        assert!(!validator.is_valid(&invalid), "{kind}{path}");
-                    }
-                }
-            }
-        }
     }
 }

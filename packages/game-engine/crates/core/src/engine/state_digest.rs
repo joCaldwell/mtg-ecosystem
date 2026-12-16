@@ -15,10 +15,10 @@ pub const HASH_BUFFER_BYTES: usize = 64 * 1024;
 #[cfg(feature = "testkit")]
 pub type ObjectBytes = BTreeMap<String, (VisibleObject, Vec<u8>)>;
 
-fn json<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<(), String> {
+fn json<T: Serialize>(writer: &mut dyn Write, value: &T) -> Result<(), String> {
     serde_json::to_writer(writer, value).map_err(|e| e.to_string())
 }
-pub fn raw<W: Write>(writer: &mut W, bytes: &[u8]) -> Result<(), String> {
+pub fn raw(writer: &mut dyn Write, bytes: &[u8]) -> Result<(), String> {
     writer.write_all(bytes).map_err(|e| e.to_string())
 }
 fn object_entries(value: &serde_json::Value) -> Result<Vec<(&String, &serde_json::Value)>, String> {
@@ -33,8 +33,8 @@ fn object_entries(value: &serde_json::Value) -> Result<Vec<(&String, &serde_json
 // Retain the earlier typed-row encoder as a test oracle alongside generic
 // canonical serialization; production uses shared row/metadata segments.
 #[cfg(feature = "testkit")]
-pub fn write_view<W: Write>(
-    writer: &mut W,
+pub fn write_view(
+    writer: &mut dyn Write,
     view: &PermittedView,
     previous: &mut ObjectBytes,
 ) -> Result<(), String> {
@@ -91,8 +91,8 @@ pub fn write_view<W: Write>(
     *previous = next;
     Ok(())
 }
-fn write_knowledge<W: Write>(
-    writer: &mut W,
+fn write_knowledge(
+    writer: &mut dyn Write,
     skeleton: &serde_json::Value,
     knowledge: &visibility::Knowledge,
 ) -> Result<(), String> {
@@ -150,7 +150,7 @@ fn write_knowledge<W: Write>(
     }
     raw(writer, b"}")
 }
-pub fn write_state<W: Write>(state: &State, writer: &mut W) -> Result<(), String> {
+pub fn write_state(state: &State, writer: &mut dyn Write) -> Result<(), String> {
     // Clear streamed fields on the skeleton clone before Value conversion so
     // views, immutable cards, chunked objects, handles and append-only audit
     // arrays emit from cached canonical bytes without temporary Value trees.
@@ -241,81 +241,4 @@ pub fn state_digest(state: &State) -> Result<String, String> {
     let mut sink = Sha256Sink::new();
     write_buffered_state(state, &mut sink)?;
     Ok(sink.finalize_hex())
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tests {
-    use super::*;
-    use crate::testkit::FixtureCatalog;
-
-    fn check(g: &Game) {
-        let exp = canonical(&g.state).unwrap();
-        let mut act = vec![];
-        write_state(&g.state, &mut act).unwrap();
-        assert!(act == exp.as_bytes() && g.state_digest().unwrap() == sha256(exp.as_bytes()));
-    }
-
-    #[test]
-    fn canonical_state_digest_matches_profiles_escaping_and_history_chain() {
-        check(&Game::new(
-            FixtureCatalog::Base.admit(ScenarioConfig::combat_interactions()),
-        ));
-        check(&Game::new(
-            FixtureCatalog::Action.admit(ScenarioConfig::commander_damage()),
-        ));
-        let mcat = FixtureCatalog::Match.get().clone();
-        let cfg =
-            MatchConfig::for_profile("commander-foundations-v1", [0; 32], PlayerId(0)).unwrap();
-        let mut g = Game::new(Prepared::admit_pod(mcat, cfg).unwrap());
-        check(&g);
-        let _ = g.advance(Budget::new(37));
-        check(&g);
-        let _ = g.advance(Budget::unlimited());
-        check(&g);
-        let (v1, trace) = (g.state.knowledge.visibility[1].clone(), g.trace.clone());
-        let mut chain = g.state.knowledge.visibility[0].history_digest.clone();
-        for i in 0..70 {
-            let mut v = g.state.knowledge.visibility[0]
-                .last_view
-                .as_ref()
-                .unwrap()
-                .to_public();
-            v.objects[0].oracle_id = format!("\"\\\n\u{0000}é🦀/{i}");
-            v.players[0].life = Quantity::from(-(i + 1));
-            let mut sink = Sha256Sink::new();
-            sink.update(visibility::VIEW_HISTORY_DOMAIN);
-            sink.update(chain.as_bytes());
-            sink.update(b"\0");
-            sink.update(canonical(&v).unwrap().as_bytes());
-            chain = sink.finalize_hex();
-            assert!(
-                g.state.knowledge.visibility[0]
-                    .record_public_view(v)
-                    .unwrap()
-            );
-        }
-        check(&g);
-        let mut bytes = vec![];
-        write_state(&g.state, &mut bytes).unwrap();
-        let val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert!(
-            val["visibility"][0]["history_len"] == 71
-                && val["visibility"][0]["history_digest"] == chain
-        );
-        assert!(
-            val["visibility"][0]["last_view"].is_object()
-                && g.trace == trace
-                && g.state.knowledge.visibility[1] == v1
-        );
-        struct Reject;
-        impl Write for Reject {
-            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-                Err(std::io::Error::other("fail"))
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        assert!(write_state(&g.state, &mut Reject).is_err());
-    }
 }

@@ -12,8 +12,6 @@ pub(in crate::engine) use selected::PendingInput;
 pub use selected::PendingInput;
 mod model;
 pub use model::*;
-#[cfg(test)]
-mod tests;
 
 use crate::engine::*;
 
@@ -336,9 +334,9 @@ fn check_response(
         .ok_or("stale or unauthorized decision")?;
     decision.check(&answer)?;
     Ok(ValidatedResponse {
-        executor: txn.executor.clone(),
+        executor: txn.executor,
         revision: decision_id,
-        state_token: txn.state_token.clone(),
+        state_token: txn.state_token,
         input: PendingInput {
             input: AcceptedInput {
                 decision_id,

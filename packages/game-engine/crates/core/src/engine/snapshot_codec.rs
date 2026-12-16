@@ -6,16 +6,16 @@ use std::io::{BufWriter, Write};
 
 const BUFFER: usize = 64 * 1024;
 
-fn raw<W: Write>(writer: &mut W, bytes: &[u8]) -> Result<(), String> {
+fn raw(writer: &mut dyn Write, bytes: &[u8]) -> Result<(), String> {
     writer.write_all(bytes).map_err(|error| error.to_string())
 }
-fn generic<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<(), String> {
+fn generic<T: Serialize>(writer: &mut dyn Write, value: &T) -> Result<(), String> {
     // The same generic canonical ordering as contracts::canonical. Limit the
     // temporary Value to one metadata value or one original trace entry.
     let value = serde_json::to_value(value).map_err(|error| error.to_string())?;
     serde_json::to_writer(writer, &value).map_err(|error| error.to_string())
 }
-fn array<W: Write, T: Serialize>(writer: &mut W, history: &History<T>) -> Result<(), String> {
+fn array<T: Serialize>(writer: &mut dyn Write, history: &History<T>) -> Result<(), String> {
     raw(writer, b"[")?;
     for (index, entry) in history.iter().enumerate() {
         if index != 0 {
@@ -25,7 +25,7 @@ fn array<W: Write, T: Serialize>(writer: &mut W, history: &History<T>) -> Result
     }
     raw(writer, b"]")
 }
-fn trace<W: Write>(writer: &mut W, trace: &TraceEvidence) -> Result<(), String> {
+fn trace(writer: &mut dyn Write, trace: &TraceEvidence) -> Result<(), String> {
     // Exhaustive pattern: a new TraceEvidence field must be handled explicitly.
     // All three fields are required, including null verification.
     let TraceEvidence {
@@ -41,7 +41,7 @@ fn trace<W: Write>(writer: &mut W, trace: &TraceEvidence) -> Result<(), String> 
     generic(writer, verification)?;
     raw(writer, b"}")
 }
-fn unbuffered<W: Write>(snapshot: &SnapshotRef<'_>, writer: &mut W) -> Result<(), String> {
+fn unbuffered(snapshot: &SnapshotRef<'_>, writer: &mut dyn Write) -> Result<(), String> {
     // Exhaustive pattern: no SnapshotRef field may disappear. Object keys are
     // emitted in exactly serde Value's lexical order, not Rust field order.
     let SnapshotRef {
@@ -75,6 +75,12 @@ pub fn write<W: Write>(snapshot: &SnapshotRef<'_>, sink: &mut W) -> Result<(), S
     // BufWriter's Drop cannot report flush failures. A successful result always
     // includes the underlying sink's flush; a failed sink may hold a prefix.
     writer.flush().map_err(|error| error.to_string())
+}
+#[cfg(feature = "testkit")]
+pub fn encode(snapshot: &SnapshotRef<'_>) -> Result<String, String> {
+    let mut out = Vec::new();
+    write(snapshot, &mut out)?;
+    String::from_utf8(out).map_err(|error| error.to_string())
 }
 /// Encodes a snapshot and returns `(snapshot_json, state_sha256)` while
 /// streaming `state` only once (instead of once for the digest and again for

@@ -11,7 +11,8 @@ use std::{collections::VecDeque, fmt::Write as _, sync::Arc};
 /// Entries kept per seat: more than one broker step publishes (up to 64
 /// automated answers, each a view for every seat), so a reader that polls
 /// between steps never falls behind the ring and loses a step's events.
-pub(crate) const RECENT: usize = 512;
+#[doc(hidden)]
+pub const RECENT: usize = 512;
 /// Entries per page; `PAGE_BYTES` is the binding cap.
 pub(crate) const PAGE_ENTRIES: u32 = 64;
 /// Serialized entry bytes per page, so a page of full views stays inside one
@@ -45,14 +46,16 @@ type Stamped = (u64, LatestPayload);
 type RingEntry = (u64, WirePayload);
 
 #[derive(Default)]
-pub(crate) struct Recent {
+#[doc(hidden)]
+pub struct Recent {
     entries: [VecDeque<RingEntry>; 4],
     latest: [[Option<Stamped>; 3]; 4],
     /// Each seat's latest view, the base its next changes are computed from.
     views: [Option<CommittedObservation>; 4],
 }
 impl Recent {
-    pub(crate) fn view(&self, seat: usize) -> Option<&CommittedObservation> {
+    #[doc(hidden)]
+    pub fn view(&self, seat: usize) -> Option<&CommittedObservation> {
         self.views[seat].as_ref()
     }
     /// Appends one committed transition after each seat's prior cursor.
@@ -92,7 +95,8 @@ impl Recent {
             .collect()
     }
     /// This seat's latest publication of each kind, by cursor.
-    pub(crate) fn latest_entries(&self, seat: usize) -> Result<Vec<StreamEntry>, String> {
+    #[doc(hidden)]
+    pub fn latest_entries(&self, seat: usize) -> Result<Vec<StreamEntry>, String> {
         self.latest(seat)?
             .into_iter()
             .map(|(cursor, body)| {

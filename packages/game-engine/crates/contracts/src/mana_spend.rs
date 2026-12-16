@@ -22,6 +22,7 @@ pub struct ManaUnitRule {
 }
 
 /// CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "purchase", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaSpendPermit {
@@ -39,6 +40,7 @@ pub enum ManaSpendPermit {
 }
 
 /// CR 106.6, 101.2: an effect on the spell the unit was spent to cast.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaSpendEffect {
@@ -426,30 +428,4 @@ pub fn payment(cost: &ManaCost, available: &BTreeMap<Color, Quantity>) -> Option
         }
     }
     (rest == Quantity::zero()).then_some(used)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spell_payment_matches_any_complete_alternative() {
-        let j = |s: &str| serde_json::from_str::<Characteristics>(s).unwrap();
-        let sub: ManaUnitRule = serde_json::from_str(r#"{"permit":[{"purchase":"spell","filter":[{"atom":"any_of","alternatives":[[{"atom":"subtype","subtype":"Dwarf"}],[{"atom":"subtype","subtype":"Equipment"}]]}]}]}"#).unwrap();
-        let mul: ManaUnitRule = serde_json::from_str(r#"{"permit":[{"purchase":"spell","filter":[{"atom":"any_of","alternatives":[[{"atom":"color","color":"W"},{"atom":"color","color":"U"}]]}]}]}"#).unwrap();
-        let sp = |k, sub, cols| {
-            j(&format!(
-                r#"{{"kind":"{k}","subtypes":["{sub}"],"basic":false,"legendary":false,"mana_cost":{{"generic":"0","colored":[]}},"colors":{cols},"color_identity":[]}}"#
-            ))
-        };
-        assert!(
-            sub.permits_spell(&sp("creature", "Dwarf", r#"["R"]"#))
-                && sub.permits_spell(&sp("artifact", "Equipment", "[]"))
-        );
-        assert!(!sub.permits_spell(&sp("creature", "Elf", r#"["G"]"#)));
-        assert!(
-            mul.permits_spell(&sp("creature", "Elf", r#"["W","U"]"#))
-                && !mul.permits_spell(&sp("creature", "Dwarf", r#"["G"]"#))
-        );
-    }
 }

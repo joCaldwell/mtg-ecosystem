@@ -228,12 +228,9 @@ const HARNESS_PRIORITY: Record<string, number> = {
   cards: 100,
   mtg_sim: 90,
   recovery: 80,
-  mtg_core: 75,
   rules: 70,
   host: 60,
-  mtg_server: 50,
   mtg_compiler: 40,
-  mtg_contracts: 30,
 };
 
 export interface BuiltArtifact {
@@ -570,7 +567,7 @@ async function runTestBinariesParallel(
   const totalThreads = Math.min(os.availableParallelism(), 16);
   const cardsThreads = totalThreads;
   const restConcurrency = Math.min(4, Math.max(1, Math.floor(os.availableParallelism() / 4)));
-  const threadsFor = (name: string) => Math.min(totalThreads, ["recovery", "rules", "mtg_core", "mtg_sim"].includes(name) ? 8 : 4);
+  const threadsFor = (name: string) => Math.min(totalThreads, ["recovery", "rules", "mtg_sim"].includes(name) ? 8 : 4);
 
   let anyFailed = false;
   const runOne = async (bin: BuiltArtifact, threads: number) => {

@@ -179,6 +179,9 @@ fn delve_mana_due(
 }
 
 fn definition<'a>(catalog: &'a Catalog, id: &str) -> Result<&'a mtg_contracts::Definition, String> {
+    if id.is_empty() {
+        return Err("public definition missing ".into());
+    }
     let found = catalog.definition_by_oracle_id(id);
     // Policy tests deliberately exercise catalogs with permuted definitions.
     #[cfg(test)]
