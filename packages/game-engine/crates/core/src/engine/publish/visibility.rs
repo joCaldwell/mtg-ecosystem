@@ -2735,6 +2735,53 @@ fn permitted_view(
     RulesTxn::order_view_objects(&mut view);
     Ok(view)
 }
+/// True when `row` caches no foreign object or effect handles (any `H` other
+/// than `row.handle`, or any `E`). Exhaustive over `VisibleObject` so any new
+/// handle field must be classified before it can bypass CR 400.7 invalidation.
+fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>>) -> bool {
+    let VisibleObject {
+        exiled_by,
+        attached_to,
+        attachments,
+        granted_abilities,
+        handle: _,
+        faces: _,
+        face_down: _,
+        exile_permission: _,
+        phased_out: _,
+        entry_selection: _,
+        entered_this_turn: _,
+        mana_ability_used: _,
+        attached_player: _,
+        keywords: _,
+        keyword_changes: _,
+        statics: _,
+        gained_abilities: _,
+        copy_exceptions: _,
+        restrictions: _,
+        activation_ban: _,
+        token: _,
+        plus_one_counters: _,
+        loyalty_counters: _,
+        loyalty_used_this_turn: _,
+        counters: _,
+        characteristics: _,
+        names: _,
+        marked_damage: _,
+        attack_ready: _,
+        oracle_id: _,
+        copied_oracle_id: _,
+        owner: _,
+        controller: _,
+        zone: _,
+        designations: _,
+        tapped: _,
+    } = row;
+    exiled_by.is_none()
+        && attached_to.is_none()
+        && attachments.is_empty()
+        && granted_abilities.is_empty()
+}
 fn stored_view(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -2780,10 +2827,12 @@ fn stored_view(
         let row = match old {
             Some(row)
                 if clean_except.is_some_and(|dirty| !dirty.contains(&id.card))
+                    && row_has_no_foreign_handles(row)
                     && object.attached_to.is_none()
-                    && row.attachments.is_empty()
                     && !index.attachments.contains_key(id)
-                    && object.exiled_face_down.is_none() =>
+                    && (object.zone != Zone::Exile || txn.state.rules.linked_exile.is_empty())
+                    && object.exiled_face_down.is_none()
+                    && object.face_down.is_none() =>
             {
                 row.clone()
             }
@@ -2885,7 +2934,7 @@ fn static_sources_match(
         if rules
             .objects
             .get(&card)
-            .is_some_and(|o| matches!(o.zone, Zone::Graveyard { .. }))
+            .is_some_and(|o| matches!(o.zone, Zone::Graveyard { .. }) || o.copy.is_some())
         {
             return true;
         }
@@ -2980,9 +3029,11 @@ fn publish_full(
     // Static sources can read other permanents, so a dirty board with a
     // core-affecting static source in either revision or an active effect
     // invalidates battlefield cores.
-    // Reusing a viewer row also requires unchanged viewer knowledge, the same
-    // issued handle, and no attachment or face-down exile (see stored_view).
-    // New inputs to either projection must participate in these checks.
+    // Reusing a viewer row without re-checking handles also requires unchanged
+    // viewer knowledge, the same issued handle, no cached foreign handles
+    // (CR 400.7), no active attachment or exile link, and no face-down card
+    // (see stored_view). New inputs to either projection must participate in
+    // these checks.
     let clean_except = previous
         .as_ref()
         .filter(|old| {
@@ -3380,5 +3431,51 @@ mod tests {
         txn.restore_issued_object_handles(object, &issued).unwrap();
         assert_eq!(txn.object_handle_id(PlayerId(0), object), Ok(original));
         assert!(txn.object_handle_id(PlayerId(1), object).is_err());
+    }
+
+    #[test]
+    fn cached_foreign_handles_invalidate_when_source_leaves_zone() {
+        let game = Game::new(
+            Board::witness("linked-exile-departure")
+                .battlefield(0, "Sol Ring")
+                .card("Grizzly Bears", 1, 1, Zone::Exile)
+                .empty_libraries()
+                .prepare(),
+        );
+        let source = Driver::object(&game, 0);
+        let exiled = Driver::object(&game, 1);
+        let mut txn = RulesTxn::fork(&game);
+        txn.link_exile_return(
+            source,
+            exiled,
+            OccurrenceId {
+                batch: 0,
+                path: vec![],
+            },
+            true,
+        );
+        txn.refresh_visibility().unwrap();
+        let source_handle = txn.object_handle_id(PlayerId(0), source).unwrap().clone();
+        let exiled_by = |txn: &RulesTxn| {
+            let handle = txn.object_handle_id(PlayerId(0), exiled).unwrap();
+            txn.state.knowledge.visibility[0]
+                .last_view
+                .as_ref()
+                .unwrap()
+                .objects
+                .iter()
+                .find(|row| row.handle == *handle)
+                .unwrap()
+                .exiled_by
+                .clone()
+        };
+        assert_eq!(exiled_by(&txn), Some(source_handle));
+        // CR 400.7: source leaves the battlefield with a new incarnation while
+        // the exiled card stays in place and viewer knowledge stays shared.
+        let departed = txn.rules_mut().objects.get_mut(&source.card).unwrap();
+        departed.zone = Zone::Exile;
+        departed.id.incarnation += 1;
+        txn.refresh_visibility().unwrap();
+        assert_eq!(exiled_by(&txn), None);
     }
 }
