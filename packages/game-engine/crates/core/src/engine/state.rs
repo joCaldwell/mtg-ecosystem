@@ -49,12 +49,23 @@ macro_rules! state_layout {
                     $( $(#[$ka])* $k: $kt, )*
                     $( $(#[$aa])* $a: $at, )*
                 }
-                let Flat { $( $r, )* $( $k, )* $( $a, )* } = Flat::deserialize(decoder)?;
-                Ok(Self {
-                    rules: RulesState::new(RulesTables { $( $r, )* }),
-                    knowledge: KnowledgeState { $( $k, )* },
-                    audit: AuditState { $( $a, )* },
-                })
+                #[inline(never)]
+                fn from_value(
+                    value: mtg_contracts::strict_value::JsonValue,
+                ) -> Result<State, mtg_contracts::strict_value::JsonError> {
+                    let Flat { $( $r, )* $( $k, )* $( $a, )* } =
+                        Flat::deserialize(mtg_contracts::strict_value::VerifiedValue(value))?;
+                    Ok(State {
+                        rules: RulesState::new(RulesTables { $( $r, )* }),
+                        knowledge: KnowledgeState { $( $k, )* },
+                        audit: AuditState { $( $a, )* },
+                    })
+                }
+                let value = <mtg_contracts::strict_value::StrictValue as Deserialize>::deserialize(
+                    decoder,
+                )?
+                .0;
+                from_value(value).map_err(serde::de::Error::custom)
             }
         }
     };
@@ -201,7 +212,7 @@ impl std::ops::DerefMut for RulesState {
 impl RulesTxn {
     /// Exclusive access to the rules tables: the single write path.
     #[inline]
-    pub(in crate::engine) fn rules_mut(&mut self) -> &mut RulesTables {
+    pub fn rules_mut(&mut self) -> &mut RulesTables {
         rules_mut(self)
     }
 

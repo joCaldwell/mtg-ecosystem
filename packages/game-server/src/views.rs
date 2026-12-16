@@ -46,7 +46,8 @@ impl Encoded {
     /// previous view this turn and they are smaller, otherwise the full view.
     /// The size test ignores events; the winner carries them unless that
     /// would pass `MAX_VIEW_BYTES` (events are best-effort). `latest` never.
-    pub(crate) fn view(
+    #[doc(hidden)]
+    pub fn view(
         previous: Option<&Value>,
         next: &Value,
         canonical: &str,
@@ -102,7 +103,8 @@ impl Encoded {
 
 /// One transition's publications per seat and each changed seat's new view.
 #[derive(Default)]
-pub(crate) struct Staged {
+#[doc(hidden)]
+pub struct Staged {
     pub rows: [Vec<Encoded>; 4],
     pub views: [Option<Value>; 4],
 }
@@ -200,52 +202,4 @@ fn objects(before: Option<&Value>, after: Option<&Value>) -> Option<ObjectChange
         .collect();
     let order = (applied != new_order).then(|| new_order.iter().map(|h| h.to_string()).collect());
     Some((rows, removed, order))
-}
-
-/// Applies changes the way a client does (protocol.rs `ViewChanges`).
-#[cfg(test)]
-pub(crate) fn apply(base: &mut Value, changes: &ViewChanges) {
-    let top = base.as_object_mut().unwrap();
-    changes.remove.iter().for_each(|key| drop(top.remove(key)));
-    top.extend(changes.set.clone());
-    let view = top.get_mut("view").unwrap().as_object_mut().unwrap();
-    changes
-        .view_remove
-        .iter()
-        .for_each(|key| drop(view.remove(key)));
-    view.extend(changes.view_set.clone());
-    let rows = view.get_mut("objects").unwrap().as_array_mut().unwrap();
-    rows.retain(|row| !changes.removed_objects.iter().any(|h| row["handle"] == **h));
-    for row in &changes.objects {
-        match rows.iter_mut().find(|old| old["handle"] == row["handle"]) {
-            Some(old) => *old = row.clone(),
-            None => rows.push(row.clone()),
-        }
-    }
-    if let Some(order) = &changes.object_order {
-        rows.sort_by_key(|row| order.iter().position(|h| row["handle"] == **h));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::{Value, json};
-
-    #[test]
-    fn a_live_full_view_carries_the_advance_events_and_its_resume_form_none() {
-        let at = |turn: u32| json!({"view": {"viewer": 0, "turn": {"number": turn}}});
-        let look = json!({"kind": "revealed", "player": 1, "from": {"zone": "hand", "owner": 1},
-            "cards": ["oracle"], "looked": true});
-        let events = vec![serde_json::from_value(look.clone()).unwrap()];
-        let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
-        let e = super::Encoded::view(Some(&at(1)), &at(2), &at(2).to_string(), "", Some(events));
-        let (wire, latest) = e.map(|e| (read(&e.wire), read(&e.latest))).unwrap();
-        assert!(wire["kind"] == "view_replaced" && wire["events"] == json!([look]));
-        assert!(latest.get("events").is_none() && latest["observation"] == wire["observation"]);
-        let none =
-            super::Encoded::view(None, &at(2), &at(2).to_string(), "", Some(Vec::new())).unwrap();
-        assert_eq!(read(&none.wire)["events"], json!([]));
-        let unknown = super::Encoded::view(None, &at(2), &at(2).to_string(), "", None).unwrap();
-        assert!(read(&unknown.wire).get("events").is_none());
-    }
 }

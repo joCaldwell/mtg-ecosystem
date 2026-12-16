@@ -6,6 +6,8 @@
 pub mod action;
 pub mod catalog;
 mod funding;
+#[doc(hidden)]
+pub use funding::intrinsic_supply;
 use mtg_contracts::{Catalog, Color, Quantity};
 use mtg_view::*;
 use std::collections::HashMap;

@@ -3,6 +3,7 @@
 use super::*;
 use std::borrow::Cow;
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Scope {
@@ -29,6 +30,7 @@ pub enum Scope {
 }
 
 /// CR 614.1c, 614.12: a public value chosen by the entering controller.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "choose", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryChoiceSpec {
@@ -192,6 +194,7 @@ pub struct CostContribution {
     pub abilities: Vec<crate::ActivationKeyword>,
     pub value: ContributionValue,
 }
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ContributionValue {
@@ -217,6 +220,7 @@ pub enum LookAudience {
     AllPlayers,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StaticRule {
@@ -419,6 +423,7 @@ const EACH_OTHER_VAR: u32 = 0;
 /// CR 502.3: "effects can keep one or more of a player's permanents from
 /// untapping". Read once as the step builds its set, from current control
 /// and characteristics.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "untap", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UntapStepRule {
@@ -654,6 +659,7 @@ pub struct SpellRule {
 }
 
 /// What a spell rule gives each spell it applies to.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellRuleGift {
@@ -759,6 +765,7 @@ pub enum CounterRecipients {
 }
 
 /// The event a quantity replacement watches (CR 111.1, 121.2a, 122.6, 614.1a).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuantityEvent {
@@ -789,6 +796,7 @@ pub enum QuantityEvent {
 
 /// CR 614.1a, 614.6: how a token replacement changes the matching tokens of
 /// one creation.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenChange {
@@ -805,6 +813,7 @@ pub enum TokenChange {
 }
 
 /// The number of tokens a [`TokenChange::Augment`] adds.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "count", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenAugmentCount {
@@ -853,6 +862,7 @@ pub struct DamageRecipients {
 }
 
 /// CR 615.1, 615.10: how much of one damage event a prevention prevents.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "prevent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PreventionAmount {
@@ -862,6 +872,7 @@ pub enum PreventionAmount {
 }
 
 /// CR 614.1a: the replaced damage amount.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DamageModification {
@@ -923,6 +934,7 @@ pub fn prevention_follow_up_valid(body: &Node, you: &Ref, on: &[Ref]) -> bool {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "shield", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PreventionShield {
@@ -936,6 +948,7 @@ pub enum PreventionShield {
 /// prevents. `One` is an announced object, bound at resolution; `Matching`
 /// is read from the damage source when the damage would be dealt, since
 /// prevention modifies no characteristics.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "sources", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PreventionSources {
@@ -1011,6 +1024,7 @@ fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
 }
 
 /// CR 508.1b, 509.1a: only an attack names a defending destination.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CostDeclaration {
@@ -1040,6 +1054,7 @@ pub enum Declaration {
 }
 
 /// CR 509.1b: per-pair and per-attacker block restrictions.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "restriction", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BlockRestriction {
@@ -1832,7 +1847,8 @@ fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
 /// nonnegative fixed terms, counts, multiples and sums of those, the
 /// greatest mana value among permanents or graveyard cards, devotion (CR 700.5) and the number
 /// of distinct card types, basic land types or colors among a set.
-pub(super) fn cda_amount(amount: &Amount) -> bool {
+#[doc(hidden)]
+pub fn cda_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { value } => !value.is_negative(),
         Amount::Count { set } => {
@@ -1895,7 +1911,8 @@ fn pt_operand(mut amount: &Amount) -> &Amount {
     amount
 }
 
-pub(super) fn pt_modifier_amount(amount: &Amount) -> bool {
+#[doc(hidden)]
+pub fn pt_modifier_amount(amount: &Amount) -> bool {
     match pt_operand(amount) {
         Amount::History { query } => query.static_read(),
         source @ Amount::CountersOn { .. } => condition_amount(source),

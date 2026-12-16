@@ -44,6 +44,7 @@ pub enum HistoryPlayer {
     },
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryEvent {
@@ -159,6 +160,7 @@ pub enum HistoryPhase {
     Ending,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "aggregate", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryAggregate {
@@ -208,6 +210,7 @@ pub enum HistoryCombatRole {
     Either,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]

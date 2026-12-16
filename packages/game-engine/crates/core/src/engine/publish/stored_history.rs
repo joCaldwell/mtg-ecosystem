@@ -214,7 +214,7 @@ impl StoredStack {
         }
         total
     }
-    fn write_canonical<W: Write>(&self, writer: &mut W) -> Result<(), String> {
+    fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {
         for (i, row) in self.rows().into_iter().enumerate() {
             if i != 0 {
                 writer.write_all(b",").map_err(|e| e.to_string())?;
@@ -467,6 +467,7 @@ struct FlatStoredViewRef<'a> {
     stack: &'a StoredStack,
 }
 
+#[mtg_de::via_value]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FlatStoredViewOwned {
@@ -1069,9 +1070,9 @@ impl StoredPermittedView {
             shared.charge.take();
         }
     }
-    fn stream_canonical<W: Write>(
+    fn stream_canonical(
         &self,
-        writer: &mut W,
+        writer: &mut dyn Write,
         include_rows: bool,
     ) -> Result<usize, String> {
         // Exhaustive destructure: adding a field to `StoredViewData`/`StoredViewBody`
@@ -1107,13 +1108,13 @@ impl StoredPermittedView {
         } = body.as_ref();
 
         #[inline]
-        fn put<W: Write>(w: &mut W, len: &mut usize, bytes: &[u8]) -> Result<(), String> {
+        fn put(w: &mut dyn Write, len: &mut usize, bytes: &[u8]) -> Result<(), String> {
             w.write_all(bytes).map_err(|e| e.to_string())?;
             *len = len.saturating_add(bytes.len());
             Ok(())
         }
         #[inline]
-        fn put_u64<W: Write>(w: &mut W, len: &mut usize, mut n: u64) -> Result<(), String> {
+        fn put_u64(w: &mut dyn Write, len: &mut usize, mut n: u64) -> Result<(), String> {
             let mut buf = [0u8; 20];
             let mut i = 20usize;
             loop {
@@ -1127,8 +1128,8 @@ impl StoredPermittedView {
             put(w, len, &buf[i..])
         }
         #[inline]
-        fn put_opt_player<W: Write>(
-            w: &mut W,
+        fn put_opt_player(
+            w: &mut dyn Write,
             len: &mut usize,
             player: Option<PlayerId>,
         ) -> Result<(), String> {
@@ -1138,8 +1139,8 @@ impl StoredPermittedView {
             }
         }
         #[inline]
-        fn put_players<W: Write>(
-            w: &mut W,
+        fn put_players(
+            w: &mut dyn Write,
             len: &mut usize,
             list: &[PlayerId],
         ) -> Result<(), String> {
@@ -1153,8 +1154,8 @@ impl StoredPermittedView {
             put(w, len, b"]")
         }
         #[inline]
-        fn put_canonical<W: Write, T: Serialize>(
-            w: &mut W,
+        fn put_canonical<T: Serialize>(
+            w: &mut dyn Write,
             len: &mut usize,
             value: &T,
         ) -> Result<(), String> {
@@ -1162,13 +1163,13 @@ impl StoredPermittedView {
             put(w, len, encoded.as_bytes())
         }
         #[inline]
-        fn put_json<W: Write, T: Serialize>(
-            w: &mut W,
+        fn put_json<T: Serialize>(
+            w: &mut dyn Write,
             len: &mut usize,
             value: &T,
         ) -> Result<(), String> {
-            struct Counting<'a, W>(&'a mut W, usize);
-            impl<W: Write> Write for Counting<'_, W> {
+            struct Counting<'a>(&'a mut dyn Write, usize);
+            impl Write for Counting<'_> {
                 fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
                     let n = self.0.write(buf)?;
                     self.1 = self.1.saturating_add(n);
@@ -1179,7 +1180,7 @@ impl StoredPermittedView {
                 }
             }
             let mut c = Counting(w, 0);
-            serde_json::to_writer(&mut c, value).map_err(|e| e.to_string())?;
+            serde_json::to_writer(&mut c as &mut dyn Write, value).map_err(|e| e.to_string())?;
             *len = len.saturating_add(c.1);
             Ok(())
         }
@@ -1379,7 +1380,7 @@ impl StoredPermittedView {
             }
         })
     }
-    pub fn write_canonical<W: Write>(&self, writer: &mut W) -> Result<(), String> {
+    pub fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {
         #[cfg(debug_assertions)]
         if self.data.metadata_len.get().is_none() {
             let mut actual = Vec::with_capacity(256);
@@ -1430,7 +1431,7 @@ pub fn payload_charge(value: &impl Serialize) -> usize {
         }
     }
     let mut count = Count(0);
-    if serde_json::to_writer(&mut count, value).is_err() {
+    if serde_json::to_writer(&mut count as &mut dyn Write, value).is_err() {
         return usize::MAX;
     }
     count.0

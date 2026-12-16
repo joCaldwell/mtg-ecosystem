@@ -51,6 +51,7 @@ pub struct ValuesKey<C = CardId> {
 /// abilities copy exceptions added to them (CR 707.9a), or the face-down
 /// characteristics; either way with the characteristics its exceptions
 /// changed (CR 707.9b).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CopiedValues<C = CardId> {

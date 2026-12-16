@@ -112,7 +112,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(crate) fn program_for<'a>(
+    pub fn program_for<'a>(
         &'a self,
         stack: &'a StackInstance,
     ) -> Result<&'a SpellProgram, RuleError> {

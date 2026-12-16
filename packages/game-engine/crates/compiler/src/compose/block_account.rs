@@ -5274,7 +5274,7 @@ mod tests {
             .collect()
     }
     fn run_refs(v: Value, perm: bool) -> Result<Vec<Value>, String> {
-        let typed = ast::Ability::deserialize(&v).unwrap();
+        let typed = ast::decode_ability_value(v).unwrap();
         let t = Tree::new(&typed, None);
         let rs = refs(
             &AbilityPaths::new(&typed),
@@ -5301,7 +5301,7 @@ mod tests {
         assert!(run_refs(v, perm).unwrap_err() == exp);
     }
     fn admit(v: Value) -> Option<String> {
-        let a = ast::Ability::deserialize(&v).unwrap();
+        let a = ast::decode_ability_value(v).unwrap();
         unadmitted(&Tree::new(&a, None)).err().map(|Decline(r)| r)
     }
     #[test]
@@ -5366,7 +5366,7 @@ mod tests {
         ] {
             let ability = ab(raw, 0);
             assert!(admit(ability.clone()).is_none());
-            let typed = ast::Ability::deserialize(&ability).unwrap();
+            let typed = ast::decode_ability_value(ability).unwrap();
             let tree = Tree::new(&typed, None);
             let row = j(raw);
             let text = row["faces"][0]["result"]["lines"][0]["text"]
@@ -5466,13 +5466,14 @@ mod tests {
                 .replace("$Y", &yd)
                 .replace("$N", &yn);
             let a =
-                ast::Ability::deserialize(j(&format!(r#"{{"kind":"spell","effects":{effs}}}"#)))
+                ast::decode_ability_value(j(&format!(r#"{{"kind":"spell","effects":{effs}}}"#)))
                     .unwrap();
             assert!(decisions_linked(&AbilityPaths::new(&a)) == (ok == "1"));
         }
 
-        let face =
-            |r| Vec::<ast::Ability>::deserialize(&j(r)["faces"][0]["result"]["abilities"]).unwrap();
+        let face = |r| {
+            ast::decode_abilities_value(j(r)["faces"][0]["result"]["abilities"].clone()).unwrap()
+        };
         let grail = face(fx!("0396ef40-3774-4684-9971-160aaccf6ac6"));
         let terr = face(fx!("584b15f2-6ae9-413a-8b8d-9244dbea4878"));
         assert!(entry_choices(&grail)[0].category == "color");
@@ -5509,7 +5510,7 @@ mod tests {
             let raw = format!(
                 r#"{{"kind":"triggered","trigger":{{"trigger":"dies","what":{{"ref":"this","noun":"creature"}}}},"effects":[{{"steps":[{s}]}}]}}"#
             );
-            ast::Ability::deserialize(j(&raw)).unwrap()
+            ast::decode_ability_value(j(&raw)).unwrap()
         };
         let plain = dies("");
         assert!(
@@ -5583,8 +5584,8 @@ mod tests {
     #[test]
     fn spans_pronouns_modes_moved_objects_other_static_members_and_zone_owners() {
         assert!(run_refs(ab(ATT, 0), false).is_err());
-        let att_t = ast::Ability::deserialize(&ab(ATT, 0)).unwrap();
-        let cl_t = ast::Ability::deserialize(&ab(CLERIC, 0)).unwrap();
+        let att_t = ast::decode_ability_value(ab(ATT, 0)).unwrap();
+        let cl_t = ast::decode_ability_value(ab(CLERIC, 0)).unwrap();
         let txt = |r| {
             j(r)["faces"][0]["result"]["lines"][0]["text"]
                 .as_str()

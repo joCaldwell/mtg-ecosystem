@@ -59,7 +59,8 @@ struct Status<'a> {
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-fn private_dir(path: &Path) -> Result<(), String> {
+#[doc(hidden)]
+pub fn private_dir(path: &Path) -> Result<(), String> {
     private_dir_with_sync(path, |directory| {
         File::open(directory).and_then(|file| file.sync_all())
     })
@@ -168,7 +169,8 @@ fn project(path: &Path, value: &impl Serialize, last: &mut Option<String>) -> Re
     *last = Some(bytes);
     Ok(())
 }
-fn check(binding: &Binding) -> Result<MatchConfig, String> {
+#[doc(hidden)]
+pub fn check(binding: &Binding) -> Result<MatchConfig, String> {
     if binding.version != 1
         || binding.id.len() != 32
         || !binding
@@ -368,7 +370,8 @@ fn generation(root: &Path) -> Result<u64, String> {
         Ok(0)
     }
 }
-fn fenced(root: &Path, alive: &AtomicBool, epoch: u64) -> bool {
+#[doc(hidden)]
+pub fn fenced(root: &Path, alive: &AtomicBool, epoch: u64) -> bool {
     generation(root).ok() != Some(epoch) || !alive.load(Ordering::SeqCst)
 }
 fn now() -> Result<u64, String> {
@@ -761,71 +764,4 @@ pub fn profile_info(name: &str) -> Result<(), String> {
         serde_json::json!({"profile": profile.name, "catalog_sha256": profile.catalog_sha256, "engine_build_id":crate::ENGINE_BUILD.id, "server_build_id":*crate::SERVER_BUILD_ID, "decks":profile.decks})
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn binding() -> Binding {
-        let p = match_profile("commander-foundations-v1").unwrap();
-        Binding {
-            version: 1,
-            generation: 0,
-            id: "a".repeat(32),
-            profile: p.name.clone(),
-            engine_build_id: crate::ENGINE_BUILD.id.into(),
-            server_build_id: crate::SERVER_BUILD_ID.clone(),
-            catalog_sha256: p.catalog_sha256.clone(),
-            deck_sha256: "b".repeat(64),
-            decks: p.decks.clone(),
-            human_origin: "http://127.0.0.1:8787".into(),
-        }
-    }
-    #[test]
-    fn lifecycle_exact_identity_and_whole_pod_admission() {
-        assert!(check(&binding()).is_ok());
-        let mut b = binding();
-        b.engine_build_id.push('0');
-        assert!(check(&b).is_err());
-        let mut b = binding();
-        b.server_build_id.push('0');
-        assert!(check(&b).is_err());
-        let mut b = binding();
-        b.catalog_sha256.push('0');
-        assert!(check(&b).is_err());
-        let mut b = binding();
-        b.decks[3].cards[0].count = 0;
-        assert!(check(&b).is_err());
-        let mut b = binding();
-        b.id = "../bad".into();
-        assert!(check(&b).is_err());
-    }
-    #[test]
-    fn lifecycle_stop_generations_fence_old_ensure_but_allow_explicit_recovery() {
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).unwrap();
-        let path = std::env::temp_dir().join(format!(
-            "mtg-lifecycle-fence-{}",
-            bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
-        ));
-        private_dir(&path).unwrap();
-        let alive = AtomicBool::new(true);
-        assert!(!fenced(&path, &alive, 0));
-        stop(&path).unwrap();
-        assert!(fenced(&path, &alive, 0));
-        assert!(!fenced(&path, &alive, 1));
-        stop(&path).unwrap();
-        assert!(fenced(&path, &alive, 1));
-        assert!(!fenced(&path, &alive, 2));
-        alive.store(false, Ordering::SeqCst);
-        assert!(fenced(&path, &alive, 2));
-        assert_eq!(
-            fs::metadata(path.join("generation.json"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
-    }
 }

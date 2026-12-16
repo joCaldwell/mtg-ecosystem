@@ -418,11 +418,8 @@ pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> 
 
 /// The capabilities of the token copies `node` makes from `targets` and
 /// its own object choices (requirements' side of [`copy_original`]).
-pub(crate) fn copy_capabilities(
-    targets: &[TargetSpec],
-    node: &Node,
-    out: &mut BTreeSet<Capability>,
-) {
+#[doc(hidden)]
+pub fn copy_capabilities(targets: &[TargetSpec], node: &Node, out: &mut BTreeSet<Capability>) {
     visit_verbs(node, &mut |verb| {
         let Verb::CreateTokens { parts, .. } = verb else {
             return;

@@ -1,7 +1,7 @@
 //! Event witnesses identify what happened. The trigger invocation's event
 //! binding owns the captured objects, their frozen facts and their seat handles.
 use super::*;
-mod collect;
+pub mod collect;
 mod invariants;
 mod order_reads;
 mod placement;
@@ -21,6 +21,7 @@ pub struct TriggerId(pub u64);
 pub fn is_zero(value: &u64) -> bool {
     *value == 0
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingTrigger {
@@ -126,6 +127,7 @@ pub struct TriggerPlacement {
 /// Batch occurrences and completed casts have independent identity domains.
 /// The untagged batch alternative preserves the existing {batch,path} bytes;
 /// cast IDs name the real SpellCast event, not an invented event-group slot.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TriggerOccurrenceId {
@@ -850,6 +852,7 @@ impl EventBinding {
 
 /// The payment a resolving `IfPays` made, read from its committed occurrence
 /// (CR 118.12): the mana paid, the life paid, or the object acted on.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "paid", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaidResolutionCost {
@@ -925,6 +928,7 @@ impl PaidResolutionCost {
 
 /// Actual trigger-event evidence, independent of whether the event has an object.
 /// Source/controller facts are frozen separately at collection (CR 603.3a).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TriggerEventWitness {
@@ -1184,6 +1188,7 @@ pub struct GroupMember {
 
 /// The choice made at CR 508.1b for one committed attacker. CR 508.5
 /// identifies the defending player even when the attack names a planeswalker.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackDestination {
@@ -2338,6 +2343,7 @@ fn entry_witness(
     })
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectiveTriggerAbility {

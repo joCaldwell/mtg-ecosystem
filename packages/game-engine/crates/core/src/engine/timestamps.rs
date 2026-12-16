@@ -49,7 +49,7 @@ impl RulesTxn {
     /// simultaneous occurrence share a time, with object ties further ordered
     /// by the APNAP rank recorded at that time (CR 613.7m).
     #[inline]
-    pub(super) fn allocate_timestamp(&mut self, common: Option<&Self>) -> Result<u64, String> {
+    pub fn allocate_timestamp(&mut self, common: Option<&Self>) -> Result<u64, String> {
         allocate_timestamp(self, common)
     }
 }
