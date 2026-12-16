@@ -180,6 +180,7 @@ impl ReadSource {
         let connection =
             Connection::open_with_flags(uri(&self.directory.join(DATABASE_FILES[0])), flags)
                 .map_err(|_| "read-only database unavailable")?;
+        connection.set_prepared_statement_cache_capacity(32);
         connection
             .busy_timeout(Duration::from_millis(100))
             .map_err(|_| "reader timeout unavailable")?;
@@ -264,8 +265,16 @@ impl CommittedReader {
             .connection
             .unchecked_transaction()
             .map_err(|_| "reader transaction unavailable")?;
-        let generation: String = tx.query_row("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=20 THEN value ELSE NULL END FROM metadata WHERE key='generation'", [], |r| r.get(0)).map_err(|_| "reader generation unavailable")?;
-        let bootstrap: String = tx.query_row("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=?1 THEN value ELSE NULL END FROM metadata WHERE key='bootstrap'", [store::MAX_RECORD_BYTES as i64], |r| r.get(0)).map_err(|_| "reader bootstrap unavailable")?;
+        let generation: String = tx
+            .prepare_cached("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=20 THEN value ELSE NULL END FROM metadata WHERE key='generation'")
+            .map_err(|_| "reader generation unavailable")?
+            .query_row([], |r| r.get(0))
+            .map_err(|_| "reader generation unavailable")?;
+        let bootstrap: String = tx
+            .prepare_cached("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=?1 THEN value ELSE NULL END FROM metadata WHERE key='bootstrap'")
+            .map_err(|_| "reader bootstrap unavailable")?
+            .query_row([store::MAX_RECORD_BYTES as i64], |r| r.get(0))
+            .map_err(|_| "reader bootstrap unavailable")?;
         if generation != self.source.descriptor.generation.to_string()
             || mtg_contracts::sha256(bootstrap.as_bytes())
                 != self.source.descriptor.bootstrap_sha256
@@ -346,15 +355,21 @@ impl ResumeReader {
     }
     #[doc(hidden)]
     pub fn read(&self, seat: u8) -> Result<SeatResume, String> {
+        self.read_with_json(seat).map(|(resume, _)| resume)
+    }
+    pub(crate) fn read_json(&self, seat: u8) -> Result<String, String> {
+        self.read_with_json(seat).map(|(_, json)| json)
+    }
+    fn read_with_json(&self, seat: u8) -> Result<(SeatResume, String), String> {
         self.check()?;
         let publications = {
             let reader = self.reader.lock().map_err(|_| "reader poisoned")?;
             self.check()?;
             reader.read(seat)?
         };
-        let resume = assemble_resume(&self.identity, &self.profile, seat, publications)?;
+        let result = assemble_resume_with_json(&self.identity, &self.profile, seat, publications)?;
         self.check()?;
-        Ok(resume)
+        Ok(result)
     }
 
     /// Advice uses the same pinned epoch with its own connection and snapshot.
@@ -374,6 +389,14 @@ pub fn assemble_resume(
     seat: u8,
     publications: CommittedPublications,
 ) -> Result<SeatResume, String> {
+    assemble_resume_with_json(identity, profile, seat, publications).map(|(resume, _)| resume)
+}
+fn assemble_resume_with_json(
+    identity: &WorkerIdentity,
+    profile: &str,
+    seat: u8,
+    publications: CommittedPublications,
+) -> Result<(SeatResume, String), String> {
     let resume = SeatResume {
         protocol_version: PROTOCOL_VERSION,
         match_id: identity.match_id.clone(),
@@ -387,6 +410,6 @@ pub fn assemble_resume(
         lifecycle: publications.lifecycle,
         outcome: publications.outcome,
     };
-    checked_resume(&resume)?;
-    Ok(resume)
+    let json = checked_resume(&resume)?;
+    Ok((resume, json))
 }

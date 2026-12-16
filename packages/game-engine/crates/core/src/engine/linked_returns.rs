@@ -41,7 +41,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn link_exile_return(
+    pub fn link_exile_return(
         &mut self,
         source: ObjectId,
         exiled: ObjectId,

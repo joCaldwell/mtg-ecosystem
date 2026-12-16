@@ -9,6 +9,8 @@ pub use activation_cost::{
 
 mod basic_landwalk;
 mod builders;
+mod canonical;
+pub use canonical::{canonical_into, canonical_write};
 
 mod color_hybrid_cost;
 pub use color_hybrid_cost::{
@@ -3956,9 +3958,7 @@ impl std::io::Write for Sha256Sink {
 /// Card IR canonicalization: UTF-8 compact serde_json Value (sorted object keys),
 /// ordered arrays, exact quantities as strings. Separate from JS archive hashes.
 pub fn canonical<T: Serialize>(value: &T) -> Result<String, String> {
-    serde_json::to_value(value)
-        .and_then(|v| serde_json::to_string(&v))
-        .map_err(|e| e.to_string())
+    canonical::canonical_string(value)
 }
 pub fn digest<T: Serialize>(value: &T) -> Result<String, String> {
     Ok(sha256(canonical(value)?.as_bytes()))

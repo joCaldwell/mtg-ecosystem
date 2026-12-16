@@ -1102,9 +1102,11 @@ pub fn checked_resume(value: &SeatResume) -> Result<String, String> {
     Ok(encoded)
 }
 fn checked_public_json(value: &impl Serialize) -> Result<String, String> {
-    let value = serde_json::to_value(value).map_err(|e| e.to_string())?;
-    check_safe_integers(&value)?;
-    mtg_contracts::canonical(&value)
+    let encoded = mtg_contracts::canonical(value)?;
+    if !mtg_core::json_integers_js_safe(encoded.as_bytes()) {
+        return Err("core integer exceeds JavaScript safe range; resource pause required".into());
+    }
+    Ok(encoded)
 }
 /// Existing core u64 fields really serialize as JSON numbers. Pause publication
 /// before exceeding JavaScript's exact range rather than falsifying their schema.

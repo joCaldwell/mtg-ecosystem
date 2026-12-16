@@ -1950,7 +1950,14 @@ mod views {
             "",
             Some(events),
         );
-        let (wire, latest) = e.map(|e| (read(&e.wire), read(&e.latest))).unwrap();
+        let (wire, latest) = e
+            .map(|e| {
+                (
+                    read(&e.wire.render().unwrap()),
+                    read(&e.latest.render().unwrap()),
+                )
+            })
+            .unwrap();
         assert!(wire["kind"] == "view_replaced" && wire["events"] == json!([look]));
         assert!(latest.get("events").is_none() && latest["observation"] == wire["observation"]);
         let none = mtg_server::views::Encoded::view(
@@ -1961,10 +1968,14 @@ mod views {
             Some(Vec::new()),
         )
         .unwrap();
-        assert_eq!(read(&none.wire)["events"], json!([]));
+        assert_eq!(read(&none.wire.render().unwrap())["events"], json!([]));
         let unknown =
             mtg_server::views::Encoded::view(None, &at(2), &at(2).to_string(), "", None).unwrap();
-        assert!(read(&unknown.wire).get("events").is_none());
+        assert!(
+            read(&unknown.wire.render().unwrap())
+                .get("events")
+                .is_none()
+        );
     }
 }
 

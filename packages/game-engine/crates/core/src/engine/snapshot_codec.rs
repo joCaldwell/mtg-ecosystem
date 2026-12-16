@@ -76,10 +76,46 @@ pub fn write<W: Write>(snapshot: &SnapshotRef<'_>, sink: &mut W) -> Result<(), S
     // includes the underlying sink's flush; a failed sink may hold a prefix.
     writer.flush().map_err(|error| error.to_string())
 }
+#[cfg(feature = "testkit")]
 pub fn encode(snapshot: &SnapshotRef<'_>) -> Result<String, String> {
-    let mut bytes = Vec::new();
-    write(snapshot, &mut bytes)?;
-    String::from_utf8(bytes).map_err(|error| error.to_string())
+    let mut out = Vec::new();
+    write(snapshot, &mut out)?;
+    String::from_utf8(out).map_err(|error| error.to_string())
+}
+/// Encodes a snapshot and returns `(snapshot_json, state_sha256)` while
+/// streaming `state` only once (instead of once for the digest and again for
+/// the snapshot body).
+pub fn encode_with_digest(snapshot: &SnapshotRef<'_>) -> Result<(String, String), String> {
+    let SnapshotRef {
+        snapshot_version,
+        build_id,
+        catalog_digest,
+        profile_digest,
+        state_sha256: _,
+        state,
+        trace: evidence,
+    } = snapshot;
+    let mut state_bytes = Vec::with_capacity(64 * 1024);
+    state_digest::write_state(state, &mut state_bytes)?;
+    let state_sha256 = sha256(&state_bytes);
+    let mut out = Vec::with_capacity(state_bytes.len() + 512);
+    raw(&mut out, b"{\"build_id\":")?;
+    generic(&mut out, build_id)?;
+    raw(&mut out, b",\"catalog_digest\":")?;
+    generic(&mut out, catalog_digest)?;
+    raw(&mut out, b",\"profile_digest\":")?;
+    generic(&mut out, profile_digest)?;
+    raw(&mut out, b",\"snapshot_version\":")?;
+    generic(&mut out, snapshot_version)?;
+    raw(&mut out, b",\"state\":")?;
+    raw(&mut out, &state_bytes)?;
+    raw(&mut out, b",\"state_sha256\":")?;
+    generic(&mut out, &state_sha256)?;
+    raw(&mut out, b",\"trace\":")?;
+    trace(&mut out, evidence)?;
+    raw(&mut out, b"}")?;
+    let json = String::from_utf8(out).map_err(|error| error.to_string())?;
+    Ok((json, state_sha256))
 }
 
 // Only accepted bytes count. An error may leave a prefix in the caller sink,

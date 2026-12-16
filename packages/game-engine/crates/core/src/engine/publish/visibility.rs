@@ -35,6 +35,8 @@ pub struct ObjectHandles {
     pub entries: Arc<BTreeMap<HandleId<b'o'>, ObjectId>>,
     #[serde(skip)]
     pub reverse: Arc<std::sync::OnceLock<BTreeMap<ObjectId, HandleId<b'o'>>>>,
+    #[serde(skip)]
+    canonical: Arc<std::sync::OnceLock<Result<Box<[u8]>, String>>>,
 }
 mod shared_entries {
     use super::*;
@@ -77,6 +79,7 @@ impl ObjectHandles {
             return;
         }
         let prev = Arc::make_mut(&mut self.entries).insert(handle.clone(), object);
+        self.canonical = Arc::default();
         if prev.is_none() {
             if let Some(reverse) =
                 Arc::get_mut(&mut self.reverse).and_then(std::sync::OnceLock::get_mut)
@@ -120,6 +123,20 @@ impl ObjectHandles {
         }
         Arc::make_mut(&mut self.entries).retain(|_, &mut object| keep(object));
         self.reverse = Arc::default();
+        self.canonical = Arc::default();
+    }
+    pub(in crate::engine) fn write_canonical(
+        &self,
+        writer: &mut dyn std::io::Write,
+    ) -> Result<(), String> {
+        let bytes = self
+            .canonical
+            .get_or_init(|| {
+                canonical(self.entries.as_ref()).map(|s| s.into_bytes().into_boxed_slice())
+            })
+            .as_deref()
+            .map_err(Clone::clone)?;
+        writer.write_all(bytes).map_err(|e| e.to_string())
     }
 }
 
@@ -354,6 +371,7 @@ struct ObjectCore {
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
     names: Vec<String>,
+    designations: mtg_view::ObjectDesignations,
 }
 
 impl RulesTxn {
@@ -1886,6 +1904,176 @@ where
     )
 }
 
+fn cached_object_core(
+    txn: &RulesTxn,
+    object: &Object,
+    index: Option<&ProjectionIndex>,
+    cores: Option<&ObjectCores>,
+) -> Result<Arc<ObjectCore>, String> {
+    match cores {
+        Some(cores) => {
+            let mut cores = cores.borrow_mut();
+            if let Some(core) = cores.get(&object.id) {
+                Ok(Arc::clone(core))
+            } else {
+                let core = Arc::new(txn.object_core(object, index)?);
+                Arc::make_mut(&mut cores).insert(object.id, Arc::clone(&core));
+                Ok(core)
+            }
+        }
+        None => Ok(Arc::new(txn.object_core(object, index)?)),
+    }
+}
+
+/// Checks whether an existing `StoredObject` (already matching `handle`) equals
+/// the current projection of `object` without allocating a new `VisibleObject`.
+/// Falls back to constructing a fresh `StoredObject` only when any field differs.
+fn project_or_reuse_stored_object(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: &Object,
+    index: &ProjectionIndex,
+    cores: &ObjectCores,
+    old: &stored_history::StoredObject,
+) -> Result<stored_history::StoredObject, String> {
+    if object.exiled_face_down.is_some() {
+        let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
+            txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
+        return Ok(if **old == projected {
+            old.clone()
+        } else {
+            stored_history::StoredObject::new(projected)
+        });
+    }
+    let physical = txn
+        .state
+        .rules
+        .cards
+        .get(&object.id.card)
+        .ok_or("missing object definition")?;
+    let core = cached_object_core(txn, object, Some(index), Some(cores))?;
+    let row = &old.0.value;
+    let turn_number = txn.state.rules.turn.number;
+    let identified = txn.object_identity_visible(viewer, object);
+    let expected_oracle_id: &str = match txn.state.rules.tokens.get(&object.id.card) {
+        _ if !identified => "",
+        None => physical.oracle_id.as_str(),
+        Some(copy) if !copy.is_token(object) => copy.spec.copied_oracle_id().unwrap_or_default(),
+        Some(_) => "",
+    };
+    let fast_fields_match = row.owner == physical.owner
+        && row.controller == object.controller
+        && row.zone == object.zone
+        && row.tapped == object.tapped
+        && row.attack_ready == object.attack_ready
+        && row.face_down == object.face_down.is_some()
+        && row.phased_out == object.phased_out.is_some()
+        && row.entered_this_turn == (object.battlefield_entry_turn == Some(turn_number))
+        && row.loyalty_used_this_turn == (object.loyalty_used_turn == Some(turn_number))
+        && row.marked_damage == object.marked_damage
+        && row.plus_one_counters == object.plus_one_counters
+        && row.loyalty_counters == object.loyalty_counters
+        && row.entry_selection == object.entry_selection
+        && row.attached_player == object.attached_to.and_then(AttachmentHost::player)
+        && row.exile_permission == visible_exile_permission(object)
+        && row.oracle_id == expected_oracle_id
+        && row.counters.len() == object.counters.len()
+        && row
+            .counters
+            .iter()
+            .zip(&object.counters)
+            .all(|(a, b)| a.kind == b.kind && a.count == b.count)
+        && row.mana_ability_used == core.mana_ability_used
+        && row.keywords == core.keywords
+        && row.keyword_changes == core.keyword_changes
+        && row.statics == core.statics
+        && row.restrictions == core.restrictions
+        && row.activation_ban == core.activation_ban
+        && row.token == core.token
+        && row.designations == core.designations
+        && row.characteristics.as_ref() == Some(&core.characteristics)
+        && (if identified {
+            row.faces == core.faces
+                && row.names.as_deref() == Some(core.names.as_slice())
+                && row.copied_oracle_id == core.copied_oracle_id
+                && row.gained_abilities == core.gained
+                && row.copy_exceptions == core.copy_exceptions
+        } else {
+            row.faces.is_none()
+                && row.names.as_deref() == Some(&[][..])
+                && row.copied_oracle_id.is_none()
+                && row.gained_abilities.is_empty()
+                && row.copy_exceptions.is_empty()
+        });
+    if fast_fields_match {
+        let attached_to_matches = match object
+            .attached_to
+            .and_then(AttachmentHost::object)
+            .filter(|t| txn.current(*t).is_ok())
+        {
+            None => row.attached_to.is_none(),
+            Some(host_id) => {
+                row.attached_to.as_ref() == Some(txn.object_handle_id(viewer, host_id)?)
+            }
+        };
+        let attachments_match = match index.attachments.get(&object.id) {
+            None => row.attachments.is_empty(),
+            Some(ids) if ids.len() != row.attachments.len() => false,
+            Some(ids) => {
+                let mut handles = Vec::with_capacity(ids.len());
+                for &id in ids {
+                    handles.push(txn.object_handle_id(viewer, id)?.clone());
+                }
+                handles.sort_unstable();
+                row.attachments == handles
+            }
+        };
+        let exiled_by_matches =
+            if object.zone == Zone::Exile && object.face_down.is_none() && identified {
+                match txn.readable_link_source(object.id) {
+                    None => row.exiled_by.is_none(),
+                    Some(src) => row.exiled_by.as_ref() == Some(txn.object_handle_id(viewer, src)?),
+                }
+            } else {
+                row.exiled_by.is_none()
+            };
+        let granted_match = if core.granted.is_empty() {
+            row.granted_abilities.is_empty()
+        } else {
+            row.granted_abilities.len() == core.granted.len() && {
+                let handle = |id| txn.object_handle_id(viewer, id).cloned();
+                let effect_handle = |key: EffectKey| txn.effect_handle_id(viewer, &key).cloned();
+                let mut offered = core
+                    .granted
+                    .iter()
+                    .map(|(grant, ability, text)| {
+                        let id = grant.try_map_handles(handle, effect_handle)?;
+                        Ok((*grant, id, ability, text))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _, _)| {
+                    Some((*grant, id.grantor().cloned()))
+                });
+                row.granted_abilities.iter().zip(offered).all(
+                    |(existing, (_, id, ability, text))| {
+                        existing.id == id && existing.ability == *ability && existing.text == *text
+                    },
+                )
+            }
+        };
+        if attached_to_matches && attachments_match && exiled_by_matches && granted_match {
+            return Ok(old.clone());
+        }
+    }
+    let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
+        txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
+    Ok(if **old == projected {
+        old.clone()
+    } else {
+        stored_history::StoredObject::new(projected)
+    })
+}
+
 fn project_visible_object<H: Clone + Ord, E>(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -2003,6 +2191,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         mana_ability_used,
         characteristics,
         names,
+        designations,
     } = match cores {
         Some(cores) => {
             let mut cores = cores.borrow_mut();
@@ -2097,7 +2286,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         owner: physical.owner,
         controller: object.controller,
         zone: object.zone,
-        designations: txn.object_designations(object)?,
+        designations,
         tapped: object.tapped,
     })
 }
@@ -2276,6 +2465,7 @@ fn object_core(
             .first()
             .and_then(|a| a.restriction.map(|_| txn.mana_ability_used(object.id))),
         characteristics: txn.characteristics_with_sources(object.id, static_sources)?,
+        designations: txn.object_designations_with_sources(object, static_sources)?,
     })
 }
 fn visible_stack(
@@ -2767,6 +2957,53 @@ fn permitted_view(
     RulesTxn::order_view_objects(&mut view);
     Ok(view)
 }
+/// True when `row` caches no foreign object or effect handles (any `H` other
+/// than `row.handle`, or any `E`). Exhaustive over `VisibleObject` so any new
+/// handle field must be classified before it can bypass CR 400.7 invalidation.
+fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>>) -> bool {
+    let VisibleObject {
+        exiled_by,
+        attached_to,
+        attachments,
+        granted_abilities,
+        handle: _,
+        faces: _,
+        face_down: _,
+        exile_permission: _,
+        phased_out: _,
+        entry_selection: _,
+        entered_this_turn: _,
+        mana_ability_used: _,
+        attached_player: _,
+        keywords: _,
+        keyword_changes: _,
+        statics: _,
+        gained_abilities: _,
+        copy_exceptions: _,
+        restrictions: _,
+        activation_ban: _,
+        token: _,
+        plus_one_counters: _,
+        loyalty_counters: _,
+        loyalty_used_this_turn: _,
+        counters: _,
+        characteristics: _,
+        names: _,
+        marked_damage: _,
+        attack_ready: _,
+        oracle_id: _,
+        copied_oracle_id: _,
+        owner: _,
+        controller: _,
+        zone: _,
+        designations: _,
+        tapped: _,
+    } = row;
+    exiled_by.is_none()
+        && attached_to.is_none()
+        && attachments.is_empty()
+        && granted_abilities.is_empty()
+}
 struct ViewReuse<'a> {
     clean_except: Option<&'a BTreeSet<CardId>>,
     turn_changed: bool,
@@ -2835,17 +3072,17 @@ fn stored_view(
                     fallback = true;
                     break;
                 };
-                let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
-                    txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
                 let old_row = &last.objects[pos];
-                if **old_row != projected {
-                    if (old_row.zone == Zone::Exile) != (projected.zone == Zone::Exile)
-                        || (projected.zone == Zone::Exile && old_row.owner != projected.owner)
+                let updated =
+                    project_or_reuse_stored_object(txn, viewer, object, index, cores, old_row)?;
+                if !Arc::ptr_eq(&updated.0, &old_row.0) {
+                    if (old_row.zone == Zone::Exile) != (updated.zone == Zone::Exile)
+                        || (updated.zone == Zone::Exile && old_row.owner != updated.owner)
                     {
                         fallback = true;
                         break;
                     }
-                    patches.push((pos, stored_history::StoredObject::new(projected)));
+                    patches.push((pos, updated));
                 }
             }
             if fallback {
@@ -2930,23 +3167,22 @@ fn stored_view(
                                 && !row.loyalty_used_this_turn
                                 && object.battlefield_entry_turn != Some(turn_number)
                                 && object.loyalty_used_turn != Some(turn_number)))
+                        && row_has_no_foreign_handles(row)
                         && object.attached_to.is_none()
-                        && row.attachments.is_empty()
                         && !index.attachments.contains_key(id)
+                        && (object.zone != Zone::Exile || linked_exile_empty)
                         && object.exiled_face_down.is_none()
-                        && row.granted_abilities.is_empty()
-                        && row.exiled_by.is_none()
-                        && (object.zone != Zone::Exile || linked_exile_empty) =>
+                        && object.face_down.is_none() =>
                 {
                     row.clone()
                 }
-                _ => {
+                Some(row) => {
+                    project_or_reuse_stored_object(txn, viewer, object, index, cores, row)?
+                }
+                None => {
                     let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
                         txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
-                    match old {
-                        Some(row) if **row == projected => row.clone(),
-                        _ => stored_history::StoredObject::new(projected),
-                    }
+                    stored_history::StoredObject::new(projected)
                 }
             };
             if row.zone == Zone::Exile {
@@ -3140,6 +3376,10 @@ fn publish_full(
     // statics (conditions, dynamic amounts, layer-2 control, or P/T-filtered
     // statics paired with CDAs/self-dynamic P/T) also stack, turn, active,
     // monarch, life, combat, and dirty cards.
+    // Reusing a viewer row without re-checking handles also requires unchanged
+    // viewer knowledge, the same issued handle, no cached foreign handles
+    // (CR 400.7), no active attachment or exile link, and no face-down card
+    // (see stored_view).
     let mut pt_dependent_others = false;
     let clean = previous.as_ref().is_some_and(|old| {
         let mut matching_combat_reads_pt = false;
@@ -3284,16 +3524,64 @@ fn publish_full(
             old.cache.layer_epoch.wrapping_add(1)
         }
     });
-    let mut cached = previous
-        .as_ref()
-        .filter(|old| old.cache.layer_epoch == layer_epoch)
-        .map(|old| old.cache.cores.clone())
-        .unwrap_or_default();
-    if let Some(dirty) = clean_except
-        && !dirty.is_empty()
-    {
-        Arc::make_mut(&mut cached).retain(|id, _| !dirty.contains(&id.card));
-    }
+    let cached = if let Some(old) = previous.as_ref() {
+        if old.cache.layer_epoch == layer_epoch {
+            let mut c = old.cache.cores.clone();
+            if let Some(dirty) = clean_except
+                && !dirty.is_empty()
+            {
+                Arc::make_mut(&mut c).retain(|id, _| !dirty.contains(&id.card));
+            }
+            c
+        } else if same_definitions
+            && rules.emblems.is_empty()
+            && old.rules.emblems.is_empty()
+            && Shared::same(&rules.effects, &old.rules.effects)
+            && rules.effects.is_empty()
+            && !summary.unresolved
+            && !summary.zoned_continuous
+            && !summary.spell_ability
+            && !old.cache.static_summary.unresolved
+            && !old.cache.static_summary.zoned_continuous
+            && !old.cache.static_summary.spell_ability
+            && let Some(dirty) = dirty.as_ref()
+        {
+            // Non-battlefield, non-stack cards without zone-spanning CDAs are
+            // unaffected by battlefield layers, combat, or turn transitions.
+            let mut c = old.cache.cores.clone();
+            Arc::make_mut(&mut c).retain(|id, _| {
+                !dirty.contains(&id.card)
+                    && !rules.tokens.contains_key(&id.card)
+                    && projection.cda_cards.binary_search(&id.card).is_err()
+                    && old.cache.index.cda_cards.binary_search(&id.card).is_err()
+                    && rules.objects.get(&id.card).is_some_and(|o| {
+                        o.id == *id
+                            && matches!(
+                                o.zone,
+                                Zone::Hand { .. }
+                                    | Zone::Graveyard { .. }
+                                    | Zone::Exile
+                                    | Zone::Command { .. }
+                            )
+                    })
+                    && _txn.physical_definition(id.card).is_ok_and(|def| {
+                        !def.static_abilities
+                            .iter()
+                            .any(|a| a.functioning_zone == FunctioningZone::Any)
+                            && def.back_face.as_ref().is_none_or(|b| {
+                                !b.static_abilities
+                                    .iter()
+                                    .any(|a| a.functioning_zone == FunctioningZone::Any)
+                            })
+                    })
+            });
+            c
+        } else {
+            Arc::default()
+        }
+    } else {
+        Arc::default()
+    };
     let cores = ObjectCores::new(cached);
     let reuse_viewer: [bool; 4] = std::array::from_fn(|v| {
         previous

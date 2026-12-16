@@ -723,6 +723,52 @@ fn reversing_an_object_departure_restores_only_issued_aliases() {
 }
 
 #[test]
+fn cached_foreign_handles_invalidate_when_source_leaves_zone() {
+    let game = Game::new(
+        Board::witness("linked-exile-departure")
+            .battlefield(0, "Sol Ring")
+            .card("Grizzly Bears", 1, 1, Zone::Exile)
+            .empty_libraries()
+            .prepare(),
+    );
+    let source = Driver::object(&game, 0);
+    let exiled = Driver::object(&game, 1);
+    let mut txn = RulesTxn::fork(&game);
+    txn.link_exile_return(
+        source,
+        exiled,
+        OccurrenceId {
+            batch: 0,
+            path: vec![],
+        },
+        true,
+    );
+    txn.refresh_visibility().unwrap();
+    let source_handle = txn.object_handle_id(PlayerId(0), source).unwrap().clone();
+    let exiled_by = |txn: &RulesTxn| {
+        let handle = txn.object_handle_id(PlayerId(0), exiled).unwrap();
+        txn.state.knowledge.visibility[0]
+            .last_view
+            .as_ref()
+            .unwrap()
+            .objects
+            .iter()
+            .find(|row| row.handle == *handle)
+            .unwrap()
+            .exiled_by
+            .clone()
+    };
+    assert_eq!(exiled_by(&txn), Some(source_handle));
+    // CR 400.7: source leaves the battlefield with a new incarnation while
+    // the exiled card stays in place and viewer knowledge stays shared.
+    let departed = txn.rules_mut().objects.get_mut(&source.card).unwrap();
+    departed.zone = Zone::Exile;
+    departed.id.incarnation += 1;
+    txn.refresh_visibility().unwrap();
+    assert_eq!(exiled_by(&txn), None);
+}
+
+#[test]
 fn sequence_verification_departures_and_forged_snapshots() {
     let p = FixtureCatalog::Base.admit(ScenarioConfig::combat_interactions());
     let (mut g, mut v) = (

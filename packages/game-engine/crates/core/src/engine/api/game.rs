@@ -32,8 +32,9 @@ testkit_fields! {
         pub(in crate::engine) stream_buffer: Vec<TraceRecord>,
         pub(in crate::engine) executor: u64,
         pub(in crate::engine) state_token: u64,
-        // Derived from this committed state's handles and rules. A stage starts cold.
-        pub(in crate::engine) priority_cache: std::sync::OnceLock<Decision<Rules>>,
+        // Derived from this committed state's handles and rules. Shared across
+        // committed `Game::fork()` calls; reset on any mutation or staged fork.
+        pub(in crate::engine) priority_cache: Arc<std::sync::OnceLock<Decision<Rules>>>,
         // Private staging scope: nested event batches share the outer rollback.
         pub(in crate::engine) in_rule_step: bool,
         // Reconstructed from the admitted program and a saved node address.

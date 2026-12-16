@@ -28,7 +28,7 @@ pub use reuse::Published;
 impl RulesTxn {
     /// Publishes the current rules state to all four viewers.
     #[inline]
-    pub(crate) fn refresh_visibility(&mut self) -> Result<(), String> {
+    pub fn refresh_visibility(&mut self) -> Result<(), String> {
         refresh_visibility(self)
     }
 

@@ -115,6 +115,15 @@ impl Game {
     pub fn observe(&self, viewer: PlayerId, budget: Budget) -> QueryResult {
         self.committed.observe_committed(viewer, budget)
     }
+    /// Returns the viewer's Arc-backed committed observation when the fast path
+    /// applies, avoiding a full `PermittedView` clone and `serde_json::Value` tree.
+    pub fn observe_committed_view(
+        &self,
+        viewer: PlayerId,
+        budget: Budget,
+    ) -> Result<Option<CommittedObservation>, QueryRejection> {
+        self.committed.observe_committed_view(viewer, budget)
+    }
     pub fn player_decision_for(&self, viewer: PlayerId, budget: Budget) -> QueryResult {
         self.committed.player_decision_for(viewer, budget)
     }

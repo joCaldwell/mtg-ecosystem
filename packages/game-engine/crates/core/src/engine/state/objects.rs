@@ -13,14 +13,58 @@ use serde::{
 };
 use std::{
     fmt,
+    io::Write,
     ops::{Bound, Index, RangeBounds},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 /// Rows per chunk. A write clones one chunk of this many rows.
 pub const OBJECT_CHUNK: usize = 8;
 
-type Chunk = [Option<Object>; OBJECT_CHUNK];
+type CanonicalEntry = (String, Box<[u8]>);
+type CanonicalEntries = Result<Vec<CanonicalEntry>, String>;
+
+struct Chunk {
+    rows: [Option<Object>; OBJECT_CHUNK],
+    /// Cached canonical `(card_id_str, canonical_object_json)` for each occupied
+    /// row in this chunk. Reset when `Arc::make_mut` clones the chunk for a write.
+    canonical: OnceLock<CanonicalEntries>,
+}
+impl Clone for Chunk {
+    fn clone(&self) -> Self {
+        Self {
+            rows: self.rows.clone(),
+            canonical: OnceLock::new(),
+        }
+    }
+}
+impl Chunk {
+    fn empty() -> Self {
+        Self {
+            rows: std::array::from_fn(|_| None),
+            canonical: OnceLock::new(),
+        }
+    }
+    fn canonical_entries(&self, chunk_number: u32) -> Result<&[CanonicalEntry], String> {
+        self.canonical
+            .get_or_init(|| {
+                let mut entries = Vec::new();
+                for (offset, row) in self.rows.iter().enumerate() {
+                    if let Some(object) = row {
+                        let card = chunk_number * OBJECT_CHUNK as u32 + offset as u32;
+                        let key = card.to_string();
+                        let bytes = mtg_contracts::canonical(object)?
+                            .into_bytes()
+                            .into_boxed_slice();
+                        entries.push((key, bytes));
+                    }
+                }
+                Ok(entries)
+            })
+            .as_deref()
+            .map_err(Clone::clone)
+    }
+}
 
 /// Chunks in ascending order of their first card index, without gaps for
 /// unoccupied index ranges: physical cards are dense from zero and tokens are
@@ -55,7 +99,7 @@ impl ObjectTable {
     }
     pub fn get(&self, card: &CardId) -> Option<&Object> {
         let (chunk, offset) = slot(*card);
-        self.chunks[self.position(chunk).ok()?].1[offset].as_ref()
+        self.chunks[self.position(chunk).ok()?].1.rows[offset].as_ref()
     }
     pub fn contains_key(&self, card: &CardId) -> bool {
         self.get(card).is_some()
@@ -65,20 +109,24 @@ impl ObjectTable {
         let (chunk, offset) = slot(*card);
         let position = self.position(chunk).ok()?;
         // An absent row must not unshare the chunk table or chunk.
-        self.chunks[position].1[offset].as_ref()?;
-        Arc::make_mut(&mut self.chunks[position].1)[offset].as_mut()
+        self.chunks[position].1.rows[offset].as_ref()?;
+        let chunk = Arc::make_mut(&mut self.chunks[position].1);
+        chunk.canonical.take();
+        chunk.rows[offset].as_mut()
     }
     pub fn insert(&mut self, card: CardId, object: Object) -> Option<Object> {
         let (chunk, offset) = slot(card);
         let position = match self.position(chunk) {
             Ok(position) => position,
             Err(position) => {
-                let empty: Chunk = std::array::from_fn(|_| None);
-                self.chunks.insert(position, (chunk, Arc::new(empty)));
+                self.chunks
+                    .insert(position, (chunk, Arc::new(Chunk::empty())));
                 position
             }
         };
-        let previous = Arc::make_mut(&mut self.chunks[position].1)[offset].replace(object);
+        let chunk = Arc::make_mut(&mut self.chunks[position].1);
+        chunk.canonical.take();
+        let previous = chunk.rows[offset].replace(object);
         if previous.is_none() {
             self.len += 1;
         }
@@ -87,8 +135,10 @@ impl ObjectTable {
     pub fn remove(&mut self, card: &CardId) -> Option<Object> {
         let (chunk, offset) = slot(*card);
         let position = self.position(chunk).ok()?;
-        self.chunks[position].1[offset].as_ref()?;
-        let previous = Arc::make_mut(&mut self.chunks[position].1)[offset].take();
+        self.chunks[position].1.rows[offset].as_ref()?;
+        let chunk = Arc::make_mut(&mut self.chunks[position].1);
+        chunk.canonical.take();
+        let previous = chunk.rows[offset].take();
         self.len -= 1;
         previous
     }
@@ -116,8 +166,12 @@ impl ObjectTable {
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Object> {
         self.chunks
             .iter_mut()
-            .filter(|(_, chunk)| chunk.iter().any(Option::is_some))
-            .flat_map(|(_, chunk)| Arc::make_mut(chunk).iter_mut().filter_map(Option::as_mut))
+            .filter(|(_, chunk)| chunk.rows.iter().any(Option::is_some))
+            .flat_map(|(_, chunk)| {
+                let chunk = Arc::make_mut(chunk);
+                chunk.canonical.take();
+                chunk.rows.iter_mut().filter_map(Option::as_mut)
+            })
     }
     pub fn first_key_value(&self) -> Option<(CardId, &Object)> {
         self.iter().next()
@@ -164,15 +218,15 @@ impl ObjectTable {
             if old.is_some_and(|old| Arc::ptr_eq(chunk, old)) {
                 continue;
             }
-            for (offset, row) in chunk.iter().enumerate() {
-                if row.as_ref() != old.and_then(|old| old[offset].as_ref()) {
+            for (offset, row) in chunk.rows.iter().enumerate() {
+                if row.as_ref() != old.and_then(|old| old.rows[offset].as_ref()) {
                     changed.insert(CardId(number * OBJECT_CHUNK as u32 + offset as u32));
                 }
             }
         }
         for (number, old) in before.chunks.iter() {
             if self.position(*number).is_err() {
-                for (offset, row) in old.iter().enumerate() {
+                for (offset, row) in old.rows.iter().enumerate() {
                     if row.is_some() {
                         changed.insert(CardId(number * OBJECT_CHUNK as u32 + offset as u32));
                     }
@@ -180,6 +234,31 @@ impl ObjectTable {
             }
         }
         changed
+    }
+
+    /// Streams canonical lexical-key JSON (`{"0":...,"1":...,"10":...}`) using
+    /// per-chunk cached canonical bytes.
+    pub(in crate::engine) fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {
+        let mut entries: Vec<(&str, &[u8])> = Vec::with_capacity(self.len);
+        for (number, chunk) in self.chunks.iter() {
+            for (key, bytes) in chunk.canonical_entries(*number)? {
+                entries.push((key.as_str(), bytes.as_ref()));
+            }
+        }
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        writer.write_all(b"{").map_err(|e| e.to_string())?;
+        for (index, (key, bytes)) in entries.into_iter().enumerate() {
+            if index != 0 {
+                writer.write_all(b",").map_err(|e| e.to_string())?;
+            }
+            writer.write_all(b"\"").map_err(|e| e.to_string())?;
+            writer
+                .write_all(key.as_bytes())
+                .map_err(|e| e.to_string())?;
+            writer.write_all(b"\":").map_err(|e| e.to_string())?;
+            writer.write_all(bytes).map_err(|e| e.to_string())?;
+        }
+        writer.write_all(b"}").map_err(|e| e.to_string())
     }
 
     /// True when both tables share every chunk: no row can differ.
@@ -208,7 +287,7 @@ impl<'a> Iter<'a> {
         let offset = cursor % OBJECT_CHUNK;
         // Rows exist only at indices that came from a `CardId`.
         let card = CardId(number * OBJECT_CHUNK as u32 + offset as u32);
-        Some((card, chunk[offset].as_ref()?))
+        Some((card, chunk.rows[offset].as_ref()?))
     }
 }
 impl<'a> Iterator for Iter<'a> {

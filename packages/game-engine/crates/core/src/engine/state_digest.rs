@@ -117,6 +117,18 @@ fn write_knowledge(
             wrote = true;
             need_last_view = false;
         }
+        if key == "handles" {
+            if !value.as_object().is_some_and(serde_json::Map::is_empty) {
+                return Err("canonical knowledge skeleton still contains handles".into());
+            }
+            if wrote {
+                raw(writer, b",")?;
+            }
+            raw(writer, b"\"handles\":")?;
+            knowledge.handles.write_canonical(writer)?;
+            wrote = true;
+            continue;
+        }
         if wrote {
             raw(writer, b",")?;
         }
@@ -140,17 +152,22 @@ fn write_knowledge(
 }
 pub fn write_state(state: &State, writer: &mut dyn Write) -> Result<(), String> {
     // Clear streamed fields on the skeleton clone before Value conversion so
-    // views and append-only audit arrays emit from cached canonical bytes.
+    // views, immutable cards, chunked objects, handles and append-only audit
+    // arrays emit from cached canonical bytes without temporary Value trees.
     let mut skeleton = state.clone();
+    skeleton.rules.clear_streamed_for_skeleton();
     for knowledge in &mut skeleton.knowledge.visibility {
-        if knowledge.last_view.is_some() {
+        if knowledge.last_view.is_some() || !knowledge.handles.entries.is_empty() {
             knowledge.last_view = None;
+            knowledge.handles = visibility::ObjectHandles::default();
         }
     }
     skeleton.audit.journal.clear();
     skeleton.audit.external_inputs.clear();
     let value = serde_json::to_value(&skeleton).map_err(|e| e.to_string())?;
     drop(skeleton);
+    let mut cards_seen = false;
+    let mut objects_seen = false;
     let mut visibility_seen = false;
     let mut journal_seen = false;
     let mut external_inputs_seen = false;
@@ -161,7 +178,19 @@ pub fn write_state(state: &State, writer: &mut dyn Write) -> Result<(), String> 
         }
         json(writer, key)?;
         raw(writer, b":")?;
-        if key == "visibility" {
+        if key == "cards" {
+            if !value.as_object().is_some_and(serde_json::Map::is_empty) {
+                return Err("canonical State skeleton still contains cards".into());
+            }
+            cards_seen = true;
+            state.rules.write_cards_canonical(writer)?;
+        } else if key == "objects" {
+            if !value.as_object().is_some_and(serde_json::Map::is_empty) {
+                return Err("canonical State skeleton still contains objects".into());
+            }
+            objects_seen = true;
+            state.rules.objects.write_canonical(writer)?;
+        } else if key == "visibility" {
             visibility_seen = true;
             let rows = value
                 .as_array()
@@ -196,7 +225,7 @@ pub fn write_state(state: &State, writer: &mut dyn Write) -> Result<(), String> 
         }
     }
     raw(writer, b"}")?;
-    if !visibility_seen || !journal_seen || !external_inputs_seen {
+    if !cards_seen || !objects_seen || !visibility_seen || !journal_seen || !external_inputs_seen {
         return Err("canonical State streamed field missing".into());
     }
     Ok(())

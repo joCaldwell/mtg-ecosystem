@@ -82,13 +82,59 @@ pub struct RulesState {
     /// tables. Every write path below clears it.
     #[serde(skip)]
     layers: LayerCache,
+    /// Cached canonical JSON for `tables.cards` keyed by the exact `Arc` allocation
+    /// (verified via `Arc::ptr_eq`, so it survives ordinary mutations while never
+    /// serving stale bytes if `cards` is replaced).
+    #[serde(skip)]
+    cards_canonical: CardsCanonicalCache,
+}
+#[derive(Clone, Default)]
+struct CardsCanonicalCache(Arc<std::sync::OnceLock<CardsCanonical>>);
+impl PartialEq for CardsCanonicalCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for CardsCanonicalCache {}
+impl std::fmt::Debug for CardsCanonicalCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CardsCanonicalCache")
+    }
+}
+#[derive(Clone)]
+struct CardsCanonical {
+    cards: Arc<BTreeMap<CardId, Card>>,
+    bytes: Box<[u8]>,
 }
 impl RulesState {
     pub fn new(tables: RulesTables) -> Self {
         Self {
             tables: Shared::new(tables),
             layers: LayerCache::default(),
+            cards_canonical: CardsCanonicalCache::default(),
         }
+    }
+    pub(in crate::engine) fn write_cards_canonical(
+        &self,
+        writer: &mut dyn std::io::Write,
+    ) -> Result<(), String> {
+        if let Some(cached) = self.cards_canonical.0.get()
+            && Arc::ptr_eq(&cached.cards, &self.tables.cards)
+        {
+            return writer.write_all(&cached.bytes).map_err(|e| e.to_string());
+        }
+        let encoded = canonical(self.tables.cards.as_ref())?
+            .into_bytes()
+            .into_boxed_slice();
+        let _ = self.cards_canonical.0.set(CardsCanonical {
+            cards: self.tables.cards.clone(),
+            bytes: encoded.clone(),
+        });
+        writer.write_all(&encoded).map_err(|e| e.to_string())
+    }
+    pub(in crate::engine) fn clear_streamed_for_skeleton(&mut self) {
+        self.tables.cards = Arc::new(BTreeMap::new());
+        self.tables.objects.clear();
     }
     fn tables_mut(&mut self) -> &mut RulesTables {
         self.layers = LayerCache::default();
@@ -226,13 +272,21 @@ impl RulesTxn {
     }
 }
 
+fn clear_priority_cache(cache: &mut Arc<std::sync::OnceLock<Decision<Rules>>>) {
+    if let Some(lock) = Arc::get_mut(cache) {
+        lock.take();
+    } else {
+        *cache = Arc::default();
+    }
+}
+
 fn rules_mut(txn: &mut RulesTxn) -> &mut RulesTables {
-    txn.priority_cache.take();
+    clear_priority_cache(&mut txn.priority_cache);
     txn.state.rules.tables_mut()
 }
 
 fn rules_mut_preserving_layers(txn: &mut RulesTxn) -> &mut RulesTables {
-    txn.priority_cache.take();
+    clear_priority_cache(&mut txn.priority_cache);
     txn.state.rules.tables_mut_preserving_layers()
 }
 

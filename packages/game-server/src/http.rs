@@ -7,7 +7,7 @@ use crate::{
     ipc::{WorkerCommand, WorkerErrorCode, WorkerReply},
     protocol::{
         self, CommandDecoder, CommandExecutionStatus, PaymentAdviceRequest, PaymentAdviceResponse,
-        PublicManifest, RejectionReason, SeatResume, SubmissionResult,
+        PublicManifest, RejectionReason, SubmissionResult,
     },
 };
 use axum::{
@@ -527,7 +527,7 @@ async fn resume(
         // Supervision reads the lifecycle's human seat once, on its own permit.
         Principal::Operator if query.after.is_none() && query.wait_ms.is_none() => {
             return match read_body(request.into_body(), 0).await {
-                Ok(body) if body.is_empty() => checked(item.broker.supervise(0).await),
+                Ok(body) if body.is_empty() => checked(item.broker.supervise_json(0).await),
                 _ => failure(StatusCode::BAD_REQUEST),
             };
         }
@@ -554,14 +554,11 @@ async fn resume(
             return broker_failure(error);
         }
     }
-    checked(item.broker.resume(seat).await)
+    checked(item.broker.resume_json(seat).await)
 }
-fn checked(resume: Result<SeatResume, BrokerError>) -> Response {
+fn checked(resume: Result<String, BrokerError>) -> Response {
     match resume {
-        Ok(resume) => match protocol::checked_resume(&resume) {
-            Ok(body) => response(StatusCode::OK, body),
-            Err(_) => failure(StatusCode::SERVICE_UNAVAILABLE),
-        },
+        Ok(body) => response(StatusCode::OK, body),
         Err(error) => broker_failure(error),
     }
 }

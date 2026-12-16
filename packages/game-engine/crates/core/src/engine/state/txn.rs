@@ -33,7 +33,7 @@ impl Deref for Game {
 impl std::ops::DerefMut for Game {
     fn deref_mut(&mut self) -> &mut RulesTxn {
         self.committed.published = None;
-        self.committed.priority_cache.take();
+        self.committed.priority_cache = Arc::default();
         &mut self.committed
     }
 }
@@ -88,13 +88,17 @@ impl Game {
     }
 
     pub fn fork(&self) -> Self {
-        Self::from_initial(self.committed.fork())
+        let mut forked = self.committed.fork();
+        // Committed state is identical, so a warm priority decision can be
+        // reused by `check_player_response` before any mutation runs.
+        forked.priority_cache = self.committed.priority_cache.clone();
+        Self::from_initial(forked)
     }
     /// A failed step is never a rules outcome: the game keeps its pre-step
     /// state and stops at a fault, typed when a capacity was exhausted.
     pub(in crate::engine) fn enter_fault(&mut self, error: RuleError) -> Advance {
         self.committed.published = None;
-        self.committed.priority_cache.take();
+        self.committed.priority_cache = Arc::default();
         self.committed.rules_mut().frames.clear();
         self.committed.rules_mut().typed_fault = error.fault().cloned();
         let reason = String::from(error);
@@ -102,7 +106,7 @@ impl Game {
             reason: reason.clone(),
         };
         self.committed.state_token = crate::engine::next_identity_token();
-        self.committed.priority_cache.take();
+        self.committed.priority_cache = Arc::default();
         Advance::Fault(reason)
     }
 }
@@ -243,7 +247,7 @@ impl Game {
                 self.committed.published = staged.published.take();
                 self.committed.commit_staged_state(staged);
                 self.committed.state_token = crate::engine::next_identity_token();
-                self.committed.priority_cache.take();
+                self.committed.priority_cache = Arc::default();
                 Ok(value)
             }
             Err(error) => {

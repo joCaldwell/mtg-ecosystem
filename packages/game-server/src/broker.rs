@@ -210,6 +210,12 @@ impl Broker {
             .await
     }
 
+    pub(crate) async fn resume_json(&self, seat: u8) -> Result<String, BrokerError> {
+        let permit = Self::admit(&self.reader_admission)?;
+        self.read_committed(permit, move |reader| reader.read_json(seat))
+            .await
+    }
+
     /// The lifecycle's resume: waits for its reserved permit, never Busy.
     #[doc(hidden)]
     pub async fn host_resume(&self, seat: u8) -> Result<SeatResume, BrokerError> {
@@ -223,6 +229,13 @@ impl Broker {
     pub async fn supervise(&self, seat: u8) -> Result<SeatResume, BrokerError> {
         let permit = Self::reserved(&self.supervisor_admission).await?;
         self.read_committed(permit, move |reader| reader.read(seat))
+            .await
+    }
+
+    /// The operator's supervision read of `seat` as pre-serialized JSON.
+    pub(crate) async fn supervise_json(&self, seat: u8) -> Result<String, BrokerError> {
+        let permit = Self::reserved(&self.supervisor_admission).await?;
+        self.read_committed(permit, move |reader| reader.read_json(seat))
             .await
     }
 

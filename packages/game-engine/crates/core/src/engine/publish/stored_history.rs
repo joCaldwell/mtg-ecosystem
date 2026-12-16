@@ -12,10 +12,72 @@ use std::{
     sync::OnceLock,
 };
 
+/// JavaScript `Number.MAX_SAFE_INTEGER` (2^53 - 1).
+const JS_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
+
+/// Returns `true` iff every JSON integer in valid JSON `bytes` lies within
+/// JavaScript's exact safe-integer range (`[-JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_INTEGER]`).
+pub fn json_integers_js_safe(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    let len = bytes.len();
+    while i < len {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < len {
+                    match bytes[i] {
+                        b'\\' => i += 2,
+                        b'"' => {
+                            i += 1;
+                            break;
+                        }
+                        _ => i += 1,
+                    }
+                }
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = i;
+                if bytes[i] == b'-' {
+                    i += 1;
+                }
+                let digits_start = i;
+                while i < len && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let digits = i - digits_start;
+                let mut is_float = false;
+                while i < len && matches!(bytes[i], b'.' | b'e' | b'E' | b'+' | b'-' | b'0'..=b'9')
+                {
+                    if matches!(bytes[i], b'.' | b'e' | b'E') {
+                        is_float = true;
+                    }
+                    i += 1;
+                }
+                if !is_float && digits >= 16 {
+                    let unsafe_int = std::str::from_utf8(&bytes[start..i])
+                        .ok()
+                        .and_then(|s| s.parse::<i128>().ok())
+                        .is_none_or(|v| {
+                            v > i128::from(JS_MAX_SAFE_INTEGER)
+                                || v < -i128::from(JS_MAX_SAFE_INTEGER)
+                        });
+                    if unsafe_int {
+                        return false;
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    true
+}
+
+type CachedBytes = Result<(Box<[u8]>, bool), String>;
+
 #[derive(Debug)]
 pub struct Row<T> {
     pub value: T,
-    bytes: OnceLock<Result<Box<[u8]>, String>>,
+    bytes: OnceLock<CachedBytes>,
     charge: OnceLock<usize>,
 }
 impl<T: Clone> Clone for Row<T> {
@@ -44,15 +106,26 @@ impl<T: Serialize> StoredRow<T> {
             charge: OnceLock::new(),
         }))
     }
-    pub fn bytes(&self) -> Result<&[u8], String> {
-        self.0
+    pub fn bytes_and_safe(&self) -> Result<(&[u8], bool), String> {
+        let (bytes, safe) = self
+            .0
             .bytes
-            .get_or_init(|| canonical(&self.0.value).map(|s| s.into_bytes().into_boxed_slice()))
-            .as_deref()
-            .map_err(Clone::clone)
+            .get_or_init(|| {
+                canonical(&self.0.value).map(|s| {
+                    let boxed = s.into_bytes().into_boxed_slice();
+                    let safe = json_integers_js_safe(&boxed);
+                    (boxed, safe)
+                })
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        Ok((bytes, *safe))
+    }
+    pub fn bytes(&self) -> Result<&[u8], String> {
+        self.bytes_and_safe().map(|(bytes, _)| bytes)
     }
     pub fn charge(&self) -> usize {
-        if let Some(Ok(bytes)) = self.0.bytes.get() {
+        if let Some(Ok((bytes, _))) = self.0.bytes.get() {
             #[cfg(debug_assertions)]
             debug_assert_eq!(bytes.len(), payload_charge(&self.0.value));
             return bytes.len();
@@ -111,13 +184,13 @@ type StackRow = VisibleStackEntry<super::HandleId<b's'>, super::StoredObjectHand
 struct StackNode {
     value: StackRow,
     previous: StoredStack,
-    bytes: OnceLock<Result<Box<[u8]>, String>>,
+    bytes: OnceLock<CachedBytes>,
     charge: OnceLock<usize>,
     prefix_charge: OnceLock<usize>,
 }
 impl StackNode {
     fn row_charge(&self) -> usize {
-        if let Some(Ok(bytes)) = self.bytes.get() {
+        if let Some(Ok((bytes, _))) = self.bytes.get() {
             #[cfg(debug_assertions)]
             debug_assert_eq!(bytes.len(), payload_charge(&self.value));
             return bytes.len();
@@ -214,19 +287,30 @@ impl StoredStack {
         }
         total
     }
-    fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {
+    fn write_canonical_checked(&self, writer: &mut dyn Write) -> Result<bool, String> {
+        let mut all_safe = true;
         for (i, row) in self.rows().into_iter().enumerate() {
             if i != 0 {
                 writer.write_all(b",").map_err(|e| e.to_string())?;
             }
-            let bytes = row
+            let (bytes, safe) = row
                 .bytes
-                .get_or_init(|| canonical(&row.value).map(|s| s.into_bytes().into_boxed_slice()));
-            writer
-                .write_all(bytes.as_deref().map_err(Clone::clone)?)
-                .map_err(|e| e.to_string())?;
+                .get_or_init(|| {
+                    canonical(&row.value).map(|s| {
+                        let boxed = s.into_bytes().into_boxed_slice();
+                        let safe = json_integers_js_safe(&boxed);
+                        (boxed, safe)
+                    })
+                })
+                .as_ref()
+                .map_err(Clone::clone)?;
+            all_safe &= *safe;
+            writer.write_all(bytes).map_err(|e| e.to_string())?;
         }
-        Ok(())
+        Ok(all_safe)
+    }
+    fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {
+        self.write_canonical_checked(writer).map(|_| ())
     }
 }
 impl PartialEq for StoredStack {
@@ -279,14 +363,43 @@ impl<'de> Deserialize<'de> for StoredStack {
 #[derive(Debug)]
 pub struct SharedRows<T> {
     pub rows: Vec<T>,
+    bytes: OnceLock<CachedBytes>,
     charge: OnceLock<usize>,
 }
 impl<T> SharedRows<T> {
     fn new(rows: Vec<T>) -> Self {
         Self {
             rows,
+            bytes: OnceLock::new(),
             charge: OnceLock::new(),
         }
+    }
+}
+impl<T: Serialize> SharedRows<StoredRow<T>> {
+    fn bytes_and_safe(&self) -> Result<(&[u8], bool), String> {
+        let (bytes, safe) = self
+            .bytes
+            .get_or_init(|| {
+                let mut total = self.rows.len().saturating_sub(1);
+                let mut all_safe = true;
+                for row in &self.rows {
+                    let (b, s) = row.bytes_and_safe()?;
+                    total += b.len();
+                    all_safe &= s;
+                }
+                let mut out = Vec::with_capacity(total);
+                for (index, row) in self.rows.iter().enumerate() {
+                    if index != 0 {
+                        out.push(b',');
+                    }
+                    let (b, _) = row.bytes_and_safe()?;
+                    out.extend_from_slice(b);
+                }
+                Ok((out.into_boxed_slice(), all_safe))
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        Ok((bytes, *safe))
     }
 }
 impl<T: Clone> Clone for SharedRows<T> {
@@ -322,7 +435,7 @@ impl<T: Serialize> Serialize for SharedRows<T> {
 #[derive(Debug)]
 pub struct SharedCommanders {
     pub rows: Vec<VisibleCommander>,
-    bytes: OnceLock<Result<Box<[u8]>, String>>,
+    bytes: OnceLock<CachedBytes>,
     charge: OnceLock<usize>,
 }
 impl SharedCommanders {
@@ -332,6 +445,20 @@ impl SharedCommanders {
             bytes: OnceLock::new(),
             charge: OnceLock::new(),
         }
+    }
+    fn bytes_and_safe(&self) -> Result<(&[u8], bool), String> {
+        let (bytes, safe) = self
+            .bytes
+            .get_or_init(|| {
+                canonical(&self.rows.as_slice()).map(|s| {
+                    let boxed = s.into_bytes().into_boxed_slice();
+                    let safe = json_integers_js_safe(&boxed);
+                    (boxed, safe)
+                })
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        Ok((bytes, *safe))
     }
 }
 impl Clone for SharedCommanders {
@@ -386,7 +513,6 @@ pub struct StoredViewBody {
     pub objects: Arc<SharedRows<StoredObject>>,
     pub stack: StoredStack,
 }
-
 #[derive(Debug)]
 pub struct StoredViewData {
     pub(in crate::engine) choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
@@ -1040,6 +1166,7 @@ impl StoredPermittedView {
                     *row = old.clone();
                 }
             }
+            shared.bytes.take();
             shared.charge.take();
         }
         if Arc::ptr_eq(&body.commanders, &previous.data.body.commanders)
@@ -1067,6 +1194,7 @@ impl StoredPermittedView {
                     *row = old.clone();
                 }
             }
+            shared.bytes.take();
             shared.charge.take();
         }
     }
@@ -1074,7 +1202,7 @@ impl StoredPermittedView {
         &self,
         writer: &mut dyn Write,
         include_rows: bool,
-    ) -> Result<usize, String> {
+    ) -> Result<(usize, bool), String> {
         // Exhaustive destructure: adding a field to `StoredViewData`/`StoredViewBody`
         // requires placing it in exact lexical key order below.
         let StoredViewData {
@@ -1157,32 +1285,23 @@ impl StoredPermittedView {
         fn put_canonical<T: Serialize>(
             w: &mut dyn Write,
             len: &mut usize,
+            all_safe: &mut bool,
             value: &T,
         ) -> Result<(), String> {
             let encoded = canonical(value)?;
+            *all_safe &= json_integers_js_safe(encoded.as_bytes());
             put(w, len, encoded.as_bytes())
         }
         #[inline]
         fn put_json<T: Serialize>(
             w: &mut dyn Write,
             len: &mut usize,
+            all_safe: &mut bool,
             value: &T,
         ) -> Result<(), String> {
-            struct Counting<'a>(&'a mut dyn Write, usize);
-            impl Write for Counting<'_> {
-                fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                    let n = self.0.write(buf)?;
-                    self.1 = self.1.saturating_add(n);
-                    Ok(n)
-                }
-                fn flush(&mut self) -> std::io::Result<()> {
-                    self.0.flush()
-                }
-            }
-            let mut c = Counting(w, 0);
-            serde_json::to_writer(&mut c as &mut dyn Write, value).map_err(|e| e.to_string())?;
-            *len = len.saturating_add(c.1);
-            Ok(())
+            let encoded = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+            *all_safe &= json_integers_js_safe(&encoded);
+            put(w, len, &encoded)
         }
         #[inline]
         fn phase_json(phase: mtg_view::Phase) -> &'static [u8] {
@@ -1214,25 +1333,23 @@ impl StoredPermittedView {
         }
 
         let mut meta_len = 0usize;
+        let mut all_safe = turn.number <= JS_MAX_SAFE_INTEGER;
         put(writer, &mut meta_len, b"{\"active\":")?;
         put_opt_player(writer, &mut meta_len, *active)?;
         if let Some(choosing) = choosing {
             put(writer, &mut meta_len, b",\"choosing\":")?;
-            put_canonical(writer, &mut meta_len, choosing)?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, choosing)?;
         }
         put(writer, &mut meta_len, b",\"combat\":")?;
         if combat.is_empty() {
             put(writer, &mut meta_len, b"[]")?;
         } else {
-            put_canonical(writer, &mut meta_len, combat)?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, combat)?;
         }
         put(writer, &mut meta_len, b",\"commanders\":[")?;
         if include_rows {
-            let bytes = self.commanders.bytes.get_or_init(|| {
-                canonical(&self.commanders.rows.as_slice())
-                    .map(|s| s.into_bytes().into_boxed_slice())
-            });
-            let bytes = bytes.as_deref().map_err(Clone::clone)?;
+            let (bytes, safe) = self.commanders.bytes_and_safe()?;
+            all_safe &= safe;
             writer
                 .write_all(&bytes[1..bytes.len() - 1])
                 .map_err(|e| e.to_string())?;
@@ -1240,30 +1357,32 @@ impl StoredPermittedView {
         put(writer, &mut meta_len, b"]")?;
         if !effects.is_empty() {
             put(writer, &mut meta_len, b",\"effects\":")?;
-            put_canonical(writer, &mut meta_len, effects)?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, effects)?;
         }
         if !emblems.is_empty() {
             put(writer, &mut meta_len, b",\"emblems\":")?;
-            put_canonical(writer, &mut meta_len, emblems)?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, emblems)?;
         }
         if !known_library_positions.is_empty() {
             put(writer, &mut meta_len, b",\"known_library_positions\":")?;
-            put_canonical(writer, &mut meta_len, known_library_positions)?;
+            put_canonical(
+                writer,
+                &mut meta_len,
+                &mut all_safe,
+                known_library_positions,
+            )?;
         }
         if !known_searched_hand.is_empty() {
             put(writer, &mut meta_len, b",\"known_searched_hand\":")?;
-            put_json(writer, &mut meta_len, known_searched_hand)?;
+            put_json(writer, &mut meta_len, &mut all_safe, known_searched_hand)?;
         }
         put(writer, &mut meta_len, b",\"live_turn_order\":")?;
         put_players(writer, &mut meta_len, live_turn_order)?;
         put(writer, &mut meta_len, b",\"objects\":[")?;
         if include_rows {
-            for (index, row) in self.objects.iter().enumerate() {
-                if index != 0 {
-                    writer.write_all(b",").map_err(|e| e.to_string())?;
-                }
-                writer.write_all(row.bytes()?).map_err(|e| e.to_string())?;
-            }
+            let (bytes, safe) = self.objects.bytes_and_safe()?;
+            all_safe &= safe;
+            writer.write_all(bytes).map_err(|e| e.to_string())?;
         }
         put(writer, &mut meta_len, b"]")?;
         if !passed.is_empty() {
@@ -1272,35 +1391,32 @@ impl StoredPermittedView {
         }
         put(writer, &mut meta_len, b",\"players\":[")?;
         if include_rows {
-            for (index, row) in self.players.iter().enumerate() {
-                if index != 0 {
-                    writer.write_all(b",").map_err(|e| e.to_string())?;
-                }
-                writer.write_all(row.bytes()?).map_err(|e| e.to_string())?;
-            }
+            let (bytes, safe) = self.players.bytes_and_safe()?;
+            all_safe &= safe;
+            writer.write_all(bytes).map_err(|e| e.to_string())?;
         }
         put(writer, &mut meta_len, b"]")?;
         put(writer, &mut meta_len, b",\"priority\":")?;
         put_opt_player(writer, &mut meta_len, *priority)?;
         if !random_outcomes.is_empty() {
             put(writer, &mut meta_len, b",\"random_outcomes\":")?;
-            put_canonical(writer, &mut meta_len, random_outcomes)?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, random_outcomes)?;
         }
         if !revealed_face_down.is_empty() {
             put(writer, &mut meta_len, b",\"revealed_face_down\":")?;
-            put_canonical(writer, &mut meta_len, revealed_face_down)?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, revealed_face_down)?;
         }
         if !revealed_library_cards.is_empty() {
             put(writer, &mut meta_len, b",\"revealed_library_cards\":")?;
-            put_json(writer, &mut meta_len, revealed_library_cards)?;
+            put_json(writer, &mut meta_len, &mut all_safe, revealed_library_cards)?;
         }
         if let Some(setup) = setup {
             put(writer, &mut meta_len, b",\"setup\":")?;
-            put_canonical(writer, &mut meta_len, setup)?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, setup)?;
         }
         put(writer, &mut meta_len, b",\"stack\":[")?;
         if include_rows {
-            self.stack.write_canonical(writer)?;
+            all_safe &= self.stack.write_canonical_checked(writer)?;
         }
         put(writer, &mut meta_len, b"]")?;
         // TurnState fields in exact lexical order: lands_played, number, schedule, step.
@@ -1347,10 +1463,10 @@ impl StoredPermittedView {
         put_u64(writer, &mut meta_len, u64::from(viewer.0))?;
         if !votes.is_empty() {
             put(writer, &mut meta_len, b",\"votes\":")?;
-            put_canonical(writer, &mut meta_len, votes)?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, votes)?;
         }
         put(writer, &mut meta_len, b"}")?;
-        Ok(meta_len)
+        Ok((meta_len, all_safe))
     }
     fn cached_metadata_len(&self) -> usize {
         *self.data.metadata_len.get_or_init(|| {
@@ -1367,7 +1483,7 @@ impl StoredPermittedView {
             }
             let mut sink = Sink;
             match self.stream_canonical(&mut sink, false) {
-                Ok(len) => len,
+                Ok((len, _)) => len,
                 Err(_) => {
                     let mut metadata = self.data.as_ref().clone();
                     let body = Arc::make_mut(&mut metadata.body);
@@ -1381,6 +1497,9 @@ impl StoredPermittedView {
         })
     }
     pub fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {
+        self.write_canonical_checked(writer).map(|_| ())
+    }
+    pub fn write_canonical_checked(&self, writer: &mut dyn Write) -> Result<bool, String> {
         #[cfg(debug_assertions)]
         if self.data.metadata_len.get().is_none() {
             let mut actual = Vec::with_capacity(256);
@@ -1398,9 +1517,9 @@ impl StoredPermittedView {
                 "direct canonical stream diverged from canonical skeleton"
             );
         }
-        let meta_len = self.stream_canonical(writer, true)?;
+        let (meta_len, all_safe) = self.stream_canonical(writer, true)?;
         let _ = self.data.metadata_len.set(meta_len);
-        Ok(())
+        Ok(all_safe)
     }
     /// Rare deliberate historical edits are explicit. A mutable public value
     /// is detached from caches before exposure; even panic leaves self intact.
@@ -1448,7 +1567,7 @@ impl StoredPermittedView {
                     })
             });
             let commanders = *self.commanders.charge.get_or_init(|| {
-                if let Some(Ok(bytes)) = self.commanders.bytes.get() {
+                if let Some(Ok((bytes, _))) = self.commanders.bytes.get() {
                     #[cfg(debug_assertions)]
                     debug_assert_eq!(bytes.len(), payload_charge(&self.commanders.rows));
                     bytes.len()
@@ -1499,7 +1618,7 @@ impl StoredPermittedView {
         }
         if !Arc::ptr_eq(&self.commanders, &previous.commanders) {
             let commanders = *self.commanders.charge.get_or_init(|| {
-                if let Some(Ok(bytes)) = self.commanders.bytes.get() {
+                if let Some(Ok((bytes, _))) = self.commanders.bytes.get() {
                     bytes.len()
                 } else {
                     payload_charge(&self.commanders.rows)
@@ -1620,4 +1739,592 @@ impl<'de> Deserialize<'de> for StoredHistory {
 
 pub fn is_zero_charge(n: &usize) -> bool {
     *n == 0
+}
+
+fn write_opt_player<W: Write>(out: &mut W, player: Option<PlayerId>) -> Result<(), String> {
+    match player {
+        Some(p) => write!(out, "{}", p.0),
+        None => out.write_all(b"null"),
+    }
+    .map_err(|e| e.to_string())
+}
+
+fn write_player_slice<W: Write>(out: &mut W, players: &[PlayerId]) -> Result<(), String> {
+    out.write_all(b"[").map_err(|e| e.to_string())?;
+    for (i, p) in players.iter().enumerate() {
+        if i != 0 {
+            out.write_all(b",").map_err(|e| e.to_string())?;
+        }
+        write!(out, "{}", p.0).map_err(|e| e.to_string())?;
+    }
+    out.write_all(b"]").map_err(|e| e.to_string())
+}
+
+fn write_turn_state<W: Write>(out: &mut W, turn: &TurnState) -> Result<(), String> {
+    write!(
+        out,
+        "{{\"lands_played\":{},\"number\":{},\"schedule\":{{\"begun\":[",
+        turn.lands_played, turn.number
+    )
+    .map_err(|e| e.to_string())?;
+    for (i, tp) in turn.schedule.begun.iter().enumerate() {
+        if i != 0 {
+            out.write_all(b",").map_err(|e| e.to_string())?;
+        }
+        write!(out, "{{\"added\":{},\"phase\":", tp.added).map_err(|e| e.to_string())?;
+        serde_json::to_writer(&mut *out, &tp.phase).map_err(|e| e.to_string())?;
+        out.write_all(b"}").map_err(|e| e.to_string())?;
+    }
+    out.write_all(b"],\"to_come\":[")
+        .map_err(|e| e.to_string())?;
+    for (i, phase) in turn.schedule.to_come.iter().enumerate() {
+        if i != 0 {
+            out.write_all(b",").map_err(|e| e.to_string())?;
+        }
+        serde_json::to_writer(&mut *out, phase).map_err(|e| e.to_string())?;
+    }
+    out.write_all(b"]},\"step\":").map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut *out, &turn.step).map_err(|e| e.to_string())?;
+    out.write_all(b"}").map_err(|e| e.to_string())
+}
+
+fn write_canonical_field<W: Write, T: Serialize>(out: &mut W, value: &T) -> Result<(), String> {
+    mtg_contracts::canonical_write(value, out)
+}
+
+/// A viewer's committed observation backed by the engine's Arc-shared
+/// `StoredPermittedView` and its cached per-row canonical JSON bytes.
+/// Enables canonical serialization and same-turn view diffs without
+/// materializing intermediate `serde_json::Value` trees.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommittedObservation {
+    pub(in crate::engine) view: StoredPermittedView,
+    pub decision: Option<Decision<Viewer>>,
+    pub decision_context: Option<DecisionContext>,
+    pub observation_version: u32,
+}
+
+impl CommittedObservation {
+    pub fn from_observation(observation: Observation) -> Self {
+        Self {
+            view: StoredPermittedView::from(observation.view),
+            decision: observation.decision,
+            decision_context: observation.decision_context,
+            observation_version: observation.observation_version,
+        }
+    }
+
+    pub fn viewer(&self) -> PlayerId {
+        self.view.viewer
+    }
+
+    pub fn turn_number(&self) -> u64 {
+        self.view.turn.number
+    }
+
+    pub fn turn_owner(&self) -> PlayerId {
+        self.view.turn_owner
+    }
+
+    pub fn turn_step(&self) -> TurnStep {
+        self.view.turn.step
+    }
+
+    pub fn stack_is_empty(&self) -> bool {
+        self.view.stack.len == 0
+    }
+
+    pub fn to_observation(&self) -> Observation {
+        Observation {
+            observation_version: self.observation_version,
+            decision_context: self.decision_context.clone(),
+            view: self.view.to_public(),
+            decision: self.decision.clone(),
+        }
+    }
+
+    /// Streams exact canonical lexical-key JSON for `Observation`.
+    pub fn write_canonical<W: Write>(&self, writer: &mut W) -> Result<(), String> {
+        writer
+            .write_all(br#"{"decision":"#)
+            .map_err(|e| e.to_string())?;
+        match &self.decision {
+            Some(decision) => write_canonical_field(writer, decision)?,
+            None => writer.write_all(b"null").map_err(|e| e.to_string())?,
+        }
+        if let Some(context) = &self.decision_context {
+            writer
+                .write_all(br#","decision_context":"#)
+                .map_err(|e| e.to_string())?;
+            write_canonical_field(writer, context)?;
+        }
+        write!(
+            writer,
+            r#","observation_version":{},"view":"#,
+            self.observation_version
+        )
+        .map_err(|e| e.to_string())?;
+        self.view.write_canonical(writer)?;
+        writer.write_all(b"}").map_err(|e| e.to_string())
+    }
+
+    /// Streams exact canonical lexical-key JSON into `buf` and returns whether
+    /// every integer in the output is within JavaScript's safe-integer range,
+    /// reusing per-row and metadata cached safety flags.
+    pub fn write_canonical_checked(&self, buf: &mut Vec<u8>) -> Result<bool, String> {
+        let mut all_safe = true;
+        buf.extend_from_slice(br#"{"decision":"#);
+        match &self.decision {
+            Some(decision) => {
+                let start = buf.len();
+                write_canonical_field(buf, decision)?;
+                all_safe &= json_integers_js_safe(&buf[start..]);
+            }
+            None => buf.extend_from_slice(b"null"),
+        }
+        if let Some(context) = &self.decision_context {
+            buf.extend_from_slice(br#","decision_context":"#);
+            let start = buf.len();
+            write_canonical_field(buf, context)?;
+            all_safe &= json_integers_js_safe(&buf[start..]);
+        }
+        write!(
+            buf,
+            r#","observation_version":{},"view":"#,
+            self.observation_version
+        )
+        .map_err(|e| e.to_string())?;
+        all_safe &= self.view.write_canonical_checked(buf)?;
+        buf.push(b'}');
+        Ok(all_safe)
+    }
+
+    /// Streams the `ViewChanges` JSON object from `previous` to `self` when
+    /// both observations belong to the same turn. Returns `Ok(false)` when a
+    /// full view should be sent (turn changed).
+    pub fn write_view_changes<W: Write>(
+        &self,
+        previous: &Self,
+        writer: &mut W,
+    ) -> Result<bool, String> {
+        if previous.view.turn.number != self.view.turn.number {
+            return Ok(false);
+        }
+        writer.write_all(b"{").map_err(|e| e.to_string())?;
+        let mut wrote_section = false;
+        let sep = |w: &mut W, flag: &mut bool| -> Result<(), String> {
+            if *flag {
+                w.write_all(b",").map_err(|e| e.to_string())?;
+            }
+            *flag = true;
+            Ok(())
+        };
+
+        // 1. Top-level Observation `set` and `remove` (excluding `view`).
+        let decision_changed = previous.decision != self.decision;
+        let ctx_removed = previous.decision_context.is_some() && self.decision_context.is_none();
+        let ctx_set =
+            self.decision_context.is_some() && previous.decision_context != self.decision_context;
+        let version_changed = previous.observation_version != self.observation_version;
+        if decision_changed || ctx_set || version_changed {
+            sep(writer, &mut wrote_section)?;
+            writer.write_all(br#""set":{"#).map_err(|e| e.to_string())?;
+            let mut first = true;
+            if decision_changed {
+                first = false;
+                writer
+                    .write_all(br#""decision":"#)
+                    .map_err(|e| e.to_string())?;
+                match &self.decision {
+                    Some(d) => write_canonical_field(writer, d)?,
+                    None => writer.write_all(b"null").map_err(|e| e.to_string())?,
+                }
+            }
+            if ctx_set {
+                if !first {
+                    writer.write_all(b",").map_err(|e| e.to_string())?;
+                }
+                first = false;
+                writer
+                    .write_all(br#""decision_context":"#)
+                    .map_err(|e| e.to_string())?;
+                write_canonical_field(writer, self.decision_context.as_ref().unwrap())?;
+            }
+            if version_changed {
+                if !first {
+                    writer.write_all(b",").map_err(|e| e.to_string())?;
+                }
+                write!(
+                    writer,
+                    r#""observation_version":{}"#,
+                    self.observation_version
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            writer.write_all(b"}").map_err(|e| e.to_string())?;
+        }
+        if ctx_removed {
+            sep(writer, &mut wrote_section)?;
+            writer
+                .write_all(br#""remove":["decision_context"]"#)
+                .map_err(|e| e.to_string())?;
+        }
+
+        // 2. Compare `objects` (keyed by unique handle).
+        let p = previous.view.data.as_ref();
+        let n = self.view.data.as_ref();
+        let same_body = Arc::ptr_eq(&p.body, &n.body);
+        let prev_objs = &p.body.objects;
+        let next_objs = &n.body.objects;
+        let mut keyed_objects = true;
+        let mut changed_objs: Vec<&StoredObject> = Vec::new();
+        let mut removed_objs: Vec<&super::StoredObjectHandle> = Vec::new();
+        let mut reorder_objs = false;
+        let mut objects_changed_unkeyed = false;
+        if !same_body && !Arc::ptr_eq(prev_objs, next_objs) {
+            let old_map: BTreeMap<&super::StoredObjectHandle, &StoredObject> =
+                prev_objs.iter().map(|o| (&o.handle, o)).collect();
+            let new_map: BTreeMap<&super::StoredObjectHandle, &StoredObject> =
+                next_objs.iter().map(|o| (&o.handle, o)).collect();
+            if old_map.len() != prev_objs.len() || new_map.len() != next_objs.len() {
+                keyed_objects = false;
+                objects_changed_unkeyed = prev_objs != next_objs;
+            } else {
+                for row in next_objs.iter() {
+                    if old_map.get(&row.handle).is_none_or(|old| *old != row) {
+                        changed_objs.push(row);
+                    }
+                }
+                for row in prev_objs.iter() {
+                    if !new_map.contains_key(&row.handle) {
+                        removed_objs.push(&row.handle);
+                    }
+                }
+                let applied = prev_objs
+                    .iter()
+                    .filter(|o| new_map.contains_key(&o.handle))
+                    .chain(
+                        next_objs
+                            .iter()
+                            .filter(|o| !old_map.contains_key(&o.handle)),
+                    )
+                    .map(|o| &o.handle);
+                reorder_objs = !applied.eq(next_objs.iter().map(|o| &o.handle));
+            }
+        }
+
+        // 3. `view_set` and `view_remove` over all StoredViewData/StoredViewBody fields in lexical order.
+        let StoredViewData {
+            choosing: n_choosing,
+            turn: n_turn,
+            priority: n_priority,
+            passed: n_passed,
+            body: n_body,
+            metadata_len: _,
+            standalone_charge: _,
+        } = n;
+        let StoredViewBody {
+            active: n_active,
+            combat: n_combat,
+            commanders: n_commanders,
+            effects: n_effects,
+            emblems: n_emblems,
+            known_library_positions: n_known_lib,
+            known_searched_hand: n_known_hand,
+            live_turn_order: n_live_order,
+            objects: _,
+            players: n_players,
+            random_outcomes: n_random,
+            revealed_face_down: n_rev_fd,
+            revealed_library_cards: n_rev_lib,
+            setup: n_setup,
+            stack: n_stack,
+            turn_owner: n_turn_owner,
+            viewer: n_viewer,
+            votes: n_votes,
+        } = n_body.as_ref();
+        let pb = p.body.as_ref();
+
+        let mut view_remove: Vec<&'static str> = Vec::new();
+        let mut view_set_started = false;
+        let start_vs = |w: &mut W,
+                        wrote_sec: &mut bool,
+                        started: &mut bool,
+                        key: &str|
+         -> Result<(), String> {
+            if !*started {
+                if *wrote_sec {
+                    w.write_all(b",").map_err(|e| e.to_string())?;
+                }
+                *wrote_sec = true;
+                w.write_all(br#""view_set":{"#).map_err(|e| e.to_string())?;
+                *started = true;
+            } else {
+                w.write_all(b",").map_err(|e| e.to_string())?;
+            }
+            write!(w, r#""{key}":"#).map_err(|e| e.to_string())
+        };
+
+        if !same_body && pb.active != *n_active {
+            start_vs(writer, &mut wrote_section, &mut view_set_started, "active")?;
+            write_opt_player(writer, *n_active)?;
+        }
+        if p.choosing != *n_choosing {
+            if let Some(v) = n_choosing {
+                start_vs(
+                    writer,
+                    &mut wrote_section,
+                    &mut view_set_started,
+                    "choosing",
+                )?;
+                write_canonical_field(writer, v)?;
+            } else {
+                view_remove.push("choosing");
+            }
+        }
+        if !same_body && pb.combat != *n_combat {
+            start_vs(writer, &mut wrote_section, &mut view_set_started, "combat")?;
+            if n_combat.is_empty() {
+                writer.write_all(b"[]").map_err(|e| e.to_string())?;
+            } else {
+                write_canonical_field(writer, n_combat)?;
+            }
+        }
+        if !same_body
+            && !Arc::ptr_eq(&pb.commanders, n_commanders)
+            && pb.commanders != *n_commanders
+        {
+            start_vs(
+                writer,
+                &mut wrote_section,
+                &mut view_set_started,
+                "commanders",
+            )?;
+            let (bytes, _) = n_commanders.bytes_and_safe()?;
+            writer.write_all(bytes).map_err(|e| e.to_string())?;
+        }
+        if !same_body && pb.effects != *n_effects {
+            if !n_effects.is_empty() {
+                start_vs(writer, &mut wrote_section, &mut view_set_started, "effects")?;
+                write_canonical_field(writer, n_effects)?;
+            } else {
+                view_remove.push("effects");
+            }
+        }
+        if !same_body && pb.emblems != *n_emblems {
+            if !n_emblems.is_empty() {
+                start_vs(writer, &mut wrote_section, &mut view_set_started, "emblems")?;
+                write_canonical_field(writer, n_emblems)?;
+            } else {
+                view_remove.push("emblems");
+            }
+        }
+        if !same_body && pb.known_library_positions != *n_known_lib {
+            if !n_known_lib.is_empty() {
+                start_vs(
+                    writer,
+                    &mut wrote_section,
+                    &mut view_set_started,
+                    "known_library_positions",
+                )?;
+                write_canonical_field(writer, n_known_lib)?;
+            } else {
+                view_remove.push("known_library_positions");
+            }
+        }
+        if !same_body && pb.known_searched_hand != *n_known_hand {
+            if !n_known_hand.is_empty() {
+                start_vs(
+                    writer,
+                    &mut wrote_section,
+                    &mut view_set_started,
+                    "known_searched_hand",
+                )?;
+                write_canonical_field(writer, n_known_hand)?;
+            } else {
+                view_remove.push("known_searched_hand");
+            }
+        }
+        if !same_body && pb.live_turn_order != *n_live_order {
+            start_vs(
+                writer,
+                &mut wrote_section,
+                &mut view_set_started,
+                "live_turn_order",
+            )?;
+            write_player_slice(writer, n_live_order)?;
+        }
+        if !keyed_objects && objects_changed_unkeyed {
+            start_vs(writer, &mut wrote_section, &mut view_set_started, "objects")?;
+            writer.write_all(b"[").map_err(|e| e.to_string())?;
+            let (bytes, _) = next_objs.bytes_and_safe()?;
+            writer.write_all(bytes).map_err(|e| e.to_string())?;
+            writer.write_all(b"]").map_err(|e| e.to_string())?;
+        }
+        if p.passed != *n_passed {
+            if !n_passed.is_empty() {
+                start_vs(writer, &mut wrote_section, &mut view_set_started, "passed")?;
+                write_player_slice(writer, n_passed)?;
+            } else {
+                view_remove.push("passed");
+            }
+        }
+        if !same_body && !Arc::ptr_eq(&pb.players, n_players) && pb.players != *n_players {
+            start_vs(writer, &mut wrote_section, &mut view_set_started, "players")?;
+            writer.write_all(b"[").map_err(|e| e.to_string())?;
+            let (bytes, _) = n_players.bytes_and_safe()?;
+            writer.write_all(bytes).map_err(|e| e.to_string())?;
+            writer.write_all(b"]").map_err(|e| e.to_string())?;
+        }
+        if p.priority != *n_priority {
+            start_vs(
+                writer,
+                &mut wrote_section,
+                &mut view_set_started,
+                "priority",
+            )?;
+            write_opt_player(writer, *n_priority)?;
+        }
+        if !same_body && pb.random_outcomes != *n_random {
+            if !n_random.is_empty() {
+                start_vs(
+                    writer,
+                    &mut wrote_section,
+                    &mut view_set_started,
+                    "random_outcomes",
+                )?;
+                write_canonical_field(writer, n_random)?;
+            } else {
+                view_remove.push("random_outcomes");
+            }
+        }
+        if !same_body && pb.revealed_face_down != *n_rev_fd {
+            if !n_rev_fd.is_empty() {
+                start_vs(
+                    writer,
+                    &mut wrote_section,
+                    &mut view_set_started,
+                    "revealed_face_down",
+                )?;
+                write_canonical_field(writer, n_rev_fd)?;
+            } else {
+                view_remove.push("revealed_face_down");
+            }
+        }
+        if !same_body && pb.revealed_library_cards != *n_rev_lib {
+            if !n_rev_lib.is_empty() {
+                start_vs(
+                    writer,
+                    &mut wrote_section,
+                    &mut view_set_started,
+                    "revealed_library_cards",
+                )?;
+                write_canonical_field(writer, n_rev_lib)?;
+            } else {
+                view_remove.push("revealed_library_cards");
+            }
+        }
+        if !same_body && pb.setup != *n_setup {
+            if let Some(v) = n_setup {
+                start_vs(writer, &mut wrote_section, &mut view_set_started, "setup")?;
+                write_canonical_field(writer, v)?;
+            } else {
+                view_remove.push("setup");
+            }
+        }
+        if !same_body && pb.stack != *n_stack {
+            start_vs(writer, &mut wrote_section, &mut view_set_started, "stack")?;
+            writer.write_all(b"[").map_err(|e| e.to_string())?;
+            n_stack.write_canonical(writer)?;
+            writer.write_all(b"]").map_err(|e| e.to_string())?;
+        }
+        if p.turn != *n_turn {
+            start_vs(writer, &mut wrote_section, &mut view_set_started, "turn")?;
+            write_turn_state(writer, n_turn)?;
+        }
+        if !same_body && pb.turn_owner != *n_turn_owner {
+            start_vs(
+                writer,
+                &mut wrote_section,
+                &mut view_set_started,
+                "turn_owner",
+            )?;
+            write!(writer, "{}", n_turn_owner.0).map_err(|e| e.to_string())?;
+        }
+        if !same_body && pb.viewer != *n_viewer {
+            start_vs(writer, &mut wrote_section, &mut view_set_started, "viewer")?;
+            write!(writer, "{}", n_viewer.0).map_err(|e| e.to_string())?;
+        }
+        if !same_body && pb.votes != *n_votes {
+            if !n_votes.is_empty() {
+                start_vs(writer, &mut wrote_section, &mut view_set_started, "votes")?;
+                write_canonical_field(writer, n_votes)?;
+            } else {
+                view_remove.push("votes");
+            }
+        }
+        if view_set_started {
+            writer.write_all(b"}").map_err(|e| e.to_string())?;
+        }
+
+        if !view_remove.is_empty() {
+            sep(writer, &mut wrote_section)?;
+            writer
+                .write_all(br#""view_remove":["#)
+                .map_err(|e| e.to_string())?;
+            for (i, key) in view_remove.iter().enumerate() {
+                if i != 0 {
+                    writer.write_all(b",").map_err(|e| e.to_string())?;
+                }
+                write!(writer, r#""{key}""#).map_err(|e| e.to_string())?;
+            }
+            writer.write_all(b"]").map_err(|e| e.to_string())?;
+        }
+
+        // 4. `objects`, `removed_objects`, `object_order` (when keyed).
+        if keyed_objects {
+            if !changed_objs.is_empty() {
+                sep(writer, &mut wrote_section)?;
+                writer
+                    .write_all(br#""objects":["#)
+                    .map_err(|e| e.to_string())?;
+                for (i, row) in changed_objs.iter().enumerate() {
+                    if i != 0 {
+                        writer.write_all(b",").map_err(|e| e.to_string())?;
+                    }
+                    writer.write_all(row.bytes()?).map_err(|e| e.to_string())?;
+                }
+                writer.write_all(b"]").map_err(|e| e.to_string())?;
+            }
+            if !removed_objs.is_empty() {
+                sep(writer, &mut wrote_section)?;
+                writer
+                    .write_all(br#""removed_objects":["#)
+                    .map_err(|e| e.to_string())?;
+                for (i, h) in removed_objs.iter().enumerate() {
+                    if i != 0 {
+                        writer.write_all(b",").map_err(|e| e.to_string())?;
+                    }
+                    serde_json::to_writer(&mut *writer, h).map_err(|e| e.to_string())?;
+                }
+                writer.write_all(b"]").map_err(|e| e.to_string())?;
+            }
+            if reorder_objs {
+                sep(writer, &mut wrote_section)?;
+                writer
+                    .write_all(br#""object_order":["#)
+                    .map_err(|e| e.to_string())?;
+                for (i, o) in next_objs.iter().enumerate() {
+                    if i != 0 {
+                        writer.write_all(b",").map_err(|e| e.to_string())?;
+                    }
+                    serde_json::to_writer(&mut *writer, &o.handle).map_err(|e| e.to_string())?;
+                }
+                writer.write_all(b"]").map_err(|e| e.to_string())?;
+            }
+        }
+
+        writer.write_all(b"}").map_err(|e| e.to_string())?;
+        Ok(true)
+    }
 }
