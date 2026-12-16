@@ -533,17 +533,27 @@ impl<'de> VariantAccess<'de> for VerifiedVariantAccess {
 
 struct MapKeyDeserializer(String);
 
+/// Parse a JSON object key as a numeric primitive using `serde_json`'s exact
+/// RFC 8259 numeric grammar (no leading/trailing whitespace, no leading `+`,
+/// no multi-digit leading zeroes, and matching `-0` / float / integer rules).
+#[inline(never)]
+fn parse_numeric_key<T: de::DeserializeOwned>(key: &str) -> Result<T, JsonError> {
+    let bytes = key.as_bytes();
+    if !matches!(bytes.first(), Some(b'0'..=b'9' | b'-'))
+        || !matches!(bytes.last(), Some(b'0'..=b'9'))
+    {
+        return Err(de::Error::custom("expected numeric map key"));
+    }
+    let mut de = serde_json::Deserializer::from_str(key);
+    let value = T::deserialize(&mut de)?;
+    de.end()?;
+    Ok(value)
+}
+
 macro_rules! parse_key_num {
     ($method:ident, $ty:ty, $visit:ident) => {
         fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, JsonError> {
-            if !matches!(self.0.as_bytes().first(), Some(b'0'..=b'9' | b'-')) {
-                return Err(de::Error::custom("expected numeric map key"));
-            }
-            let n: $ty = self
-                .0
-                .parse()
-                .map_err(|_| de::Error::custom("expected numeric map key"))?;
-            visitor.$visit(n)
+            visitor.$visit(parse_numeric_key::<$ty>(&self.0)?)
         }
     };
 }
