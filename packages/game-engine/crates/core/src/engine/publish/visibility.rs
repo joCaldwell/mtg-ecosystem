@@ -948,18 +948,70 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
     })
 }
 fn static_source_unchanged_for_others(old: &Object, now: &Object) -> bool {
+    // Exhaustive destructure: every `Object` field is either verified equal
+    // or explicitly known to be purely self-local when `!board_dependent_core_statics`.
+    let Object {
+        id: old_id,
+        zone: old_zone,
+        controller: old_controller,
+        default_controller: old_default_controller,
+        entry_selection: old_entry_selection,
+        completion_costs: old_completion_costs,
+        exiled_face_down: old_exiled_face_down,
+        exile_permission: old_exile_permission,
+        phased_out: old_phased_out,
+        attached_to: old_attached_to,
+        attachment_timestamp: old_attachment_timestamp,
+        keyword_timestamp: old_keyword_timestamp,
+        keyword_rank: old_keyword_rank,
+        battlefield_entry_turn: old_battlefield_entry_turn,
+        battlefield_entry_timestamp: old_battlefield_entry_timestamp,
+        plus_one_counters: old_plus_one_counters,
+        loyalty_counters: old_loyalty_counters,
+        counters: old_counters,
+        transforms: old_transforms,
+        face_down: old_face_down,
+        copy: old_copy,
+        copy_ends: old_copy_ends,
+        exile_on_leave: old_exile_on_leave,
+        entry_haste: old_entry_haste,
+        designations: old_designations,
+        // Purely self-local state that cannot alter static effects on other
+        // objects when no board-dependent static is active:
+        control_upkeeps: _,
+        loyalty_used_turn: _,
+        marked_damage: _,
+        deathtouch_damage: _,
+        attack_ready: _,
+        tapped: _,
+    } = old;
     old.present_on_battlefield()
         && now.present_on_battlefield()
-        && old.id == now.id
-        && old.controller == now.controller
-        && old.face_down == now.face_down
-        && old.phased_out == now.phased_out
-        && old.entry_selection == now.entry_selection
-        && old.attached_to == now.attached_to
-        && old.plus_one_counters == now.plus_one_counters
-        && old.loyalty_counters == now.loyalty_counters
-        && old.counters == now.counters
-        && old.designations == now.designations
+        && *old_id == now.id
+        && *old_zone == now.zone
+        && *old_controller == now.controller
+        && *old_default_controller == now.default_controller
+        && *old_entry_selection == now.entry_selection
+        && *old_completion_costs == now.completion_costs
+        && *old_exiled_face_down == now.exiled_face_down
+        && *old_exile_permission == now.exile_permission
+        && *old_phased_out == now.phased_out
+        && *old_attached_to == now.attached_to
+        && *old_attachment_timestamp == now.attachment_timestamp
+        && *old_keyword_timestamp == now.keyword_timestamp
+        && *old_keyword_rank == now.keyword_rank
+        && *old_battlefield_entry_turn == now.battlefield_entry_turn
+        && *old_battlefield_entry_timestamp == now.battlefield_entry_timestamp
+        && *old_plus_one_counters == now.plus_one_counters
+        && *old_loyalty_counters == now.loyalty_counters
+        && *old_counters == now.counters
+        && *old_transforms == now.transforms
+        && *old_face_down == now.face_down
+        && *old_copy == now.copy
+        && *old_copy_ends == now.copy_ends
+        && *old_exile_on_leave == now.exile_on_leave
+        && *old_entry_haste == now.entry_haste
+        && *old_designations == now.designations
 }
 fn has_cda_static(txn: &RulesTxn, object: &Object) -> bool {
     let def = if object.present_on_battlefield() {
@@ -2947,33 +2999,47 @@ fn stored_view(
         header, effects, commanders, players, objects, stack, last_view,
     ))
 }
-fn mark_effect_dirty(effect: &ResolvedEffect, dirty: &mut BTreeSet<CardId>) -> bool {
+fn mark_effect_dirty(
+    effect: &ResolvedEffect,
+    dirty: &mut BTreeSet<CardId>,
+    effect_dirty: &mut BTreeSet<CardId>,
+) -> bool {
     match &effect.kind {
         ResolvedEffectKind::Continuous { targets, .. } => {
-            dirty.extend(targets.iter().map(|id| id.card));
+            for id in targets {
+                dirty.insert(id.card);
+                effect_dirty.insert(id.card);
+            }
             false
         }
-        ResolvedEffectKind::Copy { target, .. }
-        | ResolvedEffectKind::ActivationProhibition { target, .. }
+        // CR 707.2, 613.2a: a copy effect changes layer-1 copiable values and
+        // can add, remove, or replace any static ability on the recipient.
+        ResolvedEffectKind::Copy { target, .. } => {
+            dirty.insert(target.card);
+            effect_dirty.insert(target.card);
+            true
+        }
+        ResolvedEffectKind::ActivationProhibition { target, .. }
         | ResolvedEffectKind::CombatProhibition {
             affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
             ..
         } => {
             dirty.insert(target.card);
+            effect_dirty.insert(target.card);
             false
         }
         ResolvedEffectKind::CombatProhibition {
             affects: mtg_contracts::kir::CombatProhibitionScope::Matching { .. },
             ..
         }
-        | ResolvedEffectKind::PlayerRestriction { .. } => true,
+        | ResolvedEffectKind::PlayerRestriction { .. }
+        | ResolvedEffectKind::SpellRule { .. } => true,
         ResolvedEffectKind::RegenerationShield { .. }
         | ResolvedEffectKind::MoveReplacement { .. }
         | ResolvedEffectKind::PreventDamage { .. }
         | ResolvedEffectKind::AdditionalLandPlays { .. }
         | ResolvedEffectKind::DamageCantBePrevented { .. }
         | ResolvedEffectKind::UntapSkip { .. }
-        | ResolvedEffectKind::SpellRule { .. }
         | ResolvedEffectKind::PlayPermission { .. } => false,
     }
 }
@@ -2985,6 +3051,7 @@ fn publish_full(
     let previous = _txn.published.clone();
     let rules = &_txn.state.rules;
     let mut global_effects_changed = false;
+    let mut effect_dirty = BTreeSet::new();
     let raw_dirty = previous
         .as_ref()
         .map(|old| rules.objects.changed_cards(&old.rules.objects));
@@ -3005,17 +3072,21 @@ fn publish_full(
                 dirty.insert(entry.source.card);
             }
         }
-        // CR 613.2a / 611.2c: a resolved effect that begins or ends changes
-        // only its targeted objects unless it is a global prohibition/restriction.
+        // CR 613.2a / 611.2c: a resolved effect that begins or ends marks its
+        // targeted objects in `effect_dirty` so any static source whose derived
+        // layers changed invalidates the layer/row cache; copy, spell-rule, and
+        // global prohibition/restriction effects invalidate globally.
         if !Shared::same(&rules.effects, &old.rules.effects) {
             for effect in rules.effects.iter() {
                 if !old.rules.effects.contains(effect) {
-                    global_effects_changed |= mark_effect_dirty(effect, &mut dirty);
+                    global_effects_changed |=
+                        mark_effect_dirty(effect, &mut dirty, &mut effect_dirty);
                 }
             }
             for effect in old.rules.effects.iter() {
                 if !rules.effects.contains(effect) {
-                    global_effects_changed |= mark_effect_dirty(effect, &mut dirty);
+                    global_effects_changed |=
+                        mark_effect_dirty(effect, &mut dirty, &mut effect_dirty);
                 }
             }
         }
@@ -3071,17 +3142,18 @@ fn publish_full(
     // monarch, life, combat, and dirty cards.
     let mut pt_dependent_others = false;
     let clean = previous.as_ref().is_some_and(|old| {
-        let matching_combat_reads_pt = rules.effects.iter().chain(old.rules.effects.iter()).any(
-            |effect| {
-                matches!(
-                    &effect.kind,
-                    ResolvedEffectKind::CombatProhibition {
-                        affects: mtg_contracts::kir::CombatProhibitionScope::Matching { filter },
-                        ..
-                    } if ability_layers::pred_reads_pt(filter)
-                )
-            },
-        );
+        let mut matching_combat_reads_pt = false;
+        let mut matching_combat_reads_board = false;
+        for effect in rules.effects.iter().chain(old.rules.effects.iter()) {
+            if let ResolvedEffectKind::CombatProhibition {
+                affects: mtg_contracts::kir::CombatProhibitionScope::Matching { filter },
+                ..
+            } = &effect.kind
+            {
+                matching_combat_reads_pt |= ability_layers::pred_reads_pt(filter);
+                matching_combat_reads_board |= ability_layers::pred_reads_board(filter);
+            }
+        }
         pt_dependent_others =
             summary.reads_pt || old.cache.static_summary.reads_pt || matching_combat_reads_pt;
         let has_cda_or_self_dyn = !old.cache.index.cda_cards.is_empty()
@@ -3093,6 +3165,7 @@ fn publish_full(
             || summary.board_dependent_core_statics
             || old.cache.static_summary.unresolved
             || old.cache.static_summary.board_dependent_core_statics
+            || matching_combat_reads_board
             || (pt_dependent_others && has_cda_or_self_dyn);
         let combat_dep_statics = summary.combat_dependent_core_statics
             || old.cache.static_summary.combat_dependent_core_statics
@@ -3132,12 +3205,15 @@ fn publish_full(
                             .is_ok()
                             || projection.core_static_sources.binary_search(card).is_ok();
                         let static_ok = !affects_other_statics
-                            || old
-                                .rules
-                                .objects
-                                .get(card)
-                                .zip(rules.objects.get(card))
-                                .is_some_and(|(o, n)| static_source_unchanged_for_others(o, n));
+                            || (!effect_dirty.contains(card)
+                                && old
+                                    .rules
+                                    .objects
+                                    .get(card)
+                                    .zip(rules.objects.get(card))
+                                    .is_some_and(|(o, n)| {
+                                        static_source_unchanged_for_others(o, n)
+                                    }));
                         static_ok
                             && old
                                 .rules

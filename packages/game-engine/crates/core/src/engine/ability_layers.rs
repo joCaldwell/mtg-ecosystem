@@ -543,10 +543,45 @@ pub(in crate::engine) fn pred_reads_pt(pred: &mtg_contracts::kir::Pred) -> bool 
     })
 }
 
-fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bool {
-    use mtg_contracts::kir::Atom;
+fn player_expr_reads_board(expr: &mtg_contracts::kir::PlayerExpr) -> bool {
+    use mtg_contracts::kir::{ControllerRole, PlayerExpr, Ref};
+    match expr {
+        PlayerExpr::EachPlayer
+        | PlayerExpr::Is {
+            who:
+                Ref::Controller {
+                    role: ControllerRole::StaticController,
+                },
+        }
+        | PlayerExpr::ControllerOf {
+            object: Ref::Source,
+        }
+        | PlayerExpr::OwnerOf {
+            object: Ref::Source,
+        } => false,
+        PlayerExpr::OpponentsOf { player } => player_expr_reads_board(player),
+        PlayerExpr::Union { members } => members.iter().any(player_expr_reads_board),
+        _ => true,
+    }
+}
+
+pub(in crate::engine) fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bool {
+    use mtg_contracts::kir::{Atom, Ref};
     pred.0.iter().any(|atom| match atom {
         Atom::SharesValue { .. } | Atom::History { .. } => true,
+        Atom::Power { value, .. }
+        | Atom::Toughness { value, .. }
+        | Atom::ManaValue { value, .. } => value.as_fixed().is_none(),
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
+            player_expr_reads_board(player)
+        }
+        Atom::Attacking {
+            defender: Some(test),
+        } => !test.filter_readable(),
+        Atom::Is { object } | Atom::IsNot { object } => {
+            !matches!(object, Ref::Source | Ref::AttachedTo)
+        }
+        Atom::AttachedTo { host } => !matches!(host, Ref::Source | Ref::AttachedTo),
         Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_board),
         _ => false,
     })
