@@ -184,6 +184,16 @@ impl RulesTxn {
         static_declaration_rules(self, wanted)
     }
 
+    /// Like [`Self::static_declaration_rules`], reusing a prebuilt static-source index.
+    #[inline]
+    pub(in crate::engine) fn static_declaration_rules_with_sources<'a>(
+        &'a self,
+        sources: Option<&'a [CardId]>,
+        wanted: fn(&StaticRule) -> bool,
+    ) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
+        live_battlefield_rules(self, sources, wanted)
+    }
+
     /// CR 509.1b, 114.4: the live block rules of permanents and of
     /// command-zone grants, each with the holder its filters read.
     #[inline]
@@ -1561,11 +1571,25 @@ fn unpack_static_rule<'a>(
     })
 }
 
+fn live_battlefield_rules<'a>(
+    txn: &'a RulesTxn,
+    sources: Option<&'a [CardId]>,
+    wanted: fn(&StaticRule) -> bool,
+) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
+    if !txn
+        .indexed_battlefield_statics(sources)
+        .any(|(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if wanted(rule)))
+    {
+        return Ok(Vec::new());
+    }
+    txn.live_static_rules(txn.battlefield_statics(sources)?, wanted)
+}
+
 fn static_declaration_rules(
     txn: &RulesTxn,
     wanted: fn(&StaticRule) -> bool,
 ) -> Result<Vec<(&Object, &StaticRule)>, String> {
-    txn.live_static_rules(txn.battlefield_statics(None)?, wanted)
+    live_battlefield_rules(txn, None, wanted)
 }
 
 fn block_rules(txn: &RulesTxn) -> Result<Vec<(Holder<'_>, &StaticRule)>, String> {
@@ -1809,19 +1833,17 @@ fn combat_statics(
     if !target.present_on_battlefield() {
         return Ok(vec![]);
     }
-    let mut rules = txn
-        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
-            matches!(r, StaticRule::Combat { .. })
-        })?
-        .into_iter()
-        .filter_map(|(source, rule)| match rule {
-            StaticRule::Combat {
-                affects,
-                requirement,
-            } => Some((source, affects, *requirement)),
-            _ => None,
-        })
-        .peekable();
+    let mut rules =
+        live_battlefield_rules(txn, sources, |r| matches!(r, StaticRule::Combat { .. }))?
+            .into_iter()
+            .filter_map(|(source, rule)| match rule {
+                StaticRule::Combat {
+                    affects,
+                    requirement,
+                } => Some((source, affects, *requirement)),
+                _ => None,
+            })
+            .peekable();
     if rules.peek().is_none() {
         return Ok(vec![]);
     }
@@ -1933,18 +1955,17 @@ fn object_activation_ban(
             _ => None,
         })
         .max();
-    let mut rules = txn
-        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
-            matches!(r, StaticRule::ActivationProhibition(_))
-        })?
-        .into_iter()
-        .filter_map(|(source, rule)| match rule {
-            StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
-                Some((source, affects, *abilities))
-            }
-            _ => None,
-        })
-        .peekable();
+    let mut rules = live_battlefield_rules(txn, sources, |r| {
+        matches!(r, StaticRule::ActivationProhibition(_))
+    })?
+    .into_iter()
+    .filter_map(|(source, rule)| match rule {
+        StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
+            Some((source, affects, *abilities))
+        }
+        _ => None,
+    })
+    .peekable();
     if rules.peek().is_none() {
         return Ok(resolved);
     }
@@ -1965,19 +1986,18 @@ fn player_restrictions(
     player: PlayerId,
     sources: Option<&[CardId]>,
 ) -> Result<Vec<PlayerAction>, String> {
-    let mut actions: Vec<_> = txn
-        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
-            matches!(r, StaticRule::PlayerRestriction(_))
-        })?
-        .into_iter()
-        .filter_map(|(source, rule)| match rule {
-            StaticRule::PlayerRestriction(PlayerRestriction {
-                player: who,
-                action,
-            }) if txn.static_player(who, source.controller, player) => Some(action.clone()),
-            _ => None,
-        })
-        .collect();
+    let mut actions: Vec<_> = live_battlefield_rules(txn, sources, |r| {
+        matches!(r, StaticRule::PlayerRestriction(_))
+    })?
+    .into_iter()
+    .filter_map(|(source, rule)| match rule {
+        StaticRule::PlayerRestriction(PlayerRestriction {
+            player: who,
+            action,
+        }) if txn.static_player(who, source.controller, player) => Some(action.clone()),
+        _ => None,
+    })
+    .collect();
     // CR 608.2h: an installed rule names the players read as it resolved.
     actions.extend(
         txn.state
@@ -2003,12 +2023,11 @@ fn player_keywords(
     player: PlayerId,
     sources: Option<&[CardId]>,
 ) -> Result<Vec<KeywordAbility>, String> {
-    let objects = txn
-        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
-            matches!(r, StaticRule::PlayerKeywords { .. })
-        })?
-        .into_iter()
-        .map(|(source, rule)| (source.controller, rule));
+    let objects = live_battlefield_rules(txn, sources, |r| {
+        matches!(r, StaticRule::PlayerKeywords { .. })
+    })?
+    .into_iter()
+    .map(|(source, rule)| (source.controller, rule));
     // CR 114.4: an emblem's rule applies with no condition
     // (`kir::emblem_static_supported`); its owner is "you".
     let emblems =

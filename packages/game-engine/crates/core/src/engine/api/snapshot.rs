@@ -45,9 +45,7 @@ fn snapshot_ref<'a>(txn: &'a RulesTxn, state_sha256: &'a str) -> SnapshotRef<'a>
     }
 }
 fn snapshot_with_digest(txn: &RulesTxn) -> Result<(String, String), String> {
-    let state_sha256 = txn.state_digest()?;
-    let json = snapshot_codec::encode(&txn.snapshot_ref(&state_sha256))?;
-    Ok((json, state_sha256))
+    snapshot_codec::encode_with_digest(&txn.snapshot_ref(""))
 }
 fn write_snapshot<W: std::io::Write>(
     txn: &RulesTxn,

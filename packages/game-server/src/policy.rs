@@ -5,8 +5,9 @@
 //! command path as a human seat.
 use mtg_contracts::{CardKind, Color, Quantity};
 use mtg_core::{
-    Action, Answer, Candidate, Decision, Flag, JointRule, ManaHint, ObjectHandle, Observation,
-    PayAnswer, PayStep, PermittedView, Reason, Shape, Slot, TurnStep, Viewer, VisibleObject, Zone,
+    Action, Answer, Candidate, CommittedObservation, Decision, Flag, JointRule, ManaHint,
+    ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, Reason, Shape, Slot, TurnStep,
+    Viewer, VisibleObject, Zone,
 };
 use std::collections::BTreeMap;
 use std::{
@@ -42,7 +43,7 @@ pub trait SeatPolicy: Send {
 /// turn, so a cast whose payment rewinds is never offered again in a loop.
 /// After [`PAY_FINISHES`] failed finishes a payment is cancelled.
 /// Anything it can't answer goes to [`fallback`].
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Scripted {
     /// The turn `tried` belongs to.
     turn: u64,
@@ -917,11 +918,143 @@ impl Automation {
     }
 }
 
+impl Scripted {
+    /// Answers decisions that need no visible object rows directly from a
+    /// `CommittedObservation`, returning `None` when full `Observation`
+    /// materialization is required. Identical to `SeatPolicy::decide`.
+    fn try_decide_committed(
+        &mut self,
+        seat: u8,
+        committed: &CommittedObservation,
+    ) -> Option<Result<Answer, String>> {
+        let d = committed.decision.as_ref()?;
+        if committed.viewer().0 != seat || d.player.0 != seat {
+            return Some(Err("foreign observation".into()));
+        }
+        let fast = match (&d.reason, &d.shape) {
+            (Reason::Priority, _) => {
+                let main = committed.turn_owner() == committed.viewer()
+                    && matches!(
+                        committed.turn_step(),
+                        TurnStep::PrecombatMain | TurnStep::PostcombatMain
+                    )
+                    && committed.stack_is_empty();
+                let only_pass = d.candidates.iter().all(|c| {
+                    matches!(
+                        c,
+                        Candidate::Action {
+                            action: Action::Pass
+                        }
+                    )
+                });
+                if !main || only_pass {
+                    self.finishes = 0;
+                    if self.turn != committed.turn_number() {
+                        self.turn = committed.turn_number();
+                        self.tried.clear();
+                    }
+                    Some(d.pick_one(&Candidate::Action {
+                        action: Action::Pass,
+                    }))
+                } else {
+                    None
+                }
+            }
+            (Reason::CommanderReturn { .. }, _) => Some(d.pick_one(&Candidate::Flag {
+                flag: Flag::CommandZone,
+            })),
+            (Reason::OptionalEffect | Reason::OptionalResolution { .. }, _)
+                if d.index(&Candidate::Flag { flag: Flag::Accept }).is_some() =>
+            {
+                Some(d.pick_one(&Candidate::Flag { flag: Flag::Accept }))
+            }
+            (Reason::Attackers | Reason::Blockers, _) if self.finishes >= PAY_FINISHES => {
+                Some(minimum_pick(&d.shape))
+            }
+            (_, Shape::Pay { cost, pool, step }) => {
+                if self.finishes >= PAY_FINISHES && d.cancel {
+                    Some(Ok(Answer::Cancel))
+                } else {
+                    let finish = Answer::Pay {
+                        pay: PayAnswer::Finish {
+                            undo_on_failure: true,
+                        },
+                    };
+                    match step {
+                        PayStep::Spend { .. } => Some(
+                            pool.spend(cost)
+                                .map(|pay| Answer::Pay { pay })
+                                .ok_or_else(|| "pool cannot pay the cost".into()),
+                        ),
+                        PayStep::Produce { sources, .. } => {
+                            if pool.spend(cost).is_some() || self.finishes >= PAY_FINISHES {
+                                Some(Ok(finish))
+                            } else if sources.is_empty() {
+                                // `pay()` still updates `self.needed` before finding no sources;
+                                // compute the exact same `self.needed` and bump `self.finishes`.
+                                let mut available = pool.available();
+                                self.needed = cost
+                                    .colored
+                                    .iter()
+                                    .filter(|color| {
+                                        let left = available.entry(**color).or_default();
+                                        if *left > Quantity::zero() {
+                                            left.subtract(&Quantity::from_u64(1));
+                                            false
+                                        } else {
+                                            true
+                                        }
+                                    })
+                                    .copied()
+                                    .collect();
+                                self.finishes += 1;
+                                Some(Ok(finish))
+                            } else {
+                                None
+                            }
+                        }
+                    }
+                }
+            }
+            (Reason::OptionalResolution { .. }, Shape::Number { max: Some(max), .. }) => {
+                Some(Ok(Answer::Number { value: max.clone() }))
+            }
+            (reason, Shape::Number { min, .. }) if !matches!(reason, Reason::AnnounceX) => {
+                Some(Ok(Answer::Number { value: min.clone() }))
+            }
+            (_, Shape::Order { items, min, .. }) => Some(Ok(Answer::Order {
+                order: items.iter().take(*min as usize).copied().collect(),
+            })),
+            (
+                _,
+                Shape::CombatDistribute {
+                    default_amounts, ..
+                }
+                | Shape::Distribute {
+                    default_amounts, ..
+                },
+            ) => Some(Ok(Answer::Distribute {
+                amounts: default_amounts.clone(),
+            })),
+            _ => None,
+        }?;
+        match fast {
+            Ok(answer) if d.check(&answer).is_ok() => Some(Ok(answer)),
+            _ => None,
+        }
+    }
+}
+
+enum SeatRunner {
+    Scripted(Scripted),
+    Custom(Box<dyn SeatPolicy>, Duration),
+}
+
 /// Every automated seat's policy, its per-decision budget and the
 /// [`fallback`] used when the policy errs, overruns or offers an off-shape answer.
 pub struct Seats {
     pub automation: Automation,
-    policies: [Option<(Box<dyn SeatPolicy>, Duration)>; 4],
+    policies: [Option<SeatRunner>; 4],
 }
 impl Seats {
     pub const BUDGET: Duration = Duration::from_millis(200);
@@ -929,12 +1062,7 @@ impl Seats {
         Self {
             automation,
             policies: std::array::from_fn(|seat| {
-                automation.seats[seat].then(|| {
-                    (
-                        Box::new(Scripted::default()) as Box<dyn SeatPolicy>,
-                        Self::BUDGET,
-                    )
-                })
+                automation.seats[seat].then(|| SeatRunner::Scripted(Scripted::default()))
             }),
         }
     }
@@ -943,7 +1071,7 @@ impl Seats {
         if let Some(slot) = self.policies.get_mut(usize::from(seat))
             && slot.is_some()
         {
-            *slot = Some((policy, budget));
+            *slot = Some(SeatRunner::Custom(policy, budget));
         }
         self
     }
@@ -952,25 +1080,71 @@ impl Seats {
             .get(usize::from(seat))
             .is_some_and(Option::is_some)
     }
+    pub fn decide_committed(
+        &mut self,
+        seat: u8,
+        committed: &CommittedObservation,
+        seed: u64,
+    ) -> Result<Answer, String> {
+        let slot = self
+            .policies
+            .get_mut(usize::from(seat))
+            .and_then(Option::as_mut)
+            .ok_or("seat is not automated")?;
+        if let SeatRunner::Scripted(scripted) = slot {
+            #[cfg(debug_assertions)]
+            let before = scripted.clone();
+            if let Some(result) = scripted.try_decide_committed(seat, committed) {
+                #[cfg(debug_assertions)]
+                {
+                    let mut oracle = before;
+                    let obs = committed.to_observation();
+                    let input = PolicyInput {
+                        seat,
+                        observation: &obs,
+                        seed,
+                        deadline: Instant::now() + Self::BUDGET,
+                    };
+                    let expected = oracle.decide(&input).or_else(|_| fallback(&input));
+                    debug_assert_eq!(result, expected, "Scripted committed fast path mismatch");
+                    debug_assert_eq!(scripted.turn, oracle.turn);
+                    debug_assert_eq!(scripted.tried, oracle.tried);
+                    debug_assert_eq!(scripted.needed, oracle.needed);
+                    debug_assert_eq!(scripted.finishes, oracle.finishes);
+                }
+                return result;
+            }
+        }
+        let observation = committed.to_observation();
+        self.decide(seat, &observation, seed)
+    }
     pub fn decide(
         &mut self,
         seat: u8,
         observation: &Observation,
         seed: u64,
     ) -> Result<Answer, String> {
-        let (policy, budget) = self
+        let slot = self
             .policies
             .get_mut(usize::from(seat))
             .and_then(Option::as_mut)
             .ok_or("seat is not automated")?;
+        let budget = match slot {
+            SeatRunner::Scripted(_) => Self::BUDGET,
+            SeatRunner::Custom(_, budget) => *budget,
+        };
         let input = PolicyInput {
             seat,
             observation,
             seed,
-            deadline: Instant::now() + *budget,
+            deadline: Instant::now() + budget,
         };
         let decision = observation.decision.as_ref().ok_or("no pending decision")?;
-        match policy.decide(&input) {
+        let result = match slot {
+            SeatRunner::Scripted(scripted) => scripted.decide(&input),
+            SeatRunner::Custom(policy, _) => policy.decide(&input),
+        };
+        match result {
             Ok(answer) if Instant::now() <= input.deadline && decision.check(&answer).is_ok() => {
                 Ok(answer)
             }

@@ -35,6 +35,8 @@ pub struct ObjectHandles {
     pub entries: Arc<BTreeMap<HandleId<b'o'>, ObjectId>>,
     #[serde(skip)]
     pub reverse: Arc<std::sync::OnceLock<BTreeMap<ObjectId, HandleId<b'o'>>>>,
+    #[serde(skip)]
+    canonical: Arc<std::sync::OnceLock<Result<Box<[u8]>, String>>>,
 }
 mod shared_entries {
     use super::*;
@@ -78,6 +80,7 @@ impl ObjectHandles {
         }
         Arc::make_mut(&mut self.entries).insert(handle, object);
         self.reverse = Arc::default();
+        self.canonical = Arc::default();
     }
     pub fn retain_objects(&mut self, current: &BTreeSet<ObjectId>) {
         // Unshare only when a row actually leaves.
@@ -86,6 +89,20 @@ impl ObjectHandles {
         }
         Arc::make_mut(&mut self.entries).retain(|_, object| current.contains(object));
         self.reverse = Arc::default();
+        self.canonical = Arc::default();
+    }
+    pub(in crate::engine) fn write_canonical<W: std::io::Write>(
+        &self,
+        writer: &mut W,
+    ) -> Result<(), String> {
+        let bytes = self
+            .canonical
+            .get_or_init(|| {
+                canonical(self.entries.as_ref()).map(|s| s.into_bytes().into_boxed_slice())
+            })
+            .as_deref()
+            .map_err(Clone::clone)?;
+        writer.write_all(bytes).map_err(|e| e.to_string())
     }
     fn objects(&self) -> BTreeSet<ObjectId> {
         self.entries.values().copied().collect()
@@ -151,21 +168,63 @@ pub struct Knowledge {
 /// Domain separator for the per-viewer rolling SHA-256 view-history chain.
 pub const VIEW_HISTORY_DOMAIN: &[u8] = b"mtg-view-history\0";
 
+struct StackSha256Writer {
+    sink: Sha256Sink,
+    buf: [u8; 4096],
+    len: usize,
+}
+impl StackSha256Writer {
+    fn new() -> Self {
+        Self {
+            sink: Sha256Sink::new(),
+            buf: [0u8; 4096],
+            len: 0,
+        }
+    }
+    fn flush_buf(&mut self) {
+        if self.len > 0 {
+            self.sink.update(&self.buf[..self.len]);
+            self.len = 0;
+        }
+    }
+    fn finalize_hex(mut self) -> String {
+        self.flush_buf();
+        self.sink.finalize_hex()
+    }
+}
+impl std::io::Write for StackSha256Writer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.len + bytes.len() <= self.buf.len() {
+            self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+            self.len += bytes.len();
+        } else {
+            self.flush_buf();
+            if bytes.len() >= self.buf.len() {
+                self.sink.update(bytes);
+            } else {
+                self.buf[..bytes.len()].copy_from_slice(bytes);
+                self.len = bytes.len();
+            }
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_buf();
+        Ok(())
+    }
+}
+
 /// Advance a viewer's rolling view-history commitment with one canonical
 /// `StoredPermittedView`. `previous` is empty iff `history_len == 0` and a
 /// 64-char lowercase hex SHA-256 digest otherwise; `\0` never appears unescaped
 /// in JSON or hex, so `(previous, canonical_json(view))` is uniquely framed.
 pub fn next_history_digest(previous: &str, view: &StoredPermittedView) -> Result<String, String> {
-    use std::io::{BufWriter, Write};
-    let mut sink = Sha256Sink::new();
-    sink.update(VIEW_HISTORY_DOMAIN);
-    sink.update(previous.as_bytes());
-    sink.update(b"\0");
-    let mut writer = BufWriter::with_capacity(state_digest::HASH_BUFFER_BYTES, &mut sink);
+    let mut writer = StackSha256Writer::new();
+    writer.sink.update(VIEW_HISTORY_DOMAIN);
+    writer.sink.update(previous.as_bytes());
+    writer.sink.update(b"\0");
     view.write_canonical(&mut writer)?;
-    writer.flush().map_err(|e| e.to_string())?;
-    drop(writer);
-    Ok(sink.finalize_hex())
+    Ok(writer.finalize_hex())
 }
 fn scoped(namespace: &Option<String>, handle: String) -> String {
     namespace.as_ref().map_or_else(
@@ -283,6 +342,7 @@ struct ObjectCore {
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
     names: Vec<String>,
+    designations: mtg_view::ObjectDesignations,
 }
 
 impl RulesTxn {
@@ -1637,6 +1697,176 @@ where
     )
 }
 
+fn cached_object_core(
+    txn: &RulesTxn,
+    object: &Object,
+    index: Option<&ProjectionIndex>,
+    cores: Option<&ObjectCores>,
+) -> Result<Arc<ObjectCore>, String> {
+    match cores {
+        Some(cores) => {
+            let mut cores = cores.borrow_mut();
+            if let Some(core) = cores.get(&object.id) {
+                Ok(Arc::clone(core))
+            } else {
+                let core = Arc::new(txn.object_core(object, index)?);
+                Arc::make_mut(&mut cores).insert(object.id, Arc::clone(&core));
+                Ok(core)
+            }
+        }
+        None => Ok(Arc::new(txn.object_core(object, index)?)),
+    }
+}
+
+/// Checks whether an existing `StoredObject` (already matching `handle`) equals
+/// the current projection of `object` without allocating a new `VisibleObject`.
+/// Falls back to constructing a fresh `StoredObject` only when any field differs.
+fn project_or_reuse_stored_object(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: &Object,
+    index: &ProjectionIndex,
+    cores: &ObjectCores,
+    old: &stored_history::StoredObject,
+) -> Result<stored_history::StoredObject, String> {
+    if object.exiled_face_down.is_some() {
+        let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
+            txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
+        return Ok(if **old == projected {
+            old.clone()
+        } else {
+            stored_history::StoredObject::new(projected)
+        });
+    }
+    let physical = txn
+        .state
+        .rules
+        .cards
+        .get(&object.id.card)
+        .ok_or("missing object definition")?;
+    let core = cached_object_core(txn, object, Some(index), Some(cores))?;
+    let row = &old.0.value;
+    let turn_number = txn.state.rules.turn.number;
+    let identified = txn.object_identity_visible(viewer, object);
+    let expected_oracle_id: &str = match txn.state.rules.tokens.get(&object.id.card) {
+        _ if !identified => "",
+        None => physical.oracle_id.as_str(),
+        Some(copy) if !copy.is_token(object) => copy.spec.copied_oracle_id().unwrap_or_default(),
+        Some(_) => "",
+    };
+    let fast_fields_match = row.owner == physical.owner
+        && row.controller == object.controller
+        && row.zone == object.zone
+        && row.tapped == object.tapped
+        && row.attack_ready == object.attack_ready
+        && row.face_down == object.face_down.is_some()
+        && row.phased_out == object.phased_out.is_some()
+        && row.entered_this_turn == (object.battlefield_entry_turn == Some(turn_number))
+        && row.loyalty_used_this_turn == (object.loyalty_used_turn == Some(turn_number))
+        && row.marked_damage == object.marked_damage
+        && row.plus_one_counters == object.plus_one_counters
+        && row.loyalty_counters == object.loyalty_counters
+        && row.entry_selection == object.entry_selection
+        && row.attached_player == object.attached_to.and_then(AttachmentHost::player)
+        && row.exile_permission == visible_exile_permission(object)
+        && row.oracle_id == expected_oracle_id
+        && row.counters.len() == object.counters.len()
+        && row
+            .counters
+            .iter()
+            .zip(&object.counters)
+            .all(|(a, b)| a.kind == b.kind && a.count == b.count)
+        && row.mana_ability_used == core.mana_ability_used
+        && row.keywords == core.keywords
+        && row.keyword_changes == core.keyword_changes
+        && row.statics == core.statics
+        && row.restrictions == core.restrictions
+        && row.activation_ban == core.activation_ban
+        && row.token == core.token
+        && row.designations == core.designations
+        && row.characteristics.as_ref() == Some(&core.characteristics)
+        && (if identified {
+            row.faces == core.faces
+                && row.names.as_deref() == Some(core.names.as_slice())
+                && row.copied_oracle_id == core.copied_oracle_id
+                && row.gained_abilities == core.gained
+                && row.copy_exceptions == core.copy_exceptions
+        } else {
+            row.faces.is_none()
+                && row.names.as_deref() == Some(&[][..])
+                && row.copied_oracle_id.is_none()
+                && row.gained_abilities.is_empty()
+                && row.copy_exceptions.is_empty()
+        });
+    if fast_fields_match {
+        let attached_to_matches = match object
+            .attached_to
+            .and_then(AttachmentHost::object)
+            .filter(|t| txn.current(*t).is_ok())
+        {
+            None => row.attached_to.is_none(),
+            Some(host_id) => {
+                row.attached_to.as_ref() == Some(txn.object_handle_id(viewer, host_id)?)
+            }
+        };
+        let attachments_match = match index.attachments.get(&object.id) {
+            None => row.attachments.is_empty(),
+            Some(ids) if ids.len() != row.attachments.len() => false,
+            Some(ids) => {
+                let mut handles = Vec::with_capacity(ids.len());
+                for &id in ids {
+                    handles.push(txn.object_handle_id(viewer, id)?.clone());
+                }
+                handles.sort_unstable();
+                row.attachments == handles
+            }
+        };
+        let exiled_by_matches =
+            if object.zone == Zone::Exile && object.face_down.is_none() && identified {
+                match txn.readable_link_source(object.id) {
+                    None => row.exiled_by.is_none(),
+                    Some(src) => row.exiled_by.as_ref() == Some(txn.object_handle_id(viewer, src)?),
+                }
+            } else {
+                row.exiled_by.is_none()
+            };
+        let granted_match = if core.granted.is_empty() {
+            row.granted_abilities.is_empty()
+        } else {
+            row.granted_abilities.len() == core.granted.len() && {
+                let handle = |id| txn.object_handle_id(viewer, id).cloned();
+                let effect_handle = |key: EffectKey| txn.effect_handle_id(viewer, &key).cloned();
+                let mut offered = core
+                    .granted
+                    .iter()
+                    .map(|(grant, ability, text)| {
+                        let id = grant.try_map_handles(handle, effect_handle)?;
+                        Ok((*grant, id, ability, text))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _, _)| {
+                    Some((*grant, id.grantor().cloned()))
+                });
+                row.granted_abilities.iter().zip(offered).all(
+                    |(existing, (_, id, ability, text))| {
+                        existing.id == id && existing.ability == *ability && existing.text == *text
+                    },
+                )
+            }
+        };
+        if attached_to_matches && attachments_match && exiled_by_matches && granted_match {
+            return Ok(old.clone());
+        }
+    }
+    let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
+        txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
+    Ok(if **old == projected {
+        old.clone()
+    } else {
+        stored_history::StoredObject::new(projected)
+    })
+}
+
 fn project_visible_object<H: Clone + Ord, E>(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -1753,6 +1983,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         mana_ability_used,
         characteristics,
         names,
+        designations,
     } = match cores {
         Some(cores) => {
             let mut cores = cores.borrow_mut();
@@ -1847,7 +2078,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         owner: physical.owner,
         controller: object.controller,
         zone: object.zone,
-        designations: txn.object_designations(object)?,
+        designations,
         tapped: object.tapped,
     })
 }
@@ -2024,6 +2255,7 @@ fn object_core(
             .first()
             .and_then(|a| a.restriction.map(|_| txn.mana_ability_used(object.id))),
         characteristics: txn.characteristics_with_sources(object.id, static_sources)?,
+        designations: txn.object_designations_with_sources(object, static_sources)?,
     })
 }
 fn visible_stack(
@@ -2555,13 +2787,11 @@ fn stored_view(
             {
                 row.clone()
             }
-            _ => {
+            Some(row) => project_or_reuse_stored_object(txn, viewer, object, index, cores, row)?,
+            None => {
                 let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
                     txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
-                match old {
-                    Some(row) if **row == projected => row.clone(),
-                    _ => stored_history::StoredObject::new(projected),
-                }
+                stored_history::StoredObject::new(projected)
             }
         };
         if row.zone == Zone::Exile {
@@ -2589,6 +2819,92 @@ fn stored_view(
         knowledge.last_view.as_ref(),
     ))
 }
+fn stack_has_static_abilities(txn: &RulesTxn, rules: &RulesTables) -> bool {
+    rules.stack.iter().any(|entry| {
+        if !entry.kind.is_spell() {
+            return false;
+        }
+        let Some(source) = entry.source else {
+            return false;
+        };
+        let has_stack_static = |def: &Definition| {
+            def.static_abilities
+                .iter()
+                .any(|a| a.functioning_zone == FunctioningZone::Stack)
+                || def.back_face.as_ref().is_some_and(|back| {
+                    back.static_abilities
+                        .iter()
+                        .any(|a| a.functioning_zone == FunctioningZone::Stack)
+                })
+        };
+        if let Some(token) = rules.tokens.get(&source.card) {
+            return has_stack_static(&token.definition);
+        }
+        txn.physical_definition(source.card)
+            .map_or(true, has_stack_static)
+    })
+}
+
+fn static_ability_affects_object_core(effect: &mtg_contracts::kir::StaticEffect) -> bool {
+    use mtg_contracts::kir::{StaticEffect, StaticRule};
+    matches!(
+        effect,
+        StaticEffect::Continuous { .. }
+            | StaticEffect::DefinePowerToughness { .. }
+            | StaticEffect::Rule {
+                rule: StaticRule::Combat { .. }
+                    | StaticRule::ActivationProhibition(_)
+                    | StaticRule::SpellAbility(_),
+                ..
+            }
+    )
+}
+
+fn static_ability_affects_non_battlefield(effect: &mtg_contracts::kir::StaticEffect) -> bool {
+    use mtg_contracts::kir::{Scope, StaticEffect, StaticRule};
+    match effect {
+        StaticEffect::Continuous {
+            affects: Scope::Matching { zone, .. },
+            ..
+        } => !zone.is_battlefield(),
+        StaticEffect::Rule {
+            rule: StaticRule::SpellAbility(_),
+            ..
+        } => true,
+        _ => false,
+    }
+}
+
+fn static_sources_match(
+    txn: &RulesTxn,
+    rules: &RulesTables,
+    sources: &[CardId],
+    pred: fn(&mtg_contracts::kir::StaticEffect) -> bool,
+) -> bool {
+    sources.iter().any(|&card| {
+        if rules
+            .objects
+            .get(&card)
+            .is_some_and(|o| matches!(o.zone, Zone::Graveyard { .. }))
+        {
+            return true;
+        }
+        let check_def = |def: &Definition| {
+            def.static_abilities.iter().any(|a| pred(&a.effect))
+                || def
+                    .back_face
+                    .as_ref()
+                    .is_some_and(|b| b.static_abilities.iter().any(|a| pred(&a.effect)))
+        };
+        if let Some(token) = rules.tokens.get(&card)
+            && check_def(&token.definition)
+        {
+            return true;
+        }
+        txn.physical_definition(card).map_or(true, check_def)
+    })
+}
+
 fn publish_full(
     _txn: &mut RulesTxn,
     decider: Option<&Decider>,
@@ -2598,6 +2914,14 @@ fn publish_full(
     let rules = &_txn.state.rules;
     let dirty = previous.as_ref().map(|old| {
         let mut dirty = rules.objects.changed_cards(&old.rules.objects);
+        if rules.mana_ability_uses != old.rules.mana_ability_uses {
+            dirty.extend(
+                rules
+                    .mana_ability_uses
+                    .symmetric_difference(&old.rules.mana_ability_uses)
+                    .map(|u| u.source.card),
+            );
+        }
         // CR 701.40b: a manifested permanent's identity is shown while its
         // mana cost is paid to turn it face up.
         dirty.extend(
@@ -2629,14 +2953,33 @@ fn publish_full(
         Some((old, dirty)) if same_definitions => _txn.update_projection_index(old, dirty),
         _ => Arc::new(_txn.projection_index()),
     };
+    let new_core_statics = static_sources_match(
+        _txn,
+        rules,
+        &projection.static_sources,
+        static_ability_affects_object_core,
+    );
+    let old_core_statics = previous.as_ref().is_some_and(|old| {
+        static_sources_match(
+            _txn,
+            &old.rules,
+            &old.cache.index.static_sources,
+            static_ability_affects_object_core,
+        )
+    });
+    let has_any_core_layer = old_core_statics
+        || new_core_statics
+        || !rules.emblems.is_empty()
+        || !rules.effects.is_empty();
     // Dependencies of project_visible_object, its derived characteristics and
     // ability restrictions: the physical card/token definitions, entry copies
     // and back faces above; the object incarnation and its dirty chunk; active
-    // effects, stack, turn number, mana uses, combat, and the designations,
-    // life totals and live seats a static condition can read (CR 611.3a,
-    // 726.3, 800.4a).
-    // Static sources can read other permanents, so a dirty board with a static
-    // source in either revision or an active effect invalidates the whole layer.
+    // effects, stack statics, turn number, mana uses, combat, and the
+    // designations, life totals and live seats a static condition can read
+    // (CR 611.3a, 726.3, 800.4a).
+    // Static sources can read other permanents, so a dirty board with a
+    // core-affecting static source in either revision or an active effect
+    // invalidates battlefield cores.
     // Reusing a viewer row also requires unchanged viewer knowledge, the same
     // issued handle, and no attachment or face-down exile (see stored_view).
     // New inputs to either projection must participate in these checks.
@@ -2646,23 +2989,20 @@ fn publish_full(
             same_definitions
                 && rules.emblems == old.rules.emblems
                 && Shared::same(&rules.effects, &old.rules.effects)
-                && Shared::same(&rules.stack, &old.rules.stack)
+                && (Shared::same(&rules.stack, &old.rules.stack)
+                    || (!stack_has_static_abilities(_txn, rules)
+                        && !stack_has_static_abilities(_txn, &old.rules)))
                 && rules.turn.number == old.rules.turn.number
                 && rules.active == old.rules.active
                 && rules.monarch == old.rules.monarch
-                && ((old.cache.index.static_sources.is_empty() && rules.emblems.is_empty())
+                && ((!old_core_statics && rules.emblems.is_empty())
                     || rules
                         .players
                         .iter()
                         .zip(&old.rules.players)
                         .all(|(new, old)| new.life == old.life && new.status == old.status))
-                && rules.mana_ability_uses == old.rules.mana_ability_uses
-                && rules.combat == old.rules.combat
-                && (dirty.as_ref().is_some_and(BTreeSet::is_empty)
-                    || (old.cache.index.static_sources.is_empty()
-                        && projection.static_sources.is_empty()
-                        && rules.emblems.is_empty()
-                        && rules.effects.is_empty()))
+                && (!has_any_core_layer || rules.combat == old.rules.combat)
+                && (dirty.as_ref().is_some_and(BTreeSet::is_empty) || !has_any_core_layer)
         })
         .and(dirty.as_ref());
     let layer_epoch = previous.as_ref().map_or(0, |old| {
@@ -2672,16 +3012,68 @@ fn publish_full(
             old.cache.layer_epoch.wrapping_add(1)
         }
     });
-    let mut cached = previous
-        .as_ref()
-        .filter(|old| old.cache.layer_epoch == layer_epoch)
-        .map(|old| old.cache.cores.clone())
-        .unwrap_or_default();
-    if let Some(dirty) = clean_except
-        && !dirty.is_empty()
-    {
-        Arc::make_mut(&mut cached).retain(|id, _| !dirty.contains(&id.card));
-    }
+    let cached = if let Some(old) = previous.as_ref() {
+        if old.cache.layer_epoch == layer_epoch {
+            let mut c = old.cache.cores.clone();
+            if let Some(dirty) = clean_except
+                && !dirty.is_empty()
+            {
+                Arc::make_mut(&mut c).retain(|id, _| !dirty.contains(&id.card));
+            }
+            c
+        } else if same_definitions
+            && rules.emblems.is_empty()
+            && old.rules.emblems.is_empty()
+            && Shared::same(&rules.effects, &old.rules.effects)
+            && rules.effects.is_empty()
+            && !static_sources_match(
+                _txn,
+                &old.rules,
+                &old.cache.index.static_sources,
+                static_ability_affects_non_battlefield,
+            )
+            && !static_sources_match(
+                _txn,
+                rules,
+                &projection.static_sources,
+                static_ability_affects_non_battlefield,
+            )
+            && let Some(dirty) = dirty.as_ref()
+        {
+            // Non-battlefield, non-stack cards without zone-spanning CDAs are
+            // unaffected by battlefield layers, combat, or turn transitions.
+            let mut c = old.cache.cores.clone();
+            Arc::make_mut(&mut c).retain(|id, _| {
+                !dirty.contains(&id.card)
+                    && !rules.tokens.contains_key(&id.card)
+                    && rules.objects.get(&id.card).is_some_and(|o| {
+                        o.id == *id
+                            && matches!(
+                                o.zone,
+                                Zone::Hand { .. }
+                                    | Zone::Graveyard { .. }
+                                    | Zone::Exile
+                                    | Zone::Command { .. }
+                            )
+                    })
+                    && _txn.physical_definition(id.card).is_ok_and(|def| {
+                        !def.static_abilities
+                            .iter()
+                            .any(|a| a.functioning_zone == FunctioningZone::Any)
+                            && def.back_face.as_ref().is_none_or(|b| {
+                                !b.static_abilities
+                                    .iter()
+                                    .any(|a| a.functioning_zone == FunctioningZone::Any)
+                            })
+                    })
+            });
+            c
+        } else {
+            Arc::default()
+        }
+    } else {
+        Arc::default()
+    };
     let cores = ObjectCores::new(cached);
     let reuse_viewer: [bool; 4] = std::array::from_fn(|v| {
         previous
@@ -2735,85 +3127,130 @@ fn publish_full(
                 .filter(|o| _txn.visible_to(viewer, o))
                 .collect()
         };
-        let ids = current.iter().map(|object| object.id);
-        let current_set = ids.clone().collect::<BTreeSet<_>>();
         let previous_handles = &_txn.state.knowledge.visibility[v as usize].handles;
-        // CR 701.20, 701.22, 701.25: the viewer sees the prefix in
-        // its bound order. Use that order even if the current library
-        // order has changed since the inspection.
-        let mut looked_set = BTreeSet::new();
-        let looked = looked_prefix
-            .into_iter()
-            .flatten()
-            .copied()
-            .chain(visible)
-            .chain(
-                _txn.visible_inspected_cards(viewer)
-                    .filter(|id| matches!(_txn.zone(*id), Some(Zone::Library { .. }))),
-            )
-            .filter(|id| {
-                current_set.contains(id)
-                    && previous_handles.handle_for(*id).is_none()
-                    && looked_set.insert(*id)
-            })
-            .collect::<Vec<_>>();
-        // CR 402.3, 701.20, 701.23: inspected hands and searched library
-        // cards have identities but no disclosed order. A looked-at prefix
-        // and a player-chosen order are separate from these groups.
-        let unordered = current.iter().copied().filter(|object| {
-            (inspects
-                && matches!(object.zone, Zone::Hand { .. })
-                && _txn.inspection_visible(viewer, object.id)
-                || searches
-                    && matches!(object.zone, Zone::Library { .. })
-                    && _txn.search_library_visible(viewer, object.id))
-                && previous_handles.handle_for(object.id).is_none()
-                && !looked_set.contains(&object.id)
+        let key = decider
+            .as_ref()
+            .filter(|decider| decider.player == viewer)
+            .map(|decider| (revision, decider.reason.code()));
+        let need_handles_retain = previous_handles.entries.values().any(|object| {
+            match current.binary_search_by_key(&object.card, |o| o.id.card) {
+                Ok(pos) => current[pos].id != *object,
+                Err(_) => true,
+            }
         });
-        let disclosed =
-            actuals::unordered_visibility_order(_txn, unordered.map(|object| object.id));
-        let disclosed_set = disclosed.iter().copied().collect::<BTreeSet<_>>();
-        // Allocate each disclosure group together. The physical slots
-        // occupied by its cards must not govern the aliases of other rows.
-        let ids = ids
-            .filter(|id| !disclosed_set.contains(id) && !looked_set.contains(id))
-            .chain(disclosed)
-            .chain(looked);
+        let need_handles_insert = current
+            .iter()
+            .any(|object| previous_handles.handle_for(object.id).is_none());
+        let k_ref = &_txn.state.knowledge.visibility[v as usize];
+        let need_abilities = k_ref
+            .ability_handles
+            .keys()
+            .any(|id| !ability_set.contains(id))
+            || abilities
+                .iter()
+                .any(|id| !k_ref.ability_handles.contains_key(id));
+        if need_handles_retain
+            || need_handles_insert
+            || need_abilities
+            || k_ref.decision_key() != key
         {
+            let current_set = if need_handles_retain || need_handles_insert {
+                Some(
+                    current
+                        .iter()
+                        .map(|object| object.id)
+                        .collect::<BTreeSet<_>>(),
+                )
+            } else {
+                None
+            };
+            let insert_ids = if need_handles_insert {
+                let current_set = current_set.as_ref().expect("built for insert");
+                let ids = current.iter().map(|object| object.id);
+                // CR 701.20, 701.22, 701.25: the viewer sees the prefix in
+                // its bound order. Use that order even if the current library
+                // order has changed since the inspection.
+                let mut looked_set = BTreeSet::new();
+                let looked = looked_prefix
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .chain(visible)
+                    .chain(
+                        _txn.visible_inspected_cards(viewer)
+                            .filter(|id| matches!(_txn.zone(*id), Some(Zone::Library { .. }))),
+                    )
+                    .filter(|id| {
+                        current_set.contains(id)
+                            && previous_handles.handle_for(*id).is_none()
+                            && looked_set.insert(*id)
+                    })
+                    .collect::<Vec<_>>();
+                // CR 402.3, 701.20, 701.23: inspected hands and searched library
+                // cards have identities but no disclosed order. A looked-at prefix
+                // and a player-chosen order are separate from these groups.
+                let unordered = current.iter().copied().filter(|object| {
+                    (inspects
+                        && matches!(object.zone, Zone::Hand { .. })
+                        && _txn.inspection_visible(viewer, object.id)
+                        || searches
+                            && matches!(object.zone, Zone::Library { .. })
+                            && _txn.search_library_visible(viewer, object.id))
+                        && previous_handles.handle_for(object.id).is_none()
+                        && !looked_set.contains(&object.id)
+                });
+                let disclosed =
+                    actuals::unordered_visibility_order(_txn, unordered.map(|object| object.id));
+                let disclosed_set = disclosed.iter().copied().collect::<BTreeSet<_>>();
+                // Allocate each disclosure group together. The physical slots
+                // occupied by its cards must not govern the aliases of other rows.
+                Some(
+                    ids.filter(|id| !disclosed_set.contains(id) && !looked_set.contains(id))
+                        .chain(disclosed)
+                        .chain(looked)
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                None
+            };
             // Written in place: the table is copied only if a fork
             // still shares it.
             let k = &mut *_txn.state.knowledge.visibility[v as usize];
-            k.handles.retain_objects(&current_set);
-            k.ability_handles.retain(|id, _| ability_set.contains(id));
-            for &id in &abilities {
-                if !k.ability_handles.contains_key(&id) {
-                    let handle = HandleId::new(v, k.next_ability_handle, k.namespace.as_deref());
-                    k.next_ability_handle = k
-                        .next_ability_handle
-                        .checked_add(1)
-                        .ok_or("ability handle resource limit")?;
-                    k.ability_handles.insert(id, handle);
+            if need_handles_retain {
+                k.handles
+                    .retain_objects(current_set.as_ref().expect("built for retain"));
+            }
+            if need_abilities {
+                k.ability_handles.retain(|id, _| ability_set.contains(id));
+                for &id in &abilities {
+                    if !k.ability_handles.contains_key(&id) {
+                        let handle =
+                            HandleId::new(v, k.next_ability_handle, k.namespace.as_deref());
+                        k.next_ability_handle = k
+                            .next_ability_handle
+                            .checked_add(1)
+                            .ok_or("ability handle resource limit")?;
+                        k.ability_handles.insert(id, handle);
+                    }
                 }
             }
-            // Allocate from visible rows only; hidden IDs never enter a handle.
-            // Initial/global card order is internal, but hidden rows do not
-            // consume viewer counters. Equal permitted histories retain equal
-            // counters even when hidden cards/IDs differ.
-            let mut known = k.handles.objects();
-            for id in ids {
-                if known.insert(id) {
-                    let handle = HandleId::new(v, k.next_handle, k.namespace.as_deref());
-                    k.next_handle = k
-                        .next_handle
-                        .checked_add(1)
-                        .ok_or("visibility handle resource limit")?;
-                    k.handles.insert(handle, id);
+            if let Some(ids) = insert_ids {
+                // Allocate from visible rows only; hidden IDs never enter a handle.
+                // Initial/global card order is internal, but hidden rows do not
+                // consume viewer counters. Equal permitted histories retain equal
+                // counters even when hidden cards/IDs differ.
+                let mut known = k.handles.objects();
+                for id in ids {
+                    if known.insert(id) {
+                        let handle = HandleId::new(v, k.next_handle, k.namespace.as_deref());
+                        k.next_handle = k
+                            .next_handle
+                            .checked_add(1)
+                            .ok_or("visibility handle resource limit")?;
+                        k.handles.insert(handle, id);
+                    }
                 }
             }
-            let key = decider
-                .as_ref()
-                .filter(|decider| decider.player == viewer)
-                .map(|decider| (revision, decider.reason.code()));
             k.set_decision_key(v as usize, key)?;
         }
         #[cfg(debug_assertions)]

@@ -8,14 +8,16 @@ use crate::protocol::{
 use crate::recent::{Page, Recent};
 use crate::recovery_hashes::{AfterHashJob, AfterHashPool, BATCH_SIZE};
 use crate::store::{
-    CommandCommit, CommitResult, DurableRecord, ExecutionUpdate, Head, MAX_RECORD_BYTES,
-    MAX_VIEW_BYTES, MatchStore, Transition,
+    CommitResult, DurableRecord, ExecutionUpdate, Head, MAX_RECORD_BYTES, MAX_VIEW_BYTES,
+    MatchStore, PreparedCommandCommit, WorkerTransition, durable_record_bound_len,
+    execution_status_json, initial_execution_status_json,
 };
 use crate::views::{Encoded, Staged};
 use mtg_contracts::{Catalog, canonical, digest, sha256};
 use mtg_core::{
-    Advance, Answer, Budget, CoreInputIdentity, Game, InputProcessingCause, InputProcessingFact,
-    MatchConfig, Observation, PlayerId, Prepared, QueryResult, QueryValue, TraceMode,
+    Advance, Answer, Budget, CommittedObservation, CoreInputIdentity, Game, InputProcessingCause,
+    InputProcessingFact, MatchConfig, Observation, PlayerId, Prepared, QueryResult, QueryValue,
+    TraceMode,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -293,10 +295,18 @@ pub struct Worker {
     store: MatchStore,
     head: Head,
     host: HostState,
+    /// Cached `digest(&self.host)` so `commit` does not re-serialize `before_host`.
+    host_sha256: String,
     recent: Recent,
     last_sample: Option<Instant>,
     halted: bool,
     automation: Option<crate::policy::Seats>,
+    /// Mirror of `automation.seats` kept while `automate()` temporarily takes
+    /// `self.automation`, so automated seats defer stream delta encoding.
+    automated_seats: [bool; 4],
+    /// Ready seats' committed observations at `self.head.sequence`, reused by
+    /// `piloted()`, `automated_answer()` and `open_decision()`. Volatile.
+    cached_ready: Option<(u64, [Option<CommittedObservation>; 4])>,
     last_automated: Option<Instant>,
     /// STEP_BUDGET; a test shortens it to bound every step.
     step_budget: std::time::Duration,
@@ -363,9 +373,18 @@ fn query(game: &Game, mut result: QueryResult) -> Result<QueryValue, String> {
     }
 }
 fn observe(game: &Game, seat: u8) -> Result<Observation, String> {
-    match query(game, game.observe(PlayerId(seat), Budget::new(QUANTUM)))? {
-        QueryValue::Observation(value) => Ok(value),
-        _ => Err("observation query returned wrong value".into()),
+    match game.observe(PlayerId(seat), Budget::new(QUANTUM * QUERY_LIMIT)) {
+        QueryResult::Complete(QueryValue::Observation(value)) => Ok(value),
+        QueryResult::Complete(_) => Err("observation query returned wrong value".into()),
+        QueryResult::Rejected(reason) => Err(format!("query rejected: {reason:?}")),
+        QueryResult::Incomplete { .. } => Err("query resource bound".into()),
+    }
+}
+fn observe_committed(game: &Game, seat: u8) -> Result<CommittedObservation, String> {
+    match game.observe_committed_view(PlayerId(seat), Budget::new(QUANTUM * QUERY_LIMIT)) {
+        Ok(Some(view)) => Ok(view),
+        Ok(None) => Ok(CommittedObservation::from_observation(observe(game, seat)?)),
+        Err(reason) => Err(format!("query rejected: {reason:?}")),
     }
 }
 fn debit(host: &mut HostState, elapsed: u64) {
@@ -400,6 +419,168 @@ pub(crate) fn clock_expired(record: &serde_json::Value, seat: usize) -> Result<b
         && host.ready.get(seat) == Some(&true)
         && host.remaining_ns.get(seat) == Some(&0))
 }
+fn write_canonical_host_state(host: &HostState, out: &mut Vec<u8>) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    let start = out.len();
+    out.extend_from_slice(br#"{"decisions":"#);
+    serde_json::to_writer(&mut *out, &host.decisions).map_err(|e| e.to_string())?;
+    out.extend_from_slice(br#","observation_hashes":"#);
+    serde_json::to_writer(&mut *out, &host.observation_hashes).map_err(|e| e.to_string())?;
+    out.extend_from_slice(br#","outstanding":"#);
+    if host.outstanding.is_empty() {
+        out.extend_from_slice(b"[]");
+    } else {
+        out.extend_from_slice(canonical(&host.outstanding)?.as_bytes());
+    }
+    out.extend_from_slice(br#","phase":"#);
+    match &host.phase {
+        WorkerPhase::Running => out.extend_from_slice(br#"{"phase":"running"}"#),
+        WorkerPhase::Waiting => out.extend_from_slice(br#"{"phase":"waiting"}"#),
+        WorkerPhase::Faulted => out.extend_from_slice(br#"{"phase":"faulted"}"#),
+        WorkerPhase::Paused { .. } | WorkerPhase::Finished { .. } => {
+            out.extend_from_slice(canonical(&host.phase)?.as_bytes());
+        }
+    }
+    out.extend_from_slice(br#","ready":"#);
+    serde_json::to_writer(&mut *out, &host.ready).map_err(|e| e.to_string())?;
+    out.extend_from_slice(br#","remaining_ns":"#);
+    serde_json::to_writer(&mut *out, &host.remaining_ns).map_err(|e| e.to_string())?;
+    out.extend_from_slice(br#","viewer_cursors":"#);
+    serde_json::to_writer(&mut *out, &host.viewer_cursors).map_err(|e| e.to_string())?;
+    out.push(b'}');
+    #[cfg(debug_assertions)]
+    debug_assert_eq!(&out[start..], canonical(host)?.as_bytes());
+    Ok(())
+}
+fn write_canonical_action(action: &Action, out: &mut Vec<u8>) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    let start = out.len();
+    if let Action::Core {
+        operation:
+            CoreOperation::Advance {
+                budget,
+                expected_return,
+                processed,
+            },
+        command: None,
+    } = action
+    {
+        write!(
+            out,
+            r#"{{"action":"core","command":null,"operation":{{"budget":{budget},"expected_return":"#
+        )
+        .map_err(|e| e.to_string())?;
+        match expected_return {
+            AdvanceStop::Suspended => out.extend_from_slice(br#"{"stop":"suspended"}"#),
+            AdvanceStop::Awaiting {
+                player,
+                decision_id,
+            } => {
+                write!(
+                    out,
+                    r#"{{"decision_id":{decision_id},"player":{},"stop":"awaiting"}}"#,
+                    player.0
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            _ => out.extend_from_slice(canonical(expected_return)?.as_bytes()),
+        }
+        out.extend_from_slice(br#","operation":"advance","processed":"#);
+        if processed.is_empty() {
+            out.extend_from_slice(b"[]");
+        } else {
+            mtg_contracts::canonical_into(processed, out)?;
+        }
+        out.extend_from_slice(b"}}");
+    } else {
+        mtg_contracts::canonical_into(action, out)?;
+    }
+    #[cfg(debug_assertions)]
+    debug_assert_eq!(&out[start..], canonical(action)?.as_bytes());
+    Ok(())
+}
+fn format_worker_record(
+    elapsed_ns: u64,
+    before_host_sha256: &str,
+    action: &Action,
+    after_host_json: &[u8],
+    publication_hashes: &[Vec<String>; 4],
+    execution_updates: &[ExecutionUpdate],
+    #[cfg(debug_assertions)] after_host: &HostState,
+) -> Result<String, String> {
+    let mut out = Vec::with_capacity(after_host_json.len() + 768);
+    out.extend_from_slice(br#"{"action":"#);
+    #[cfg(debug_assertions)]
+    let action_start = out.len();
+    write_canonical_action(action, &mut out)?;
+    #[cfg(debug_assertions)]
+    debug_assert_eq!(&out[action_start..], canonical(action)?.as_bytes());
+    out.extend_from_slice(br#","after_host":"#);
+    out.extend_from_slice(after_host_json);
+    write!(
+        out,
+        r#","before_host_sha256":"{before_host_sha256}","elapsed_ns":{elapsed_ns},"execution_updates":["#
+    )
+    .map_err(|e| e.to_string())?;
+    for (idx, update) in execution_updates.iter().enumerate() {
+        if idx != 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(br#"{"command_id":"#);
+        serde_json::to_writer(&mut out, &update.command_id).map_err(|e| e.to_string())?;
+        write!(
+            out,
+            r#","seat":{},"status":{}}}"#,
+            update.seat,
+            execution_status_json(&update.status)
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    out.extend_from_slice(br#"],"publication_hashes":"#);
+    serde_json::to_writer(&mut out, publication_hashes).map_err(|e| e.to_string())?;
+    write!(out, r#","worker_record_version":{VERSION}}}"#).map_err(|e| e.to_string())?;
+    let text = String::from_utf8(out).map_err(|e| e.to_string())?;
+    #[cfg(debug_assertions)]
+    {
+        let expected = canonical(&WorkerRecord {
+            worker_record_version: VERSION,
+            elapsed_ns,
+            before_host_sha256: before_host_sha256.to_owned(),
+            action: action.clone(),
+            after_host: after_host.clone(),
+            publication_hashes: publication_hashes.clone(),
+            execution_updates: execution_updates.to_vec(),
+        })?;
+        debug_assert_eq!(text, expected);
+    }
+    Ok(text)
+}
+fn prepare_command_commit(
+    seat: u8,
+    request_id: String,
+    request_json: String,
+    result: &SubmissionResult,
+) -> Result<PreparedCommandCommit, String> {
+    let result_json = match result {
+        SubmissionResult::Accepted { command_id } => {
+            format!(r#"{{"command_id":"{command_id}","status":"accepted"}}"#)
+        }
+        SubmissionResult::Rejected { .. } => canonical(result)?,
+    };
+    #[cfg(debug_assertions)]
+    debug_assert_eq!(result_json, canonical(result)?);
+    let initial_status_json = initial_execution_status_json(result);
+    let accepted = matches!(result, SubmissionResult::Accepted { .. });
+    Ok(PreparedCommandCommit {
+        seat,
+        command_id: request_id,
+        request_json,
+        result_json,
+        initial_status_json,
+        accepted,
+    })
+}
+
 fn publications(
     game: &Game,
     previous: &Recent,
@@ -408,38 +589,82 @@ fn publications(
     coherent: bool,
     terminal: Option<RulesResult>,
     mut events: Option<TableEvents>,
+    lazy_seats: [bool; 4],
 ) -> Result<Staged, String> {
     let mut output = Staged::default();
     if coherent {
         after.ready = [false; 4];
+        let mut buf = Vec::with_capacity(16 * 1024);
         for seat in 0..4u8 {
-            let view = observe(game, seat)?;
+            let committed = observe_committed(game, seat)?;
             let index = usize::from(seat);
-            after.ready[index] = view.decision.is_some();
-            let decision = view.decision.as_ref().map(|d| d.id.0.clone());
+            after.ready[index] = committed.decision.is_some();
+            let decision = committed.decision.as_ref().map(|d| d.id.0.clone());
             if decision.is_some() && decision != after.decisions[index] {
                 after.remaining_ns[index] = DECISION_CLOCK_NS;
             }
             after.decisions[index] = decision;
-            // Serialised once: these bytes give the digest, the durable
-            // latest row and the stream's full form.
-            let value = serde_json::to_value(&view).map_err(|e| e.to_string())?;
-            crate::protocol::check_safe_integers(&value)?;
-            let text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
-            if text.len() > MAX_VIEW_BYTES {
+            // Exact equality with this seat's previously published observation
+            // proves identical canonical bytes, digest and safe-integer check.
+            if before.observation_hashes[index].is_some()
+                && previous.view(index) == Some(&committed)
+            {
+                #[cfg(debug_assertions)]
+                {
+                    buf.clear();
+                    committed.write_canonical(&mut buf)?;
+                    debug_assert_eq!(
+                        before.observation_hashes[index].as_deref(),
+                        Some(sha256(&buf).as_str()),
+                        "unchanged committed observation hash mismatch"
+                    );
+                }
+                if committed.decision.is_some() {
+                    output.ready_observations[index] = Some(committed);
+                }
+                continue;
+            }
+            // Serialised once: the `view_replaced` wrapper and its inner
+            // canonical observation bytes share one buffer, giving both
+            // digests, the delta size comparison and lazy `latest` storage.
+            buf.clear();
+            buf.extend_from_slice(crate::views::VIEW_REPLACED_PREFIX);
+            let canon_start = buf.len();
+            let safe = committed.write_canonical_checked(&mut buf)?;
+            let canon_end = buf.len();
+            buf.push(b'}');
+            let canonical_bytes = &buf[canon_start..canon_end];
+            if canonical_bytes.len() > MAX_VIEW_BYTES {
                 return Err("publication resource bound".into());
             }
-            let hash = sha256(text.as_bytes());
+            #[cfg(debug_assertions)]
+            debug_assert_eq!(
+                safe,
+                mtg_core::json_integers_js_safe(canonical_bytes),
+                "cached safe-integer flag differs from full JSON scan"
+            );
+            if !safe {
+                return Err(
+                    "core integer exceeds JavaScript safe range; resource pause required".into(),
+                );
+            }
+            let hash = sha256(canonical_bytes);
             if before.observation_hashes[index].as_ref() != Some(&hash) {
-                output.rows[index].push(Encoded::view(
+                let full_hash = sha256(&buf);
+                output.rows[index].push(Encoded::from_committed(
                     previous.view(index),
-                    &value,
-                    &text,
+                    &committed,
+                    &buf,
                     &hash,
+                    full_hash,
                     events.as_mut().map(|e| std::mem::take(&mut e[index])),
+                    lazy_seats[index],
                 )?);
                 after.observation_hashes[index] = Some(hash);
-                output.views[index] = Some(value);
+                output.views[index] = Some(committed.clone());
+            }
+            if committed.decision.is_some() {
+                output.ready_observations[index] = Some(committed);
             }
         }
     }
@@ -595,6 +820,8 @@ impl Worker {
             &initial_state_sha256,
         )?;
         let head = store.head()?;
+        let host = HostState::default();
+        let host_sha256 = digest(&host)?;
         Ok(Self {
             decoder: crate::protocol::CommandDecoder::new()?,
             identity,
@@ -602,13 +829,16 @@ impl Worker {
             game,
             store,
             head,
-            host: HostState::default(),
+            host,
+            host_sha256,
             recent: Recent::default(),
             last_sample: Some(
                 now.checked_add(busy.elapsed())
                     .ok_or("clock anchor overflow")?,
             ),
             automation: None,
+            automated_seats: [false; 4],
+            cached_ready: None,
             last_automated: None,
             step_budget: STEP_BUDGET,
             streak: None,
@@ -807,6 +1037,7 @@ impl Worker {
             now.checked_add(busy.elapsed())
                 .ok_or("clock anchor overflow")?,
         );
+        let host_sha256 = digest(&cursor.host)?;
         Ok(Self {
             decoder,
             identity,
@@ -815,10 +1046,13 @@ impl Worker {
             store,
             head: cursor.expected_head,
             host: cursor.host,
+            host_sha256,
             recent: cursor.recent,
             last_sample,
             halted: false,
             automation: None,
+            automated_seats: [false; 4],
+            cached_ready: None,
             last_automated: None,
             step_budget: STEP_BUDGET,
             streak: None,
@@ -892,8 +1126,8 @@ impl Worker {
         candidate: CandidateState,
         action: Action,
         elapsed: u64,
-        pubs: Staged,
-        command: Option<CommandCommit>,
+        mut pubs: Staged,
+        command: Option<PreparedCommandCommit>,
         now: Instant,
     ) -> Result<(), String> {
         let CandidateState {
@@ -909,52 +1143,64 @@ impl Worker {
         } else {
             Some(candidate.state_digest()?)
         };
-        let body = WorkerRecord {
-            worker_record_version: VERSION,
-            elapsed_ns: elapsed,
-            before_host_sha256: digest(&self.host)?,
-            action,
-            after_host: host.clone(),
-            publication_hashes,
-            execution_updates: execution_updates.clone(),
-        };
-        let record = serde_json::to_value(body).map_err(|e| e.to_string())?;
-        let wrapped = DurableRecord {
-            head: Head {
-                sequence: self
-                    .head
-                    .sequence
-                    .checked_add(1)
-                    .ok_or("record sequence exhausted")?,
-                boundary: candidate.rule_boundary(),
-                state_sha256: Some("0".repeat(64)),
-            },
-            before_boundary: self.head.boundary,
-            before_state_sha256: self.head.state_sha256.clone(),
-            record: record.clone(),
-        };
-        if canonical(&wrapped)?.len() > MAX_RECORD_BYTES {
+        let mut after_host_json = Vec::with_capacity(512);
+        write_canonical_host_state(&host, &mut after_host_json)?;
+        let after_host_sha256 = sha256(&after_host_json);
+        let record_json = format_worker_record(
+            elapsed,
+            &self.host_sha256,
+            &action,
+            &after_host_json,
+            &publication_hashes,
+            &execution_updates,
+            #[cfg(debug_assertions)]
+            &host,
+        )?;
+        let next_sequence = self
+            .head
+            .sequence
+            .checked_add(1)
+            .ok_or("record sequence exhausted")?;
+        let next_boundary = candidate.rule_boundary();
+        if durable_record_bound_len(
+            next_sequence,
+            next_boundary,
+            self.head.boundary,
+            self.head.state_sha256.as_deref(),
+            record_json.len(),
+        ) > MAX_RECORD_BYTES
+        {
             return Err("worker record resource bound".into());
         }
-        let transition = Transition {
+        let transition = WorkerTransition {
             expected: self.head.clone(),
-            next_boundary: candidate.rule_boundary(),
+            next_boundary,
             state_sha256,
-            record,
+            record_json,
             command,
             publications: pubs.rows.clone(),
             execution_updates,
         };
-        match self.store.commit(self.store.generation(), transition) {
+        match self
+            .store
+            .commit_worker(self.store.generation(), transition)
+        {
             Ok(CommitResult::Committed(head)) => {
                 if pubs.rows.iter().any(|rows| !rows.is_empty()) {
                     // A lifecycle publication during suspension also ends the sequence.
                     self.pending_events = Some(Default::default());
                 }
+                let ready_observations = std::mem::take(&mut pubs.ready_observations);
                 self.recent.apply(&self.host.viewer_cursors, pubs);
                 self.game = candidate;
                 self.host = host;
+                self.host_sha256 = after_host_sha256;
                 self.head = head;
+                self.cached_ready = if ready_observations.iter().any(Option::is_some) {
+                    Some((self.head.sequence, ready_observations))
+                } else {
+                    None
+                };
                 self.last_sample = Some(now);
                 Ok(())
             }
@@ -967,10 +1213,12 @@ impl Worker {
             }
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn reject(
         &mut self,
         seat: u8,
         request: CommandEnvelope,
+        request_json: String,
         reason: RejectionReason,
         mut host: HostState,
         elapsed: u64,
@@ -988,7 +1236,10 @@ impl Worker {
             false,
             None,
             None,
+            [false; 4],
         )?;
+        let prepared =
+            prepare_command_commit(seat, request.command_id.clone(), request_json, &result)?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
@@ -997,16 +1248,12 @@ impl Worker {
             },
             Action::Rejected {
                 seat,
-                request: request.clone(),
+                request,
                 reason,
             },
             elapsed,
             pubs,
-            Some(CommandCommit {
-                seat,
-                request,
-                result: result.clone(),
-            }),
+            Some(prepared),
             now,
         )?;
         Ok(result)
@@ -1017,8 +1264,25 @@ impl Worker {
         request: CommandEnvelope,
         now: Instant,
     ) -> Result<SubmissionResult, String> {
+        self.submit_with(seat, request, now, false)
+    }
+    fn submit_local(
+        &mut self,
+        seat: u8,
+        request: CommandEnvelope,
+        now: Instant,
+    ) -> Result<SubmissionResult, String> {
+        self.submit_with(seat, request, now, true)
+    }
+    fn submit_with(
+        &mut self,
+        seat: u8,
+        request: CommandEnvelope,
+        now: Instant,
+        trusted_local: bool,
+    ) -> Result<SubmissionResult, String> {
         let busy = Instant::now();
-        let result = self.submit_inner(seat, request, now);
+        let result = self.submit_inner(seat, request, now, trusted_local);
         // Another seat's accepted answer ends an automated seat's run.
         if let Ok(SubmissionResult::Accepted { .. }) = result
             && self.streak.is_some_and(|((s, ..), _)| s != seat)
@@ -1040,6 +1304,7 @@ impl Worker {
         seat: u8,
         request: CommandEnvelope,
         now: Instant,
+        trusted_local: bool,
     ) -> Result<SubmissionResult, String> {
         if self.halted {
             return Err("worker is halted".into());
@@ -1047,10 +1312,19 @@ impl Worker {
         if seat >= 4 {
             return Err("invalid authenticated seat".into());
         }
-        self.decoder.decode(&canonical(&request)?)?;
+        let request_json = canonical(&request)?;
+        if !trusted_local {
+            self.decoder.decode(&request_json)?;
+        } else {
+            #[cfg(debug_assertions)]
+            self.decoder.decode(&request_json)?;
+        }
         // Duplicate immutable outcomes win over stale viewer revisions and
         // clock expiry. A conflicting body fails before touching the Game.
-        if let Some(result) = self.store.existing_submission(seat, &request)? {
+        if let Some(result) =
+            self.store
+                .existing_submission_canonical(seat, &request.command_id, &request_json)?
+        {
             return Ok(result);
         }
         let elapsed = self.elapsed(now)?;
@@ -1069,7 +1343,7 @@ impl Worker {
             None
         };
         if let Some(reason) = reason {
-            return self.reject(seat, request, reason, host, elapsed, now);
+            return self.reject(seat, request, request_json, reason, host, elapsed, now);
         }
         let operation = match &request.command {
             CommandBody::Decision { token, answer } => CoreOperation::Decision {
@@ -1091,7 +1365,7 @@ impl Worker {
             } else {
                 RejectionReason::InvalidResponse
             };
-            return self.reject(seat, request, rejection, host, elapsed, now);
+            return self.reject(seat, request, request_json, rejection, host, elapsed, now);
         }
         bind_pending(&candidate, &mut host, &operation, &request.command_id)?;
         let backed = matches!(
@@ -1106,6 +1380,8 @@ impl Worker {
         let result = SubmissionResult::Accepted {
             command_id: request.command_id.clone(),
         };
+        let stamp = CommandStamp::from_request(&request);
+        let prepared = prepare_command_commit(seat, request.command_id, request_json, &result)?;
         self.commit(
             CandidateState {
                 game: candidate,
@@ -1114,15 +1390,11 @@ impl Worker {
             },
             Action::Core {
                 operation,
-                command: Some(CommandStamp::from_request(&request)),
+                command: Some(stamp),
             },
             elapsed,
             Staged::default(),
-            Some(CommandCommit {
-                seat,
-                request,
-                result: result.clone(),
-            }),
+            Some(prepared),
             now,
         )?;
         self.autopilot[usize::from(seat)].backed |= backed;
@@ -1159,8 +1431,12 @@ impl Worker {
         if seat >= 4 {
             return Err("invalid authenticated seat".into());
         }
-        self.decoder.decode(&canonical(&request)?)?;
-        if let Some(result) = self.store.existing_submission(seat, &request)? {
+        let request_json = canonical(&request)?;
+        self.decoder.decode(&request_json)?;
+        if let Some(result) =
+            self.store
+                .existing_submission_canonical(seat, &request.command_id, &request_json)?
+        {
             return Ok(result);
         }
         let elapsed = self.elapsed(now)?;
@@ -1178,24 +1454,20 @@ impl Worker {
             false,
             None,
             None,
+            [false; 4],
         )?;
+        let prepared =
+            prepare_command_commit(seat, request.command_id.clone(), request_json, &result)?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
                 host,
                 execution_updates: vec![],
             },
-            Action::Cancelled {
-                seat,
-                request: request.clone(),
-            },
+            Action::Cancelled { seat, request },
             elapsed,
             pubs,
-            Some(CommandCommit {
-                seat,
-                request,
-                result: result.clone(),
-            }),
+            Some(prepared),
             now,
         )?;
         Ok(result)
@@ -1256,6 +1528,7 @@ impl Worker {
             coherent,
             terminal,
             events,
+            self.automated_seats,
         ) {
             Ok(pubs) => pubs,
             Err(reason)
@@ -1280,6 +1553,7 @@ impl Worker {
                     false,
                     None,
                     None,
+                    [false; 4],
                 )?;
                 self.commit(
                     CandidateState {
@@ -1333,7 +1607,26 @@ impl Worker {
     }
     /// The seats this worker plays itself. Host configuration, set at start.
     pub fn set_automation(&mut self, seats: crate::policy::Seats) {
+        self.automated_seats = seats.automation.seats;
         self.automation = Some(seats);
+    }
+    fn observe_committed_seat(&self, seat: u8) -> Result<CommittedObservation, String> {
+        if let Some((seq, ready)) = &self.cached_ready
+            && *seq == self.head.sequence
+            && let Some(committed) = ready.get(usize::from(seat)).and_then(Option::as_ref)
+        {
+            return Ok(committed.clone());
+        }
+        observe_committed(&self.game, seat)
+    }
+    fn observe_seat(&self, seat: u8) -> Result<Observation, String> {
+        if let Some((seq, ready)) = &self.cached_ready
+            && *seq == self.head.sequence
+            && let Some(committed) = ready.get(usize::from(seat)).and_then(Option::as_ref)
+        {
+            return Ok(committed.to_observation());
+        }
+        observe(&self.game, seat)
     }
     /// One broker step (an advance or a clock control), then every automated
     /// decision it exposes. Commits inside the step sync once, before the reply.
@@ -1493,7 +1786,7 @@ impl Worker {
             {
                 continue;
             }
-            let Ok(observation) = observe(&self.game, seat) else {
+            let Ok(observation) = self.observe_seat(seat) else {
                 continue;
             };
             self.autopilot[index].expire(&observation.view);
@@ -1517,7 +1810,7 @@ impl Worker {
             format!(
                 "mtg-server autopilot\0{}\0{seat}\0{}",
                 self.identity.match_id,
-                canonical(&token)?
+                serde_json::to_string(&token).map_err(|e| e.to_string())?
             )
             .as_bytes(),
         );
@@ -1528,12 +1821,22 @@ impl Worker {
             command: CommandBody::Decision { token, answer },
         };
         Ok(matches!(
-            self.submit(seat, request, Instant::now())?,
+            self.submit_local(seat, request, Instant::now())?,
             SubmissionResult::Accepted { .. }
         ))
     }
     /// The id of the seat's open decision, if any.
     pub fn open_decision(&self, seat: u8) -> Option<mtg_core::DecisionToken> {
+        if let Some((seq, ready)) = &self.cached_ready
+            && *seq == self.head.sequence
+            && let Some(committed) = ready.get(usize::from(seat)).and_then(Option::as_ref)
+        {
+            return committed
+                .decision
+                .as_ref()
+                .filter(|d| d.player.0 == seat)
+                .map(|d| d.id.clone());
+        }
         observe(&self.game, seat)
             .ok()?
             .decision
@@ -1554,8 +1857,12 @@ impl Worker {
             return Err("invalid autopilot seat".into());
         }
         // Setup has no observation yet: the stops wait for the first decision.
-        let observation = observe(&self.game, seat).ok();
-        let open = self.open_decision(seat);
+        let observation = self.observe_seat(seat).ok();
+        let open = observation
+            .as_ref()
+            .and_then(|obs| obs.decision.as_ref())
+            .filter(|d| d.player.0 == seat)
+            .map(|d| d.id.clone());
         // A yield and the answer that takes it are one request. A late
         // answer must not install its yield over the next decision.
         if request.answer.is_some() && request.answer != open {
@@ -1616,7 +1923,7 @@ impl Worker {
     }
     /// The seat's autopilot status after a request; its ask is spent.
     pub fn autopilot_status(&mut self, seat: u8) -> Option<crate::protocol::PilotStatus> {
-        let observation = observe(&self.game, seat).ok();
+        let observation = self.observe_seat(seat).ok();
         let pilot = self.autopilot.get_mut(usize::from(seat))?;
         pilot.asked = None;
         pilot.status(observation.as_ref())
@@ -1635,19 +1942,15 @@ impl Worker {
         {
             std::thread::sleep((last + pace).saturating_duration_since(Instant::now()));
         }
-        let observation = observe(&self.game, seat)?;
-        let token = observation
+        let committed = self.observe_committed_seat(seat)?;
+        let token = committed
             .decision
             .as_ref()
             .ok_or("automated seat lost its decision")?
             .id
             .clone();
         // A seat that keeps answering within one step makes no progress.
-        let at = (
-            seat,
-            observation.view.turn.number,
-            observation.view.turn.step,
-        );
+        let at = (seat, committed.turn_number(), committed.turn_step());
         let run = match self.streak {
             Some((last, run)) if last == at => run + 1,
             _ => 1,
@@ -1662,12 +1965,12 @@ impl Worker {
             format!(
                 "mtg-server automated seat\0{}\0{seat}\0{}",
                 self.identity.match_id,
-                canonical(&token)?
+                serde_json::to_string(&token).map_err(|e| e.to_string())?
             )
             .as_bytes(),
         );
         let seed = u64::from_str_radix(&key[32..48], 16).map_err(|e| e.to_string())?;
-        let answer = seats.decide(seat, &observation, seed);
+        let answer = seats.decide_committed(seat, &committed, seed);
         if let Some(anchor) = self.last_sample {
             self.last_sample = Some(
                 anchor
@@ -1691,7 +1994,7 @@ impl Worker {
         // match pauses. A dry run journals nothing and, like the policy's
         // time, is charged to no seat's clock.
         let searching = Instant::now();
-        let shape = &observation
+        let shape = &committed
             .decision
             .as_ref()
             .ok_or("automated seat lost its decision")?
@@ -1749,7 +2052,7 @@ impl Worker {
                 answer,
             },
         };
-        self.submit(seat, request, Instant::now())
+        self.submit_local(seat, request, Instant::now())
     }
     pub fn clock(
         &mut self,
@@ -1806,6 +2109,7 @@ impl Worker {
             false,
             None,
             None,
+            [false; 4],
         )?;
         self.commit(
             CandidateState {
@@ -2175,6 +2479,7 @@ impl ReplayCursor {
             terminal,
             // A replay knows no animation facts: its views carry no events.
             None,
+            [true; 4],
         )?;
         if execution_updates != record.execution_updates
             || host != record.after_host

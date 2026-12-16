@@ -337,6 +337,18 @@ impl RulesTxn {
         observe_committed(self, viewer, budget)
     }
 
+    /// Returns the viewer's committed observation backed by `StoredPermittedView`
+    /// when the committed fast path applies, or `Ok(None)` when the full query
+    /// builder is needed.
+    #[inline]
+    pub(in crate::engine) fn observe_committed_view(
+        &self,
+        viewer: PlayerId,
+        budget: Budget,
+    ) -> Result<Option<publish::stored_history::CommittedObservation>, QueryRejection> {
+        observe_committed_view(self, viewer, budget)
+    }
+
     #[inline]
     pub fn observe(&self, viewer: PlayerId, budget: Budget) -> QueryResult {
         observe(self, viewer, budget)
@@ -417,6 +429,65 @@ impl RulesTxn {
     }
 }
 
+fn observe_committed_view(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    budget: Budget,
+) -> Result<Option<publish::stored_history::CommittedObservation>, QueryRejection> {
+    if txn.setup_automatic() {
+        return Err(QueryRejection::UnavailableDuringSetup);
+    }
+    if viewer.0 >= 4 {
+        return Err(QueryRejection::InvalidViewer);
+    }
+    if !txn.state.rules.pending_concessions.is_empty() {
+        return Err(QueryRejection::UnsupportedBoundary);
+    }
+    #[cfg(debug_assertions)]
+    let _work = txn.start_work(Query::Observe { viewer })?;
+    if txn.published.is_some()
+        && let Some(row) = txn.state.knowledge.visibility[viewer.0 as usize]
+            .last_view
+            .as_ref()
+        && budget.remaining
+            >= 5 + txn.state.rules.objects.len() as u64
+                + txn.state.rules.stack.len() as u64
+                + row.effects.len() as u64
+        && let Ok(decision) = txn.viewer_decision(viewer)
+    {
+        let decision_context = txn.permitted_decision_context(viewer, decision.as_ref())?;
+        let committed = publish::stored_history::CommittedObservation {
+            view: row.clone(),
+            decision,
+            decision_context,
+            observation_version: crate::formats::OBSERVATION_VERSION,
+        };
+        #[cfg(debug_assertions)]
+        {
+            let QueryResult::Complete(QueryValue::Observation(full)) =
+                txn.resume_work(_work, budget)
+            else {
+                panic!("committed observation exceeded its builder budget or was rejected");
+            };
+            assert_eq!(
+                committed.to_observation(),
+                full,
+                "committed observation differs from full builder"
+            );
+            let mut streamed = Vec::new();
+            committed
+                .write_canonical(&mut streamed)
+                .expect("streamed canonical observation");
+            assert_eq!(
+                streamed,
+                canonical(&full).expect("canonical observation").as_bytes(),
+                "streamed canonical observation differs from canonical()"
+            );
+        }
+        return Ok(Some(committed));
+    }
+    Ok(None)
+}
 fn observe_committed(_txn: &RulesTxn, viewer: PlayerId, budget: Budget) -> QueryResult {
     let work = match _txn.start_work(Query::Observe { viewer }) {
         Ok(work) => work,

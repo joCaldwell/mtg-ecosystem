@@ -186,9 +186,16 @@ impl Broker {
             });
         }
     }
+    #[cfg(test)]
     pub(crate) async fn resume(&self, seat: u8) -> Result<SeatResume, BrokerError> {
         let permit = Self::admit(&self.reader_admission)?;
         self.read_committed(permit, move |reader| reader.read(seat))
+            .await
+    }
+
+    pub(crate) async fn resume_json(&self, seat: u8) -> Result<String, BrokerError> {
+        let permit = Self::admit(&self.reader_admission)?;
+        self.read_committed(permit, move |reader| reader.read_json(seat))
             .await
     }
 
@@ -200,9 +207,9 @@ impl Broker {
     }
 
     /// The operator's supervision read of `seat`: waits for its own reserved permit.
-    pub(crate) async fn supervise(&self, seat: u8) -> Result<SeatResume, BrokerError> {
+    pub(crate) async fn supervise_json(&self, seat: u8) -> Result<String, BrokerError> {
         let permit = Self::reserved(&self.supervisor_admission).await?;
-        self.read_committed(permit, move |reader| reader.read(seat))
+        self.read_committed(permit, move |reader| reader.read_json(seat))
             .await
     }
 
@@ -633,7 +640,7 @@ mod tests {
         // and supervision keeps its own while the lifecycle holds that one.
         assert!(broker.host_resume(0).await.is_ok());
         let host = broker.host_permit().await.unwrap();
-        assert!(broker.supervise(0).await.is_ok());
+        assert!(broker.supervise_json(0).await.is_ok());
         drop(host);
         assert!(broker.queue.lock().unwrap().requests.is_empty());
         drop(permits);
