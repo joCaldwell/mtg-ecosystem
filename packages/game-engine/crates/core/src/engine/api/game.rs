@@ -1,5 +1,11 @@
 //! The game executor, its construction and its read-only accessors.
 use crate::engine::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub(in crate::engine) fn next_identity_token() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 /// Full raw snapshot output receipt, returned only after the caller sink flushes.
 /// Host metadata only; not a snapshot field, schema or semantic State input.
@@ -16,15 +22,16 @@ testkit_fields! {
         pub(in crate::engine) prepared: Arc<Prepared>,
         // Only the sampled-world builder may install anonymous, public history.
         pub(in crate::engine) sampled_history_origin: Option<u64>,
-        // Derived accelerator only, never state: catalog row for each physical
-        // card when this executor was built. Every use rechecks the Oracle ID.
-        pub(in crate::engine) definition_index: Arc<[u32]>,
+        // Derived accelerator only, never state: catalog row and owner for
+        // each physical card when this executor was built (valid while
+        // `state.rules.cards` shares identity with `card_index.cards`).
+        pub(in crate::engine) card_index: state::CardIndex,
         pub(in crate::engine) state: State,
         pub(in crate::engine) trace: TraceEvidence,
         pub(in crate::engine) cast_reversals: u32,
         pub(in crate::engine) stream_buffer: Vec<TraceRecord>,
-        pub(in crate::engine) executor: Arc<()>,
-        pub(in crate::engine) state_token: Arc<()>,
+        pub(in crate::engine) executor: u64,
+        pub(in crate::engine) state_token: u64,
         // Derived from this committed state's handles and rules. A stage starts cold.
         pub(in crate::engine) priority_cache: std::sync::OnceLock<Decision<Rules>>,
         // Private staging scope: nested event batches share the outer rollback.
@@ -52,9 +59,9 @@ testkit_fields! {
 }
 testkit_fields! {
     pub struct ValidatedResponse {
-        pub(in crate::engine) executor: Arc<()>,
+        pub(in crate::engine) executor: u64,
         pub(in crate::engine) revision: u64,
-        pub(in crate::engine) state_token: Arc<()>,
+        pub(in crate::engine) state_token: u64,
         pub(in crate::engine) input: PendingInput,
     }
 }
@@ -193,10 +200,10 @@ impl RulesTxn {
         }
         let state = State {
             rules: RulesState::new(RulesTables {
-                mana_ability_uses: BTreeSet::new(),
-                activation_uses: BTreeSet::new(),
-                trigger_uses: BTreeSet::new(),
-                action_uses: BTreeSet::new(),
+                mana_ability_uses: Shared::default(),
+                activation_uses: Shared::default(),
+                trigger_uses: Shared::default(),
+                action_uses: Shared::default(),
                 tokens: Arc::default(),
                 emblems: Vec::new(),
                 retained_auxiliary_charge: 0,
@@ -263,8 +270,8 @@ impl RulesTxn {
                 turn: TurnState::new(1, prepared.config.initial_turn_step()),
                 original_seating: (0..4).map(PlayerId).collect(),
                 play_permission_uses: std::array::from_fn(|_| vec![]),
-                history: history_query::HistoryLedger::default(),
-                commanders: CommanderLedger::new(),
+                history: Shared::default(),
+                commanders: Shared::new(CommanderLedger::new()),
                 commander_returns: BTreeSet::new(),
                 monarch: None,
                 pending_concessions: vec![],
@@ -286,21 +293,21 @@ impl RulesTxn {
                     .collect(),
             },
             audit: AuditState {
-                external_inputs: History::default(),
-                journal: History::default(),
+                external_inputs: Shared::default(),
+                journal: Shared::default(),
             },
         };
         let mut game = Self {
             opening_library_sizes,
-            definition_index: Self::definition_index(&prepared.catalog, &state.rules.cards),
+            card_index: Self::card_index(&prepared.catalog, &state.rules.cards),
             prepared: Arc::new(prepared),
             sampled_history_origin: None,
             state,
             trace: Self::initial_trace(),
             cast_reversals: 0,
             stream_buffer: Vec::new(),
-            executor: Arc::new(()),
-            state_token: Arc::new(()),
+            executor: next_identity_token(),
+            state_token: next_identity_token(),
             priority_cache: Default::default(),
             in_rule_step: false,
             table_events: None,
@@ -330,13 +337,13 @@ impl RulesTxn {
             opening_library_sizes: self.opening_library_sizes,
             prepared: self.prepared.clone(),
             sampled_history_origin: self.sampled_history_origin,
-            definition_index: self.definition_index.clone(),
+            card_index: self.card_index.clone(),
             state: self.state.clone(),
             trace: self.trace.clone(),
             cast_reversals: self.cast_reversals,
             stream_buffer: Vec::new(),
-            executor: Arc::new(()),
-            state_token: Arc::new(()),
+            executor: next_identity_token(),
+            state_token: next_identity_token(),
             priority_cache: Default::default(),
             in_rule_step: false,
             published: self.published.clone(),

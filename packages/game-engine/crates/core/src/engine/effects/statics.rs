@@ -1656,6 +1656,22 @@ fn static_changes_bound<'a>(
     layer: Layer,
     sources: Option<&'a [CardId]>,
 ) -> Result<Vec<StaticChange<'a, (ability_layers::StaticKey, u32)>>, String> {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let summary = txn.static_summary();
+    if !summary.unresolved {
+        let has_layer = match layer {
+            Layer::Control => summary.layer_control,
+            Layer::Type => summary.layer_type,
+            Layer::Color => summary.layer_color,
+            Layer::Ability => summary.layer_ability,
+            Layer::PowerToughnessSet => summary.layer_pt_set,
+            Layer::PowerToughnessModify => summary.layer_pt_mod,
+            Layer::Copy | Layer::Text => true,
+        };
+        if !has_layer {
+            return Ok(Vec::new());
+        }
+    }
     let Ok(target) = txn.current(target) else {
         return Ok(Vec::new());
     };
@@ -1803,6 +1819,11 @@ fn combat_statics(
     target: ObjectId,
     sources: Option<&[CardId]>,
 ) -> Result<Vec<(ObjectId, CombatRequirement<PlayerId>)>, String> {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.combat_rules {
+        return Ok(vec![]);
+    }
     let Ok(target) = txn.current(target) else {
         return Ok(vec![]);
     };
@@ -1933,6 +1954,11 @@ fn object_activation_ban(
             _ => None,
         })
         .max();
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.activation_prohibitions {
+        return Ok(resolved);
+    }
     let mut rules = txn
         .live_static_rules(txn.battlefield_statics(sources)?, |r| {
             matches!(r, StaticRule::ActivationProhibition(_))
@@ -1965,8 +1991,10 @@ fn player_restrictions(
     player: PlayerId,
     sources: Option<&[CardId]>,
 ) -> Result<Vec<PlayerAction>, String> {
-    let mut actions: Vec<_> = txn
-        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let summary = txn.static_summary();
+    let mut actions: Vec<_> = if summary.unresolved || summary.player_restrictions {
+        txn.live_static_rules(txn.battlefield_statics(sources)?, |r| {
             matches!(r, StaticRule::PlayerRestriction(_))
         })?
         .into_iter()
@@ -1977,7 +2005,10 @@ fn player_restrictions(
             }) if txn.static_player(who, source.controller, player) => Some(action.clone()),
             _ => None,
         })
-        .collect();
+        .collect()
+    } else {
+        Vec::new()
+    };
     // CR 608.2h: an installed rule names the players read as it resolved.
     actions.extend(
         txn.state
@@ -2003,6 +2034,11 @@ fn player_keywords(
     player: PlayerId,
     sources: Option<&[CardId]>,
 ) -> Result<Vec<KeywordAbility>, String> {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.player_keywords {
+        return Ok(vec![]);
+    }
     let objects = txn
         .live_static_rules(txn.battlefield_statics(sources)?, |r| {
             matches!(r, StaticRule::PlayerKeywords { .. })
@@ -2064,6 +2100,10 @@ fn static_land_allowance(
     player: PlayerId,
     total: &mut Quantity,
 ) -> Result<bool, String> {
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.additional_land_plays {
+        return Ok(false);
+    }
     for (source, effect) in txn.battlefield_statics(None)? {
         if let Some(StaticRule::AdditionalLandPlays {
             player: who,
@@ -2286,6 +2326,10 @@ fn static_activation_changes(
     targets: &[ObjectId],
 ) -> Result<(Vec<costs::LockedChange>, bool), String> {
     let target = txn.current(source)?;
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.activation_costs {
+        return Ok((vec![], false));
+    }
     let mut rules = txn
         .live_static_rules(txn.battlefield_statics(None)?, |r| {
             matches!(r, StaticRule::ActivationCost { .. })

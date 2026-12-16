@@ -151,8 +151,8 @@ fn reject_resp(g: &mut Game, player: PlayerId, a: Answer) {
     assert!(g.respond(player, r.id, a).is_err() && g.snapshot().unwrap() == before);
 }
 fn assert_commit_err<T>(g: &mut Game, f: impl FnOnce(&mut Game) -> Result<T, String>) {
-    let (st, tr, tok) = (g.state.clone(), g.trace.clone(), g.state_token.clone());
-    assert!(f(g).is_err() && g.state == st && g.trace == tr && Arc::ptr_eq(&tok, &g.state_token));
+    let (st, tr, tok) = (g.state.clone(), g.trace.clone(), g.state_token);
+    assert!(f(g).is_err() && g.state == st && g.trace == tr && tok == g.state_token);
 }
 fn reject_forged_snaps(g: &Game, muts: &[fn(&mut Snapshot)]) {
     let snap = g.snapshot().unwrap();

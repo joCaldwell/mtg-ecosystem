@@ -1078,8 +1078,17 @@ fn fact_definition<'txn>(
 /// The immutable physical card or generated token definition, which no
 /// copy effect changes. Read only through the doors above.
 fn definition(txn: &RulesTxn, card: CardId) -> Result<&Definition, String> {
-    if let Some(token) = txn.state.rules.tokens.get(&card) {
+    if !txn.state.rules.tokens.is_empty()
+        && card.0 >= txn.state.rules.min_token_id()
+        && let Some(token) = txn.state.rules.tokens.get(&card)
+    {
         return Ok(&token.definition);
+    }
+    if Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards)
+        && let Some(&row) = txn.card_index.data.definitions.get(card.0 as usize)
+        && let Some(definition) = txn.prepared.catalog.definitions.get(row as usize)
+    {
+        return Ok(definition);
     }
     let physical = txn
         .state
@@ -1087,10 +1096,8 @@ fn definition(txn: &RulesTxn, card: CardId) -> Result<&Definition, String> {
         .cards
         .get(&card)
         .ok_or("unknown physical card")?;
-    if let Some(definition) = txn
-        .definition_index
-        .get(card.0 as usize)
-        .and_then(|row| txn.prepared.catalog.definitions.get(*row as usize))
+    if let Some(&row) = txn.card_index.data.definitions.get(card.0 as usize)
+        && let Some(definition) = txn.prepared.catalog.definitions.get(row as usize)
         && definition.oracle_id == physical.oracle_id
     {
         return Ok(definition);

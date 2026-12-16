@@ -325,6 +325,27 @@ impl<O> VisiblePlayer<O> {
         }
         total
     }
+    pub fn convert_ref<T: for<'a> From<&'a O>>(&self) -> VisiblePlayer<T> {
+        VisiblePlayer {
+            monarch: self.monarch,
+            exile: self.exile.iter().map(T::from).collect(),
+            graveyard: self.graveyard.iter().map(T::from).collect(),
+            library_shuffles: self.library_shuffles,
+            temptations: self.temptations.clone(),
+            poison_counters: self.poison_counters.clone(),
+            energy_counters: self.energy_counters.clone(),
+            player: self.player,
+            status: self.status,
+            life: self.life.clone(),
+            mana: self.mana.clone(),
+            restricted_mana: self.restricted_mana.clone(),
+            emptying_mana: self.emptying_mana.clone(),
+            hand_count: self.hand_count,
+            library_count: self.library_count,
+            restrictions: self.restrictions.clone(),
+            keywords: self.keywords.clone(),
+        }
+    }
     pub fn convert<T: for<'a> From<&'a O>>(self) -> VisiblePlayer<T> {
         VisiblePlayer {
             monarch: self.monarch,
@@ -544,6 +565,54 @@ impl<H, E> VisibleObject<H, E> {
             controller: self.controller,
             zone: self.zone,
             designations: self.designations,
+            tapped: self.tapped,
+        }
+    }
+    pub fn map_handles_ref<T, F>(
+        &self,
+        mut convert: impl FnMut(&H) -> T,
+        mut effect: impl FnMut(&E) -> F,
+    ) -> VisibleObject<T, F> {
+        VisibleObject {
+            faces: self.faces.clone(),
+            face_down: self.face_down,
+            exiled_by: self.exiled_by.as_ref().map(&mut convert),
+            exile_permission: self.exile_permission,
+            phased_out: self.phased_out,
+            entry_selection: self.entry_selection.clone(),
+            entered_this_turn: self.entered_this_turn,
+            mana_ability_used: self.mana_ability_used,
+            attached_to: self.attached_to.as_ref().map(&mut convert),
+            attached_player: self.attached_player,
+            attachments: self.attachments.iter().map(&mut convert).collect(),
+            keywords: self.keywords.clone(),
+            keyword_changes: self.keyword_changes.clone(),
+            granted_abilities: self
+                .granted_abilities
+                .iter()
+                .map(|a| a.map_handles_ref(&mut convert, &mut effect))
+                .collect(),
+            statics: self.statics.clone(),
+            gained_abilities: self.gained_abilities.clone(),
+            copy_exceptions: self.copy_exceptions.clone(),
+            restrictions: self.restrictions.clone(),
+            activation_ban: self.activation_ban,
+            token: self.token.clone(),
+            plus_one_counters: self.plus_one_counters.clone(),
+            loyalty_counters: self.loyalty_counters.clone(),
+            loyalty_used_this_turn: self.loyalty_used_this_turn,
+            counters: self.counters.clone(),
+            characteristics: self.characteristics.clone(),
+            names: self.names.clone(),
+            marked_damage: self.marked_damage.clone(),
+            attack_ready: self.attack_ready,
+            handle: convert(&self.handle),
+            oracle_id: self.oracle_id.clone(),
+            copied_oracle_id: self.copied_oracle_id.clone(),
+            owner: self.owner,
+            controller: self.controller,
+            zone: self.zone,
+            designations: self.designations.clone(),
             tapped: self.tapped,
         }
     }
@@ -1699,6 +1768,32 @@ impl<O, E> GrantedAbilityId<O, E> {
             },
         }
     }
+    pub fn map_handles_ref<T, F>(
+        &self,
+        convert: impl FnOnce(&O) -> T,
+        effect: impl FnOnce(&E) -> F,
+    ) -> GrantedAbilityId<T, F> {
+        match self {
+            Self::Static {
+                grantor,
+                static_ability,
+                change,
+            } => GrantedAbilityId::Static {
+                grantor: convert(grantor),
+                static_ability: *static_ability,
+                change: *change,
+            },
+            Self::Effect {
+                effect: id,
+                step,
+                change,
+            } => GrantedAbilityId::Effect {
+                effect: effect(id),
+                step: *step,
+                change: *change,
+            },
+        }
+    }
     pub fn try_map_handles<T, F, X>(
         self,
         convert: impl FnOnce(O) -> Result<T, X>,
@@ -1762,6 +1857,17 @@ impl<O, E> VisibleGrantedAbility<O, E> {
             id: self.id.map_handles(convert, effect),
             ability: self.ability,
             text: self.text,
+        }
+    }
+    pub fn map_handles_ref<T, F>(
+        &self,
+        convert: impl FnOnce(&O) -> T,
+        effect: impl FnOnce(&E) -> F,
+    ) -> VisibleGrantedAbility<T, F> {
+        VisibleGrantedAbility {
+            id: self.id.map_handles_ref(convert, effect),
+            ability: self.ability.clone(),
+            text: self.text.clone(),
         }
     }
 }

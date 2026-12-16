@@ -92,9 +92,13 @@ fn reject_simultaneous_timestamp_order(txn: &RulesTxn) -> Result<(), String> {
         return Err(REJECT.into());
     }
     let alive = txn.alive_removals(None)?;
-    if alive.is_empty()
-        && !txn.any_static_change(None, |c| matches!(c, Change::RemoveKeywords { .. }))
-    {
+    let summary = txn.static_summary();
+    let has_remove_keywords = if !summary.unresolved {
+        summary.remove_keywords
+    } else {
+        txn.any_static_change(None, |c| matches!(c, Change::RemoveKeywords { .. }))
+    };
+    if alive.is_empty() && !has_remove_keywords {
         return Ok(());
     }
     // CR 613.7m: one rank at one timestamp is one controller's tie.

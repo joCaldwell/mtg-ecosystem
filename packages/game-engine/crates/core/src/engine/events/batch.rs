@@ -1238,7 +1238,7 @@ fn commit_batch_inner(
     match staged.apply_batch(cause, group, before, batch_id, next_batch, authority) {
         Ok(result) => {
             txn.commit_staged_state(staged);
-            txn.state_token = Arc::new(());
+            txn.state_token = crate::engine::next_identity_token();
             Ok(result)
         }
         Err(error) => {
@@ -1284,7 +1284,7 @@ fn apply_batch(
     txn.record_evidence(EvidenceRecord::Batch {
         batch: Box::new(result.clone()),
     })?;
-    txn.state_token = Arc::new(());
+    txn.state_token = crate::engine::next_identity_token();
     Ok(result)
 }
 

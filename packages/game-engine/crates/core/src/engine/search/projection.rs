@@ -365,7 +365,7 @@ impl SampledWorldProjection {
         let rules = game.rules_mut();
         rules.next_batch_id = next_batch_id;
         rules.next_stack_id = next_stack_id;
-        rules.history = ledger;
+        rules.history = ledger.into();
         Ok(())
     }
 }

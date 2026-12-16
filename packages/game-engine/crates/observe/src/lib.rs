@@ -210,8 +210,14 @@ pub fn encode(
             g[19 + color(c)] = int(&q);
         }
     } else if let Some(p) = v.players.iter().find(|p| p.player == v.viewer) {
-        for (c, q) in p.mana_total() {
-            g[19 + color(c)] = int(&q);
+        if p.restricted_mana.is_empty() {
+            for (c, q) in &p.mana {
+                g[19 + color(*c)] = int(q);
+            }
+        } else {
+            for (c, q) in p.mana_total() {
+                g[19 + color(c)] = int(&q);
+            }
         }
     }
     g[26] = v.setup.as_ref().map_or(0, |s| match s.phase {
@@ -229,14 +235,21 @@ pub fn encode(
         ]);
         // CR 106.4a-b, 106.6: columns 4-9 hold the whole public pool and column
         // 19 the part of it that is restricted.
-        for (c, q) in p.mana_total() {
-            row[4 + color(c)] = int(&q);
+        if p.restricted_mana.is_empty() {
+            for (c, q) in &p.mana {
+                row[4 + color(*c)] = int(q);
+            }
+            row[19] = 0;
+        } else {
+            for (c, q) in p.mana_total() {
+                row[4 + color(c)] = int(&q);
+            }
+            let mut restricted = Quantity::zero();
+            for unit in &p.restricted_mana {
+                restricted.add(&unit.amount);
+            }
+            row[19] = int(&restricted);
         }
-        let mut restricted = Quantity::zero();
-        for unit in &p.restricted_mana {
-            restricted.add(&unit.amount);
-        }
-        row[19] = int(&restricted);
         row[20] = int(&p.temptations);
         row[10] = p.status as i32;
         for cmd in &v.commanders {
@@ -249,13 +262,27 @@ pub fn encode(
             }
         }
     }
-    let objects: HashMap<_, _> = v
+    let objects_sorted = v
         .objects
-        .iter()
-        .enumerate()
-        .map(|(i, o)| (o.handle.0.as_str(), i as i32))
-        .collect();
-    let object = |h: &ObjectHandle| objects.get(h.0.as_str()).copied().unwrap_or(-1);
+        .windows(2)
+        .all(|pair| pair[0].handle.0 < pair[1].handle.0);
+    let objects_map: Option<HashMap<&str, i32>> = (!objects_sorted).then(|| {
+        v.objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| (o.handle.0.as_str(), i as i32))
+            .collect()
+    });
+    let object_index = |handle: &str| -> Option<usize> {
+        if let Some(map) = &objects_map {
+            map.get(handle).map(|&i| i as usize)
+        } else {
+            v.objects
+                .binary_search_by(|o| o.handle.0.as_str().cmp(handle))
+                .ok()
+        }
+    };
+    let object = |h: &ObjectHandle| object_index(h.0.as_str()).map_or(-1, |i| i as i32);
     for (i, o) in v.objects.iter().enumerate() {
         r.ent_mask[i] = 1;
         let row = &mut r.ent_int[i];
@@ -322,12 +349,12 @@ pub fn encode(
         }
     }
     let base = v.objects.len();
-    let stack: HashMap<_, _> = v
-        .stack
-        .iter()
-        .enumerate()
-        .filter_map(|(i, s)| s.handle.as_ref().map(|h| (h.0.as_str(), (base + i) as i32)))
-        .collect();
+    let stack_index = |handle: &str| -> i32 {
+        v.stack
+            .iter()
+            .position(|s| s.handle.as_ref().is_some_and(|h| h.0 == handle))
+            .map_or(-1, |i| (base + i) as i32)
+    };
     for (j, s) in v.stack.iter().enumerate() {
         let i = base + j;
         r.ent_mask[i] = 1;
@@ -335,8 +362,8 @@ pub fn encode(
         let source = s
             .spell
             .as_ref()
-            .and_then(|h| objects.get(h.0.as_str()))
-            .map(|&x| &v.objects[x as usize]);
+            .and_then(|h| object_index(h.0.as_str()))
+            .map(|x| &v.objects[x]);
         let id = source
             .map(|o| o.oracle_id.as_str())
             .or_else(|| s.ability.as_ref().map(|a| a.oracle_id.as_str()))
@@ -356,12 +383,11 @@ pub fn encode(
                 VisibleEntityTarget::Object { object: t } => t.current.as_ref().map_or(-1, object),
                 _ => -1,
             }))
-            .chain(s.stack_targets.iter().map(|t| {
-                t.current
-                    .as_ref()
-                    .and_then(|h| stack.get(h.0.as_str()).copied())
-                    .unwrap_or(-1)
-            }));
+            .chain(
+                s.stack_targets
+                    .iter()
+                    .map(|t| t.current.as_ref().map_or(-1, |h| stack_index(h.0.as_str()))),
+            );
         for (field, value) in row[8..].iter_mut().zip(targets) {
             *field = value
         }
@@ -418,9 +444,7 @@ pub fn encode(
             | Candidate::Replacement {
                 choice: ReplacementOption::Source { object: h },
             } => (0, object(h), -1, 0, 0),
-            Candidate::Stack { stack: h } => {
-                (15, stack.get(h.0.as_str()).copied().unwrap_or(-1), -1, 0, 0)
-            }
+            Candidate::Stack { stack: h } => (15, stack_index(h.0.as_str()), -1, 0, 0),
             Candidate::Player { player } => (1, -1, relative(*player), 0, 0),
             Candidate::Trigger { .. } => (2, -1, -1, 0, 0),
             Candidate::Replacement {

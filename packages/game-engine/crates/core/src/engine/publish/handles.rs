@@ -70,6 +70,48 @@ impl<const KIND: u8> HandleId<KIND> {
         Self::parse_issued(text)
             .unwrap_or_else(|| Self(Representation::Text(Arc::new(text.to_owned()))))
     }
+    #[inline]
+    fn format_issued(bits: u64, buf: &mut [u8; 40]) -> &str {
+        let mut len = 0usize;
+        if bits & 4 != 0 {
+            let prefix = b"hypothesis-v1:";
+            buf[..prefix.len()].copy_from_slice(prefix);
+            len = prefix.len();
+        }
+        buf[len] = b'v';
+        buf[len + 1] = b'0' + (bits & 3) as u8;
+        buf[len + 2] = b'-';
+        buf[len + 3] = KIND;
+        len += 4;
+        let mut serial = bits >> 3;
+        let mut digits = [0u8; 20];
+        let mut d = 0usize;
+        loop {
+            digits[d] = b'0' + (serial % 10) as u8;
+            d += 1;
+            serial /= 10;
+            if serial == 0 {
+                break;
+            }
+        }
+        while d > 0 {
+            d -= 1;
+            buf[len] = digits[d];
+            len += 1;
+        }
+        std::str::from_utf8(&buf[..len]).expect("ascii handle")
+    }
+
+    #[inline]
+    pub(crate) fn to_public_string(&self) -> String {
+        match &self.0 {
+            Representation::Text(text) => text.as_ref().clone(),
+            Representation::Issued(bits) => {
+                let mut buf = [0u8; 40];
+                Self::format_issued(*bits, &mut buf).to_owned()
+            }
+        }
+    }
 }
 
 impl<const KIND: u8> fmt::Display for HandleId<KIND> {
@@ -118,7 +160,13 @@ impl<const KIND: u8> PartialOrd for HandleId<KIND> {
 }
 impl<const KIND: u8> Serialize for HandleId<KIND> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
+        match &self.0 {
+            Representation::Text(text) => serializer.serialize_str(text),
+            Representation::Issued(bits) => {
+                let mut buf = [0u8; 40];
+                serializer.serialize_str(Self::format_issued(*bits, &mut buf))
+            }
+        }
     }
 }
 impl<'de, const KIND: u8> Deserialize<'de> for HandleId<KIND> {
@@ -135,8 +183,9 @@ impl<const KIND: u8> From<&str> for HandleId<KIND> {
 macro_rules! boundary_handle {
     ($kind:literal, $public:ty) => {
         impl From<&HandleId<$kind>> for $public {
+            #[inline]
             fn from(id: &HandleId<$kind>) -> Self {
-                Self(id.to_string())
+                Self(id.to_public_string())
             }
         }
         impl From<&$public> for HandleId<$kind> {

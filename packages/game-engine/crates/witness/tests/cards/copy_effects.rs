@@ -63,6 +63,8 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
     check(&g, "kw 2=-");
     exec(&mut g, "act 0; t 11; pay 3..=4; settle; restore; recover");
     check(&g, "kw 2=flying");
+    exec(&mut g, "next_turn");
+    check(&g, "kw 2=-");
 
     // Thespian's Stage copies Mountain keeping gained ability; Mirror copies Stage then uses gained ability to copy Island; Relm's Sketching token copy keeps Mountain & taps for {R}.
     let mut g = game();

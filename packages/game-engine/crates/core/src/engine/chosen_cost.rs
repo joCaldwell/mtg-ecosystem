@@ -18,6 +18,12 @@ pub(in crate::engine) struct PaidObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attack: Option<PaidAttack>,
 }
+impl PaidObject {
+    #[inline]
+    pub(in crate::engine) fn is_revealed(&self) -> bool {
+        self.outcome == CostOutcome::Revealed
+    }
+}
 
 /// CR 506.4, 702.49c: the combat record of an attacking creature just
 /// before a cost removed it from combat, read by "attacking the same".

@@ -18,7 +18,7 @@ use std::{
 };
 
 /// Rows per chunk. A write clones one chunk of this many rows.
-pub const OBJECT_CHUNK: usize = 32;
+pub const OBJECT_CHUNK: usize = 8;
 
 type Chunk = [Option<Object>; OBJECT_CHUNK];
 
@@ -27,7 +27,7 @@ type Chunk = [Option<Object>; OBJECT_CHUNK];
 /// dense from their own base, so both runs stay compact.
 #[derive(Clone, Default)]
 pub struct ObjectTable {
-    chunks: Vec<(u32, Arc<Chunk>)>,
+    chunks: crate::engine::state::Shared<Vec<(u32, Arc<Chunk>)>>,
     len: usize,
 }
 
@@ -64,10 +64,9 @@ impl ObjectTable {
     pub fn get_mut(&mut self, card: &CardId) -> Option<&mut Object> {
         let (chunk, offset) = slot(*card);
         let position = self.position(chunk).ok()?;
-        let chunk = &mut self.chunks[position].1;
-        // An absent row must not unshare its chunk.
-        chunk[offset].as_ref()?;
-        Arc::make_mut(chunk)[offset].as_mut()
+        // An absent row must not unshare the chunk table or chunk.
+        self.chunks[position].1[offset].as_ref()?;
+        Arc::make_mut(&mut self.chunks[position].1)[offset].as_mut()
     }
     pub fn insert(&mut self, card: CardId, object: Object) -> Option<Object> {
         let (chunk, offset) = slot(card);
@@ -88,9 +87,8 @@ impl ObjectTable {
     pub fn remove(&mut self, card: &CardId) -> Option<Object> {
         let (chunk, offset) = slot(*card);
         let position = self.position(chunk).ok()?;
-        let chunk = &mut self.chunks[position].1;
-        chunk[offset].as_ref()?;
-        let previous = Arc::make_mut(chunk)[offset].take();
+        self.chunks[position].1[offset].as_ref()?;
+        let previous = Arc::make_mut(&mut self.chunks[position].1)[offset].take();
         self.len -= 1;
         previous
     }
@@ -158,7 +156,10 @@ impl ObjectTable {
         before: &Self,
     ) -> std::collections::BTreeSet<CardId> {
         let mut changed = std::collections::BTreeSet::new();
-        for (number, chunk) in &self.chunks {
+        if crate::engine::state::Shared::same(&self.chunks, &before.chunks) {
+            return changed;
+        }
+        for (number, chunk) in self.chunks.iter() {
             let old = before.position(*number).ok().map(|i| &before.chunks[i].1);
             if old.is_some_and(|old| Arc::ptr_eq(chunk, old)) {
                 continue;
@@ -169,7 +170,7 @@ impl ObjectTable {
                 }
             }
         }
-        for (number, old) in &before.chunks {
+        for (number, old) in before.chunks.iter() {
             if self.position(*number).is_err() {
                 for (offset, row) in old.iter().enumerate() {
                     if row.is_some() {
@@ -183,12 +184,13 @@ impl ObjectTable {
 
     /// True when both tables share every chunk: no row can differ.
     pub fn shares_rows(&self, other: &Self) -> bool {
-        self.chunks.len() == other.chunks.len()
-            && self
-                .chunks
-                .iter()
-                .zip(&other.chunks)
-                .all(|(a, b)| a.0 == b.0 && Arc::ptr_eq(&a.1, &b.1))
+        crate::engine::state::Shared::same(&self.chunks, &other.chunks)
+            || (self.chunks.len() == other.chunks.len()
+                && self
+                    .chunks
+                    .iter()
+                    .zip(other.chunks.iter())
+                    .all(|(a, b)| a.0 == b.0 && Arc::ptr_eq(&a.1, &b.1)))
     }
 }
 

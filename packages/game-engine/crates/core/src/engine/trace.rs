@@ -129,7 +129,7 @@ fn record_event(txn: &mut RulesTxn, event: Event) -> Result<(), String> {
 }
 fn record_evidence(txn: &mut RulesTxn, record: EvidenceRecord) -> Result<(), String> {
     let sequence = txn.state.rules.next_event_sequence;
-    txn.rules_mut().next_event_sequence = sequence
+    txn.rules_mut_preserving_layers().next_event_sequence = sequence
         .checked_add(1)
         .ok_or("event sequence resource limit")?;
     let entry = TraceRecord {
@@ -164,7 +164,7 @@ fn record_evidence(txn: &mut RulesTxn, record: EvidenceRecord) -> Result<(), Str
         verification.records = txn.state.rules.next_event_sequence;
         bytes.len() - start
     };
-    txn.rules_mut().retained_auxiliary_charge = txn
+    txn.rules_mut_preserving_layers().retained_auxiliary_charge = txn
         .state
         .rules
         .retained_auxiliary_charge

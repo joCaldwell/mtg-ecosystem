@@ -26,6 +26,21 @@ pub(in crate::engine) fn spell_program<'a>(
         .ok_or_else(|| "missing spell program".into())
 }
 
+pub(in crate::engine) const CARD_INDEX_LIMIT: usize = 1 << 16;
+
+/// Dense derived index over physical deck cards (`card.0 < CARD_INDEX_LIMIT`).
+/// Valid whenever `Arc::ptr_eq(&state.rules.cards, &card_index.cards)`.
+#[derive(Clone)]
+pub struct CardIndex {
+    pub(in crate::engine) cards: Arc<BTreeMap<CardId, Card>>,
+    pub(in crate::engine) data: Arc<CardIndexData>,
+}
+
+pub(in crate::engine) struct CardIndexData {
+    pub(in crate::engine) definitions: Box<[u32]>,
+    pub(in crate::engine) owners: Box<[Option<PlayerId>]>,
+}
+
 impl RulesTxn {
     #[inline]
     pub(crate) fn history_charge(&self) -> Result<usize, String> {
@@ -38,14 +53,19 @@ impl RulesTxn {
     }
 
     // Dense by CardId. The row is whatever the catalog lookup itself returns, so
-    // a hit below is that same lookup's answer while the Oracle IDs still agree.
+    // a hit is exact whenever `state.rules.cards` shares identity with `cards`.
     // Generated token IDs and untrusted oversized IDs stay on the lookup path.
     #[inline]
-    pub(in crate::engine) fn definition_index(
+    pub(in crate::engine) fn card_index(
         catalog: &Catalog,
-        cards: &BTreeMap<CardId, Card>,
-    ) -> Arc<[u32]> {
-        definition_index(catalog, cards)
+        cards: &Arc<BTreeMap<CardId, Card>>,
+    ) -> CardIndex {
+        card_index(catalog, cards)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn card_owner(&self, card: CardId) -> Option<PlayerId> {
+        card_owner(self, card)
     }
 
     #[inline]
@@ -168,20 +188,21 @@ fn check_history_capacity(txn: &mut RulesTxn) -> Result<(), RuleError> {
     }
     Ok(())
 }
-fn definition_index(catalog: &Catalog, cards: &BTreeMap<CardId, Card>) -> Arc<[u32]> {
-    pub(in crate::engine) const LIMIT: usize = 1 << 16;
+fn card_index(catalog: &Catalog, cards: &Arc<BTreeMap<CardId, Card>>) -> CardIndex {
     let len = cards
         .keys()
         .rev()
         .map(|card| card.0 as usize)
-        .find(|card| *card < LIMIT)
+        .find(|card| *card < CARD_INDEX_LIMIT)
         .map_or(0, |card| card + 1);
-    let mut index = vec![u32::MAX; len];
+    let mut definitions = vec![u32::MAX; len];
+    let mut owners = vec![None; len];
     let mut rows = BTreeMap::<&str, u32>::new();
-    for (card, physical) in cards {
-        let Some(slot) = index.get_mut(card.0 as usize) else {
+    for (card, physical) in cards.iter() {
+        let Some(slot) = definitions.get_mut(card.0 as usize) else {
             continue;
         };
+        owners[card.0 as usize] = Some(physical.owner);
         *slot = *rows.entry(&physical.oracle_id).or_insert_with(|| {
             catalog
                 .definition_by_oracle_id(&physical.oracle_id)
@@ -195,7 +216,21 @@ fn definition_index(catalog: &Catalog, cards: &BTreeMap<CardId, Card>) -> Arc<[u
                 .unwrap_or(u32::MAX)
         });
     }
-    index.into()
+    CardIndex {
+        cards: cards.clone(),
+        data: Arc::new(CardIndexData {
+            definitions: definitions.into_boxed_slice(),
+            owners: owners.into_boxed_slice(),
+        }),
+    }
+}
+fn card_owner(txn: &RulesTxn, card: CardId) -> Option<PlayerId> {
+    if Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards)
+        && let Some(&owner) = txn.card_index.data.owners.get(card.0 as usize)
+    {
+        return owner;
+    }
+    txn.state.rules.cards.get(&card).map(|c| c.owner)
 }
 fn current(txn: &RulesTxn, id: ObjectId) -> Result<&Object, RuleError> {
     txn.state

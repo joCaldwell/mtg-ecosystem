@@ -665,6 +665,7 @@ fn insert_token_definition(
     controller: PlayerId,
     identity: TokenIdentity,
 ) {
+    let shared_before = Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards);
     Arc::make_mut(&mut txn.rules_mut().cards).insert(
         card,
         Card {
@@ -672,6 +673,9 @@ fn insert_token_definition(
             oracle_id: identity.definition.oracle_id.clone(),
         },
     );
+    if shared_before && (card.0 as usize) >= state::CARD_INDEX_LIMIT {
+        txn.card_index.cards = txn.state.rules.cards.clone();
+    }
     Arc::make_mut(&mut txn.rules_mut().tokens).insert(card, identity);
 }
 fn token_face_admitted(txn: &RulesTxn, id: ObjectId) -> bool {
