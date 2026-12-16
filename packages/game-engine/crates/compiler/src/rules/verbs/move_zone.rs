@@ -85,7 +85,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if decided_by.is_some() {
         return Err(step("move-zone", "optional"));
     }
-    let (counters, attacking) = entry_modifiers(entry.as_deref())?;
+    let (counters, attacking) = entry_modifiers(cx, entry.as_deref())?;
     if (!counters.is_empty() || attacking.is_some())
         && !library::zone_is(to, ast::Zone::Battlefield, None, None)
     {
@@ -449,13 +449,13 @@ fn owner_return(
 /// battlefield (tapped, with entry counters or attacking, CR 508.4), to the
 /// top or bottom of its owner's library, or to its owner's hand.
 fn own_card_destination(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     to: &ast::ZoneRef,
     tapped: bool,
     entry: Option<&ast::BattlefieldEntryModifiers>,
 ) -> Result<Destination, Failure> {
     if library::zone_is(to, ast::Zone::Battlefield, None, None) {
-        let (counters, attacking) = entry_modifiers(entry)?;
+        let (counters, attacking) = entry_modifiers(cx, entry)?;
         return Ok(Destination::Battlefield {
             face_down: false,
             controller: PlayerExpr::you(cx.context),
@@ -583,10 +583,9 @@ pub(super) fn chosen(
 }
 
 /// CR 122.6, 614.1c: the counters a battlefield move gives its entrant.
-/// CR 508.4: "attacking" with no defender puts it onto the battlefield
-/// attacking a defender its controller chooses as it enters; a printed
-/// defender rejects by name. Every other entry modifier stays refused.
+/// CR 508.4: the controller chooses freely unless the effect names a defender.
 fn entry_modifiers(
+    cx: &mut StepCx<'_>,
     entry: Option<&ast::BattlefieldEntryModifiers>,
 ) -> Result<(Vec<kir::EntryCounter>, Option<kir::AttackEntry>), Failure> {
     let Some(entry) = entry else {
@@ -608,8 +607,15 @@ fn entry_modifiers(
         Some(ast::BattlefieldEntryModifiersAttacking::Choice(_)) => {
             Some(kir::AttackEntry::Chosen { player: None })
         }
-        Some(ast::BattlefieldEntryModifiersAttacking::Defender(_)) => {
-            return Err(step("move-zone", "entry_attacking_defender"));
+        Some(ast::BattlefieldEntryModifiersAttacking::Defender(named)) => {
+            let unsupported = || step("move-zone", "entry_attacking_defender");
+            let ast::AmountCounterCountOn::PlayerRef(who) = named.defender.as_ref() else {
+                return Err(unsupported());
+            };
+            Some(
+                combat::entry_defender(cx, who, named.or_planeswalker_they_control.is_some())
+                    .ok_or_else(unsupported)?,
+            )
         }
     };
     let counters = match counters {

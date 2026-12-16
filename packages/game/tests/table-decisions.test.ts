@@ -258,6 +258,16 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
   assert.equal(stagedOrder(orderTop(['l1', 'l2']), layout.staged(placed)), null);
 });
 
+test('separating five revealed cards into two piles: all start in pile 2, and pile 1 is the pick', () => {
+  const objects = ['r1', 'r2', 'r3', 'r4', 'r5'].map((object) => ({ candidate: 'object' as const, object }));
+  const split: Decision = { reason: { reason: 'choose_inspected' }, player: 1, token: 'f', candidates: objects,
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2, 3, 4], min: 0, max: 5, repeat: false }], rules: [] } };
+  const layout = libraryLayout(split, () => true, () => false, () => true, true)!;
+  assert.ok(layout.mode === 'arrange' && layout.piles);
+  assert.deepEqual(layout.start, { pile1: [], pile2: ['r1', 'r2', 'r3', 'r4', 'r5'] });
+  assert.deepEqual(tableAnswer(split, layout.draft({ pile1: ['r5', 'r1'], pile2: ['r2', 'r3', 'r4'] })), { answer: 'pick', picks: [[0, 4]] });
+});
+
 test('a small pick among cards in piles (Seed of Hope\'s milled cards) shows on the stage, offering only what core allows', () => {
   const seed = { reason: { reason: 'resolve_entity_choice' }, player: 0, token: 'p', candidates: [{ candidate: 'object', object: 'g1' }, { candidate: 'object', object: 'g2' }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [1], min: 0, max: 1, repeat: false }], rules: [] } } as unknown as Decision;

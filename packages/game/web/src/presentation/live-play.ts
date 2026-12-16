@@ -574,6 +574,10 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const named = card?.faces.filter((f) => object.names?.includes(f.name));
   const face = active !== null ? card?.faces.find((f) => f.name === active)
     : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
+  // CR 707.9b: colours a copy exception sets (eternalize, embalm) are not
+  // the printing's: the face carries them as an indicator, as they are now.
+  const set = object.copy_exceptions?.flatMap((e) => e.exception === 'colors' ? [e.colors] : [])[0];
+  const recolored = set ? c?.colors ?? set : [];
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
     name: own ? object.token?.name ?? f.name : f.name,
     image: f.image_url ? images(f.image_url, object.zone.zone) : null,
@@ -584,6 +588,7 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
       : f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,
     stats: own ? stats : null,
+    ...(own && recolored.length ? { colors: recolored } : {}),
   });
   const tokenText = object.token ? keywordText(object.token.keywords) : null;
   if (!face || !card) return { face: { name: object.token?.name ?? active ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };

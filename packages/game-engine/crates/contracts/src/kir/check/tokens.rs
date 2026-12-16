@@ -187,20 +187,22 @@ impl Walk<'_, '_> {
                     },
             }) => Ok(()),
             Some(AttackEntry::SameAs { .. }) => unaudited("attack like"),
-            Some(AttackEntry::Chosen {
-                player: Some(Ref::BoundVar { id }),
-            }) if self.player_group == Some(*id) => Ok(()),
-            Some(AttackEntry::Chosen { .. }) => unaudited("entry defender outside player group"),
-            Some(AttackEntry::Player { player }) => {
-                let player = PlayerExpr::Is { who: *player };
+            Some(
+                AttackEntry::Chosen {
+                    player: Some(player),
+                }
+                | AttackEntry::Player { player },
+            ) => {
+                let fixed = matches!(attacking, Some(AttackEntry::Player { .. }));
                 match player {
-                    PlayerExpr::Is {
-                        who: Ref::BoundVar { id },
-                    } if self.player_group == Some(id) => Ok(()),
-                    PlayerExpr::Is {
-                        who: Ref::Target { .. },
-                    } => Ok(()),
-                    ref player if self.supplies_event_player(player) => Ok(()),
+                    Ref::BoundVar { id } if self.player_group == Some(*id) => Ok(()),
+                    Ref::Target { .. } if fixed => Ok(()),
+                    Ref::EventPlayer { role }
+                        if (fixed || *role == EventPlayerRole::DefendingPlayer)
+                            && self.supplies_event_player(&PlayerExpr::Is { who: *player }) =>
+                    {
+                        Ok(())
+                    }
                     _ => unaudited("attack defender"),
                 }
             }

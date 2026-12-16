@@ -3,7 +3,7 @@
 //! Freeze instruction allocations, then place all surviving amounts in one
 //! batch. Resolving effects and bound payments share placement settlement.
 use super::*;
-use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerExpr};
+use mtg_contracts::kir::{CounterKind, PlayerCounterKind};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +39,20 @@ pub struct CounterPlacementTransaction {
     pub kernel: Option<FrameLink>,
 }
 impl CounterPlacementTransaction {
+    fn resume(&self) -> Result<FrameLink, String> {
+        self.kernel.ok_or("missing counter placement task".into())
+    }
+
+    pub(super) fn matches_award(
+        &self,
+        players: &[PlayerId],
+        counter: PlayerCounterKind,
+        amount: &Quantity,
+    ) -> bool {
+        self.members.is_empty()
+            && self.players == player_counter_recipients(players, counter, amount)
+    }
+
     pub(super) fn has_players(&self) -> bool {
         !self.players.is_empty()
     }
@@ -111,7 +125,7 @@ impl RulesTxn {
         members: Vec<CounterPlacementMember>,
         players: Vec<PlayerCounterPlacement>,
         cause: BatchCause,
-        kernel: Option<FrameLink>,
+        kernel: FrameLink,
     ) -> Result<(), String> {
         begin_counter_transaction(self, frame, members, players, cause, kernel)
     }
@@ -210,29 +224,13 @@ impl RulesTxn {
     #[inline]
     pub(super) fn give_counters(
         &mut self,
-        frame: Resolving,
-        player: &PlayerExpr,
-        counter: PlayerCounterKind,
-        amount: &mtg_contracts::kir::Amount,
-        source_block: u32,
-    ) -> Result<(), String> {
-        give_counters(self, frame, player, counter, amount, source_block)
-    }
-
-    #[inline]
-    fn player_counter_recipients(
-        &self,
-        frame: &Resolving,
-        player: &PlayerExpr,
+        players: &[PlayerId],
         counter: PlayerCounterKind,
         amount: &Quantity,
-    ) -> Result<Vec<PlayerCounterPlacement>, String> {
-        player_counter_recipients(self, frame, player, counter, amount)
-    }
-
-    #[inline]
-    fn counter_instruction<'a>(&'a self, frame: &'a Resolving) -> Result<&'a Instruction, String> {
-        counter_instruction(self, frame)
+        cause: BatchCause,
+        kernel: FrameLink,
+    ) -> Result<(), String> {
+        give_counters(self, players, counter, amount, cause, kernel)
     }
 
     #[inline]
@@ -269,16 +267,6 @@ impl RulesTxn {
         actuals: impl IntoIterator<Item = &'a Actual>,
     ) -> Result<(), String> {
         finish_counter_batch(self, occurrences, actuals)
-    }
-
-    #[inline]
-    fn finish_counter_placement<'a>(
-        &mut self,
-        frame: Resolving,
-        kernel: Option<FrameLink>,
-        actuals: impl IntoIterator<Item = &'a Actual>,
-    ) -> Result<(), String> {
-        finish_counter_placement(self, frame, kernel, actuals)
     }
 
     #[inline]
@@ -426,7 +414,7 @@ fn begin_kernel_counter_placements(
     cause: BatchCause,
     kernel: FrameLink,
 ) -> Result<(), String> {
-    txn.begin_counter_transaction(frame, members, vec![], cause, Some(kernel))
+    txn.begin_counter_transaction(frame, members, vec![], cause, kernel)
 }
 
 /// CR 122.6, 608.2c: the members of one multi-part placement. Each
@@ -474,16 +462,13 @@ fn begin_counter_transaction(
     members: Vec<CounterPlacementMember>,
     players: Vec<PlayerCounterPlacement>,
     cause: BatchCause,
-    kernel: Option<FrameLink>,
+    kernel: FrameLink,
 ) -> Result<(), String> {
-    let action = match kernel.map(|k| txn.saved_frame(k)).transpose()? {
-        Some(Frame::Kernel { task }) => task.placement_action().cloned().map(Box::new),
-        _ => None,
+    let Frame::Kernel { task } = txn.saved_frame(kernel)? else {
+        return Err("missing counter placement task".into());
     };
-    let transfer = match kernel.map(|k| txn.saved_frame(k)).transpose()? {
-        Some(Frame::Kernel { task }) => task.pending_transfer().cloned().map(Box::new),
-        _ => None,
-    };
+    let action = task.placement_action().cloned().map(Box::new);
+    let transfer = task.pending_transfer().cloned().map(Box::new);
     let transaction = CounterPlacementTransaction {
         transfer,
         action,
@@ -491,11 +476,11 @@ fn begin_counter_transaction(
         players,
         cause,
         frame: Box::new(frame),
-        kernel,
+        kernel: Some(kernel),
     };
     txn.validate_counter_allocations(&transaction)?;
     if transaction.members.is_empty() && transaction.players.is_empty() {
-        return txn.finish_counter_placement(*transaction.frame, kernel, std::iter::empty());
+        return txn.finish_kernel_counters(kernel, std::iter::empty());
     }
     txn.rules_mut().frame = Frame::CounterPlacement { transaction };
     txn.counter_placement_step()
@@ -678,7 +663,7 @@ fn begin_kernel_existing_counters(
         None if players.is_empty() => vec![],
         None => return Err("counter doubling cannot name players".into()),
     };
-    txn.begin_counter_transaction(frame, members, players, cause, Some(kernel))
+    txn.begin_counter_transaction(frame, members, players, cause, kernel)
 }
 fn validate_existing_allocation(
     txn: &RulesTxn,
@@ -753,36 +738,23 @@ fn player_counter_total(
 }
 fn give_counters(
     txn: &mut RulesTxn,
-    frame: Resolving,
-    player: &PlayerExpr,
-    counter: PlayerCounterKind,
-    amount: &mtg_contracts::kir::Amount,
-    source_block: u32,
-) -> Result<(), String> {
-    let players = txn.player_counter_recipients(
-        &frame,
-        player,
-        counter,
-        amount.as_fixed().ok_or("missing fixed player counters")?,
-    )?;
-    let cause = txn.instruction_cause(&frame, source_block)?;
-    txn.begin_counter_transaction(frame, vec![], players, cause, None)
-}
-fn player_counter_recipients(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    player: &PlayerExpr,
+    players: &[PlayerId],
     counter: PlayerCounterKind,
     amount: &Quantity,
-) -> Result<Vec<PlayerCounterPlacement>, String> {
-    let denoted = txn.kernel_players(frame, player)?;
-    let players = txn
-        .live_players()
-        .into_iter()
-        .filter(|p| denoted.contains(p));
-    Ok(players
-        .into_iter()
-        .map(|player| {
+    cause: BatchCause,
+    kernel: FrameLink,
+) -> Result<(), String> {
+    let awards = player_counter_recipients(players, counter, amount);
+    txn.begin_counter_transaction(txn.kernel_root()?.clone(), vec![], awards, cause, kernel)
+}
+fn player_counter_recipients(
+    players: &[PlayerId],
+    counter: PlayerCounterKind,
+    amount: &Quantity,
+) -> Vec<PlayerCounterPlacement> {
+    players
+        .iter()
+        .map(|&player| {
             let (poison, energy) = match counter {
                 PlayerCounterKind::Poison => (amount.clone(), Quantity::zero()),
                 PlayerCounterKind::Energy => (Quantity::zero(), amount.clone()),
@@ -793,60 +765,25 @@ fn player_counter_recipients(
                 energy,
             }
         })
-        .collect())
-}
-fn counter_instruction<'a>(
-    txn: &'a RulesTxn,
-    frame: &'a Resolving,
-) -> Result<&'a Instruction, String> {
-    txn.program_for(txn.entry(frame.stack_id)?)?
-        .instructions
-        .get(frame.cursor as usize)
-        .ok_or_else(|| "missing counter placement instruction".into())
+        .collect()
 }
 fn validate_counter_allocations(
     txn: &RulesTxn,
     tx: &CounterPlacementTransaction,
 ) -> Result<(), String> {
-    let frame = &tx.frame;
-    let CounterPlacementTransaction {
-        members,
-        players,
-        cause,
-        ..
-    } = tx;
-    if members.iter().any(|m| m.amount <= Quantity::zero()) {
+    if tx.members.iter().any(|m| m.amount <= Quantity::zero()) {
         return Err("invalid counter placement members".into());
     }
-    if let Some(kernel) = tx.kernel {
-        if **frame != *txn.kernel_root()? {
-            return Err("kernel counter placement outside its invocation".into());
-        }
-        if let Frame::Kernel { task } = txn.saved_frame(kernel)?
-            && (task.pending_transfer().is_some() || tx.transfer.is_some())
-        {
-            return task.validate_transfer(txn, tx);
-        }
-        return txn.validate_kernel_counters(tx, kernel);
+    let kernel = tx.resume()?;
+    if *tx.frame != *txn.kernel_root()? {
+        return Err("kernel counter placement outside its invocation".into());
     }
-    if tx.action.is_some() || tx.transfer.is_some() {
-        return Err("action placement outside kernel".into());
+    if let Frame::Kernel { task } = txn.saved_frame(kernel)?
+        && (task.pending_transfer().is_some() || tx.transfer.is_some())
+    {
+        return task.validate_transfer(txn, tx);
     }
-    let block = match txn.counter_instruction(frame)? {
-        kernel!(GiveCounters { player, counter, amount: fixed!(amount) } @ source_block) => {
-            if !members.is_empty()
-                || *players != txn.player_counter_recipients(frame, player, *counter, amount)?
-            {
-                return Err("fixed player counter allocation mismatch".into());
-            }
-            source_block
-        }
-        _ => return Err("counter placement instruction origin".into()),
-    };
-    if *cause != txn.instruction_cause(frame, *block)? {
-        return Err("counter placement cause".into());
-    }
-    Ok(())
+    txn.validate_kernel_counters(tx, kernel)
 }
 fn counter_transaction(txn: &RulesTxn) -> Result<&CounterPlacementTransaction, String> {
     let Frame::CounterPlacement { transaction } = &txn.state.rules.frame else {
@@ -863,10 +800,7 @@ fn counter_placement_group(
             occurrences: transfer.leaves(),
         }));
     }
-    let uses_existing_counters = match tx.kernel {
-        Some(kernel) => txn.kernel_places_existing_counters(kernel)?,
-        None => false,
-    };
+    let uses_existing_counters = txn.kernel_places_existing_counters(tx.resume()?)?;
     // CR 701.34a: one atomic placement per permanent carries every kind
     // it receives; members are grouped by object in allocation order.
     let mut leaves: Vec<ProposedEvent> = vec![];
@@ -935,37 +869,14 @@ fn finish_counter_batch<'a>(
     actuals: impl IntoIterator<Item = &'a Actual>,
 ) -> Result<(), String> {
     let tx = txn.counter_transaction()?;
-    let frame = tx.frame.as_ref().clone();
-    let kernel = tx.kernel;
+    let resume = tx.resume()?;
     if let Some(transfer) = tx.transfer.clone() {
-        let Some(resume) = kernel else {
-            return Err("transfer requires kernel".into());
-        };
         let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
             return Err("missing transfer task".into());
         };
         return task.finish_transfer(txn, *transfer, occurrences, actuals.into_iter());
     }
-    txn.finish_counter_placement(frame, kernel, actuals)
-}
-fn finish_counter_placement<'a>(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    kernel: Option<FrameLink>,
-    actuals: impl IntoIterator<Item = &'a Actual>,
-) -> Result<(), String> {
-    match kernel {
-        Some(resume) => txn.finish_kernel_counters(resume, actuals),
-        None => txn.finish_instruction(
-            frame,
-            InstructionOutcome::CounterPlacements {
-                events: actuals
-                    .into_iter()
-                    .map(|actual| actual.id.clone())
-                    .collect(),
-            },
-        ),
-    }
+    txn.finish_kernel_counters(resume, actuals)
 }
 fn counter_placement_step(txn: &mut RulesTxn) -> Result<(), String> {
     // A recipient may have departed; never recreate a departed incarnation.

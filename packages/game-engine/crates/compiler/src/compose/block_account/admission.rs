@@ -78,6 +78,9 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         }
         N::Cost(ast::Cost::RevealChosenPlayer(_)) => return Err(no("hidden-choice")),
         N::Cost(cost) if !admitted_cost(cost) => return Err(tag("cost")),
+        // CR 615.5: only a prevention's follow-up reads what it prevented.
+        N::Amount(ast::Amount::PreventionEventQuantity(_))
+            if path.contains("/prevention/after/") => {}
         N::Amount(amount) if !admitted_amount(amount) => return Err(tag("amount")),
         N::Duration(duration) if !admitted_duration(duration) => {
             return Err(tag("duration"));

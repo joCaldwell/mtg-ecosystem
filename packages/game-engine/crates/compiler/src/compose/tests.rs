@@ -446,7 +446,9 @@ fn printed_actions_operands_and_symbols() {
         "3|1|/costs/1||symbols:unread",
         r#"3|1|/costs/0/symbols|["X","X","R","G"]|symbols:unprinted"#,
         "4|0|/effects/1/steps/0/count/value|3|symbols:unprinted",
-        r#"4|0|/effects/1/steps/0/count|{"amount":"attribute-extremum","extremum":"maximum","attribute":"power","among":{"types":["creature"],"control":"you"}}|symbols:energy-count"#,
+        // Tune the Narrative prints {E}{E}. A computed award accounts for
+        // one unit symbol, leaving the second unread (CR 107.14).
+        r#"4|0|/effects/1/steps/0/count|{"amount":"attribute-extremum","extremum":"maximum","attribute":"power","among":{"types":["creature"],"control":"you"}}|symbols:unread"#,
         r#"5|0|/effects/0/steps/0/instead/0/mana/symbols|["G"]|symbols:unread"#,
         "6|0|/effect/modifiers/0/abilities/0/ability/costs|[]|symbols:unread",
     ] {

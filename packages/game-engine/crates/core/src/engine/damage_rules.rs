@@ -7,8 +7,8 @@
 //! affected recipient's chooser picks (CR 616.1e-f). Matching sources are
 //! read from the source's damage-time facts (CR 609.7a); recipients from
 //! the current battlefield. Damage that can't be prevented (CR 615.12)
-//! offers no prevention candidate: no admitted prevention has an
-//! additional effect, and shields are not reduced by such damage.
+//! offers no prevention candidate: shields are not reduced by such damage,
+//! and an admitted follow-up reads only the amount prevented (CR 615.5).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
@@ -583,6 +583,7 @@ fn resolved_prevention_application(
         to,
         by,
         remaining,
+        ..
     } = &effect.kind
     else {
         return Err("not a prevention effect".into());
@@ -692,6 +693,7 @@ fn prevention_kind(
             PreventionShield::All => None,
             PreventionShield::Next { amount } => Some(amount.clone()),
         },
+        after: prevention.after.clone(),
     }))
 }
 fn prevention_object(kind: &ResolvedEffectKind) -> Option<ObjectId> {

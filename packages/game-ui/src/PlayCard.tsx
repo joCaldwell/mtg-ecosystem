@@ -3,7 +3,7 @@ import { usePlay } from './play-context.ts';
 import { dragQuiet, LONG_PRESS_MS, useDrop } from './play-drag.tsx';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
-import { PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
+import { PlayColorIndicator, PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayAmount } from './PlayAmount.tsx';
 import { seenFaceDown } from './play-badges.ts';
@@ -24,7 +24,9 @@ export function PlayFaceView({ face, textOnly = false, className, priority = 'au
   const { renderText } = usePlay();
   const text = <span className={styles.text} data-face-text="">{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
   const cls = `${styles.face} ${className ?? ''}`;
-  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority}>{text}</ArtFace>
+  // Over art, the indicator sits where the print has one, at the type line.
+  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority}>{text}
+    {face.colors?.length ? <PlayColorIndicator colors={face.colors} className={styles.artIndicator} hidden /> : null}</ArtFace>
     : <span className={cls}>{text}</span>;
 }
 
@@ -95,7 +97,7 @@ export function preloadFaces(card: PlayCard) {
 function DefaultText({ face }: { face: PlayFace }) {
   return <>
     <span className={styles.textName}><span data-face-name="">{face.name}</span>{face.manaCost && <span className={styles.textCost}><PlayManaText text={face.manaCost} /></span>}</span>
-    {face.typeLine && <span className={styles.textType}>{face.typeLine}</span>}
+    {face.typeLine && <span className={styles.textType}>{face.colors?.length ? <PlayColorIndicator colors={face.colors} className={styles.textIndicator} /> : null}{face.typeLine}</span>}
     {face.text && <span className={styles.textRules} data-play-rules=""><PlayManaText text={face.text} /></span>}
     {face.stats && <span className={styles.textStats} data-printed-stats="">{face.stats}</span>}
   </>;
