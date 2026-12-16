@@ -72,6 +72,7 @@ struct InitialCapabilities {
     seats: [String; 4],
     operator: String,
 }
+#[mtg_de::via_value]
 #[derive(Deserialize)]
 #[serde(tag = "purpose", deny_unknown_fields)]
 enum ExportInput {

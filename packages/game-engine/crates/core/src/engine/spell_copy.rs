@@ -53,6 +53,7 @@ pub struct SpellAnnouncement {
     divided: Vec<Quantity>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "target", rename_all = "snake_case", deny_unknown_fields)]
 enum AnnouncedTarget {

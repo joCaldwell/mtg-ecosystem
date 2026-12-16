@@ -46,6 +46,7 @@ const DECISION_CLOCK_NS: u64 = 30 * 60 * 1_000_000_000;
 /// records an answer.
 const AUTOMATED_STREAK: u32 = 2_000;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkerPhase {
@@ -108,6 +109,7 @@ impl Default for HostState {
         }
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stop", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AdvanceStop {
@@ -131,6 +133,7 @@ impl AdvanceStop {
         }
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CoreOperation {
@@ -192,6 +195,7 @@ impl CommandStamp {
         ))
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {

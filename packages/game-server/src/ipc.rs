@@ -22,6 +22,7 @@ pub const MAX_FRAME_BYTES: usize = 3 * 1024 * 1024;
 pub const MEMORY_MAX: u64 = 4 * 1024 * 1024 * 1024;
 pub const TASKS_MAX: u64 = 32;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkerCommand {
@@ -69,6 +70,7 @@ pub struct KernelLimits {
     pub memory_swap_max: u64,
     pub tasks_max: u64,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerReady {
@@ -83,6 +85,7 @@ pub struct WorkerReady {
 /// Each seat's last committed own-stream cursor. Every reply to a command that
 /// can commit carries it; the broker wakes long-polls from it (no re-query).
 pub type Heads = [u64; 4];
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkerReply {

@@ -11,6 +11,7 @@ pub struct ObjectId {
     pub face: CardFace,
 }
 /// CR 701.3a: an attachment has exactly one object or player as host.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum AttachmentHost {

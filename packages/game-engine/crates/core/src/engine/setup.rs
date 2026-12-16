@@ -86,6 +86,7 @@ impl MatchRandom {
         Ok(rng.next_u32())
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "phase", deny_unknown_fields)]
 pub enum SetupPhase {
@@ -202,6 +203,7 @@ impl MatchState {
         }
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetupAction {
@@ -230,6 +232,7 @@ pub enum SetupAction {
     },
     Finish,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "actual", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetupOutcome {

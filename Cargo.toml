@@ -5,6 +5,7 @@ members = [
     "packages/game-engine/crates/contracts",
     "packages/game-engine/crates/core",
     "packages/game-engine/crates/core-tests",
+    "packages/game-engine/crates/de",
     "packages/game-engine/crates/env",
     "packages/game-engine/crates/observe",
     "packages/game-engine/crates/oracle-ast",
@@ -35,6 +36,7 @@ num-bigint = "0.4"
 num-traits = "0.2"
 sha2 = "0.10"
 mtg-contracts = { path = "packages/game-engine/crates/contracts" }
+mtg-de = { path = "packages/game-engine/crates/de" }
 mtg-build-id = { path = "packages/game-engine/crates/build-id" }
 mtg-oracle-ast = { path = "packages/game-engine/crates/oracle-ast" }
 mtg-compiler = { path = "packages/game-engine/crates/compiler" }

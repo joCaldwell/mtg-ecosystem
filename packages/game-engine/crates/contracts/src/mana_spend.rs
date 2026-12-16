@@ -22,6 +22,7 @@ pub struct ManaUnitRule {
 }
 
 /// CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "purchase", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaSpendPermit {
@@ -39,6 +40,7 @@ pub enum ManaSpendPermit {
 }
 
 /// CR 106.6, 101.2: an effect on the spell the unit was spent to cast.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaSpendEffect {

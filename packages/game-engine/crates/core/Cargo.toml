@@ -11,6 +11,7 @@ autotests = false
 [dependencies]
 mtg-view.workspace = true
 mtg-contracts.workspace = true
+mtg-de.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true

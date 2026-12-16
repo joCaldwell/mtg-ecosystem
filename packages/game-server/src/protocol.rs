@@ -280,6 +280,7 @@ fn current_observation(
     (resume.next == *revision && observation.decision.as_ref()?.id == *token).then_some(observation)
 }
 
+#[mtg_de::via_value]
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "answer", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Draft {
@@ -361,6 +362,7 @@ pub struct PaymentActivation {
 }
 
 /// Core's whole-payment advice for the entry on the stack.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaymentAdvice {
@@ -469,6 +471,7 @@ pub fn payment_advice_schema() -> Schema {
 /// the payment decision `pay` names, and `answer`: answer that open decision
 /// by the host's verdict now, mana floating or not, or by a yield chosen at
 /// it (a stale token answers nothing). An empty request reads the status.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotRequest {
@@ -527,6 +530,7 @@ pub struct PassYield {
 }
 /// `covers` and `id` are stack items as the seat's view names them: an
 /// entry's handle, else its spell's handle (null for neither).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum YieldUntil {
@@ -563,6 +567,7 @@ pub struct PassRule {
 /// an intrinsic ability by card and index, a static's grant by grantor card,
 /// static ability and change, an effect's grant by installer card, step and
 /// change, a rule trigger by label.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TriggerKey {
@@ -590,6 +595,7 @@ pub enum TriggerKey {
 /// (a copy's gained ability as the printed ability of the card it copies,
 /// CR 707.9a), a static's grant by grantor card, static ability and change,
 /// an effect's grant by installer card, step and change.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AbilityKey {
@@ -637,6 +643,7 @@ impl AutopilotRequest {
 /// revision or advice did not allow it, or its first answer was refused.
 /// `status`: the seat's autopilot after the request; absent when the host
 /// holds no stops for it (a restarted worker forgets them: send them again).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotResult {
@@ -692,6 +699,7 @@ pub struct PilotVerdict {
 }
 /// `pass`: the host answers it (`why`), or held back because the decision
 /// was open when the stops arrived or mana is `floating` in the seat's pool.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "verdict", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Verdict {
@@ -702,6 +710,7 @@ pub enum Verdict {
 /// Others stack rule, no stop at the step, the stop's condition unmet,
 /// nothing but mana offered, an empty declaration, or the one cost
 /// outcome core leaves payable (`ManaHint::CostOutcomes.only`).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PilotWhy {
@@ -718,6 +727,7 @@ pub enum PilotWhy {
 /// valve (another player's top object targets the seat or its objects;
 /// `paused`: the yields it holds paused, oldest first, until the targeting
 /// objects leave the stack), the stack rule, or a stop.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StopWhy {
@@ -762,6 +772,7 @@ pub fn autopilot_schema() -> Schema {
     schema::<AutopilotResult>(true)
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommandEnvelope {
@@ -772,6 +783,7 @@ pub struct CommandEnvelope {
     pub expected_revision: Counter,
     pub command: CommandBody,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommandBody {
@@ -782,6 +794,7 @@ pub enum CommandBody {
     Concede,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SubmissionResult {
@@ -802,6 +815,7 @@ pub enum RejectionReason {
     ResourcePaused,
     Cancelled,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ExecutionStatus {
@@ -815,6 +829,7 @@ pub enum ExecutionStatus {
     Faulted,
     Finished,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommandExecutionStatus {
@@ -824,6 +839,7 @@ pub enum CommandExecutionStatus {
     Cancelled,
     Rejected { reason: RejectionReason },
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommandExecution {
@@ -831,6 +847,7 @@ pub struct CommandExecution {
     pub status: CommandExecutionStatus,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Publication {
@@ -900,6 +917,7 @@ pub struct ViewChanges {
     #[schemars(with = "Option<Vec<mtg_core::ObjectHandle>>")]
     pub object_order: Option<Vec<String>>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RulesResult {
@@ -942,6 +960,7 @@ pub struct SeatResume {
     pub lifecycle: Option<ExecutionStatus>,
     pub outcome: Option<RulesResult>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResumeState {

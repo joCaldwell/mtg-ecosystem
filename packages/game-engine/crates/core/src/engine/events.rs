@@ -22,6 +22,7 @@ pub struct ActionBinding {
     pub participant: ObjectBefore,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(tag = "participant", rename_all = "snake_case")]
@@ -127,6 +128,7 @@ impl MoveContext<'_> {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cause", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BatchCause {
@@ -271,6 +273,7 @@ impl BatchCause {
         rules.iter().map(|r| (*r).into()).collect()
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "group", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventGroup {
@@ -278,6 +281,7 @@ pub enum EventGroup {
     Ordered { children: Vec<EventGroup> },
     Simultaneous { occurrences: Vec<ProposedEvent> },
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectBefore {
@@ -479,6 +483,7 @@ pub struct AttachmentBefore {
     pub timestamp: Option<u64>,
 }
 testkit_fields! {
+    #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct PreEventFacts {

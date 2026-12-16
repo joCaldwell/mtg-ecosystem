@@ -49,7 +49,7 @@ impl<R: Read> Read for CheckedRead<R> {
     }
 }
 fn pass<T>(
-    source: &mut impl Read,
+    source: &mut dyn Read,
     max_bytes: u64,
     seed: impl for<'de> de::DeserializeSeed<'de, Value = T>,
 ) -> Result<(T, JsonByteProof), String> {

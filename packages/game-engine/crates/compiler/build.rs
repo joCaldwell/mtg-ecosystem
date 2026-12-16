@@ -83,24 +83,49 @@ fn main() {
     );
     let header = fs::read_to_string(root.join(header_file)).expect("read current archive header");
     files.insert(PathBuf::from(header_file));
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let mut main_blob = Vec::new();
+    let mut witness_blob = Vec::new();
     let mut generated = format!(
-        "pub const CURRENT_HEADER_FILE: &str = {header_file:?};\npub const CURRENT_HEADER: &str = {header:?};\n",
+        "pub const CURRENT_HEADER_FILE: &str = {header_file:?};\npub const CURRENT_HEADER: &str = {header:?};\n\
+         static MAIN_BLOB: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/fixtures.bin\"));\n\
+         #[cfg(any(test, feature = \"frozen-witness\"))]\n\
+         static WITNESS_BLOB: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/fixtures-witness.bin\"));\n\
+         pub static FILES: std::sync::LazyLock<Vec<(&'static str, &'static str)>> = std::sync::LazyLock::new(|| {{\n\
+             let mut out = Vec::new();\n\
+             const MAIN: &[(&str, usize, usize)] = &[\n",
     );
-    generated += "pub const FILES: &[(&str, &str)] = &[\n";
-    // Embed the exact inputs needed to lower each reviewed manifest.
+    let mut witness_table = String::new();
+    // Embed the exact inputs needed to lower each reviewed manifest as raw byte
+    // blobs instead of 20 MB of escaped Rust string literals.
     for name in &files {
         println!("cargo:rerun-if-changed={}", root.join(name).display());
         if let Ok(raw) = fs::read_to_string(root.join(name)) {
+            let key = name.to_str().unwrap();
+            let bytes = raw.as_bytes();
             if name.starts_with("witness-only") {
-                generated += "#[cfg(any(test, feature = \"frozen-witness\"))]\n";
+                let start = witness_blob.len();
+                witness_blob.extend_from_slice(bytes);
+                witness_table += &format!("({key:?}, {start}, {}),\n", bytes.len());
+            } else {
+                let start = main_blob.len();
+                main_blob.extend_from_slice(bytes);
+                generated += &format!("({key:?}, {start}, {}),\n", bytes.len());
             }
-            generated += &format!("({:?}, {raw:?}),\n", name.to_str().unwrap());
         }
     }
-    generated += "];\n";
-    fs::write(
-        PathBuf::from(env::var("OUT_DIR").unwrap()).join("fixtures.rs"),
-        generated,
-    )
-    .unwrap();
+    generated += "];\n\
+        out.extend(MAIN.iter().map(|&(name, start, len)| (name, std::str::from_utf8(&MAIN_BLOB[start..start + len]).expect(\"utf8 fixture\"))));\n\
+        #[cfg(any(test, feature = \"frozen-witness\"))]\n\
+        {\n\
+            const WITNESS: &[(&str, usize, usize)] = &[\n";
+    generated += &witness_table;
+    generated += "];\n\
+            out.extend(WITNESS.iter().map(|&(name, start, len)| (name, std::str::from_utf8(&WITNESS_BLOB[start..start + len]).expect(\"utf8 fixture\"))));\n\
+        }\n\
+        out\n\
+    });\n";
+    fs::write(out_dir.join("fixtures.bin"), main_blob).unwrap();
+    fs::write(out_dir.join("fixtures-witness.bin"), witness_blob).unwrap();
+    fs::write(out_dir.join("fixtures.rs"), generated).unwrap();
 }

@@ -64,6 +64,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryFact {

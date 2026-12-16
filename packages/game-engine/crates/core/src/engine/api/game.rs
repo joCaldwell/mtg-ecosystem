@@ -59,6 +59,7 @@ testkit_fields! {
     }
 }
 testkit_fields! {
+    #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct Snapshot {

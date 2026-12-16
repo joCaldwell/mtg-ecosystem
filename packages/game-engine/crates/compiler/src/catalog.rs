@@ -168,7 +168,7 @@ fn embedded_records(base: &str, mut pins: Reviewed) -> Result<Reviewed, String> 
     let registry = accepted_archives()?;
     check_fixture_set(&base.join("provenance.json"), &embedded_file, registry)?;
     let dir = base.join("provenance");
-    for &(name, raw) in fixtures::FILES {
+    for &(name, raw) in fixtures::FILES.iter() {
         let path = Path::new(name);
         if path.parent() == Some(&dir) {
             let row = FixtureRecord::parse(path, raw, &registry[0])?;

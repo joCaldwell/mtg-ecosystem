@@ -293,6 +293,7 @@ pub struct BulkCardFacts {
 }
 
 /// CR 702.124a, h-m: a partner ability, read from its exact Oracle keyword line.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PartnerAbility {
@@ -457,6 +458,7 @@ impl BulkCardFacts {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkIndexRow {
@@ -488,6 +490,7 @@ impl BulkIndex {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkManifest {

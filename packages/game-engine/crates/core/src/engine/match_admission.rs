@@ -12,6 +12,7 @@ pub fn match_profile(name: &str) -> Option<&'static MatchProfile> {
     }
     MATCH_PROFILES.iter().find(|p| p.name == name)
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MatchConfig {
@@ -36,6 +37,7 @@ impl MatchConfig {
         })
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MatchAdmissionError {

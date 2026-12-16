@@ -226,6 +226,7 @@ impl<'de> Deserialize<'de> for StoredStack {
 
 // Same serialized field order and serde omission rules as public PermittedView;
 // exhaustive conversions below force future public fields to be accounted for.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredViewData {

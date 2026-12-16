@@ -61,6 +61,7 @@ pub struct Decision<S: Space> {
     pub mana_hint: Option<ManaHint>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaHint {
@@ -93,6 +94,7 @@ impl<S: Space> Decision<S> {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "candidate",
@@ -174,6 +176,7 @@ pub enum Candidate<S: Space> {
 }
 
 /// The offered instance, paired with its hit when a shield may cover several hits.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "kind",
@@ -225,6 +228,7 @@ pub enum Flag {
     Destination,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "action",
@@ -315,6 +319,7 @@ impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {
 
 /// Describes why a decision was issued. During execution a rule may inspect a
 /// recomputed reason. Only the shape determines whether an answer is legal.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "reason",
