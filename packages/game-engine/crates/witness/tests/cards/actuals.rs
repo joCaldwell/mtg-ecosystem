@@ -32,7 +32,7 @@ fn parity(f: impl Fn(TraceMode) -> (Game, ActualJournal)) -> (Game, ActualJourna
             digest: g.state_digest().unwrap(),
             pending: format!("{:?}", g.state.rules.pending_triggers),
             stack: format!("{:?}", g.state.rules.stack),
-            history: g.state.rules.history.clone(),
+            history: (*g.state.rules.history).clone(),
             decision: format!("{:?}", g.next_test_decision()),
             actuals: j.actuals.clone(),
             events: j.events.clone(),

@@ -514,25 +514,30 @@ fn existing_object_counters(
     Ok(members)
 }
 fn annihilation(o: &Object) -> Option<ProposedEvent> {
-    let amount = std::cmp::min(
-        o.plus_one_counters.clone(),
-        o.counter_count(&CounterKind::MinusOneMinusOne),
-    );
-    (o.present_on_battlefield() && amount > Quantity::zero()).then_some(
-        ProposedEvent::RemoveCounters {
-            object: o.id,
-            counters: vec![
-                CounterAmount {
-                    counter: CounterKind::PlusOnePlusOne,
-                    amount: amount.clone(),
-                },
-                CounterAmount {
-                    counter: CounterKind::MinusOneMinusOne,
-                    amount,
-                },
-            ],
-        },
-    )
+    if !o.present_on_battlefield()
+        || o.plus_one_counters <= Quantity::zero()
+        || o.counters.is_empty()
+    {
+        return None;
+    }
+    let minus = o.counter_count(&CounterKind::MinusOneMinusOne);
+    if minus <= Quantity::zero() {
+        return None;
+    }
+    let amount = std::cmp::min(o.plus_one_counters.clone(), minus);
+    Some(ProposedEvent::RemoveCounters {
+        object: o.id,
+        counters: vec![
+            CounterAmount {
+                counter: CounterKind::PlusOnePlusOne,
+                amount: amount.clone(),
+            },
+            CounterAmount {
+                counter: CounterKind::MinusOneMinusOne,
+                amount,
+            },
+        ],
+    })
 }
 /// CR 400.7, 608.2b, 609.3: remove as many as possible from the exact
 /// source, legal target or bound object while that incarnation exists

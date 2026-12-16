@@ -1915,48 +1915,84 @@ fn stabilization_wave_with_legends(
     // Freeze the CR 702.2b/704.5h observation window before deciding SBAs.
     // CR 704.3 repeats checks, not old damage. Marks remain until CR 514.2.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    let checked_deathtouch = txn
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.present_on_battlefield() && o.deathtouch_damage)
-        .map(|o| o.id)
-        .collect::<Vec<_>>();
-    let mut occurrences = vec![];
-    // Nothing changes during this sweep: index the static sources once.
-    // A reason exists only for a battlefield creature.
+    // Nothing changes during this sweep: collect battlefield permanents and
+    // index static sources once.
     let sources = txn.static_source_index();
+    let summary = txn.static_summary();
+    let pt_layer_idle = !summary.unresolved
+        && !summary.layer_pt_set
+        && !summary.layer_pt_mod
+        && txn.state.rules.effects.is_empty();
+    let mut checked_deathtouch = Vec::new();
+    let mut occurrences = Vec::new();
+    let mut planeswalker_moves = Vec::new();
+    let mut attachment_candidates = Vec::new();
+    let mut annihilation_candidates = Vec::new();
     for o in txn.state.rules.objects.values() {
-        if let Some(sacrifice) = txn.saga_sacrifice(o, Some(sources))? {
-            occurrences.push(sacrifice);
+        if !o.present_on_battlefield() {
             continue;
         }
-        let reason = txn.creature_sba_reason_with_sources(o.id, Some(sources))?;
-        if let Some(reason) = reason {
-            occurrences.push(ProposedEvent::StateBasedGraveyard {
-                object: o.id,
-                reason,
-            });
+        if o.deathtouch_damage {
+            checked_deathtouch.push(o.id);
         }
-    }
-    // CR 704.5i: zero loyalty is a graveyard move, independent of destruction.
-    for o in txn.state.rules.objects.values() {
-        if o.present_on_battlefield()
-            && o.loyalty_counters == Quantity::zero()
-            && txn
-                .characteristics_with_sources(o.id, Some(sources))?
-                .has_type(CardKind::Planeswalker)
+        if o.plus_one_counters > Quantity::zero() && !o.counters.is_empty() {
+            annihilation_candidates.push(o);
+        }
+        let current = txn.structural_characteristics(o.id)?;
+        let is_enchantment = current.has_type(CardKind::Enchantment);
+        let is_creature = current.has_type(CardKind::Creature);
+        let is_artifact = current.has_type(CardKind::Artifact);
+        if is_enchantment
+            && current.subtypes.iter().any(|s| s == "Saga")
+            && let Some(sacrifice) = txn.saga_sacrifice(o, Some(sources))?
         {
-            occurrences.push(ProposedEvent::Move {
+            occurrences.push(sacrifice);
+        } else if is_creature {
+            let healthy_fast = pt_layer_idle
+                && o.marked_damage == Quantity::zero()
+                && !o.deathtouch_damage
+                && o.plus_one_counters == Quantity::zero()
+                && o.counters.is_empty()
+                && current
+                    .toughness
+                    .as_ref()
+                    .is_some_and(|t| *t > Quantity::zero())
+                && txn.copiable_definition(o.id).is_ok_and(|def| {
+                    !def.static_abilities.iter().any(|a| {
+                        matches!(
+                            a.effect,
+                            mtg_contracts::kir::StaticEffect::DefinePowerToughness { .. }
+                        )
+                    })
+                });
+            if !healthy_fast
+                && let Some(reason) = txn.creature_sba_reason_with_sources(o.id, Some(sources))?
+            {
+                occurrences.push(ProposedEvent::StateBasedGraveyard {
+                    object: o.id,
+                    reason,
+                });
+            }
+        }
+        // CR 704.5i: zero loyalty is a graveyard move, independent of destruction.
+        if o.loyalty_counters == Quantity::zero() && current.has_type(CardKind::Planeswalker) {
+            planeswalker_moves.push(ProposedEvent::Move {
                 object: o.id,
                 destination: Zone::Graveyard {
-                    owner: txn.state.rules.cards[&o.id.card].owner,
+                    owner: txn
+                        .card_owner(o.id.card)
+                        .ok_or("missing planeswalker owner")?,
                 },
             });
         }
+        if o.attached_to.is_some() || is_enchantment || is_artifact {
+            attachment_candidates.push((o, current));
+        }
     }
-    txn.attachment_sbas(&mut occurrences)?;
+    occurrences.extend(planeswalker_moves);
+    for (o, current) in &attachment_candidates {
+        txn.attachment_sba_for(o, current, &mut occurrences)?;
+    }
     // CR 613.7m: before anything reads a continuous result, reject one
     // controller's simultaneous timestamps whose order would decide it.
     txn.reject_simultaneous_timestamp_order()?;
@@ -1977,7 +2013,7 @@ fn stabilization_wave_with_legends(
                 occurrences.push(ProposedEvent::Move {
                     object: *object,
                     destination: Zone::Graveyard {
-                        owner: txn.state.rules.cards[&object.card].owner,
+                        owner: txn.card_owner(object.card).ok_or("missing legend owner")?,
                     },
                 });
             }
@@ -1985,23 +2021,23 @@ fn stabilization_wave_with_legends(
     }
     // CR 704.3, 704.5q: annihilation is part of the same wave; a
     // permanent leaving in it loses its counters anyway (CR 122.2).
-    let leaving: BTreeSet<_> = occurrences
-        .iter()
-        .filter_map(|e| match e {
-            ProposedEvent::StateBasedGraveyard { object, .. }
-            | ProposedEvent::Move { object, .. }
-            | ProposedEvent::Sacrifice { object, .. } => Some(*object),
-            _ => None,
-        })
-        .collect();
-    occurrences.extend(
-        txn.state
-            .rules
-            .objects
-            .values()
-            .filter(|o| !leaving.contains(&o.id))
-            .filter_map(RulesTxn::annihilation),
-    );
+    if !annihilation_candidates.is_empty() {
+        let leaving: BTreeSet<_> = occurrences
+            .iter()
+            .filter_map(|e| match e {
+                ProposedEvent::StateBasedGraveyard { object, .. }
+                | ProposedEvent::Move { object, .. }
+                | ProposedEvent::Sacrifice { object, .. } => Some(*object),
+                _ => None,
+            })
+            .collect();
+        occurrences.extend(
+            annihilation_candidates
+                .into_iter()
+                .filter(|o| !leaving.contains(&o.id))
+                .filter_map(RulesTxn::annihilation),
+        );
+    }
     // CR 111.7/704.5d-e: the previous movement already collected dies
     // triggers using lookback. Ceasing is its own next SBA wave.
     occurrences.extend(
@@ -2134,14 +2170,19 @@ fn creature_sba_reason_with_sources(
     if !o.present_on_battlefield() {
         return Ok(None);
     }
-    let characteristics = txn.characteristics_with_sources(object, sources)?;
     // CR 704.5f-h: the toughness, damage and deathtouch SBAs apply only to creatures.
-    if !characteristics.has_type(CardKind::Creature) {
+    if !txn
+        .structural_characteristics(object)?
+        .has_type(CardKind::Creature)
+    {
         return Ok(None);
     }
+    let characteristics = txn.characteristics_with_sources(object, sources)?;
     let toughness = characteristics.toughness.ok_or("missing toughness")?;
     let reason = if toughness <= Quantity::zero() {
         Some(CreatureLossReason::ZeroToughness)
+    } else if o.marked_damage < toughness && !o.deathtouch_damage {
+        None
     } else if txn
         .current_keywords_with_sources(object, sources)?
         .contains(&KeywordAbility::Indestructible)
@@ -2150,10 +2191,8 @@ fn creature_sba_reason_with_sources(
         None
     } else if o.marked_damage >= toughness {
         Some(CreatureLossReason::LethalDamage)
-    } else if o.deathtouch_damage {
-        Some(CreatureLossReason::Deathtouch)
     } else {
-        None
+        Some(CreatureLossReason::Deathtouch)
     };
     Ok(reason)
 }

@@ -301,20 +301,23 @@ fn object_designations(
     let mut result = object.designations.clone();
     result.ring_bearer = object.ring_bearer();
     if object.present_on_battlefield() {
-        for (source, rule) in txn.static_declaration_rules(|rule| {
-            matches!(
-                rule,
-                StaticRule::Combat {
-                    requirement: CombatRequirement::Designated(ObjectDesignation::Goaded),
-                    ..
+        let summary = txn.static_summary();
+        if summary.unresolved || summary.combat_rules {
+            for (source, rule) in txn.static_declaration_rules(|rule| {
+                matches!(
+                    rule,
+                    StaticRule::Combat {
+                        requirement: CombatRequirement::Designated(ObjectDesignation::Goaded),
+                        ..
+                    }
+                )
+            })? {
+                if let StaticRule::Combat { affects, .. } = rule
+                    && txn.declaration_scope(affects, source, object.id)?
+                    && let Err(i) = result.goaders.binary_search(&source.controller)
+                {
+                    result.goaders.insert(i, source.controller);
                 }
-            )
-        })? {
-            if let StaticRule::Combat { affects, .. } = rule
-                && txn.declaration_scope(affects, source, object.id)?
-                && let Err(i) = result.goaders.binary_search(&source.controller)
-            {
-                result.goaders.insert(i, source.controller);
             }
         }
     }

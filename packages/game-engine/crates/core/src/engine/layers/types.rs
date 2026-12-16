@@ -428,6 +428,19 @@ fn global_types(txn: &RulesTxn) -> Result<&GlobalTypes, String> {
     Ok(cache.get().expect("layer cache was just set"))
 }
 fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
+    let summary = txn.static_summary();
+    if txn.state.rules.effects.is_empty()
+        && txn.state.rules.emblems.is_empty()
+        && !summary.unresolved
+        && !summary.layer_type
+        && !summary.zoned_continuous
+    {
+        return Ok(GlobalTypes {
+            entries: BTreeMap::new(),
+            ambiguous: false,
+            zoned: false,
+        });
+    }
     let mut effects: Vec<Eff<'_>> = vec![];
     for effect in &txn.state.rules.effects {
         if let ResolvedEffectKind::Continuous {

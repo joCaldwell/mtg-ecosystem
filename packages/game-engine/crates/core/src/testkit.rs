@@ -764,7 +764,7 @@ impl GameTestkit for Game {
         self.state.rules.frame = resume;
         self.trace = staged.trace.clone();
         self.stream_buffer.append(&mut staged.stream_buffer);
-        self.state_token = staged.state_token.clone();
+        self.state_token = staged.state_token;
         Ok(result)
     }
     fn complete_test_mana(&mut self) {
