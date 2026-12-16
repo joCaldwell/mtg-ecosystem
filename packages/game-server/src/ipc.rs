@@ -227,7 +227,7 @@ pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, FrameError> {
         bytes: Vec::new(),
         overflow: false,
     };
-    if serde_json::to_writer(&mut buffer, value).is_err() {
+    if serde_json::to_writer(&mut buffer as &mut dyn Write, value).is_err() {
         return Err(if buffer.overflow {
             FrameError::Oversized
         } else {

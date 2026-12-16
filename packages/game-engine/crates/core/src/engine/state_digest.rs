@@ -15,10 +15,10 @@ pub const HASH_BUFFER_BYTES: usize = 64 * 1024;
 #[cfg(feature = "testkit")]
 pub type ObjectBytes = BTreeMap<String, (VisibleObject, Vec<u8>)>;
 
-fn json<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<(), String> {
+fn json<T: Serialize>(writer: &mut dyn Write, value: &T) -> Result<(), String> {
     serde_json::to_writer(writer, value).map_err(|e| e.to_string())
 }
-pub fn raw<W: Write>(writer: &mut W, bytes: &[u8]) -> Result<(), String> {
+pub fn raw(writer: &mut dyn Write, bytes: &[u8]) -> Result<(), String> {
     writer.write_all(bytes).map_err(|e| e.to_string())
 }
 fn object_entries(value: &serde_json::Value) -> Result<Vec<(&String, &serde_json::Value)>, String> {
@@ -33,8 +33,8 @@ fn object_entries(value: &serde_json::Value) -> Result<Vec<(&String, &serde_json
 // Retain the earlier typed-row encoder as a test oracle alongside generic
 // canonical serialization; production uses shared row/metadata segments.
 #[cfg(feature = "testkit")]
-pub fn write_view<W: Write>(
-    writer: &mut W,
+pub fn write_view(
+    writer: &mut dyn Write,
     view: &PermittedView,
     previous: &mut ObjectBytes,
 ) -> Result<(), String> {
@@ -91,8 +91,8 @@ pub fn write_view<W: Write>(
     *previous = next;
     Ok(())
 }
-fn write_knowledge<W: Write>(
-    writer: &mut W,
+fn write_knowledge(
+    writer: &mut dyn Write,
     skeleton: &serde_json::Value,
     knowledge: &visibility::Knowledge,
 ) -> Result<(), String> {
@@ -138,7 +138,7 @@ fn write_knowledge<W: Write>(
     }
     raw(writer, b"}")
 }
-pub fn write_state<W: Write>(state: &State, writer: &mut W) -> Result<(), String> {
+pub fn write_state(state: &State, writer: &mut dyn Write) -> Result<(), String> {
     // Clear streamed fields on the skeleton clone before Value conversion so
     // views and append-only audit arrays emit from cached canonical bytes.
     let mut skeleton = state.clone();

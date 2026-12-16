@@ -65,23 +65,24 @@ fn write_definitions(
     mut output: impl Write,
     value: impl Fn(&Definition) -> serde_json::Result<Value>,
 ) -> serde_json::Result<()> {
+    let output: &mut dyn Write = &mut output;
     let write = |output: &mut dyn Write, bytes: &[u8]| {
         output.write_all(bytes).map_err(serde_json::Error::io)
     };
-    write(&mut output, br#"{"definitions":["#)?;
+    write(output, br#"{"definitions":["#)?;
     for (index, definition) in catalog.definitions.iter().enumerate() {
         if index > 0 {
-            write(&mut output, b",")?;
+            write(output, b",")?;
         }
-        serde_json::to_writer(&mut output, &value(definition)?)?;
+        serde_json::to_writer(&mut *output, &value(definition)?)?;
     }
-    write(&mut output, br#"],"rules_edition":"#)?;
-    serde_json::to_writer(&mut output, &catalog.rules_edition)?;
-    write(&mut output, br#","rules_sha256":"#)?;
-    serde_json::to_writer(&mut output, &catalog.rules_sha256)?;
-    write(&mut output, br#","schema_version":"#)?;
-    serde_json::to_writer(&mut output, &catalog.schema_version)?;
-    write(&mut output, b"}")
+    write(output, br#"],"rules_edition":"#)?;
+    serde_json::to_writer(&mut *output, &catalog.rules_edition)?;
+    write(output, br#","rules_sha256":"#)?;
+    serde_json::to_writer(&mut *output, &catalog.rules_sha256)?;
+    write(output, br#","schema_version":"#)?;
+    serde_json::to_writer(&mut *output, &catalog.schema_version)?;
+    write(output, b"}")
 }
 
 /// One bulk definition's source text, in catalog order: the archive source
@@ -196,17 +197,18 @@ pub fn write_provenance_canonical(
     catalog: &Catalog,
     mut output: impl Write,
 ) -> serde_json::Result<()> {
+    let output: &mut dyn Write = &mut output;
     let write = |output: &mut dyn Write, bytes: &[u8]| {
         output.write_all(bytes).map_err(serde_json::Error::io)
     };
-    write(&mut output, br#"{"definitions":["#)?;
+    write(output, br#"{"definitions":["#)?;
     for (index, definition) in catalog.definitions.iter().enumerate() {
         if index > 0 {
-            write(&mut output, b",")?;
+            write(output, b",")?;
         }
-        serde_json::to_writer(&mut output, &detach(&mut definition.clone()))?;
+        serde_json::to_writer(&mut *output, &detach(&mut definition.clone()))?;
     }
-    write(&mut output, b"]}")
+    write(output, b"]}")
 }
 
 /// Immutable, validated IR and its canonical digest for sharing in-process.
