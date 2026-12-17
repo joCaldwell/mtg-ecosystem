@@ -127,7 +127,7 @@ fn entry_status_is_read_as_the_permanent_enters() {
     );
     exec(
         &mut g,
-        "land 3; chk tap 3=y; mode 0; chk stack=1; recover; settle; chk tap 3=n; chk tok 0=0",
+        "land 3; req; chk tap 3=y; chk stack=1; recover; settle; chk tap 3=n; chk tok 0=0",
     );
     // Entered untapped: only the Mine's own ability triggers.
     let mut g = setup(
@@ -136,6 +136,6 @@ fn entry_status_is_read_as_the_permanent_enters() {
     );
     exec(
         &mut g,
-        "land 4; chk tap 4=n; chk stack=1; settle; chk tok 0=1",
+        "land 4; req; chk tap 4=n; chk stack=1; settle; chk tok 0=1",
     );
 }
