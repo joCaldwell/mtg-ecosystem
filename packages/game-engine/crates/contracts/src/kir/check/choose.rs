@@ -699,6 +699,7 @@ impl Node {
                 power,
                 toughness,
                 abilities: _,
+                labels: _,
             }) = token
             else {
                 return false;
