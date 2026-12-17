@@ -1615,14 +1615,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // viewer is answering; it is not a pick.
   const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;
   // Copies a pick numbered apart (Lethal Scheme's next creature to connive)
-  // stay apart while the next choice rings one of them, so no pile regroups
-  // and reflows between the two steps.
+  // stay apart through the viewer's later choices from the same source, so
+  // no pile regroups and reflows between the steps. Held as "source|handles".
   const [apart, setApart] = useState('');
-  const numbered = current && !about ? pick?.options.flatMap(({ ordinal, handle }) => {
+  const asker = explanation?.source?.object ?? '';
+  const split = current && !about ? pick?.options.flatMap(({ ordinal, handle }) => {
     const offer = ordinal && handle ? adapter.candidate?.(handle) : null;
     return offer && !offer.quiet && !offer.grouped ? [handle!] : [];
   }).join(' ') ?? '' : null;
-  const nextApart = numbered ?? (about || request?.player === view.viewer ? apart : '');
+  const numbered = split == null ? null : split && asker ? `${asker}|${split}` : '';
+  const stays = current ? !!asker && apart.startsWith(`${asker}|`) : request?.player === view.viewer;
+  const nextApart = numbered ?? (stays ? apart : '');
   if (nextApart !== apart) setApart(nextApart);
   // Creatures or artifacts picked to tap for a cost show tapped, pending, as staged lands do.
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
@@ -1671,7 +1674,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }
   function placed(): PlayTableModel {
     if (current && pairing && asked) return withPairs(fronted, pairing, asked, state.picks);
-    if (about) return withCurrent(fronted, about, nextApart);
+    if (about) return withCurrent(fronted, about, nextApart.slice(nextApart.indexOf('|') + 1));
     // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
     const bottom = current && bottoming && pick ? new Set(state.picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
     return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
