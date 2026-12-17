@@ -32,12 +32,16 @@ fn token_copy_exceptions_and_referenced_originals() {
         "use 0 t=1 pay=2,3,4,5,6,7; settle; restore",
         "tok 0:Sol Ring=1; subtypes T0=Soldier; has_type T0=Artifact; pt T0=3/3; no_pt 1=y",
     );
-    run(
+    let g = run(
         &[URZA, JUGGERNAUT],
         "0B Urza, Prince of Kroog; 0B Darksteel Juggernaut; 0B Island*6",
         "use 0 t=1 pay=2,3,4,5,6,7; settle",
         "tok 0:Darksteel Juggernaut=1; subtypes T0=Juggernaut,Soldier; pt T0=3/3; pt 1=4/4",
     );
+    let view = g.observe_seat(0).view;
+    let copy = view.objects.iter().find(|o| o.token.is_some()).unwrap();
+    let attack = "This creature attacks each combat if able.";
+    assert_eq!(copy.statics[0].text, attack);
     run(
         &[NECRODUALITY, GRAVECRAWLER],
         "0B Necroduality; 0H Gravecrawler; 0B Swamp",

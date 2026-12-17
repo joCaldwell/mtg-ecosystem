@@ -4,6 +4,7 @@
 //! face a transforming permanent currently has up (CR 712.6c-d, 712.15).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::ClauseAt;
 use mtg_contracts::kir::{Change, CopyException, Supertype};
 
 /// What a copiable-values read is about (CR 707.2). Every view answers the
@@ -284,12 +285,31 @@ pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyExce
     change_characteristics(&mut definition.characteristics, changes);
     change_keywords(&mut definition.keywords, changes);
     if changes.iter().any(CopyException::sets_power_toughness) {
-        definition.static_abilities.retain(|ability| {
-            !matches!(
-                ability.effect,
+        // Work backwards so each removal uses the original ability and label index.
+        let statics = &mut definition.static_abilities;
+        for index in (0..statics.len()).rev() {
+            if !matches!(
+                statics[index].effect,
                 mtg_contracts::kir::StaticEffect::DefinePowerToughness { .. }
-            )
-        });
+            ) {
+                continue;
+            }
+            statics.remove(index);
+            let Some(labels) = &mut definition.source_labels else {
+                continue;
+            };
+            if index < labels.statics.len() {
+                labels.statics.remove(index);
+            }
+            // Only continuous effects grant abilities, so only later grants move.
+            for clause in &mut labels.clauses {
+                if let ClauseAt::Static { static_ability, .. } = &mut clause.at
+                    && *static_ability as usize > index
+                {
+                    *static_ability -= 1;
+                }
+            }
+        }
     }
 }
 
