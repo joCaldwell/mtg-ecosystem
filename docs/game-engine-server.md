@@ -49,7 +49,7 @@ Kind: Contract.
 - Command idempotency keys on `(match, seat, command_id)`.
 - Registry and worker directories are `0700`; private ledgers and credential files are `0600`.
 - Seat capabilities are stored only as verifier hashes.
-- Durable state: bootstrap, operation records with publication hashes, command and execution rows, viewer heads, and each seat's latest publication per kind.
+- Durable state: bootstrap, operation records, command and execution rows, viewer heads, and each seat's latest publication per kind.
 - SQLite runs WAL; a commit carrying a command result, execution status or publication syncs fully, so power loss never takes back what a client saw. Exception: one broker step (an advance, clock control or autopilot change plus the automated answers it triggers) is one SQLite transaction, synced once before the worker replies; a crash before its commit drops the whole step.
 - A tick that changes no phase writes nothing; the next commit or a planned stop records the elapsed time, and a crash before that refunds it.
 
@@ -57,4 +57,4 @@ Kind: Contract.
 
 - Persisted matches resume only under matching engine build, server build and catalog identity.
 - Each viewer's `Knowledge` retains `(history_len, last_view)` rather than every historical view; per-op `state_digest` cost and snapshot size grow only with accepted inputs (`audit.journal`), not published views.
-- Recovery starts from the newest state snapshot, stored at a step end at least 64 records after the last one and accepted only if it equals that record's `state_sha256`, and replays only the later records. Replay proves every publication it reruns: each broker step's last record and every record outside a step bind the after-state `state_sha256`, every record binds `publication_hashes`; stored latest publications must equal replay. `Query::Search` reconstructs complete `PermittedHistory` by replaying `Prepared` and `audit.journal` from boundary zero and verifying the seat's whole `Knowledge`; Search is O(game length).
+- Recovery starts from the newest state snapshot, stored at a step end at least 64 records after the last one where every seat's published view matches the committed view and accepted only if it equals that record's `state_sha256`, and replays only the later records. Each broker step's last record and every record outside a step bind the after-state `state_sha256`, every record binds `after_host` (including `viewer_cursors`), and stored latest publications must equal replay. `Query::Search` reconstructs complete `PermittedHistory` by replaying `Prepared` and `audit.journal` from boundary zero and verifying the seat's whole `Knowledge`; Search is O(game length).
