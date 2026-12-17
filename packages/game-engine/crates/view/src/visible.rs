@@ -1992,6 +1992,9 @@ pub enum VisibleTableEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         successor: Option<ObjectHandle>,
     },
+    /// `oracle_id` names the card only when it was shown to this viewer as it
+    /// moved (CR 701.20a, 701.20e, 708.9), never into a library (CR 401.4);
+    /// the move may then have neither handle.
     Moved {
         from: Zone,
         to: Zone,
@@ -1999,6 +2002,8 @@ pub enum VisibleTableEvent {
         previous: Option<ObjectHandle>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         successor: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oracle_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replaced: Option<VisibleMoveReplacement>,
     },

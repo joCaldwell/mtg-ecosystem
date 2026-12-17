@@ -125,11 +125,11 @@ impl Game {
         })
     }
     /// Each seat's published `Moved` table events from `script`, as
-    /// `(from, to, previous is set, successor is set)`.
+    /// `(from, to, previous is set, successor is set, oracle_id)`.
     pub fn capture_moves(
         &mut self,
         script: impl FnOnce(&mut Self),
-    ) -> [Vec<(Zone, Zone, bool, bool)>; 4] {
+    ) -> [Vec<(Zone, Zone, bool, bool, Option<String>)>; 4] {
         self.capture_table_events(script).map(|seat| {
             seat.into_iter()
                 .filter_map(|event| match event {
@@ -138,8 +138,9 @@ impl Game {
                         to,
                         previous,
                         successor,
+                        oracle_id,
                         ..
-                    } => Some((from, to, previous.is_some(), successor.is_some())),
+                    } => Some((from, to, previous.is_some(), successor.is_some(), oracle_id)),
                     _ => None,
                 })
                 .collect()

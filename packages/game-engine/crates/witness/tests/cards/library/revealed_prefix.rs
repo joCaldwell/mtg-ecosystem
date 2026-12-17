@@ -106,20 +106,44 @@ const STEAM_AUGURY: &str = record!("0aa556a6-66aa-42f1-ba41-0001e10c20a4");
 
 #[test]
 fn public_piles_include_the_empty_complement() {
-    run_cases(&[
+    run_cases(&[(
+        "controller separates, opponent chooses the empty pile",
+        &[STEAM_AUGURY],
+        "empty; 0H Steam Augury; 0B Island*3; 0B Mountain; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
+        "cast 0; pay 1..=4; choice; chk reason=0:ChooseInspected; pickc 5..=9; choice; pickp 1; choice; chk reason=1:ChooseValue; pick 1; settle",
+        "zone 5=G0; zone 6=G0; zone 7=G0; zone 8=G0; zone 9=G0",
+    )]);
+}
+
+/// CR 701.20a, 701.20e: a card shown as it moves into a hand is named for the
+/// seats that saw it.
+#[test]
+fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
+    for (card, board, script, end, named) in [
         (
-            "opponent separates, controller takes the other pile",
-            &[FACT_OR_FICTION],
+            FACT_OR_FICTION,
             "empty; 0H Fact or Fiction; 0B Island*4; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
             "cast 0; pay 1..=4; choice; pickp 1; choice; chk reason=1:ChooseInspected; chk known 0=0/0:1,0:2,0:3,0:4,0:5; chk known 1=0/0:1,0:2,0:3,0:4,0:5; chk known 2=0/0:1,0:2,0:3,0:4,0:5; chk known 3=0/0:1,0:2,0:3,0:4,0:5; pickc 5,9; choice; chk reason=0:ChooseValue; recover; pick 1; settle",
             "zone 5=G0; zone 6=H0; zone 7=H0; zone 8=H0; zone 9=G0",
+            &["Island", "Lightning Bolt", "Forest"][..],
         ),
         (
-            "controller separates, opponent chooses the empty pile",
-            &[STEAM_AUGURY],
-            "empty; 0H Steam Augury; 0B Island*3; 0B Mountain; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
-            "cast 0; pay 1..=4; choice; chk reason=0:ChooseInspected; pickc 5..=9; choice; pickp 1; choice; chk reason=1:ChooseValue; pick 1; settle",
-            "zone 5=G0; zone 6=G0; zone 7=G0; zone 8=G0; zone 9=G0",
+            STOCK_UP,
+            "empty; 0H Stock Up; 0B Island*3; 0L Forest*5; 1L Plains",
+            "cast 0; pay 1..=3; choice; pickc 5,4; choice; orderc 8,7,6; settle",
+            "zone 4=H0; zone 5=H0; lib 0=3",
+            &[],
         ),
-    ]);
+    ] {
+        let mut g = setup(&[card], board);
+        let [_, mut seen, ..] = g.capture_moves(|g| exec(g, script));
+        check(&g, end);
+        seen.retain(|m| matches!(m.1, Zone::Hand { .. } | Zone::Library { .. }));
+        let owner = PlayerId(0);
+        let (from, to) = (Zone::Library { owner }, Zone::Hand { owner });
+        let want = named
+            .iter()
+            .map(|n| (from, to, false, false, Some(identity(n))));
+        assert!(seen.iter().cloned().eq(want), "{seen:?}");
+    }
 }
