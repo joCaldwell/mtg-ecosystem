@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CenterStage, commanderShort, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayImg, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, spokenMana, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CenterStage, commanderShort, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, effectLine, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayImg, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, spokenMana, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -1727,8 +1727,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // A right-click on empty table space opens the bar's Game menu there.
   const menuAt = useRef<((x: number, y: number) => void) | null>(null);
   const settings = useMemo(() => ({ ...SETTINGS, textCards, rows, cardMarks, ...(effectMarks ? { effectMarks } : {}) }), [textCards, cardMarks, effectMarks, rows]);
-  // The pointed-at row lights the table, as core now states that effect.
-  const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
+  // The pointed-at row lights the table, its alike effects joined, as core now states them.
+  const lit = useMemo(() => hot ? effectLine(effects, hot) : null, [effects, hot]);
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
   const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals}

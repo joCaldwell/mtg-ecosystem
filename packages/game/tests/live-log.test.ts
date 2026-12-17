@@ -538,3 +538,11 @@ test('a player leaving reads after the life it cost, with the permanents removed
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'life_changed', player: 1, previous: '3', current: '-2' },
     { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Left the game · 2 permanents removed']);
 });
+
+test('rounds keep counting passes around the table after the first player leaves', () => {
+  const players = (left: boolean) => [seat(0, left ? { status: 'left' } : {}), seat(1), seat(2)];
+  const at = (turn: number, owner: number) => view({ turn, turn_owner: owner, active: owner, players: players(turn > 3), live_turn_order: turn > 3 ? [1, 2] : [0, 1, 2] });
+  const owners = [0, 1, 2, 1, 2, 1];
+  const log = readDraws(owners.map((o) => [o, 1]), at(1, 0), ...owners.map((o, i) => at(i + 1, o)));
+  assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.map((row) => [row.label, row.turns?.length]), [['Round 1', 3], ['Round 2', 2], ['Round 3', 1]]);
+});

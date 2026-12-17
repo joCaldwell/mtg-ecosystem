@@ -43,11 +43,11 @@
 /* In play the prompt takes a row of its own under the battlefield, beside
    the rail and over the hand: play-fit.ts sizes the cards to what it leaves. */
 .layout[data-prompt] {
-  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-rows: minmax(0, 1fr) var(--game-prompt-row, auto) auto;
   grid-template-areas: 'field rail' 'prompt rail' 'hand hand';
 }
 .layout[data-seats][data-prompt] {
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: auto minmax(0, 1fr) var(--game-prompt-row, auto) auto;
   grid-template-areas: 'seats seats' 'field rail' 'prompt rail' 'hand hand';
 }
 /* The table is felt: the seats, board and rail sit on it, and it ends in a
@@ -306,10 +306,14 @@
   font: 700 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   text-align: center;
 }
-/* The prompt row spans its grid area, so a decision bar measures the room
-   it has; only its content takes the pointer, centred in it. */
+/* The prompt row spans its grid area's width, so a decision bar measures
+   the room it has; only its content takes the pointer, centred in it. It
+   keeps its own height at the area's foot: the area eases to it
+   (--game-prompt-row, PlayTable's useEase), the bar rising over the board's
+   edge meanwhile. */
 .prompt {
   grid-area: prompt;
+  align-self: end;
   display: flex;
   flex-direction: column;
   align-items: center;
