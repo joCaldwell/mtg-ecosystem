@@ -11,7 +11,8 @@
 //! 1. **Scope.** Mentions the anaphor cannot see: its own description,
 //!    another mode (CR 700.2), what a condition checks (CR 603.4), the
 //!    chooser's own selection (CR 701.21a), an object a move hid
-//!    (CR 400.2), an instruction's objects before it acts, cards a later
+//!    (CR 400.2), an instruction's objects before it acts, what the half an
+//!    "instead" replaces would have acted on (CR 614.15), cards a later
 //!    choice chose among in place (CR 608.2d).
 //! 2. **Agreement.** Sort, number and noun (CR 608.2c): "that card" is not
 //!    a permanent (CR 109.2), "it" is one object, "that creature" agrees
