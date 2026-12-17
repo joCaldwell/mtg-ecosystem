@@ -246,8 +246,6 @@
      (GroupHeader: its 1.17em line, bottom padding, rule and margin). */
   --group-cont-h: calc(var(--text-md) * 1.17 * var(--leading) + var(--s-2) + 1px + var(--s-1));
   --mana-list-size: 16px;
-  /* The deck list's quantity column: room for two digits. */
-  --qty-w: 2ch;
   /* Touch: the smallest thing a finger is asked to hit (DESIGN.md, narrow screens). */
   --tap: 44px;
   /* The dropdown chevron (ui/Chevron), and the gap from it to its trigger's edge. */
@@ -316,8 +314,6 @@
      width before the row wraps. */
   --memories-scope-w: 280px;
   --memories-search-min: 240px;
-  /* The share dialog's link field before its buttons wrap below it. */
-  --share-link-min: 240px;
   /* A toast's message beside its actions before they wrap below it. */
   --toast-message-min: 10ch;
   --toast-message-max: 440px;

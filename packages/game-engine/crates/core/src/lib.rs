@@ -91,7 +91,7 @@ pub use engine::{
     ManaProductionFacts, StackChange, TokenCreation, TurnChange,
 };
 pub use engine::{CounterChange, CounterCost, CounterHolder};
-pub use mtg_view::{CostChoiceAction, pick_feasible, pick_permits};
+pub use mtg_view::{CostChoiceAction, first_legal_pick, pick_feasible, pick_permits};
 pub use mtg_view::{
     ManaAmount, PaymentProgress, PlannedMana, StagedPayment, TapPick, staged_payment,
 };

@@ -371,7 +371,7 @@ impl Scripted {
 
 /// The Foundations fallback: passes priority, keeps its opening hand, returns
 /// its commander to the command zone, completes required attacks and answers other decisions with
-/// each slot's first `min` allowed candidates.
+/// the first candidates that complete each slot and its joint constraints.
 pub fn fallback(input: &PolicyInput<'_>) -> Result<Answer, String> {
     let observation = input.observation;
     let decision = observation.decision.as_ref().ok_or("no pending decision")?;
@@ -386,34 +386,16 @@ pub fn fallback(input: &PolicyInput<'_>) -> Result<Answer, String> {
             flag: Flag::CommandZone,
         },
         Reason::OpeningHand { .. } => Candidate::Flag { flag: Flag::Keep },
-        Reason::Attackers => {
-            let Shape::Pick { slots, rules } = &decision.shape else {
-                return Err("missing attack slots".into());
-            };
-            let answer = greedy(slots, rules, |i, _| (slots[i].allowed.clone(), 0));
-            decision.shape.check(&answer)?;
-            return Ok(answer);
-        }
         _ => return minimum_pick(&decision.shape),
     };
     decision.pick_one(&wanted)
 }
-/// Each pick slot takes its first `min` allowed candidates (an optional
-/// choice is declined). No search for another legal pick.
+/// Decline optional choices unless a joint rule requires more.
 fn minimum_pick(shape: &Shape) -> Result<Answer, String> {
-    let Shape::Pick { slots, .. } = shape else {
+    let Shape::Pick { slots, rules } = shape else {
         return Err("unexpected decision shape".into());
     };
-    let picks = slots
-        .iter()
-        .map(|slot| {
-            slot.allowed
-                .get(..slot.min as usize)
-                .map(<[u32]>::to_vec)
-                .ok_or("slot minimum exceeds allowed candidates")
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let answer = Answer::Pick { picks };
+    let answer = greedy(slots, rules, |_, _| (vec![], 0));
     shape.check(&answer)?;
     Ok(answer)
 }
@@ -534,43 +516,26 @@ fn greedy(
     rules: &[JointRule],
     mut plan: impl FnMut(usize, &[Vec<u32>]) -> (Vec<u32>, usize),
 ) -> Answer {
-    let mut open = slots.to_vec();
     let mut picks = vec![vec![]; slots.len()];
-    for i in 0..slots.len() {
+    for (i, slot) in slots.iter().enumerate() {
         let (ranked, want) = plan(i, &picks);
-        let want = want.clamp(slots[i].min as usize, slots[i].max as usize);
-        let rest = slots[i].allowed.iter().filter(|c| !ranked.contains(c));
-        for (&id, goal) in ranked
-            .iter()
-            .filter(|c| slots[i].allowed.contains(c))
-            .map(|c| (c, want))
-            .chain(rest.map(|c| (c, slots[i].min as usize)))
-        {
-            if picks[i].len() >= goal || !mtg_core::pick_permits(rules, &open[i], &picks, i, id) {
-                continue;
-            }
-            picks[i].push(id);
-            if !mtg_core::pick_feasible(&open, rules, &mut picks, 0) {
-                picks[i].pop();
+        let want = want.clamp(slot.min as usize, slot.max as usize);
+        if !matches!(rules, [JointRule::WeightAtLeast { .. }]) {
+            for id in ranked {
+                if picks[i].len() >= want {
+                    break;
+                }
+                if slot.allowed.contains(&id) && mtg_core::pick_permits(rules, slot, &picks, i, id)
+                {
+                    picks[i].push(id);
+                    if !mtg_core::pick_feasible(slots, rules, &mut picks, i) {
+                        picks[i].pop();
+                    }
+                }
             }
         }
-        let len = picks[i].len() as u32;
-        (open[i].min, open[i].max) = (len, len);
-        if !mtg_core::pick_feasible(&open, rules, &mut picks, 0) {
-            // A joint rule needs this slot filled: take the first that fits.
-            (open[i].min, open[i].max) = (len + 1, len + 1);
-            if let Some(&id) = slots[i].allowed.iter().find(|&&id| {
-                mtg_core::pick_permits(rules, &open[i], &picks, i, id) && {
-                    picks[i].push(id);
-                    let fits = mtg_core::pick_feasible(&open, rules, &mut picks, 0);
-                    picks[i].pop();
-                    fits
-                }
-            }) {
-                picks[i].push(id);
-            } else {
-                (open[i].min, open[i].max) = (len, len);
-            }
+        if !mtg_core::first_legal_pick(slots, rules, &mut picks, i) {
+            break;
         }
     }
     Answer::Pick { picks }
