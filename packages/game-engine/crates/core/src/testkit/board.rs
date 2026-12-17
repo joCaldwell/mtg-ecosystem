@@ -35,23 +35,6 @@ impl FixtureCatalog {
             Self::Witness => catalog!("expected-witness-ir.json"),
         }
     }
-
-    fn prepared(self) -> PreparedCatalog {
-        macro_rules! prepared {
-            ($variant:expr) => {{
-                static PREPARED: OnceLock<PreparedCatalog> = OnceLock::new();
-                PREPARED
-                    .get_or_init(|| PreparedCatalog::new($variant.get().clone()))
-                    .clone()
-            }};
-        }
-        match self {
-            Self::Base => prepared!(Self::Base),
-            Self::Action => prepared!(Self::Action),
-            Self::Match => prepared!(Self::Match),
-            Self::Witness => prepared!(Self::Witness),
-        }
-    }
 }
 
 /// Look up a card's oracle ID by exact name in `catalog`.
@@ -97,7 +80,11 @@ impl Board {
 
     /// Start a precombat-main board backed by `FixtureCatalog::Witness`.
     pub fn witness(profile: &str) -> Self {
-        Self::from_catalog(FixtureCatalog::Witness.prepared(), profile)
+        static WITNESS: OnceLock<PreparedCatalog> = OnceLock::new();
+        let catalog = WITNESS
+            .get_or_init(|| PreparedCatalog::new(FixtureCatalog::Witness.get().clone()))
+            .clone();
+        Self::from_catalog(catalog, profile)
     }
 
     /// Set `seat`'s starting life total.

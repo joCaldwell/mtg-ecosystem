@@ -302,7 +302,7 @@ pub fn assert_recoverable(case: JournalCase) {
 
 /// A recovery checkpoint at a pending decision inside a scenario. Per PR only
 /// the first such checkpoint in each test (libtest runs each test on its own
-/// thread) is proven; the scenario's end keeps `assert_recoverable`.
+/// thread) is proven; the scenario's end keeps `assert_restorable`.
 /// `MTG_RECOVERY=full` proves every one with the full matrix.
 pub fn assert_recoverable_pending(game: &Game) {
     thread_local!(static PROVEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
