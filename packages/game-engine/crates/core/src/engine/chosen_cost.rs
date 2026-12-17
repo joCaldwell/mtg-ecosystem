@@ -87,7 +87,10 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn stack_cost_terms(&self, entry: &StackInstance) -> Option<&ActivationCost<Amount>> {
+    pub(super) fn stack_cost_terms(
+        &self,
+        entry: &StackInstance,
+    ) -> Option<&ActivationCost<Amount>> {
         stack_cost_terms(self, entry)
     }
     /// CR 107.3a, 601.2b, 602.2b: the most objects an X count can take now.
@@ -377,7 +380,9 @@ fn invocation_counter_term(
         // The counter term pays no life, so its life map never runs.
         StackKind::Activated { .. } => {
             let terms = &txn.entry_activated(entry)?.cost.0;
-            let term = terms.iter().find(|term| term.chosen_counter_subject().is_some());
+            let term = terms
+                .iter()
+                .find(|term| term.chosen_counter_subject().is_some());
             return Ok(term.map(|term| term.map_life(|_| Quantity::zero())));
         }
         _ if entry.kind.is_spell() && !txn.is_spell_copy(entry) => txn.spell_cost_terms(entry)?,

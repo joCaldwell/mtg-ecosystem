@@ -1,10 +1,10 @@
 //! CR 601.2h, 602.2b, 605.3: check and settle spell and activation payments.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use activation_life::{ActivationLife, LifeQuote};
 use history_query::{HistoryId, HistoryLedger};
 use mtg_contracts::kir::CounterKind;
 use payments::{AnnouncementCompleted, AnnouncementPayment};
-use activation_life::{ActivationLife, LifeQuote};
 use std::borrow::Cow;
 
 impl RulesTxn {

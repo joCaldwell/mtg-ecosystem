@@ -506,7 +506,8 @@ fn activation_life(amount: &ast::Amount) -> Result<kir::Amount, Failure> {
     let you = || PlayerExpr::you(kir::Context::Activated);
     let is_you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
     match amount {
-        ast::Amount::Half(half) if matches!(&*half.of, ast::Amount::LifeTotal(total) if is_you(&total.of)) => {
+        ast::Amount::Half(half) if matches!(&*half.of, ast::Amount::LifeTotal(total) if is_you(&total.of)) =>
+        {
             let round_up = match half.round {
                 ast::AmountHalfRound::Up => true,
                 ast::AmountHalfRound::Down => false,

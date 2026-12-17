@@ -934,7 +934,9 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         // number, never below 0.
         let life_locked = match &entry.cost_lock {
             Some(lock) if activation => {
-                lock.life.as_ref().is_none_or(|life| *life >= Quantity::zero())
+                lock.life
+                    .as_ref()
+                    .is_none_or(|life| *life >= Quantity::zero())
                     && lock.life.is_some()
                         == txn.entry_activated(entry)?.cost.computed_life().is_some()
             }

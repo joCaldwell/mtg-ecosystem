@@ -170,7 +170,9 @@ fn modal_spells_triggers_activations_conditional_and_validation() {
         as_act(
             vec![
                 CostTerm::TapSource,
-                CostTerm::PayLife { amount: kir::Amount::fixed(1) },
+                CostTerm::PayLife {
+                    amount: kir::Amount::fixed(1)
+                },
                 sac.clone()
             ],
             FunctioningZone::Battlefield

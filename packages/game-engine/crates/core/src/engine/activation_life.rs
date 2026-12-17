@@ -42,7 +42,8 @@ fn activation_life(
     let rules = &txn.state.rules;
     match amount {
         Amount::Fixed { value } => Ok(ActivationLife::Pay(value.clone())),
-        Amount::Half { of, round_up } if matches!(&**of, Amount::LifeOf { player } if player.is_you()) => {
+        Amount::Half { of, round_up } if matches!(&**of, Amount::LifeOf { player } if player.is_you()) =>
+        {
             let life = &rules
                 .players
                 .get(usize::from(player.0))
@@ -69,28 +70,43 @@ impl RulesTxn {
     /// its total; none for a printed number or no life cost. The ability
     /// was offered only while payable, and nothing changes whether a
     /// player has a commander (CR 903.4f).
+    #[inline]
     pub(super) fn locked_activation_life(
         &self,
         entry: &StackInstance,
     ) -> Result<Option<Quantity>, String> {
-        let Some(amount) = self.entry_activated(entry)?.cost.computed_life() else {
-            return Ok(None);
-        };
-        match activation_life(self, entry.controller, amount)? {
-            ActivationLife::Pay(life) => Ok(Some(life)),
-            ActivationLife::Unpayable => Err("locked an unpayable activation life cost".into()),
-        }
+        locked_activation_life(self, entry)
     }
 
     /// CR 601.2f, 602.2b: the terms `entry` pays: the life its total
     /// locked and the announced X.
+    #[inline]
     pub(super) fn locked_activation_terms(
         &self,
         entry: &StackInstance,
     ) -> Result<ActivationCost, String> {
-        let life = entry.cost_lock.as_ref().and_then(|lock| lock.life());
-        self.stack_cost_terms(entry)
-            .ok_or("missing activation terms")?
-            .resolved(life, entry.x.as_ref())
+        locked_activation_terms(self, entry)
     }
+}
+
+fn locked_activation_life(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<Quantity>, String> {
+    let Some(amount) = txn.entry_activated(entry)?.cost.computed_life() else {
+        return Ok(None);
+    };
+    match activation_life(txn, entry.controller, amount)? {
+        ActivationLife::Pay(life) => Ok(Some(life)),
+        ActivationLife::Unpayable => Err("locked an unpayable activation life cost".into()),
+    }
+}
+fn locked_activation_terms(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<ActivationCost, String> {
+    let life = entry.cost_lock.as_ref().and_then(|lock| lock.life());
+    txn.stack_cost_terms(entry)
+        .ok_or("missing activation terms")?
+        .resolved(life, entry.x.as_ref())
 }

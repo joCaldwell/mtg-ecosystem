@@ -288,7 +288,8 @@ fn mana_abilities_composed_definitions_and_target_groups_validate() {
         with(&|d| d.activated.push(ab(c.clone(), prog(i.clone(), t.clone()))))
     };
     let tap = || ActivationCost(vec![CostTerm::TapSource]);
-    let pay1: ActivationCost<kir::Amount> = j(r#"[{"term":"mana","cost":{"generic":"1","colored":[]}}]"#);
+    let pay1: ActivationCost<kir::Amount> =
+        j(r#"[{"term":"mana","cost":{"generic":"1","colored":[]}}]"#);
     let gain_op = r#"{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"2"}}"#;
     let valid = add_ab(tap(), vec![inst(gain_op)], vec![]);
     valid.validate().unwrap();
