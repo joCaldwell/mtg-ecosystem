@@ -425,6 +425,12 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
         &mut g,
         "play 4 x=0 pay=17,18; settle_stack; chk zone 4=G0; chk ctr 5:+1=1; chk ctr 8:-1=1; chk poison 1=1; cast 3; x 2; pay 19..=22; choice; chk progress 0={\"chosen\":0,\"total\":2}",
     );
+    // Even an answer naming only survivors is stale when the offer changes.
+    let mut revised = g.fork();
+    exec(
+        &mut revised,
+        "pickc 5; concede 1; choice; chk offer_count=3; chk offer_slot 0=0..3; pickc 6; choice; pickp 2; req; chk ctr 5:+1=1; chk ctr 6:+1=2",
+    );
     crate::proliferate(
         &mut g,
         0,
