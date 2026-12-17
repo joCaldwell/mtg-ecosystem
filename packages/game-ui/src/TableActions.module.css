@@ -215,11 +215,14 @@
 }
 /* One line fills the band (3.5rem); the rim, not the box, is its edge. */
 .bar[data-void][data-void] { min-block-size: 3.5rem; padding-block: .5rem; }
-/* Too narrow for L beside C and R: L spans a row above them. */
+/* Too narrow for L beside C and R: L spans a row above them, or keeps C at
+   its row's end (`ends`) over R. */
 .bar[data-stacked] { inline-size: var(--game-bar-w); padding-block-start: 8px; }
 .bar[data-stacked] > .flow { flex: 1 1 auto; grid-template-columns: minmax(0, 1fr) max-content; row-gap: 6px; }
 .bar[data-stacked] > .flow > .zl { grid-column: 1 / -1; }
 .bar[data-stacked] > .flow > .zc { padding-inline-start: 0; box-shadow: none; }
+.bar[data-stacked="ends"] > .flow > .zl { grid-column: 1; }
+.bar[data-stacked="ends"] > .flow > .zr { grid-column: 1 / -1; }
 .bar[data-stacked="3"] > .flow { grid-template-columns: minmax(0, 1fr); }
 .bar[data-stacked="3"] > .flow > .zc[data-empty] { display: none; }
 .bar[data-stacked="3"] > .flow > .zr { flex-wrap: wrap; row-gap: 6px; }
