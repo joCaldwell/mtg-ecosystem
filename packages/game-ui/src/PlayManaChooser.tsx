@@ -16,9 +16,9 @@ export interface PlayManaChoice {
 /** Offered productions, ordered by need, in the table's card overlay. When
  * every option is one plain symbol, each a different one, they show as an
  * Orbit; otherwise (costs, restrictions, effects, bundles, repeats) as Float
- * rows. Each unrepeated single symbol is also its key. `label` names the group
- * when the rows are not mana. */
-export function PlayManaChooser({ choices, amount, label = 'Mana options' }: {
+ * rows. Each unrepeated single symbol is also its key. `label` names rows
+ * that are not mana: the panel itself then takes focus, so no stray key picks one. */
+export function PlayManaChooser({ choices, amount, label }: {
   choices: readonly PlayManaChoice[]; amount?: string | undefined; label?: string | undefined;
 }) {
   const count = amount === '1' ? undefined : amount;
@@ -36,13 +36,14 @@ export function PlayManaChooser({ choices, amount, label = 'Mana options' }: {
     owner.addEventListener('keydown', key);
     return () => owner.removeEventListener('keydown', key);
   }, [choices]);
+  useEffect(() => { if (label) panel.current!.focus({ preventScroll: true }); }, [label]);
   const orbit = choices.every((choice) => !choice.label && shortcut(choice));
   return <div ref={panel} className={orbit ? undefined : `${float.surface} ${styles.chooser}`} role={orbit ? undefined : 'group'}
-    aria-label={orbit ? undefined : label}>
+    aria-label={orbit ? undefined : label ?? 'Mana options'} tabIndex={label ? -1 : undefined}>
     {orbit ? <PlayManaOrbit count={count} options={choices.map((choice) => ({ mana: choice.mana[0]!, choose: choice.choose }))} />
       : choices.map((choice, i) => {
         const key = shortcut(choice);
-        return <button type="button" key={i} className={float.row} autoFocus={!i} aria-keyshortcuts={key}
+        return <button type="button" key={i} className={float.row} autoFocus={!i && !label} aria-keyshortcuts={key}
           aria-label={spokenMana([count, ...choice.mana.map((color) => `{${color}}`), choice.label].filter(Boolean).join(' '))} onClick={choice.choose}>
           {choice.mana.length > 0 && <span className={styles.chooserMana}>{count}{choice.mana.map((color, j) => <PlayManaSymbol key={j} symbol={color} />)}</span>}
           <span className={`${float.label} ${styles.chooserLabel}`}><PlayManaText text={choice.label} /></span>{key && <kbd className={float.kbd}>{key}</kbd>}

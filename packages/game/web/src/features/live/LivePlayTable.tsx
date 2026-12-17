@@ -799,13 +799,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     else if (answered) release(id);
     else setClicked({ key: identity, id });
   };
+  // The pile browsed in the Gallery, whether it shows or the table does, and
+  // the decision answered from it: once that moves on, the browse closes.
+  const [browse, setBrowse] = useState<{ pile: string; open: boolean; served?: string | undefined } | null>(null);
   const choices: PlayManaChoice[] = [];
   let manaAmount: string | undefined;
   const reason = asked?.reason;
   const follow = pick?.single && (reason?.reason === 'mana_ability' || reason?.reason === 'mana_color') ? reason.source : null;
   // Cost orders name cards, too long for the bar: they open on their source, or stay in the bar when it is not on the battlefield.
-  const costSource = pick?.single && reason?.reason === 'order_costs' && explanation?.source?.object ? cardAt(explanation.source.object)?.id : undefined;
-  const orderAt = costSource && view.objects.some((o) => o.handle === costSource && o.zone.zone === 'battlefield') ? costSource : null;
+  const orderSource = pick?.single && reason?.reason === 'order_costs' && !browse ? explanation?.source?.object : null;
+  const orderAt = orderSource && view.objects.some((o) => o.handle === orderSource && o.zone.zone === 'battlefield') ? orderSource : null;
   if (chooser && shape) {
     // Core's recommended output first; restricted mana says whether this cost may spend it.
     const best = offeredAs(staging?.recommended.filter(r => r.source === chooser) ?? [])[0];
@@ -917,9 +920,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     playing && ids.length === 1 && handIds.includes(ids[0]!) && place.zone === 'battlefield' && !place.seat && !place.card && offered(ids[0]!).length > 0;
   // A whole stack dropped on a seat asks how many of it attack.
   const [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: string; identity: string } | null>(null);
-  // The pile browsed in the Gallery, whether it shows or the table does, and
-  // the decision answered from it: once that moves on, the browse closes.
-  const [browse, setBrowse] = useState<{ pile: string; open: boolean; served?: string | undefined } | null>(null);
   if (browse?.served && browse.served !== requestKey) setBrowse(null);
   // A browsed pile belongs to the board it was opened on.
   useEffect(() => setBrowse(null), [focus]);
