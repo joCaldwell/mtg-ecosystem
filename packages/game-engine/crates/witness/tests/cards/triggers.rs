@@ -235,7 +235,12 @@ fn shattered_angel_concession_and_ichor_wellspring_forgeries() {
         entrant.controller = PlayerId(255);
     }
     assert!(f.validate_state().is_err());
-    exec(&mut g, "choice; opt y; settle");
+    exec(&mut g, "choice; chk prompt 0=Gain life?");
+    check(
+        &g,
+        "detail 0=Whenever a land an opponent controls enters, you may gain 3 life.",
+    );
+    exec(&mut g, "opt y; settle");
     check(&g, "life 0=43");
 
     let mut g = setup(

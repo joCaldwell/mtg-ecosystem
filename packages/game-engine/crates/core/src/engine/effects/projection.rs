@@ -37,7 +37,9 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
+    pub(in crate::engine) fn effect_origin_view<
+        O: for<'a> From<&'a publish::StoredObjectHandle>,
+    >(
         &self,
         viewer: PlayerId,
         key: &EffectKey,

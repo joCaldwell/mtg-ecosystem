@@ -93,11 +93,33 @@ fn token_controllers_lki_damage_theft_and_batches() {
 
     // Tempting Contract: opponents answer in APNAP order; a yes-sayer who concedes creates nothing
     // and is not counted (CR 101.4, 800.4a); the yes-sayers create at once (CR 608.2f).
-    run(
+    let mut g = setup(
         &[TEMPTING_CONTRACT],
         "any; 1B Tempting Contract; libs Island*6",
-        "to_choice; chk reason=2:OptionalEffect; flag y; choice; chk reason=3:OptionalEffect; \
-         concede 2; recover; flag n; choice; chk reason=0:OptionalEffect; flag y; settle",
+    );
+    exec(&mut g, "to_choice; chk prompt 2=Create a token?");
+    let handle = g.observe_seat(1).view.stack[0].handle.clone().unwrap();
+    for (seat, accepted) in [(2, true), (3, false), (0, true)] {
+        if seat == 3 {
+            exec(&mut g, "concede 2; recover");
+        }
+        if seat == 0 {
+            for viewer in 0..4 {
+                check(&g, &format!("choosing {viewer}=0,0,0,2y,3n"));
+            }
+        }
+        exec(&mut g, if accepted { "flag y" } else { "flag n" });
+        let (_, events) = g.advance_with_table_events(Budget::unlimited());
+        let answer = VisibleTableEvent::OptionalAnswered {
+            player: PlayerId(seat),
+            accepted,
+            source: Some(handle.clone()),
+        };
+        assert_eq!(events[1][0], answer);
+    }
+    exec(&mut g, "settle");
+    check(
+        &g,
         "tok 0:Treasure Token=1; tok 3:Treasure Token=0; tok 1:Treasure Token=1; live 2=n",
     );
 

@@ -28,6 +28,7 @@ pub(in crate::engine) enum Beat {
     PrivateOrder(Vec<Queued>),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
+    OptionalAnswered(PlayerId, bool, StackId),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
     /// The last field holds the seats shown the card as it moved.
     Move(
@@ -515,6 +516,11 @@ impl Beat {
             Self::Resolving(id, ref passed) => Event::Resolving {
                 handle: stack(id)?,
                 passed: passed.clone(),
+            },
+            Self::OptionalAnswered(player, accepted, id) => Event::OptionalAnswered {
+                player,
+                accepted,
+                source: stack(id),
             },
             Self::Depart(id, ref exit, destination, next) => Event::Departed {
                 handle: stack(id)?,

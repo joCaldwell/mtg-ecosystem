@@ -716,6 +716,9 @@ fn action_words(step: &Node) -> Option<Selection> {
         Some(Tap { .. }) => ("Tap?", "Tap", "Skip tapping"),
         Some(GainLife { .. }) => ("Gain life?", "Gain life", "Skip life gain"),
         Some(LoseLife { .. }) => ("Have them lose life?", "Lose life", "Skip life loss"),
+        Some(CreateTokens { parts, .. }) if matches!(parts.as_slice(), [part] if part.count.as_fixed() == Some(&Quantity::from(1))) => {
+            ("Create a token?", "Create token", "Skip token")
+        }
         Some(CreateTokens { .. }) => ("Create tokens?", "Create tokens", "Skip tokens"),
         Some(Destroy { .. }) => ("Destroy it?", "Destroy", "Leave in play"),
         Some(Move { to, .. }) => ("Move the card?", destination(to), "Skip move"),
@@ -789,13 +792,10 @@ fn play_offer(
 
 /// The generic offer names the source this player may identify, and leaves
 /// what it does to the printed line in `detail`.
-fn use_source(txn: &RulesTxn, viewer: PlayerId, ctx: &mut DecisionContext) -> Offer {
+fn use_source(txn: &RulesTxn, viewer: PlayerId, ctx: &DecisionContext) -> Offer {
     let prompt = source_name(txn, viewer, ctx)
         .map(|name| format!("Use {name}?"))
         .filter(|prompt| prompt.chars().count() <= 36);
-    if ctx.detail.is_none() {
-        ctx.detail = ctx.instruction.as_ref().map(|i| i.text.clone());
-    }
     offer(
         prompt.as_deref().unwrap_or("Use this effect?"),
         "Use",
@@ -853,6 +853,7 @@ pub(super) fn optional(
 ) -> (String, String) {
     let frame = &txn.state.rules.frame;
     let mut mana = None;
+    let mut show_instruction = false;
     let (prompt, yes, no) = if matches!(frame, Frame::DamageChoice { .. }) {
         offer(
             "Assign damage as if unblocked?",
@@ -872,6 +873,7 @@ pub(super) fn optional(
             );
         entry(choice, tapped, d, ctx)
     } else if matches!(d.reason, Reason::OptionalResolution { .. }) {
+        show_instruction = true;
         if matches!(d.shape, Shape::Number { .. }) {
             offer("Draw how many?", "Draw", "Skip draw")
         } else {
@@ -881,6 +883,7 @@ pub(super) fn optional(
         match frame {
             Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
             Frame::ResolutionPayment { payment, .. } => {
+                show_instruction = true;
                 let saved = match txn.saved_frame(payment.resume) {
                     Ok(Frame::Kernel { task }) => txn.node_at(task).ok().map(|(n, _)| n),
                     _ => None,
@@ -907,6 +910,7 @@ pub(super) fn optional(
                 }
             }
             Frame::Kernel { task } if let Some(node) = node => {
+                show_instruction = task.candidate(node).is_none();
                 if let Some(Verb::Play {
                     cost, any_number, ..
                 }) = node.verb()
@@ -927,6 +931,9 @@ pub(super) fn optional(
             },
         }
     };
+    if show_instruction && ctx.detail.is_none() {
+        ctx.detail = ctx.instruction.as_ref().map(|i| i.text.clone());
+    }
     for (i, (c, l)) in d.candidates.iter().zip(&mut ctx.candidates).enumerate() {
         match c {
             Candidate::Flag { flag: Flag::Accept } => {

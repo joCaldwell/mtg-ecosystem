@@ -2873,9 +2873,11 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         let Frame::Kernel { task } = &txn.state.rules.frame else {
             return None;
         };
-        let (chooser, member, picks, fate) = task.public_choice()?;
+        let choice = task.public_choice()?;
+        let (chooser, member) = (choice.chooser, choice.member);
         (txn.is_live(chooser) && txn.is_live(member)).then_some(())?;
-        let picks = picks
+        let picks = choice
+            .picks
             .iter()
             .map(|&(p, o)| {
                 let seen =
@@ -2887,7 +2889,8 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         Some(VisibleChoosing {
             chooser,
             member,
-            fate: (!picks.is_empty()).then_some(fate),
+            fate: (!picks.is_empty()).then_some(choice.fate),
+            answers: choice.answers,
             picks,
         })
     };
@@ -2896,6 +2899,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         Some(VisibleChoosing {
             chooser: decider.player,
             member: decider.player,
+            answers: vec![],
             picks: vec![],
             fate: None,
         })
