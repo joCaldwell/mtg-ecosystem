@@ -485,10 +485,6 @@ export interface PlayAdapter {
   candidate?(id: string): PlayCandidate | null;
   /** `'menu'`: the card's choices open in its menu, at the card. */
   choose?(id: string): void | 'menu';
-  /** The host's current choice offers only objects on the stack, such as a
-   * counterspell's target: the table opens its stack list for it and
-   * closes it again once this is false, unless the player opened it. */
-  readonly stackChoice?: boolean;
   /** An amount the viewer sets on this card for the host's current
    * decision, such as damage assigned to a blocker: a stepper on it. */
   amount?(id: string): PlayAmountStep | null;
@@ -550,6 +546,8 @@ export interface PlayEffect {
   readonly duration: string;
   /** Applies nothing yet. */
   readonly pending?: boolean;
+  /** What it gives that a card does not have now: `no hexproof now`. */
+  readonly unmet?: string;
   /** The cards and seats it applies to. */
   readonly cards?: readonly string[];
   readonly seats?: readonly string[];

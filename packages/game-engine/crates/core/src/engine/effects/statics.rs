@@ -456,6 +456,17 @@ impl RulesTxn {
         static_hand_size(self, player)
     }
 
+    /// CR 614.10: whether `player` skips this step if their turn proceeds
+    /// into it now.
+    #[inline]
+    pub(in crate::engine) fn static_step_skip(
+        &self,
+        player: PlayerId,
+        step: BeginningStep,
+    ) -> Result<bool, String> {
+        static_step_skip(self, player, step)
+    }
+
     /// The battlefield's static rules plus `target`'s own stack statics,
     /// read from `definition`: the spell's values at the moment the caller
     /// asks about (a live spell, or a proposal's face or face-down values).
@@ -2139,6 +2150,16 @@ fn static_land_allowance(
         }
     }
     Ok(false)
+}
+
+fn static_step_skip(txn: &RulesTxn, player: PlayerId, step: BeginningStep) -> Result<bool, String> {
+    let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
+        matches!(r, StaticRule::SkipStep { .. })
+    })?;
+    Ok(rules.into_iter().any(|(source, rule)| {
+        matches!(rule, StaticRule::SkipStep { player: who, step: skipped }
+            if *skipped == step && txn.static_player(who, source.controller, player))
+    }))
 }
 
 fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>, String> {

@@ -18,10 +18,11 @@ import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import { voteProgress, type LiveLogPanel } from '../../presentation/live-log.ts';
-import { artOf, decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
+import { decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
 import { heldSeat, type BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
+import { useStackDecision } from './StackDecision.tsx';
 import { useBoardFocus, useDecisionBoard } from './board-focus.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
 import { formStart, liveControl, liveForm, manaSplit, splitAmounts } from './live-form.tsx';
@@ -259,23 +260,18 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // and bottom groups when their cards are exactly those groups: each group
   // once, and a refused attempt (`tried`) leaves that order to the player.
   const kept = useRef<{ staged: StagedLibrary; tried: string } | null>(null);
-  // The viewer's simultaneous triggers (CR 603.3b) order in the stack
-  // section, the top row resolving first, from core's listed order; the
-  // answer reads bottom to top, so it is the shown order reversed.
+  // The viewer's simultaneous triggers (CR 603.3b) order with the first to
+  // resolve first, from core's listed order; the answer reads bottom to
+  // top, so it is the shown order reversed.
   const ordering = current && pick && pick.ordered && explanation?.direction === 'resolves_last_first' && asked?.shape.shape === 'order'
     && asked.shape.min === asked.shape.items.length && asked.shape.max === asked.shape.items.length ? pick : null;
-  const [triggerOrder, setTriggerOrder] = useState<{ readonly identity: string; readonly order: readonly number[] } | null>(null);
-  const orderShown = ordering ? triggerOrder?.identity === identity ? triggerOrder.order : ordering.options.map((option) => option.index) : null;
-  const stackOrder = ordering && orderShown ? {
-    cards: orderShown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
-      const source = option.object ? cardAt(option.object) : undefined, from = option.oracle ? printed.get(option.oracle) : undefined;
-      const text = option.detail || option.label;
-      return { id: `order:${option.index}`, face: { name: option.label,
-        image: decisionImage(source, from), art: artOf(decisionImage(source, from)), typeLine: 'Triggered ability', text },
-        onStack: { ability: true, tone: 0, controller: model.player.name, source: option.object, lines: [text] } };
-    })),
-    onChange: (ids: readonly string[]) => setTriggerOrder({ identity, order: ids.map((id) => Number(id.slice('order:'.length))) }),
-  } : null;
+  // Those triggers, a pick among stack objects alone and a replacement's order show on the stage.
+  const stackDecision = useStackDecision({ identity, current: !!current, ordering,
+    choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement', picks: state.picks,
+    stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, player: model.player.name, title: explanation?.prompt ?? '',
+    source: explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null,
+    onTake: take });
+  const { order: stackOrder, shown: orderShown } = stackDecision;
 
   const picture = (image: string | null | undefined) =>
     image ? <PlayImg className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
@@ -453,11 +449,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ? new Set(pick.options.map((option) => (option.handle ? opponentCards.get(option.handle) : undefined) ?? null)) : null;
   const pickBoard = pickBoards?.size === 1 ? [...pickBoards][0] : null;
   useDecisionBoard(identity, splitBoard, pickBoard, !current && request?.player !== view.viewer, boardFocus);
-  // A pick whose every candidate is an object on the stack, open until a
-  // single pick is made: the table opens its stack list for it (PlayAdapter.stackChoice).
-  const stackCards = new Set(model.stack?.cards.map((card) => card.id));
-  const stackOffers = current && pick && asked?.reason.reason !== 'priority' ? pick.options.filter((option) => option.index !== pick.pass) : [];
-  const stackChoice = stackOffers.length > 0 && stackOffers.every((option) => option.handle && stackCards.has(option.handle)) && (!pick?.single || state.picks.every((slot) => !slot?.length));
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
@@ -929,7 +920,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const tileCopies = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
   const adapter = useMemo((): PlayAdapter => ({
     canAct: (seat) => seat === own,
-    stackChoice,
     // Live cards move only by core's answers: no manual edit.
     activate: () => true,
     menu: ({ id, ids, group }) => {
@@ -1072,7 +1062,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, verdict, pilotStatus, printed, handIds.join(' '), pileCards, browse, model.piles, formDraft, stackChoice]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, verdict, pilotStatus, printed, handIds.join(' '), pileCards, browse, model.piles, formDraft]);
 
   const media = (option: Option | TableOption) => option.color
     ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
@@ -1216,7 +1206,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
     if (pick && openingAction) return openingActionRow(pick);
-    if (orderShown) return { ...words, options: [], busy: !current, primary: 'confirm',
+    if (orderShown) return { ...words, prompt: null, options: stackDecision.view ? [stackDecision.view] : [], busy: !current, primary: 'confirm',
       commits: [{ id: 'confirm', label: explanation.submit!, disabled: !current, onSelect: () => send([[...orderShown].reverse()]) }] };
     if (!pick) return formRow();
     const focusId = state.focus;
@@ -1343,7 +1333,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return { ...words, progress, ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
-      options, commits, primary, busy: !current };
+      ...(stackDecision.view ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
   })();
 
   /** Keep or mulligan (CR 103.5), as the playtester's opening row: the
@@ -1838,7 +1828,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
               rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
             : <CenterStage key={identity} title={stageTitle} source={stageSource} card={(id) => cardAt(id)!} busy={!current || !!carried}
               choose={{ ids: onStage.ids, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
-          : galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null}
+          : stackDecision.stage ?? (galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null)}
         {...overlay} />
     </div>
     {warn && <dialog ref={dialog} className={styles.warning} aria-label="Pass with mana floating?"
