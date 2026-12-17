@@ -251,7 +251,8 @@ const GILANRA: &str = record!("4bda947d-493f-47a0-b0d2-516a6ef6b2c0");
 /// this one included; a cast from hand counts none, and another spell makes no trigger.
 #[test]
 fn study_hall_scries_by_command_zone_casts_of_the_spell() {
-    let recast = "play 0 pay=2 check; play 7 t=0 pay=6 prio; choice; flag cmd; settle; mana 4; mana 5; req";
+    let recast =
+        "play 0 pay=2 check; play 7 t=0 pay=6 prio; choice; flag cmd; settle; mana 4; mana 5; req";
     for (zone, before, cast, white, triggers, scries) in [
         ("C", recast, "cast 0", 2, 1, vec![2]),
         ("H", "req", "cast 0", 0, 1, vec![]),
@@ -264,7 +265,10 @@ fn study_hall_scries_by_command_zone_casts_of_the_spell() {
             ),
         );
         let hall = g.obj(1);
-        exec(&mut g, &format!("{before}; mana 1; pick 1; pay 3; col W; {cast}"));
+        exec(
+            &mut g,
+            &format!("{before}; mana 1; pick 1; pay 3; col W; {cast}"),
+        );
         let un = BTreeMap::from([(Color::W, white.into())]);
         spend_restricted(&mut g, un.into_iter().filter(|_| white > 0).collect(), None);
         assert_eq!(triggers_from(&g, hall), triggers);
@@ -300,7 +304,10 @@ fn gilanra_draws_for_a_spell_of_mana_value_six() {
                 "0B Gilanra, Caller of Wirewood; 0H {spell}; 0B Forest*{green}; libs Forest*4"
             ),
         );
-        exec(&mut g, "mana 0; req; chk stack=0; mana 2; mana 3; mana 4; mana 5");
+        exec(
+            &mut g,
+            "mana 0; req; chk stack=0; mana 2; mana 3; mana 4; mana 5",
+        );
         if green == 5 {
             exec(&mut g, "mana 6");
         }
