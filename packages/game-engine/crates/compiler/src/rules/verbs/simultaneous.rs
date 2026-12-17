@@ -52,6 +52,11 @@ impl Action {
 /// only parts of different shapes form a `Union`. `None` when the parts
 /// have no canonical union (a nested union or repeated announced slots).
 pub(super) fn combine(operands: Vec<SetExpr>) -> Option<SetExpr> {
+    combine_sets(operands, false)
+}
+
+fn combine_sets(operands: Vec<SetExpr>, status: bool) -> Option<SetExpr> {
+    let mergeable = |filter: &Pred| !status || !filter.needs_controller_binding();
     let mut slots = Vec::new();
     let mut announced = None;
     let mut parts: Vec<SetExpr> = Vec::new();
@@ -67,12 +72,12 @@ pub(super) fn combine(operands: Vec<SetExpr>) -> Option<SetExpr> {
                 slots.extend(each);
                 announced.get_or_insert(parts.len());
             }
-            SetExpr::Matching { zone, filter } if !filter.needs_controller_binding() => {
+            SetExpr::Matching { zone, filter } if mergeable(&filter) => {
                 if let Some(SetExpr::Matching {
                     filter: Pred(atoms),
                     ..
                 }) = parts.iter_mut().find(
-                    |part| matches!(part, SetExpr::Matching { zone: other, filter } if *other == zone && !filter.needs_controller_binding()),
+                    |part| matches!(part, SetExpr::Matching { zone: other, filter } if *other == zone && mergeable(filter)),
                 ) {
                     match atoms.as_mut_slice() {
                         [Atom::AnyOf { alternatives }] => alternatives.push(filter),
@@ -236,6 +241,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
         return Ok(cx.act(Verb::PutCounters { parts }));
     }
     let action = action.expect("two members");
-    let what = combine(operands).ok_or_else(|| step("simultaneous", "unlowered"))?;
+    let what = combine_sets(operands, matches!(action, Action::Tap | Action::Untap))
+        .ok_or_else(|| step("simultaneous", "unlowered"))?;
     Ok(cx.act(action.verb(what)))
 }

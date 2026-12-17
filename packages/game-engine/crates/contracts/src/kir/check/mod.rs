@@ -23,6 +23,7 @@ mod player;
 mod reads;
 mod tap;
 mod tokens;
+mod union;
 pub(crate) use counters::counter_capabilities;
 pub(crate) use mana::{
     check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
@@ -32,6 +33,7 @@ pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider}
 pub use reads::{CostRead, EventReads, cost_reads, event_reads, reads_event_subject};
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
+use union::union_shape;
 
 // ---------------------------------------------------------------------------
 // Checking
@@ -977,49 +979,6 @@ fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))
 }
 
-/// CR 608.2c, 700.1: a union holds two or more distinct, non-union parts
-/// that no simpler set denotes: announced parts are one `Targets` part and
-/// filters of one zone without controller bindings share one `AnyOf`.
-fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
-    if parts.len() < 2
-        || parts
-            .iter()
-            .any(|part| matches!(part, SetExpr::Union { .. }))
-        || parts
-            .iter()
-            .enumerate()
-            .any(|(i, part)| parts[..i].contains(part))
-    {
-        return kind("union parts");
-    }
-    let announced = parts.iter().filter(|part| {
-        matches!(
-            part,
-            SetExpr::Targets { .. }
-                | SetExpr::One {
-                    object: Ref::Target { .. }
-                }
-        )
-    });
-    if announced.count() > 1 {
-        return kind("announced union parts are one target set");
-    }
-    let zones: Vec<_> = parts
-        .iter()
-        .filter_map(|part| match part {
-            SetExpr::Matching { zone, filter } if !filter.needs_controller_binding() => Some(zone),
-            _ => None,
-        })
-        .collect();
-    if zones
-        .iter()
-        .enumerate()
-        .any(|(i, zone)| zones[..i].contains(zone))
-    {
-        return kind("one zone's union filters are one matching set");
-    }
-    Ok(())
-}
 impl<'a, 'e> Walk<'a, 'e> {
     fn new(env: &'a Env<'e>) -> Self {
         Self {
@@ -4976,7 +4935,8 @@ fn set_controller(
         || match controllers {
             Controllers::Plain => false,
             Controllers::Resolving(walk) => {
-                walk.supplies_event_player(player)
+                walk.you_or_chosen_opponent(player)
+                    || walk.supplies_event_player(player)
                     || matches!(
                         walk.player_target(player),
                         Ok(Some(TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))

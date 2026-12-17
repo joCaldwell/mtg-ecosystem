@@ -592,23 +592,21 @@ const SHUFFLE: VerbSignature = VerbSignature {
 };
 const SEARCH: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Search,
-    // CR 608.2d: resolution choices can also name an event or bound
-    // player. audit_selection checks that role against the source and destination.
+    slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
+    distribution: Distribution::CollectThenSimultaneous,
+    ..SHUFFLE
+};
+// CR 400.3, 608.2d: a player returns cards from their own graveyard.
+// audit_selection proves the bound actor is the chosen opponent.
+const GRAVEYARD_RETURN: VerbSignature = VerbSignature {
     slots: &[
         OperandSlot {
-            accepts: &[
-                OperandClass::Controller,
-                OperandClass::Target,
-                OperandClass::TargetRelation,
-                OperandClass::EventPlayer,
-                OperandClass::Bound,
-            ],
+            accepts: &[OperandClass::Controller, OperandClass::Bound],
             ..LIBRARY_ACTOR
         },
         quantity(QuantityDomain::Positive),
     ],
-    distribution: Distribution::CollectThenSimultaneous,
-    ..SHUFFLE
+    ..SEARCH
 };
 const SEARCH_ENTRY: VerbSignature = VerbSignature {
     projections: &[StepRole::Objects],
@@ -636,6 +634,11 @@ const SEARCH_ENTRY_GROUP: VerbSignature = VerbSignature {
 };
 
 impl SearchSpec {
+    /// CR 400.3: the chosen cards return to their owners' hands.
+    pub(super) fn returns_from_graveyard(&self) -> bool {
+        self.from == SelectionZone::Graveyard && self.to == Destination::OwnerHand
+    }
+
     /// CR 400.7j, 701.23: one public arrival. Hand and graveyard choices,
     /// grouped finds and split destinations have no such projection.
     pub fn battlefield_result(&self) -> bool {
@@ -648,7 +651,7 @@ impl SearchSpec {
 
 const PARTITION_LIBRARY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::PartitionLibrary,
-    slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
+    slots: SEARCH.slots,
     ..SEARCH
 };
 const LAND_PLAYS: VerbSignature = VerbSignature {
@@ -1068,6 +1071,7 @@ impl Verb {
             Self::Search { player, search } => {
                 let signature = match (search.battlefield_result(), player.is_group()) {
                     (true, false) => &SEARCH_ENTRY,
+                    (false, false) if search.returns_from_graveyard() => &GRAVEYARD_RETURN,
                     (false, false) => &SEARCH,
                     (true, true) => &SEARCH_ENTRY_GROUP,
                     (false, true) => &SEARCH_GROUP,

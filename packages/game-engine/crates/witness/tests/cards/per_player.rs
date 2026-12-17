@@ -253,8 +253,8 @@ fn named_player_cards_and_permanents() {
         (
             "draw with one opponent and untap with another",
             &[record!(witness_only "73ec7a0b-274a-4a10-a173-ff1625d62fce")],
-            "0H Intellectual Offering; 0B Island*5; 0B! Sol Ring; 1B! Sol Ring; 2B! Sol Ring; 2B! Forest; libs Forest*5",
-            "cast 0; pay 1..=5; choice; pickp 1; choice; pickp 2; settle",
+            "0H Intellectual Offering; 0B Island*5; 0B Sol Ring; 1B Sol Ring; 2B Sol Ring; 2B Forest; libs Forest*5",
+            "cast 0; pay 1..=5; mana 6; pass; mana 7; pass; mana 8; mana 9; choice; pickp 1; choice; pickp 2; settle",
             "hand 0=3; hand 1=3; hand 2=0; tap 6=n; tap 7=y; tap 8=n; tap 9=y",
         ),
     ]);

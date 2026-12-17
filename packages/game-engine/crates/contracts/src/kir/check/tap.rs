@@ -8,6 +8,15 @@ pub(super) struct Status;
 impl VerbDesc for Status {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            Verb::Tap {
+                what: SetExpr::Union { parts },
+            }
+            | Verb::Untap {
+                what: SetExpr::Union { parts },
+            } => {
+                union::status_parts(parts)?;
+                parts.iter().try_for_each(|part| walk.set(part))
+            }
             Verb::Tap { what } | Verb::PhaseOut { what } => walk.set(what),
             Verb::Untap { what } => walk.battlefield_recipient(what),
             Verb::ChangeFace { what, .. } => {
@@ -27,18 +36,14 @@ impl VerbDesc for Status {
             foreign(verb)
         };
         match operands {
-            // CR 701.26, 608.2h: read each matching set once before
-            // changing status. A named controller needs its own binding.
             Evaluated::TapStatus {
                 what: SetExpr::Union { parts },
                 ..
-            } if parts
-                .iter()
-                .all(|part| matches!(part, SetExpr::Matching { .. })) =>
-            {
-                walk.union_audit(parts, |part| {
-                    walk.check_tap_status(part).map(|()| Tiers::EXECUTES)
-                })
+            } => {
+                for part in parts {
+                    walk.check_tap_status(part)?;
+                }
+                Ok(Tiers::EXECUTES)
             }
             // CR 701.26b: only untap reads such an arrival.
             Evaluated::TapStatus {
@@ -184,11 +189,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(
-                &self.battlefield_set_history(filter)?,
-                false,
-                &self.bound,
-            ),
+            } => self.resolving_board_filter(&self.battlefield_set_history(filter)?, false, &[]),
             _ => unaudited("tap status needs a battlefield permanent set"),
         }
     }
