@@ -589,32 +589,62 @@ fn object_cost_name(cost: &ChosenObjectCost) -> String {
     }
     let single = cost.fixed_count() == Some(1);
     let (verb, _, item) = object_terms(cost, single);
-    // A counted subtype qualifies the plural noun (e.g. "Elf permanents").
-    let item = match cost.filter.0.as_slice() {
-        [Atom::Token] => "token".into(),
-        [Atom::Subtype { subtype }] if !single => format!("{subtype} {item}"),
-        _ => item,
-    };
-    let color = cost.filter.0.iter().find_map(|atom| match atom {
-        Atom::Color { color } => Some(colour(color).to_lowercase()),
-        _ => None,
-    });
-    let noun = color.map_or_else(|| item.to_owned(), |color| format!("{color} {item}"));
+    let mut names = Vec::new();
+    let mut qualifiers = Vec::new();
+    for atom in &cost.filter.0 {
+        match atom {
+            Atom::AnyType { kinds } => {
+                names.extend(kinds.iter().map(|kind| kind_name(kind).to_owned()))
+            }
+            Atom::Color { color } => qualifiers.push(colour(color).to_lowercase()),
+            Atom::NotToken => qualifiers.push("nontoken".into()),
+            Atom::NotType { kind } => qualifiers.push(format!("non{}", kind_name(kind))),
+            Atom::Legendary => qualifiers.push("legendary".into()),
+            Atom::NotLegendary => qualifiers.push("nonlegendary".into()),
+            _ => {}
+        }
+    }
+    if names.is_empty() {
+        names.push(match cost.filter.0.as_slice() {
+            [Atom::Token] => "token".into(),
+            // A counted subtype qualifies the plural noun (e.g. "Elf permanents").
+            [Atom::Subtype { subtype }] if !single => format!("{subtype} {item}"),
+            _ => item,
+        });
+    }
+    if !qualifiers.is_empty() {
+        let prefix = qualifiers.join(" ");
+        for name in &mut names {
+            *name = format!("{prefix} {name}");
+        }
+    }
     if single {
-        single_object(verb, &noun, cost.another)
-    } else if cost.another {
-        object_count(verb, cost, &format!("other {noun}"))
+        single_object(verb, &names.join(" or "), cost.another)
     } else {
-        object_count(verb, cost, &noun)
+        object_count(verb, cost, &names)
     }
 }
 
-/// CR 107.3a: an X count reads "X" until it is announced.
-fn object_count(verb: &str, cost: &ChosenObjectCost, noun: &str) -> String {
-    match cost.fixed_count() {
-        Some(n) => counted(verb, n, noun),
-        None => format!("{verb} X {noun}s"),
-    }
+/// CR 107.3a: an X count reads "X" until it is announced. Each alternative
+/// carries the same number ("2 artifacts or creatures").
+fn object_count(verb: &str, cost: &ChosenObjectCost, names: &[String]) -> String {
+    let count = cost.fixed_count();
+    let number = count.map_or_else(|| "X".into(), |n| n.to_string());
+    let other = if cost.another && count != Some(1) {
+        "other "
+    } else {
+        ""
+    };
+    let nouns = names
+        .iter()
+        .map(|name| match (count, name.as_str()) {
+            (Some(1), _) => name.clone(),
+            (_, "sorcery") => "sorceries".into(),
+            _ => format!("{name}s"),
+        })
+        .collect::<Vec<_>>()
+        .join(" or ");
+    format!("{verb} {number} {other}{nouns}")
 }
 
 pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) -> CandidateLabel {
@@ -639,7 +669,7 @@ pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) 
             [CostTerm::Mana { cost }] => row.mana = Some(cost.clone()),
             [term] if let Some(cost) = term.chosen_object() => {
                 let (verb, _, item) = object_terms(cost, cost.fixed_count() == Some(1));
-                row.text = format!("Entwine — {}", object_count(verb, cost, &item));
+                row.text = format!("Entwine — {}", object_count(verb, cost, &[item]));
             }
             _ => {}
         }
@@ -673,7 +703,7 @@ pub(super) fn escalate(txn: &RulesTxn) -> Option<String> {
         [term] => {
             let cost = term.chosen_object()?;
             let (verb, _, item) = object_terms(cost, cost.fixed_count() == Some(1));
-            object_count(verb, cost, &item)
+            object_count(verb, cost, &[item])
         }
         _ => return None,
     };
@@ -793,9 +823,10 @@ fn action_words(step: &Node) -> Option<Selection> {
         Some(Damage { .. }) => ("Deal damage?", "Deal damage", "Skip damage"),
         Some(Attach { .. }) => ("Attach it?", "Attach", "Skip attachment"),
         Some(verb @ PutCounters { .. })
-            if verb
-                .sole_counter_part()
-                .is_some_and(|part| part.amount.as_fixed() == Some(&Quantity::from(1))) =>
+            if verb.sole_counter_part().is_some_and(|part| {
+                matches!(part.on, SetExpr::One { .. })
+                    && part.amount.as_fixed() == Some(&Quantity::from(1))
+            }) =>
         {
             ("Put a counter on it?", "Put a counter", "Skip counters")
         }
