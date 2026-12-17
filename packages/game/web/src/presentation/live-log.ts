@@ -940,7 +940,8 @@ function shuffles(lines: Lines, before: View, view: View, events: readonly Visib
   const place = apnap(lines.earlier !== lines.now ? before : view), names = shuffled.map((p) => p.player).sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
   const all = shuffled.length === view.players.filter((p) => p.status !== 'left').length;
   const who = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-  lines.add(departed?.controller ?? view.active ?? shuffled[0]!.player, [all ? 'Each player shuffled their library' : `${who[0]!.toUpperCase()}${who.slice(1)} shuffled their libraries`], SHUFFLED);
+  const said = all ? 'each player shuffled their library' : `${who} shuffled their libraries`;
+  lines.add(departed?.controller ?? view.active ?? shuffled[0]!.player, [`${said[0]!.toUpperCase()}${said.slice(1)}`], { did: { ...SHUFFLED.did, phrase: [said] } });
 }
 
 /** Coins and dice once each, by their game-monotonic ids (CR 705, 706). */

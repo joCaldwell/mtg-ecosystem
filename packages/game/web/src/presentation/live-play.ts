@@ -760,6 +760,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const bound = entry.bound?.objects.map(({ current }) =>
     current ? faceOf(byHandle.get(current), printed, images).name : entry.bound?.action ? 'a card' : 'a card that left its zone').join(', ');
   const amount = entry.bound?.amount;
+  // Who an ability's Curse enchants, unless its event already names that player.
+  const sourceHandle = entry.ability?.source.current ?? entry.triggered?.source?.current;
+  const enchanted = sourceHandle ? byHandle.get(sourceHandle)?.attached_player : undefined;
   // Modes, X and costs, as the stack section shows them.
   const lines = [
     entry.copy ? 'Copy' : null,
@@ -773,6 +776,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     bound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
       : amount != null ? `Amount: ${amount}` : null,
     ...(entry.bound?.players ?? []).map(({ role, player }) => `${eventRole[role]}: ${name(player)}`),
+    enchanted != null && !entry.bound?.players?.some(({ player }) => player === enchanted) ? `Enchanted player: ${name(enchanted)}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,
