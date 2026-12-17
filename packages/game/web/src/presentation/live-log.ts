@@ -1158,11 +1158,12 @@ function currentRound(turns: readonly number[], owners: Readonly<Record<number, 
 }
 
 /** Each turn's round (0 for the opening): one pass around the table from the
- * first player in the engine's seating order. An extra turn stays in its
- * round; a pass back to an earlier seat starts the next. A turn whose owner no
- * view showed is placed by its number. */
+ * first player in the seating order, which is player order and keeps players
+ * who left (core's original_seating). An extra turn stays in its round; a pass
+ * back to an earlier seat starts the next. A turn whose owner no view showed
+ * is placed by its number. */
 function roundNumbers(turns: readonly number[], owners: Readonly<Record<number, number>>, view: View): number[] {
-  const n = view.players.length, order = view.live_turn_order;
+  const order = view.players.map((p) => p.player).sort((a, b) => a - b), n = order.length;
   const start = order.indexOf(owners[1] ?? order[0]!);
   const place = (turn: number) => {
     const i = owners[turn] === undefined || start < 0 ? -1 : order.indexOf(owners[turn]!);
