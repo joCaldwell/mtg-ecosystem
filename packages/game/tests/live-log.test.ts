@@ -281,7 +281,7 @@ test('cards put onto the battlefield read by whose graveyard each left, and afte
   assert.deepEqual(told(back.map(({ i, owner }) => moved(yard(owner), field, `g${i}`, `b${i}`))),
     ['You: Put [Bear] onto the battlefield from the graveyard', "You: Put 2 onto the battlefield from Seat 2's graveyard: [Elf], [Bear]", taken]);
   assert.deepEqual(told([...back.map(({ i, owner }) => moved(yard(owner), exile, `g${i}`, `e${i}`)), ...back.map(({ i }) => moved(exile, field, `e${i}`, `b${i}`))]),
-    ['You: [Bear] was exiled from the graveyard', 'Seat 2: [Elf], [Bear] were exiled from the graveyard', 'You: Put 3 onto the battlefield from exile: [Bear], [Elf], [Bear]', taken]);
+    ['You: [Bear] was exiled from the graveyard', 'Seat 2: [Elf], [Bear] were exiled from the graveyard', 'You: Put 3 onto the battlefield from exile: [Bear] ×2, [Elf]', taken]);
 });
 test('each resolution reads after its own lines, as core sends them, paused or not, even of like cards paired by guess', () => {
   const exile: Zone = { zone: 'exile' };

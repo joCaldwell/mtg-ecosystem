@@ -536,6 +536,11 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     lines.at = i;
     if (object) buried(object, object, instead(e.replaced ?? undefined, [view, before]));
   }
+  for (const [o, exiled] of through) {
+    const prior = source.get(o);
+    lines.at = exiled.at;
+    lines.group(prior?.zone.zone === 'battlefield' ? prior.controller : o.owner, ` was exiled${exiled.from === 'battlefield' ? '' : ` from ${ZONE_WORDS[exiled.from]}`}`, o, { subject: true, what: 'exiled' });
+  }
   for (const m of moves) {
     const { from, to } = m, source = m.source;
     if (to && departed.has(to.handle)) continue;
@@ -581,12 +586,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
           lines.add(to.controller, ['Played ', { object: to }, ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to }, lines.now);
         }
         else {
-          const exiled = through.get(to), back = lines.at;
-          if (exiled) {
-            lines.at = exiled.at;
-            lines.group(from?.zone.zone === 'battlefield' ? from.controller : to.owner, ` was exiled${exiled.from === 'battlefield' ? '' : ` from ${ZONE_WORDS[exiled.from]}`}`, to, { subject: true, what: 'exiled' });
-            lines.at = back;
-          }
+          const exiled = through.has(to);
           // Cards one player gets from several players' graveyards read by whose each left.
           const whose: LogPart[] = !exiled && source === 'graveyard' && to.owner !== to.controller ? [' onto the battlefield from ', { word: seatOwns(view, to.owner), player: to.owner }, ' graveyard'] : [` onto the battlefield${exiled ? ' from exile' : words}`];
           lines.group(to.controller, 'Put', to, { after: [...whose, ...why], what: 'battlefield' });
