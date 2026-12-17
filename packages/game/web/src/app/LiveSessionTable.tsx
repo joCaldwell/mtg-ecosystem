@@ -164,9 +164,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   },
     [shownReveal, snapshot.metadata, tokens, images]);
   const departed = useMemo(() => {
-    const prints = printedCards(snapshot.metadata, tokens);
-    return (oracle: string, name: string) => departedCandidate(prints, images, oracle, name);
-  }, [snapshot.metadata, tokens, images]);
+    const prints = printedCards(snapshot.metadata, tokens), views = snapshot.trail.map((step) => step.observation.view);
+    return (handle: string, oracle?: string | null, name?: string) => departedCandidate(prints, images, views, handle, oracle, name);
+  }, [snapshot.trail, snapshot.metadata, tokens, images]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
   const connected = interactive && snapshot.connection === 'ready';

@@ -141,8 +141,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly winner?: number | undefined;
   /** Resolution beats; without them the stack snaps to each view. */
   readonly beats?: LiveBeats | undefined;
-  /** The last known card supplied with a departed option, also after a resume. */
-  readonly departed?: ((oracle: string, name: string) => PlayCard | undefined) | undefined;
+  /** A departed option's card, by its supplied last-known face or as this seat last saw it. */
+  readonly departed?: ((handle: string, oracle?: string | null, name?: string) => PlayCard | undefined) | undefined;
 }) {
   const own = seatHandle(view.viewer);
   // The hand's order is the player's own: a drag reorders it here, as in
@@ -1238,7 +1238,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const owner = option.handle ? pileOwner.get(option.handle) : undefined;
       const left = hasLeft(asked, option, view.objects);
       const name = explanation.candidates?.[option.index]?.text;
-      const gone = left && option.oracle && name ? departed?.(option.oracle, name) : undefined;
+      const gone = left ? departed?.(option.handle!, option.oracle, name) : undefined;
       return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? picture(gone?.face.image) : media(option),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option]) };
