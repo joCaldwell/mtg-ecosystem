@@ -260,7 +260,7 @@ test('each resolution reads after its own lines, as core sends them, paused or n
     { kind: 'resolving', handle: 'k1', passed: [0] }, moved('b1', 'e2'), { kind: 'departed', handle: 'k1', outcome: { result: 'resolved' }, destination: yard() }] }]);
   assert.deepEqual(lines(log), ['You: [Bear] was exiled', 'You: [Zap] resolved', 'You: [Bear] was exiled', 'You: [Zap] resolved']);
 });
-test('one resolution reads its replaced exiles as one line, its counters and the entry choice of a permanent', () => {
+test('one resolution reads its replaced exiles as one line, its permanent and player counters and the entry choice of a permanent', () => {
   const exile: Zone = { zone: 'exile' };
   const a = view({ objects: [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field, 1), card('x', 'bravo', field), card('r', 'relic', field), card('s', 'bolt', stack)],
     stack: [spell('s', 0, { handle: 'k' })] });
@@ -270,9 +270,10 @@ test('one resolution reads its replaced exiles as one line, its counters and the
   const [first, second] = steps(a, b);
   const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b1', 'e1'), moved('b2', 'e2'), moved('a1', 'e3'),
     { kind: 'counters_changed', counter: { counter: 'plus_one_plus_one' }, holder: { entity: 'object', object: 'x' }, previous: '0', current: '2' },
+    { kind: 'counters_changed', counter: { counter: 'named', name: 'energy' }, holder: { entity: 'player', player: 0 }, previous: '0', current: '3' },
     { kind: 'departed', handle: 'k', outcome: { result: 'resolved' }, destination: yard() }] }]);
   assert.deepEqual(lines(log), ['Seat 2: [Bear] ×2, [Alpha] were exiled instead of going to the graveyard ([Relic])', 'You: Put [Relic] onto the battlefield',
-    'You: [Bravo] got 2 +1/+1 counters', 'You: Chose Khans for [Relic]', 'You: [Zap] resolved']);
+    'You: [Bravo] got 2 +1/+1 counters', 'You: Chose Khans for [Relic]', 'You: Got 3 energy counters', 'You: [Zap] resolved']);
 });
 test('attacks, blocks, life and dice', () => {
   const objects = [card('x', 'alpha', field), card('y', 'bravo', field), card('z', 'bear', field, 1)];

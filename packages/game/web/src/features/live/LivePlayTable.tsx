@@ -1856,14 +1856,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   </div>;
 }
 
-/** The library panel's commit: core's empty answer label while nothing is
- * picked ("Find nothing"), else its commit ("Find"), which core always sends
- * for every library pick. */
 /** Core counts a multi-object cost's steps (CR 601.2h): "1 of 2", then "2 of 2". */
 function costStep(progress: { readonly chosen: number; readonly total: number } | null | undefined): string | null {
   return progress ? `${progress.chosen + 1} of ${progress.total}` : null;
 }
 
+/** The library panel's commit: core's empty answer label while nothing is
+ * picked ("Find nothing"), else its commit ("Find"), which core always sends
+ * for every library pick. */
 function libraryLabel(submit: string | null | undefined, empty: string | null | undefined, none: boolean): { label: string } {
   return { label: none && empty ? empty : submit ?? 'Confirm' };
 }
