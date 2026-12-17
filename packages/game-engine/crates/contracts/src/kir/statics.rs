@@ -2423,9 +2423,8 @@ fn creature_type_scope(scope: &Scope, d: &crate::Definition) -> bool {
 /// only a recipient filter that tapping could change is refused. A chosen
 /// tap (CR 702.122a), sacrifice (CR 701.21a) or discard from the
 /// activating player's hand (CR 701.9a) is paid from the stack entry
-/// like a printed one's. A restriction
-/// keyed by use rows, a cost change, X, hybrid symbols, modes and other
-/// chosen or counter costs need their own admission rows.
+/// like a printed one's. Counter placement can charge the holder (CR
+/// 122.1). Removing counters from the source or payer remains excluded.
 pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility) -> bool {
     affects.filter().is_none_or(|filter| !untap_status(&filter))
         && a.functioning_zone == crate::FunctioningZone::Battlefield

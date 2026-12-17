@@ -397,7 +397,7 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
         return Err(restricted());
     }
     let path = quoted_path(ability, site)?;
-    let printed = quoted_text(path, site, costs)?;
+    let printed = quoted_costs(path, site, costs)?;
     let lowered = activation(
         costs,
         &peeled.sentences,
@@ -632,9 +632,9 @@ fn quoted_path<'a>(ability: &ast::Ability, site: &QuotedSite<'a>) -> Result<&'a 
         .ok_or_else(quoted_unlocated)
 }
 
-/// CR 113.10a: a quoted ability's own printed text, between its quotation
-/// marks in the static's line.
-fn quoted_text<'a>(
+/// CR 113.10a, 602.1a: scope cost evidence to the quoted ability's path
+/// and measure its spans from the first byte inside the quotation marks.
+fn quoted_costs<'a>(
     path: &'a str,
     site: &QuotedSite<'a>,
     original: &'a [ast::Cost],
