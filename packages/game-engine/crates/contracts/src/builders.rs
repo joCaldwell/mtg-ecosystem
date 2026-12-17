@@ -120,8 +120,19 @@ impl SpellProgram {
     /// CR 115.3, 608.2b: one instruction acts on every announced
     /// target as one set ("destroy target A and up to one other target B").
     /// An unchosen or illegal optional slot leaves the set smaller; it does
-    /// not skip the instruction.
+    /// not skip the instruction. With a variable number of targets, a
+    /// sequence's one step that reads them may be that action: the other
+    /// steps read its result, which may be empty (CR 608.2c, 608.2h).
     pub fn whole_target_set(&self, node: &kir::Node) -> bool {
+        let node = match node {
+            kir::Node::Seq(steps) if self.variable_target_count.is_some() => {
+                let Some(step) = kir::Node::sole_target_reader(steps) else {
+                    return false;
+                };
+                step
+            }
+            node => node,
+        };
         // CR 701.24d: a shuffle of cards in your graveyard still
         // names your library when no cards were chosen.
         let shuffle = matches!(

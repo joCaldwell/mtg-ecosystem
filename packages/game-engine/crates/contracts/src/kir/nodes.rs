@@ -1130,6 +1130,13 @@ impl Node {
         }
     }
 
+    /// CR 608.2b-c: the one step of a sequence that reads an announced
+    /// target, whose siblings act without one. `None` when several do.
+    pub fn sole_target_reader(steps: &[Self]) -> Option<&Self> {
+        let mut readers = steps.iter().filter(|step| !target_slots(step).is_empty());
+        readers.next().filter(|_| readers.next().is_none())
+    }
+
     /// CR 608.2b-c: a counter placement whose every part naming `slot` puts
     /// counters on that target alone, with an amount that does not read it.
     /// Without that target those parts have no recipient and the other
