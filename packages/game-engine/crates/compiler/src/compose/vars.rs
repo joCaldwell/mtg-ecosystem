@@ -16,6 +16,7 @@ use std::cell::{Cell, RefCell};
 pub(crate) struct VarIds {
     depth: Cell<u32>,
     named: RefCell<Vec<(String, u32)>>,
+    chosen_opponents: RefCell<Vec<u32>>,
 }
 
 impl VarIds {
@@ -42,6 +43,11 @@ impl VarIds {
             ids: self,
             id: self.depth.get(),
         }
+    }
+
+    /// Whether this exact lexical member was bound by "choose an opponent".
+    pub(crate) fn chosen_opponent(&self, id: u32) -> bool {
+        self.chosen_opponents.borrow().contains(&id)
     }
 
     pub(crate) fn named(&self, path: &str) -> Option<u32> {
@@ -75,6 +81,12 @@ impl BoundId<'_> {
         id
     }
 
+    /// Keep the opponent's member in scope for the following instructions.
+    pub(crate) fn name_opponent(&self, path: &str) {
+        self.name(path);
+        self.ids.chosen_opponents.borrow_mut().push(self.id);
+    }
+
     /// A repeated printed group can name the same proved sequence member.
     pub(crate) fn name(&self, path: &str) {
         self.ids.named.borrow_mut().push((path.to_owned(), self.id));
@@ -88,6 +100,10 @@ impl Drop for BoundId<'_> {
         // which guards held together drop.
         let depth = self.ids.depth.get().min(self.id);
         self.ids.depth.set(depth);
+        self.ids
+            .chosen_opponents
+            .borrow_mut()
+            .retain(|id| *id < depth);
         self.ids.named.borrow_mut().retain(|(_, id)| *id < depth);
     }
 }

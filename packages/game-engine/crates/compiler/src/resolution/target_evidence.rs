@@ -604,10 +604,16 @@ pub(super) fn verify(
         // CR 608.2c: an anaphor the account resolved to its slot `k` names
         // the occurrence the account announced as `k` in the same scope;
         // that occurrence's selection must be announced at `k`.
-        let count_owner = paths.count_owner(path);
+        // CR 608.2h: a set's controller and a counted zone's owner
+        // both require the same announced player in this scope and mode.
+        let named_player = paths.count_owner(path)
+            || path
+                .strip_suffix("/control")
+                .and_then(|at| paths.filter(at))
+                .is_some_and(|f| f.control == Some(ast::ObjectFilterControl::ThatPlayer));
         let (mode, _) = mode_split(path);
         let modal_anaphor = !mode.is_empty() && paths.target_anaphor(path);
-        let player_owner = count_owner || (modal_anaphor && paths.their_zone(path));
+        let player_owner = named_player || (modal_anaphor && paths.their_zone(path));
         // CR 608.2c: an "all other" set excludes the occurrence the
         // account resolved its "other" to.
         let set_other = path.strip_suffix("/filter/other").is_some_and(|set| {
@@ -619,7 +625,7 @@ pub(super) fn verify(
         let occurrence = || {
             (paths.indirect_object(path)
                 || paths.ability_recipient(path)
-                || count_owner
+                || named_player
                 || modal_anaphor
                 || set_other)
                 .then_some(())?;
@@ -637,7 +643,7 @@ pub(super) fn verify(
                 _ => None,
             })
         };
-        let announced = if count_owner || modal_anaphor || set_other {
+        let announced = if named_player || modal_anaphor || set_other {
             occurrence()
         } else {
             paths.announced(path, targets).or_else(occurrence)

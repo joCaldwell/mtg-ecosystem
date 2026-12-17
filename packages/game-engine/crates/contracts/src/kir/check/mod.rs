@@ -22,7 +22,9 @@ mod play;
 mod player;
 mod reads;
 mod tap;
+mod target;
 mod tokens;
+mod union;
 pub(crate) use counters::counter_capabilities;
 pub(crate) use mana::{
     check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
@@ -30,8 +32,12 @@ pub(crate) use mana::{
 };
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
 pub use reads::{CostRead, EventReads, cost_reads, event_reads, reads_event_subject};
+pub use target::target_filter_keyword;
+use target::{BoundReads, battlefield_target_atom, target_bound};
+pub(super) use target::{TargetSite, audit_target_predicate};
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
+use union::union_shape;
 
 // ---------------------------------------------------------------------------
 // Checking
@@ -72,7 +78,8 @@ pub struct Env<'a> {
     /// [`crate::ActivationWindow::only_in_combat`]).
     pub in_combat: bool,
     /// CR 607.2d: the source's "as this enters, choose a creature type"
-    /// answer is linked to this program, so a hidden-card filter may read it.
+    /// answer is linked to this program, so a hidden-card or target filter
+    /// may read it.
     pub linked_type: bool,
     /// CR 303.4: the source face is an Aura, so its host-departure trigger
     /// may read [`Ref::SourceSuccessor`].
@@ -227,101 +234,6 @@ fn measured_value(value: &Amount) -> bool {
     }
 }
 
-/// CR 107.3a, 601.2c, 608.2b, 701.23a: a comparison may use X and
-/// fixed offsets. A battlefield target may also read the source's stat
-/// (current or last known, CR 113.7a).
-fn target_bound(value: &Amount, source: bool) -> bool {
-    match value {
-        Amount::Fixed { .. } => true,
-        Amount::StatOf {
-            object: Ref::Source,
-            ..
-        } => source,
-        Amount::Sum { terms } => terms.iter().all(|term| target_bound(term, source)),
-        Amount::Difference {
-            minuend,
-            subtrahend,
-        } => target_bound(minuend, source) && target_bound(subtrahend, source),
-        _ => value.is_announced_x(),
-    }
-}
-
-fn target_stat_bound(atom: &Atom) -> bool {
-    matches!(
-        atom,
-        Atom::Power { value, .. } | Atom::Toughness { value, .. } | Atom::ManaValue { value, .. }
-            if target_bound(value, true)
-    )
-}
-
-pub(super) fn audit_target_predicate(
-    filter: &Pred,
-    graveyard: bool,
-    event: Option<&TriggerCondition>,
-    per_player: bool,
-) -> Result<(), KirError> {
-    if filter.0.is_empty() {
-        return unaudited("empty target predicate");
-    }
-    if graveyard {
-        for atom in &filter.0 {
-            // CR 400.7e, 603.3d: only a death supplies the graveyard
-            // incarnation to exclude when announcing a target.
-            if let Atom::IsNot {
-                object:
-                    Ref::EventObject {
-                        role: EventObjectRole::ZoneChangeSuccessor,
-                    },
-            } = atom
-                && event.is_some_and(|e| e.pattern().supplies_object(EventObjectRole::Died))
-            {
-                continue;
-            }
-            if !matches!(atom, Atom::ManaValue { cmp: Cmp::AtMost, value } if value.is_announced_x())
-            {
-                Walk::library_card_filter(&Pred(vec![atom.clone()]))?;
-            }
-        }
-        return Ok(());
-    }
-    filter.0.iter().try_for_each(|atom| match atom {
-        // CR 601.2c: a per-player pick's slot names the player it is for;
-        // the program's per-player count binds it.
-        Atom::ControlledBy {
-            player: PlayerExpr::Is {
-                who: Ref::PickPlayer,
-            },
-        } if per_player => Ok(()),
-        _ => battlefield_target_atom(atom, true, event),
-    })
-}
-
-/// The evergreen keywords a battlefield target filter may test.
-const TARGET_FILTER_KEYWORDS: [KeywordAbility; 17] = [
-    KeywordAbility::Defender,
-    KeywordAbility::Flying,
-    KeywordAbility::Reach,
-    KeywordAbility::Vigilance,
-    KeywordAbility::Haste,
-    KeywordAbility::Lifelink,
-    KeywordAbility::Deathtouch,
-    KeywordAbility::Indestructible,
-    KeywordAbility::Trample,
-    KeywordAbility::FirstStrike,
-    KeywordAbility::DoubleStrike,
-    KeywordAbility::Menace,
-    KeywordAbility::Plainswalk,
-    KeywordAbility::Islandwalk,
-    KeywordAbility::Swampwalk,
-    KeywordAbility::Mountainwalk,
-    KeywordAbility::Forestwalk,
-];
-
-/// Whether a live permanent target may test this keyword.
-pub fn target_filter_keyword(keyword: KeywordAbility) -> bool {
-    TARGET_FILTER_KEYWORDS.contains(&keyword)
-}
-
 /// CR 400.7: a member's own move this turn on `route`. Entries are read in
 /// battlefield sets; departures only where a graveyard move hands each
 /// member to the reader as the candidate (`graveyard_card_filter`), since
@@ -335,84 +247,6 @@ fn candidate_move_check(atom: &Atom) -> Result<(), KirError> {
     match atom {
         Atom::History { query, .. } => query.check_at(super::HistoryReader::Candidate),
         _ => Ok(()),
-    }
-}
-
-/// CR 601.2c, 608.2b: a battlefield target's characteristic, status and
-/// keyword terms, evaluated on the permanent's current derived facts at
-/// announcement and again at resolution (CR 110.5, 506.4, 509.1g,
-/// 613.1d-f). Stat bounds are [`target_bound`]s. "Another" (`IsNot` the source) is a
-/// top-level conjunct. Controller terms use the target domain, except a
-/// player the trigger's `event` supplies.
-fn battlefield_target_atom(
-    atom: &Atom,
-    top: bool,
-    event: Option<&TriggerCondition>,
-) -> Result<(), KirError> {
-    match atom {
-        atom if atom.unreadable_attack() => kind("unreadable attack defender test"),
-        Atom::Type { .. }
-        | Atom::NotType { .. }
-        | Atom::AnyType { .. }
-        | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
-        | Atom::ManaCostX {}
-        // CR 201.2, 708.2a: names, read on the permanent's copiable values.
-        | Atom::Named { .. }
-        | Atom::NotNamed { .. }
-        | Atom::Color { .. }
-        | Atom::NotColor { .. }
-        | Atom::Designated {..} | Atom::Tapped
-        | Atom::Untapped
-        | Atom::Attacking { .. } | Atom::Unblocked
-        | Atom::Blocking
-        | Atom::Token
-        | Atom::NotToken
-        // CR 700.9: counters and attachments, read as the permanent is now.
-        | Atom::Modified => Ok(()),
-        Atom::Keyword { keyword } | Atom::NotKeyword { keyword }
-            if target_filter_keyword(*keyword) =>
-        {
-            Ok(())
-        }
-        atom if target_stat_bound(atom) => Ok(()),
-        // CR 601.2c: another object's stat (a target, a step's result or
-        // an event's object) is not read when targets are chosen.
-        Atom::Power { .. } | Atom::Toughness { .. } | Atom::ManaValue { .. } => {
-            unaudited("target compared object")
-        }
-        Atom::IsNot {
-            object: Ref::Source,
-        } if top => Ok(()),
-        // CR 603.3d, 608.2b: the trigger's binding freezes the player, so
-        // announcement and the resolution recheck read the same one.
-        Atom::ControlledBy {
-            player:
-                PlayerExpr::Is {
-                    who: Ref::EventPlayer { role },
-                },
-        } if top && event.is_some_and(|event| event_supplies(event, *role)) => Ok(()),
-        Atom::Counters { counter, value, .. }
-            if counter_test_valid(counter.as_ref(), value) =>
-        {
-            Ok(())
-        }
-        Atom::History { query, value, .. } if !value.is_negative() && query.event.binds_candidate() => {
-            query.check_at(super::HistoryReader::Candidate)
-        }
-        Atom::AnyOf { alternatives }
-            if alternatives.len() >= 2 && alternatives.iter().all(|a| !a.0.is_empty()) =>
-        {
-            alternatives
-                .iter()
-                .flat_map(|alternative| &alternative.0)
-                .try_for_each(|atom| battlefield_target_atom(atom, false, None))
-        }
-        _ => unaudited("battlefield target predicate atom"),
     }
 }
 
@@ -711,6 +545,8 @@ struct Walk<'a, 'e> {
     captured_facts: Option<bool>,
     /// Scan only: a body read [`SetExpr::Captured`] or [`Ref::Captured`].
     reads_capture: bool,
+    /// CR 110.2a: the member variable of the enclosing owner return.
+    returned_member: Option<u32>,
     /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
     /// may keep no source facts.
     nested_trigger: bool,
@@ -755,8 +591,8 @@ struct Walk<'a, 'e> {
     /// CR 700.3: public prefix and the partition in scope (pool, subset).
     public_prefix: Option<(u32, u32)>,
     partition: Option<(u32, u32)>,
-    /// CR 608.2d: single member bound by a choice of one opponent.
-    chosen_opponent: Option<u32>,
+    /// CR 608.2d: set and member bound by a choice of one opponent.
+    chosen_opponent: Option<(u32, u32)>,
     /// CR 701.40a, 701.40e: the member variables of an unshown library
     /// prefix being manifested one at a time, with the manifesting player.
     manifested: Vec<(u32, PlayerExpr)>,
@@ -977,49 +813,6 @@ fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))
 }
 
-/// CR 608.2c, 700.1: a union holds two or more distinct, non-union parts
-/// that no simpler set denotes: announced parts are one `Targets` part and
-/// filters of one zone are one `Matching` part with `AnyOf`.
-fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
-    if parts.len() < 2
-        || parts
-            .iter()
-            .any(|part| matches!(part, SetExpr::Union { .. }))
-        || parts
-            .iter()
-            .enumerate()
-            .any(|(i, part)| parts[..i].contains(part))
-    {
-        return kind("union parts");
-    }
-    let announced = parts.iter().filter(|part| {
-        matches!(
-            part,
-            SetExpr::Targets { .. }
-                | SetExpr::One {
-                    object: Ref::Target { .. }
-                }
-        )
-    });
-    if announced.count() > 1 {
-        return kind("announced union parts are one target set");
-    }
-    let zones: Vec<_> = parts
-        .iter()
-        .filter_map(|part| match part {
-            SetExpr::Matching { zone, .. } => Some(zone),
-            _ => None,
-        })
-        .collect();
-    if zones
-        .iter()
-        .enumerate()
-        .any(|(i, zone)| zones[..i].contains(zone))
-    {
-        return kind("one zone's union filters are one matching set");
-    }
-    Ok(())
-}
 impl<'a, 'e> Walk<'a, 'e> {
     fn new(env: &'a Env<'e>) -> Self {
         Self {
@@ -1028,6 +821,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             required_target: None,
             capture: false,
             reads_capture: false,
+            returned_member: None,
             captured_facts: None,
             nested_trigger: false,
             event_subject: None,
@@ -1075,6 +869,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             required_target: None,
             capture: false,
             reads_capture: false,
+            returned_member: None,
             captured_facts: None,
             nested_trigger: false,
             event_subject,
@@ -2933,6 +2728,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         ..
                     }) if own_until == Some(until)
                 );
+            // CR 110.2a, 608.2f: the owner return still moves its whole set
+            // in one event, and that set may be an earlier step's result.
+            let owners = !in_control && node.returned_to_owners().is_some();
             // CR 608.2c: a member reads earlier steps directly or
             // through single-child control bodies (`control_body`);
             // an object choice reads them in its domain only (its
@@ -2953,7 +2751,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                             over: Domain::Players { .. },
                             ..
                         }
-                );
+                )
+                || owners;
             // CR 608.2c: a repeat can also be the producer in a top-level sequence.
             let repeat = !in_control && node.repeated_flipper().is_some();
             // A single token distribution still performs once and may
@@ -2979,7 +2778,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 || tempt(node) && index > 0 && grant(&nodes[index - 1]);
             let checked = self.node(
                 node,
-                !(final_followup || own_effect || reads_own_effect || repeat || tokens),
+                !(final_followup || own_effect || reads_own_effect || repeat || tokens || owners),
             );
             self.tempting = false;
             checked?;
@@ -3286,10 +3085,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                     },
                 body,
             } => self.one_at_a_time(*var, body),
+            Node::ForEach { var, body, .. }
+                if !in_control && let Some((_, set)) = node.returned_to_owners() =>
+            {
+                self.owner_return(*var, set, body)
+            }
             Node::ForEach { var, over, body } => {
                 let bound = match over {
                     Domain::Players { players } => {
-                        self.control_player(players, false)?;
+                        // Distributed actions re-evaluate their domain instead
+                        // of keeping the controller in a saved member task.
+                        if over.event_controller()
+                            && !signatures::distributes_player_actions(*var, body)
+                        {
+                            // reference() proves the role on every trigger alternative.
+                            self.player(players)?;
+                        } else {
+                            self.control_player(players, false)?;
+                        }
                         RefKind::Player
                     }
                     Domain::Objects { set } => {
@@ -3342,14 +3155,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                         self.player_member_body(body, false)
                     }
                     (Domain::Players { .. }, _) => {
-                        // CR 608.2d: a single chosen opponent makes one
-                        // decision. No action is distributed across players.
-                        let chosen = self.chosen_opponent == Some(*var);
-                        let creates = chosen && body.creates_chosen_recipes();
-                        distributable = creates
-                            || chosen
-                                && (body.pile_partition().is_some() || body.pile_pair().is_some());
-                        self.nested_with(body, true, !creates)
+                        // CR 608.2d: one member needs no distribution. Only
+                        // the proved recipes have a durable address here.
+                        distributable = self.at_most_one_member(over);
+                        let creates = self
+                            .chosen_opponent
+                            .is_some_and(|(_, member)| member == *var)
+                            && body.creates_chosen_recipes();
+                        self.nested_with(
+                            body,
+                            true,
+                            !(creates || node.creates_after_controller_declines()),
+                        )
                     }
                     // CR 120.3, 608.2f, 608.2h: every member deals its damage,
                     // or is copied, in the one simultaneous event; a copied
@@ -4976,7 +4793,8 @@ fn set_controller(
         || match controllers {
             Controllers::Plain => false,
             Controllers::Resolving(walk) => {
-                walk.supplies_event_player(player)
+                walk.you_or_chosen_opponent(player)
+                    || walk.supplies_event_player(player)
                     || matches!(
                         walk.player_target(player),
                         Ok(Some(TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))

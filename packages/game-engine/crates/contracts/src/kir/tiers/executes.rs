@@ -476,7 +476,7 @@ fn validate_program(
     if let Some(division) = &p.division {
         validate_division(p, division)?;
     }
-    validate_target_bindings(p, Some(context), modal, event)?;
+    validate_target_bindings(p, Some(context), modal, event, linked_type)?;
     let env = kir::Env {
         linked_costs,
         in_combat,
@@ -770,7 +770,7 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
         return cell("target", "resolution_trigger_announcement");
     }
     reject_unannounced_search_x(p)?;
-    validate_target_bindings(p, None, false, None)
+    validate_target_bindings(p, None, false, None, false)
 }
 
 /// One verb consumes the occurrence as a set. Later steps can read its
@@ -817,6 +817,7 @@ fn validate_target_bindings(
     context: Option<Context>,
     modal: bool,
     event: Option<&TriggerCondition>,
+    linked_type: bool,
 ) -> Result<(), String> {
     if p.targets
         .iter()
@@ -1115,8 +1116,11 @@ fn validate_target_bindings(
                                     | TargetDomain::OwnGraveyardCard
                                     | TargetDomain::OwnGraveyardCreatureCard
                             ),
-                            event,
-                            p.per_player_targets().is_some(),
+                            kir::TargetSite {
+                                event,
+                                per_player: p.per_player_targets().is_some(),
+                                linked_type,
+                            },
                         )
                         .is_err()
                 })
@@ -1454,7 +1458,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 false,
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
-                false,
+                kir::statics::entry_choice(d, false),
                 false,
             )?;
         }

@@ -170,6 +170,9 @@ test('a departure the host publishes reads its outcome in its controller\'s colo
     { kind: 'departed', handle: 'k2', outcome: { result: 'countered', by: 'k3' }, destination: yard(1) },
     { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }] }]);
   assert.deepEqual(lines(log), ['You: [Zap] resolved · countered Relic', '  Targeted your [Bear]', "  Seat 2's [Relic] countered by [Zap]"]);
+  // A copy resolves apart from the spell it copies (CR 707.10).
+  const [held, gone] = steps(view({ objects: [card('s4', 'bolt', stack)], stack: [spell('s4', 0, { handle: 'k4', copy: true })] }), view());
+  assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...gone!, events: [{ kind: 'departed', handle: 'k4', outcome: { result: 'resolved' }, destination: null }] }])), ['You: [Zap] copy resolved']);
   const resolved = liveLogPanel(log, log.view!, metadata).turns.flatMap((row) => row.turns ?? [row]).flatMap((turn) => turn.runs().flatMap((run) => run.lines))[0]!;
   assert.deepEqual([resolved.details![1]!.parts.find((p) => typeof p === 'object' && 'word' in p && p.word === 'countered'), resolved.lights], [{ word: 'countered', seat: 1 }, { cards: ['b2'], seats: [] }]);
 });
@@ -343,7 +346,8 @@ test('answers to a "you may" read in turn before what they led to, even to a log
     const [a, b] = steps(view({ players: [seat(0), seat(1), seat(2), seat(3)], stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }), view({ players, objects: [card('g', 'bolt', yard())] }));
     return lines(observeLog(null, 'match', [{ ...a!, observation: { ...a!.observation, ...offer } }, { ...b!, events: [...begun, ...events, ended('k', { successor: 'g' })] }]));
   };
-  const says = (player: number, accepted: boolean): Event => ({ kind: 'optional_answered', player, accepted, source: 'k' });
+  const says = (player: number, accepted: boolean, answer?: string): Event => ({ kind: 'optional_answered', player, accepted, source: 'k', ...(answer ? { answer } : {}) });
+  assert.deepEqual(resolving([says(1, false, 'Create 2 Servos'), says(2, false)]).slice(1), ['  Seat 2 chose “Create 2 Servos”', '  Seat 3 declined']);
   const gains = (player: number): Event => ({ kind: 'life_changed', player, previous: '40', current: '43' });
   assert.deepEqual(resolving([says(1, true), says(2, false), says(3, true), by('resolution'), gains(3), gains(1)], [seat(0), seat(1, { life: '43' }), seat(2), seat(3, { life: '43' })]),
     ['You: [Zap] resolved · 2 players gained 3 life each, Seat 3 declined', '  Seat 2 said yes', '  Seat 3 declined', '  Seat 4 said yes', '  Seat 4 gained 3 life (43)', '  Seat 2 gained 3 life (43)']);

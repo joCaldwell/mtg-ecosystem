@@ -248,7 +248,7 @@ pub(super) fn decide(
                 }),
             };
             if let Some(path) = block {
-                member.name(path);
+                member.name_opponent(path);
                 member.hold();
                 players.hold();
             }

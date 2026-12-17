@@ -1060,7 +1060,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     && let Node::Optional { node: child, .. } = &node
                     && !offered_without_private_read(child)
                 {
-                    optional_answered(txn, player, perform)?;
+                    optional_answered(txn, &task, &node, player, perform)?;
                 }
                 return txn.decide(task, &node, offered, perform);
             }
@@ -1074,7 +1074,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 }
                 remaining.remove(0);
                 if offered {
-                    optional_answered(txn, player, draw_accepted(&count))?;
+                    optional_answered(txn, &task, &node, player, draw_accepted(&count))?;
                     choices.push((player, count));
                 }
                 if remaining.is_empty() {
@@ -1243,11 +1243,11 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }
         // CR 120.3, 608.2h: every member deals its damage in the one event;
         // the action binds each member when it reads the member's amount.
+        // An owner return moves its whole set the same way (CR 110.2a).
         Node::ForEach {
-            var,
             over: Domain::Objects { .. },
-            body,
-        } if task.path.is_empty() && mtg_contracts::kir::distributes_object_actions(*var, body) => {
+            ..
+        } if txn.object_action_scope(&task.child(0))?.is_some() => {
             txn.install_kernel(task.child(0));
         }
         Node::ForEach {

@@ -1,5 +1,5 @@
 import type { Observation, SeatResume, VisiblePaidObject, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { attachedKind, blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { counterName } from './counter-name.ts';
@@ -43,6 +43,21 @@ interface Printings {
 
 export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): Printings {
   return { cards: new Map(metadata?.cards.map((card) => [card.oracle_id, card])), tokens };
+}
+
+/** Printed faces without a current object, using the private-zone image rule. */
+export function printedFaces(printed: Printings, images: CardImages, oracle: string): PlayFace[] {
+  return (printed.cards.get(oracle)?.faces ?? []).map((f): PlayFace => ({
+    name: f.name, image: f.image_url ? images(f.image_url, 'hand') : null,
+    manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: null,
+  }));
+}
+
+/** CR 701.50b, 712.6: the name supplied with the departed card identifies its last face. */
+export function departedCandidate(printed: Printings, images: CardImages, oracle: string, name: string): PlayCard | undefined {
+  const faces = printedFaces(printed, images, oracle);
+  const shown = faces.findIndex((face) => face.name === name);
+  return shown < 0 ? undefined : { id: `left:${oracle}`, ...facePair(faces, shown) };
 }
 
 const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowerCase().replaceAll('_', ' ')).sort().join(',');
@@ -192,6 +207,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   for (const attack of view.combat) for (const blocker of attack.blockers) blocking.set(blocker, [...blocking.get(blocker) ?? [], attack.attacker]);
   // A planeswalker attacked is named; once it has left, core drops it and
   // the creature attacks nothing (CR 506.4).
+  const attackShort = (attack: View['combat'][number]) => attack.defender_removed ? 'none'
+    : (attack.planeswalker && attackedShort(faceOf(byHandle.get(attack.planeswalker), printed, images).typeLine))
+      || (attack.defender === view.viewer ? 'You' : attack.defender + 1);
   const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
     : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
       : `Attacking ${name(attack.defender)}`;
@@ -280,7 +298,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(now && shown.face.image && object.copy_exceptions?.length ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
-      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender_removed ? '→ none' : attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
+      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: `→ ${attackShort(attack)}`,
         label: attackLabel(attack), tone } } : {}),
       ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),
         short: object.attached_player === view.viewer ? 'You' : String(object.attached_player + 1),
@@ -672,15 +690,6 @@ export function decisionImage(card: Pick<PlayCard, 'face'> | undefined, printed:
   return card ? card.face.image ?? null : printed?.image ?? null;
 }
 
-/** An object that has left every view, as the last of `views` to hold it
- * showed it, its own player's face-down card by the face they could see. */
-export function departedCard(views: readonly View[], handle: string, printed: Printings, images: CardImages): PlayCard | undefined {
-  const object = views.findLast((view) => view.objects.some((o) => o.handle === handle))?.objects.find((o) => o.handle === handle);
-  if (!object) return undefined;
-  const { face, otherFace = null, hiddenFace } = facesOf(object, printed, images);
-  return { id: `left:${handle}`, face: hiddenFace ?? face, otherFace };
-}
-
 /** The table card that stands for an object on the stack: a spell's object
  * handle maps to its stack entry's card when the entry has its own handle,
  * so a decision naming the spell's object (an X announcement's source)
@@ -808,9 +817,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
       facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
   }
   const source = sourceFace(entry, byHandle, printed, images);
-  const rule = triggerLabel(entry);
+  const rule = triggerLabel(entry), kind = entry.ability ? 'ability' : 'trigger';
   const face: PlayFace = {
-    name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
+    name: rule ?? (source ? `${source.name}: ${kind}` : entry.ability ? 'Ability' : 'Trigger'),
     image: source?.image ?? null,
     art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
@@ -818,7 +827,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
   };
   return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
-    onStack: { ...info, ...(source && !rule ? { name: source.name } : {}), lines, run: run(face) } };
+    onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), lines, run: run(face) } };
 }
 
 /** The abilities and triggers a step's stack held or took. */

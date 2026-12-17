@@ -61,7 +61,6 @@
   background: var(--bg);
   flex: none;
   overflow: clip;
-  border-bottom: 1px solid var(--line);
 }
 .editor[data-art] { padding-top: 0; }
 .editor .visual { inset: 0 0 0 auto; width: min(100%, var(--art-editor-width)); height: 100%; mask-image: var(--art-editor-mask); }

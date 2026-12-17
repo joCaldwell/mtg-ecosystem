@@ -1048,6 +1048,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)
+            | C::IsDefendingPlayer(_)
             | C::YourTurn(_)
             | C::ZoneChangeHistory(_)
     )
@@ -1280,7 +1281,10 @@ fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         // `whose`, which this account reads.
         ("during", "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn")
         | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
-        | ("to", "any" | "any-target" | "each" | "object" | "player" | "your" | "divided")
+        | (
+            "to",
+            "any" | "any-target" | "each" | "object" | "player" | "your" | "their" | "divided",
+        )
         | ("turn", "next")
         | ("whose", "each-player") => Relation::Unrelated,
         // Any other word of a relation field names a player the account

@@ -389,9 +389,9 @@ fn shuffle_part(
             }
         }
         (ast::PlayerRef::You(_), ast::ObjectRef::Target(target))
-            if into(Owner::Your) && target.filter.zone.is_some() =>
+            if into(Owner::Your) && crate::operands::target_zone(&target.filter).is_some() =>
         {
-            let slot = bind_graveyard_target(cx.program, cx.slots, what, true, cx.x.is_none())?;
+            let slot = graveyard_target(cx, what, true)?;
             if cx.program.targets[slot as usize].announcement.optional {
                 SetExpr::Targets { slots: vec![slot] }
             } else {

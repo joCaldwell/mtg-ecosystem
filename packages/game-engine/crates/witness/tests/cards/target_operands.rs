@@ -4,6 +4,7 @@
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
+mod descriptions;
 mod graveyard;
 mod resolution_selections;
 mod target_groups;

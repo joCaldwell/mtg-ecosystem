@@ -2,8 +2,7 @@
 use super::*;
 
 /// Every member of an "all"/"each" set, or one announced permanent or
-/// creature, to its owner's hand; or a card from your graveyard to your
-/// hand.
+/// creature, to its owner's hand; or cards from a player's own graveyard.
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectReturnToHand,
@@ -29,8 +28,31 @@ pub(super) fn lower(
     {
         return Err(step("return-to-hand", "qualified"));
     }
-    if who.is_some() || decided_by.is_some() {
+    if decided_by.is_some() {
         return Err(step("return-to-hand", "mover"));
+    }
+    if let Some(who) = who {
+        if optional.is_some() || from.is_some() || to.as_str() != "their" {
+            return Err(step("return-to-hand", "mover"));
+        }
+        let player = pilot_player(cx, who)?;
+        // CR 400.3, 608.2f: each player returns all matching cards
+        // simultaneously. No member makes a selection.
+        if let ast::ObjectRef::All(all) = what.as_ref()
+            && referent::each_graveyard(who, what)
+        {
+            let what = graveyard_filter(cx, &all.filter, Some(player))?
+                .ok_or_else(|| step("return-to-hand", "mover_zone"))?;
+            return Ok(cx.act(Verb::Move {
+                what,
+                to: Destination::OwnerHand,
+            }));
+        }
+        if !referent::mover_matches(cx, who, &player, what)? {
+            return Err(step("return-to-hand", "mover"));
+        }
+        return move_zone::chosen(cx, what, Destination::OwnerHand, Some(player))?
+            .ok_or_else(|| step("return-to-hand", "mover_selection"));
     }
     let optional = optional.is_some().then_some(true);
     let to = to.as_str();
@@ -70,7 +92,7 @@ pub(super) fn lower(
                 to: Destination::OwnerHand,
             }));
         }
-        if let Some(choice) = super::move_zone::chosen(cx, what, Destination::OwnerHand)? {
+        if let Some(choice) = move_zone::chosen(cx, what, Destination::OwnerHand, None)? {
             return match (optional, choice) {
                 (None, choice) => Ok(choice),
                 (
@@ -89,7 +111,19 @@ pub(super) fn lower(
                 _ => Err(step("return-to-hand", "optional")),
             };
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, what, true, cx.x.is_none())?;
+        let slot = match what {
+            // CR 400.3: from the battlefield, the hand is its owner's too.
+            ast::ObjectRef::Target(target)
+                if target
+                    .filter
+                    .zone
+                    .as_deref()
+                    .is_some_and(crate::operands::battlefield) =>
+            {
+                printed_target(cx, what, TargetRequirement::Permanent)?
+            }
+            _ => graveyard_target(cx, what, true)?,
+        };
         let movement = Instruction::move_target(slot, Destination::OwnerHand, cx.source_block);
         return match optional {
             None => Ok(movement),
@@ -159,17 +193,7 @@ pub(super) fn lower(
             to: Destination::OwnerHand,
         }));
     }
-    let what = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
-        SetExpr::target(bind_graveyard_target(
-            cx.program,
-            cx.slots,
-            what,
-            false,
-            cx.x.is_none(),
-        )?)
-    } else {
-        printed_set(cx, what, TargetRequirement::SpellOrPermanent)?
-    };
+    let what = zoned_target(cx, what, TargetRequirement::SpellOrPermanent)?;
     Ok(cx.act(Verb::Move {
         what,
         to: Destination::OwnerHand,

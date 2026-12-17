@@ -577,8 +577,7 @@ fn revealed_objects(
     // CR 608.2c-d: an enclosing choice's value, and CR 607.2d, 113.7a: the
     // source's linked choice, as last known once the source has left.
     let bound = bound_values(task, filter)?;
-    let linked = bound.with_source_choice(None);
-    let filter = if linked == bound {
+    let filter = if !bound.reads_source_type() {
         bound
     } else {
         let chosen = txn
@@ -713,17 +712,22 @@ fn saved_member_tasks(
 
 /// CR 120.3, 608.2h: the task for an object-distributed action has the
 /// leaf's address and no member; its members each deal their own damage
-/// in the one event.
+/// in the one event. A direct sequence's step may be the owner return
+/// (CR 608.2c, 110.2a); every other such action is the whole instruction.
 fn object_action_scope<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
 ) -> Result<Option<(u32, &'txn SetExpr)>, String> {
-    if task.path.first() != Some(&0) {
-        return Ok(None);
-    }
     let mut root = task.clone();
     root.path.clear();
     Ok(match txn.node_at(&root)?.0 {
+        Node::Seq(steps) => match task.path.as_slice() {
+            [index, 0] => steps
+                .get(*index as usize)
+                .and_then(Node::returned_to_owners),
+            _ => None,
+        },
+        _ if task.path.first() != Some(&0) => None,
         Node::ForEach {
             var,
             over: Domain::Objects { set },

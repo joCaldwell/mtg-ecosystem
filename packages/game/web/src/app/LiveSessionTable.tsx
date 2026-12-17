@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import type { PlayCard } from '@multiverse/game-ui';
 import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
-import { departedCard, departedToken, faceOf, livePlayModel, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-play.ts';
+import { departedCandidate, departedToken, faceOf, livePlayModel, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
@@ -163,8 +163,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     return { id, player, looked, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
   },
     [shownReveal, snapshot.metadata, tokens, images]);
-  const departed = useCallback((handle: string) => departedCard(snapshot.trail.map((step) => step.observation.view), handle, printedCards(snapshot.metadata, tokens), images),
-    [snapshot.trail, snapshot.metadata, tokens, images]);
+  const departed = useMemo(() => {
+    const prints = printedCards(snapshot.metadata, tokens);
+    return (oracle: string, name: string) => departedCandidate(prints, images, oracle, name);
+  }, [snapshot.metadata, tokens, images]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
   const connected = interactive && snapshot.connection === 'ready';

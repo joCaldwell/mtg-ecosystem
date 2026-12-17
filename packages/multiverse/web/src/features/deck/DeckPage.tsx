@@ -141,8 +141,8 @@ function DeckScreen() {
           <div data-deck-compact className={styles.compact}><DeckHeader compact review={review} /></div>
           <div ref={hero} data-deck-hero><DeckHeader review={review} /></div>
           <div data-deck-workspace className={styles.workspace}>
-            <DeckToolbar />
             <DeckBody
+              toolbar={<DeckToolbar />}
               list={
                 <>
                   <DeckFilterSummary />

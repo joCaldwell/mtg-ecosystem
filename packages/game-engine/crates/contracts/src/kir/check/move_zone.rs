@@ -1,7 +1,8 @@
 //! Zone changes (CR 400.3, 400.7). The move signature checks the subject set and destination.
-//! Public graveyard sets can go to exile. Return to hand and battlefield
-//! entry from a set admit the mover's graveyard only. Foreign graveyard entry
-//! remains on the single-target path with its reviewed target constraints.
+//! Public graveyard sets can go to exile. Return to hand from a set admits
+//! the mover's graveyard only; battlefield entry also admits every graveyard
+//! at once. Another single graveyard's entry remains on the single-target
+//! path with its reviewed target constraints.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -195,6 +196,38 @@ impl Walk<'_, '_> {
                 unaudited("entry effects require a direct move")
             }
         }
+    }
+
+    /// CR 110.2a, 608.2f: every member of `set` enters in one event, each
+    /// under its owner's control. The set is the captured cards, matching
+    /// cards of the graveyards, or an earlier step's exiled cards.
+    pub(super) fn owner_return(
+        &mut self,
+        var: u32,
+        set: &SetExpr,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        self.set(set)?;
+        if !self.scan {
+            match set {
+                SetExpr::Captured {} => self.audit_control_set(set)?,
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyards,
+                    filter,
+                } => Self::graveyard_card_filter(filter)?,
+                SetExpr::LiveResult {
+                    zone: ResultZone::Exile,
+                    ..
+                } => {}
+                _ => return unaudited("owner return set"),
+            }
+        }
+        self.bind(var, RefKind::Object)?;
+        let outer = self.returned_member.replace(var);
+        let result = self.nested(body, false);
+        self.returned_member = outer;
+        self.bound.pop();
+        result
     }
 
     fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
@@ -504,15 +537,17 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
-            // CR 110.2a, 603.7c: the validated delayed return names its
-            // captured member and the owner of that same object.
+            // CR 110.2a, 603.7c: an owner return's member enters under the
+            // owner of that same object; `owner_return` audited its set.
             (
                 SetExpr::One { object },
                 Destination::Battlefield {
                     controller: PlayerExpr::OwnerOf { object: owner_of },
                     ..
                 },
-            ) if self.capture && object == owner_of && matches!(object, Ref::BoundVar { .. }) => {
+            ) if object == owner_of
+                && matches!(object, Ref::BoundVar { id } if self.returned_member == Some(*id)) =>
+            {
                 Ok(Tiers::EXECUTES)
             }
             (SetExpr::Targets { slots }, Destination::Battlefield { controller, .. })
@@ -655,13 +690,17 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerHand,
             ) if of.is_you() => Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES),
+            // CR 110.2a, 608.2f: your graveyard's matching cards, or every
+            // graveyard's, enter under your control in one event.
             (
                 SetExpr::Matching {
-                    zone: ZoneExpr::Graveyard { of },
+                    zone: zone @ (ZoneExpr::Graveyard { .. } | ZoneExpr::Graveyards),
                     filter,
                 },
                 Destination::Battlefield { controller, .. },
-            ) if of.is_you() && *controller == PlayerExpr::you(self.env.context) => {
+            ) if *controller == PlayerExpr::you(self.env.context)
+                && !matches!(zone, ZoneExpr::Graveyard { of } if !of.is_you()) =>
+            {
                 Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES)
             }
             // CR 400.3, 400.7: exile or return every matching permanent.
@@ -674,6 +713,14 @@ impl Walk<'_, '_> {
             ) => self
                 .resolving_board_filter(&self.without_attachment_host(filter), true, &self.bound)
                 .map(|()| Tiers::EXECUTES),
+            // CR 400.3, 608.2f: all matching cards return together.
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyards,
+                    filter,
+                },
+                Destination::OwnerHand,
+            ) => Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES),
             // CR 406.2, 608.2f: every graveyard card, or every one an
             // opponent owns, goes to exile in one event.
             (

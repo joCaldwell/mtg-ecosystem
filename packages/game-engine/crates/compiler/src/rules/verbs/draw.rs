@@ -43,17 +43,20 @@ pub(super) fn lower(cx: &mut StepCx<'_>, draw: &ast::EffectDraw) -> Result<Instr
         named if named == who.as_ref() => player.clone(),
         _ => return Err(unsupported("compose.control", "optional_chooser")),
     };
-    let verb = Verb::Draw { player, amount };
-    if optional.is_some() {
-        Ok(Instruction::Kernel {
-            node: kir::Node::Optional {
-                chooser,
-                up_to,
-                node: Box::new(kir::Node::Do(verb)),
-            },
-            source_block: cx.source_block,
-        })
-    } else {
-        Ok(cx.act(verb))
+    if optional.is_none() {
+        return Ok(cx.act(Verb::Draw { player, amount }));
     }
+    let own_draw = chooser == player;
+    let node = crate::compose::control::with_decider(cx.vars, chooser, |chooser| {
+        let player = if own_draw { chooser.clone() } else { player };
+        kir::Node::Optional {
+            chooser,
+            up_to,
+            node: Box::new(kir::Node::Do(Verb::Draw { player, amount })),
+        }
+    });
+    Ok(Instruction::Kernel {
+        node,
+        source_block: cx.source_block,
+    })
 }

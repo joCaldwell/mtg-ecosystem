@@ -1921,7 +1921,7 @@ fn enchant_restriction(
     {
         return Err(reject("filter:cls"));
     }
-    crate::operands::lower_target_filter(f, None, Context::Spell, false)
+    crate::operands::lower_target_filter(f, &TargetReads::new(Context::Spell, false))
         .map_err(|_| reject("filter"))
 }
 

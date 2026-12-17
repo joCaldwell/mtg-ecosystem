@@ -462,6 +462,15 @@ impl Pred {
         self.0.iter().all(Atom::is_characteristic)
     }
 
+    /// Whether the predicate tests the creature type its source chose.
+    pub fn reads_source_type(&self) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::SourceChosenCreatureType {} => true,
+            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::reads_source_type),
+            _ => false,
+        })
+    }
+
     /// CR 607.2d: the predicate with the source's linked "as this enters,
     /// choose a creature type" answer read in, through [`ChosenValue::atom`].
     /// A source with no answer is of no chosen type, so the term matches
@@ -634,6 +643,13 @@ pub enum Stat {
 }
 
 impl Pred {
+    /// CR 608.2h: a controller read from the resolving frame must remain
+    /// at the top level of its own set. AnyOf tests only candidate facts.
+    pub fn needs_controller_binding(&self) -> bool {
+        self.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player }
+            if !player.is_you() && !player.is_opponents_of_you() && *player != PlayerExpr::EachPlayer))
+    }
+
     /// "Lands you control" (CR 205.2a, 109.5).
     pub fn lands_you_control(context: Context) -> Self {
         Self(vec![

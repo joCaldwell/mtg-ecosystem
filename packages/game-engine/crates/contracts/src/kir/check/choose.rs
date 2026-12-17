@@ -4,10 +4,24 @@
 use super::*;
 
 impl Walk<'_, '_> {
-    fn pile_actor(&self, player: &PlayerExpr) -> bool {
+    /// CR 608.2d, 608.2h: one measured controller or the very set
+    /// proved by chosen_opponent_action, never an arbitrary player set.
+    pub(super) fn at_most_one_member(&self, over: &Domain) -> bool {
+        match over {
+            Domain::Players {
+                players:
+                    PlayerExpr::Is {
+                        who: Ref::BoundVar { id },
+                    },
+            } => self.chosen_opponent.is_some_and(|(set, _)| set == *id),
+            _ => over.event_controller(),
+        }
+    }
+
+    pub(super) fn you_or_chosen_opponent(&self, player: &PlayerExpr) -> bool {
         player.is_you()
             || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
-            if Some(*id) == self.chosen_opponent)
+            if self.chosen_opponent.is_some_and(|(_, member)| member == *id))
     }
 
     /// One `Node::Choose`, as [`Walk::node`] checks it.
@@ -342,7 +356,7 @@ impl Walk<'_, '_> {
                 // exactly the same set of cards, in complementary groups.
                 if let Some(pair) = node.pile_pair()
                     && self.partition == Some(pair)
-                    && self.pile_actor(chooser)
+                    && self.you_or_chosen_opponent(chooser)
                 {
                     return Ok(());
                 }
@@ -450,7 +464,7 @@ impl Walk<'_, '_> {
                 let partition = node.pile_partition();
                 if !self.scan {
                     if let Some((pool, _)) = partition {
-                        if !self.pile_actor(chooser)
+                        if !self.you_or_chosen_opponent(chooser)
                             || !self.public_prefix.is_some_and(|(prefix, count)| {
                                 prefix == pool && *maximum == Amount::fixed(i64::from(count))
                             })
@@ -557,7 +571,7 @@ impl Walk<'_, '_> {
                 self.bind(*var, RefKind::Players)?;
                 let outer = self.chosen_opponent;
                 if let Some((member, _)) = node.chosen_opponent_action() {
-                    self.chosen_opponent = Some(member);
+                    self.chosen_opponent = Some((*var, member));
                 }
                 let result = if !in_control && node.distributes_selection() {
                     self.node(body, false)
@@ -631,7 +645,26 @@ impl Walk<'_, '_> {
     }
 }
 
+impl Domain {
+    // CR 109.4, 608.2h: use the event appearance, never the successor
+    // card, which can be in a graveyard or exile and have no controller.
+    pub(super) fn event_controller(&self) -> bool {
+        matches!(self, Self::Players {
+            players: PlayerExpr::ControllerOf { object: Ref::EventObject { role } }
+        } if *role != EventObjectRole::ZoneChangeSuccessor)
+    }
+}
+
 impl Node {
+    /// CR 118.12a, 608.2h: the single payer decides whether the fixed
+    /// recipes are created. No recipe needs the binding after resolution.
+    pub(in crate::kir) fn creates_after_controller_declines(&self) -> bool {
+        matches!(self, Self::ForEach { var, over, body } if over.event_controller()
+            && matches!(body.as_ref(), Self::UnlessPays {
+                payer: PlayerExpr::Is { who: Ref::BoundVar { id } }, node, ..
+            } if id == var && node.creates_chosen_recipes()))
+    }
+
     /// CR 608.2d: the bound member and its action, for exactly one opponent.
     fn chosen_opponent_action(&self) -> Option<(u32, &Node)> {
         let Node::Choose {

@@ -129,7 +129,7 @@ pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Se
         if filter.characteristic_relations.is_some() {
             return super::pilot_board_set(cx, what, None);
         }
-        if filter.controlled_by.is_some() {
+        if super::names_controller(filter) {
             return Ok(SetExpr::battlefield(super::named_board_filter(cx, filter)?));
         }
     }
@@ -532,6 +532,21 @@ pub(super) fn zone_owner(
     references::zone_owner(filter)
         .map(|owner| answer(cx, &owner))
         .transpose()
+}
+
+/// CR 101.4, 608.2c: "each player exiles/returns all ... from their
+/// graveyard": whether the account proves that "their" names each acting
+/// player, so together the players move the matching cards of every
+/// graveyard.
+pub(super) fn each_graveyard(who: &ast::PlayerRef, what: &ast::ObjectRef) -> bool {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    matches!(who, ast::PlayerRef::EachPlayer(_))
+        && matches!(what, ast::ObjectRef::All(set)
+            if set.filter.zone.as_deref().is_some_and(|zone| {
+                zone.zone == ast::Zone::Graveyard && zone.owner.as_deref() == Some(&Owner::Their)
+            }) && references::zone_owner(&set.filter)
+                .zip(references::player_path(who))
+                .is_some_and(|(owner, who)| owner.names_member(&who)))
 }
 
 /// CR 608.2c: prove that the printed zone owner or permanent controller
