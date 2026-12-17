@@ -26,7 +26,7 @@ impl RulesTxn {
 
     #[inline]
     pub(in crate::engine) fn node_at(&self, task: &Task) -> Result<(&Node, u32), String> {
-        node_at(self, task.path())
+        node_at(self, task)
     }
 
     /// Read the original checked node at a procedure's call site.
@@ -324,7 +324,12 @@ fn kernel_root(txn: &RulesTxn) -> Result<&Resolving, String> {
     }
 }
 
-pub(super) fn node_at<'txn>(
+fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), String> {
+    node_at_path(txn, task.path())
+}
+
+/// Read an instruction or one of its ancestors without cloning task bindings.
+pub(super) fn node_at_path<'txn>(
     txn: &'txn RulesTxn,
     path: &[u32],
 ) -> Result<(&'txn Node, u32), String> {

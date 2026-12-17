@@ -668,7 +668,7 @@ impl Task {
         let mut path = self.path();
         while let Some((&index, parent)) = path.split_last() {
             path = parent;
-            match queries::node_at(txn, parent).ok()?.0 {
+            match queries::node_at_path(txn, parent).ok()?.0 {
                 Node::Seq(children) => {
                     let (before, rest) = children.split_at_checked(index as usize)?;
                     let (current, after) = rest.split_first()?;
