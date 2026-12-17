@@ -16,7 +16,7 @@ export type LogPart = string | { readonly object: VisibleObject } | { readonly o
 /** What a line says happened, for its resolution's digest and lists (live-log-details). */
 export interface Did {
   readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'command' | 'left' | 'countered' | 'phased' | 'copied' | 'created'
-    | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'milled' | 'hand' | 'revealed' | 'shuffled' | 'voted' | 'targeted';
+    | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'targeted';
   /** The cards it happened to. */
   readonly cards?: readonly Card[];
   /** How many cards, unnamed ones included, or the life gained (lost: below 0). */
@@ -63,6 +63,7 @@ const MAX_NAMES = 5;
 export const seatWords = (view: View, player: number) => (player === view.viewer ? 'you' : `Seat ${player + 1}`);
 export const seatOwns = (view: View, player: number) => (player === view.viewer ? 'your' : `Seat ${player + 1}'s`);
 export const amount = (value: string | undefined) => { const n = Number(value ?? 0); return Number.isFinite(n) ? n : 0; };
+export const lower = (text: string) => `${text[0]?.toLowerCase() ?? ''}${text.slice(1)}`;
 export const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 export const isType = (object: VisibleObject, type: string) => object.characteristics?.kind === type || (object.characteristics?.additional_types ?? []).some((t) => t === type);
 

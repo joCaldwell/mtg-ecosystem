@@ -148,6 +148,14 @@ const SAW: Partial<Record<ObjectRole, (name: string) => string>> = {
   left_battlefield: (n) => `saw ${n} leave the battlefield`,
   mana_producer: (n) => `saw ${n} tapped for mana`,
 };
+/** What a choice of X pays: a spell's printed mana cost with X in it, or an activated
+ * ability's own cost, the host's ability text up to its colon (CR 602.1a)
+ * less an ability word; null when that text shows none, as with a keyword. */
+export function xCost(source: DecisionSource | null | undefined, manaCost: string | null | undefined): string | null {
+  if (source?.kind === 'activated' || source?.kind === 'mana_ability') return /^(?:[A-Z][^{}:"(—]* — )?([^:"(]+): /.exec(source.text)?.[1] ?? null;
+  return source?.kind === 'spell' && manaCost?.includes('{X}') ? manaCost : null;
+}
+
 /** What a pending trigger saw, from the event objects core permits its
  * chooser (CR 603.3b): "saw Forest enter". Player and amount reads are not
  * said; an object the table cannot name is "a card". */
