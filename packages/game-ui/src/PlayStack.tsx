@@ -60,12 +60,18 @@ function targetText(targets: readonly PlayStackTarget[] | undefined): string | n
   return targets?.length ? `→ ${targets.map((t) => t.share ? `${t.label} (${t.share})` : t.label).join(', ')}` : null;
 }
 
-/** A row's second line: targets, then modes, X and costs (their mana as
- * symbols; a target may be a player's own name, so stays text); else its type. */
-function subline(card: PlayCard): ReactNode {
+/** A stack object's targets, then its modes, X and costs (their mana as
+ * symbols; a target may be a player's own name, so stays text); null when
+ * it has none. */
+export function stackLine(card: PlayCard): ReactNode {
   const info = card.onStack, targets = targetText(info?.targets), lines = info?.lines ?? [];
-  if (!targets && !lines.length) return card.face.typeLine ?? '';
+  if (!targets && !lines.length) return null;
   return <>{targets}{targets && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
+}
+
+/** A row's second line: its stack line, else its type. */
+function subline(card: PlayCard): ReactNode {
+  return stackLine(card) ?? card.face.typeLine ?? '';
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top
