@@ -1154,7 +1154,8 @@ function useEase(target: number): number {
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
   }, [target]);
-  return value;
+  // The row coming or going applies in this very render.
+  return target && value ? value : target;
 }
 const EASE_MS = 220;
 

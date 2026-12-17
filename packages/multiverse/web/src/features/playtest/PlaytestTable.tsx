@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departPeek, effectBoard, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayEffect, type PlayTableModel } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departPeek, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
@@ -85,7 +85,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // The side drawer: notes or the log, or closed.
     [drawer, setDrawer] = useState<TableDrawer | null>(null),
     // The Effects line the table lights, and the cards or seat an effect is being added to.
-    [lit, setLit] = useState<PlayEffect | null>(null),
+    [lit, setLit] = useState<string | null>(null),
     [effectFor, setEffectFor] = useState<{ cards: readonly string[]; seats: readonly number[] } | null>(null),
     // A look, scry or surveil on the centred stage: its cards top first,
     // their draft rows, and whether the stage is set aside to view the table.
@@ -254,6 +254,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       ...(built.opponents ? { opponents: built.opponents.map((seat) => seat.battlefield ? { ...seat, battlefield: rows(seat.battlefield) } : seat) } : {}),
       ...(built.stack ? { stack: { ...built.stack, cards: built.stack.cards.map(ring) } } : {}) };
   }, [built, picking]);
+  // The pointed-at Effects line, its alike effects joined, as the table lights it.
+  const litLine = useMemo(() => lit ? effectLine(model.effects ?? [], lit) : null, [model, lit]);
   const card = useMemo(() => cardMaker(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
   const library = ownedIds(v, "library", side);
   // A pile's press opens its Gallery, closes it while it shows, or swaps to it
@@ -590,7 +592,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               }))}
               onClose={(escaped) => { setDialog(null); if (escaped) returnFocus(); else lookOpener.current = null; }} />
           ) : null}
-          highlight={drawer === "effects" && lit && model.effects?.some((e) => e.id === lit.id) ? lit : null}
+          highlight={drawer === "effects" ? litLine : null}
           drawer={{
             open: drawer !== null,
             title: drawer === "log" ? "Log" : drawer === "effects" ? "Effects" : "Notes",
@@ -599,8 +601,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
             bare: true,
             onClose: () => { setDrawer(null); setLit(null); },
             content: drawer === "log" ? <PlaytestLog view={v} />
-              : drawer === "effects" ? <PlayEffects effects={model.effects ?? []} active={lit?.id} seats={model.opponents}
-                onHover={setLit}
+              : drawer === "effects" ? <PlayEffects effects={model.effects ?? []} active={lit} seats={model.opponents}
+                onHover={(effect) => setLit(effect?.id ?? null)}
                 onShow={(effect) => { const board = effectBoard(model, effect); if (board !== undefined) setFocus(board); }}
                 // A player attachment's line ends by detaching its card.
                 onRemove={(effect) => act(effect.id === `attached:${effect.source.id}` ? { type: "attach", id: effect.source.id!, host: null }
