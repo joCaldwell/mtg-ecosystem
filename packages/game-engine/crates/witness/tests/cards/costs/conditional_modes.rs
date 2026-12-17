@@ -139,7 +139,7 @@ fn akromas_will_protection_affects_locked_set_only() {
     exec(&mut probe, "cast 4; req; chk has_offer=2; chk no_offer=1");
     exec(
         &mut g,
-        "play 5 pay=13..=16 prio; settle; chk zone 2=G1; chk dmg 1=0; play 6 pay=17..=18 prio; settle; act 7; pickc 6; pick -; settle; chk has_type 7=Creature; \
+        "play 5 pay=13..=16 prio; settle; chk zone 2=G1; chk dmg 1=0; play 6 pay=17..=18 prio; settle; act 7; pickc 6; settle; chk has_type 7=Creature; \
          chk no_kw 6=protection_from_red; chk no_kw 7=protection_from_red",
     );
 }

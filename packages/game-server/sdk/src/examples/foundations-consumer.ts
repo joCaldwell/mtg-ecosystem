@@ -87,21 +87,33 @@ export function parseBootstrap(value: unknown): ConsumerBootstrap {
 }
 
 /**
- * Use the supplied weighted declaration when present. Otherwise each pick slot takes its first
- * `min` allowed entries (so an optional choice, such as a CR 103.6 opening-hand
- * action, is declined). The joint rules (Rust view/src/check.rs `check_picks`)
- * can reject that pick; then this returns undefined and the caller fails closed.
- * It never searches for another legal pick, and any non-pick shape is undefined.
+ * Use the supplied declaration or take the first minimum picks, adding
+ * positive weights in order to reach a threshold. Fail closed on any
+ * remaining joint constraint.
  */
 export function minimumPick(shape: Shape): Answer | undefined {
   if (shape.shape !== 'pick') return undefined;
   const weighted = shape.rules.find(rule => rule.rule === 'maximize');
   if (weighted) return { answer: 'pick', picks: weighted.default_picks };
-  const picks = shape.slots.map(slot => slot.allowed.slice(0, slot.min));
+  const threshold = shape.rules.find(rule => rule.rule === 'weight_at_least');
+  let sum = 0n;
+  const picks = shape.slots.map(slot => {
+    if (!threshold) return slot.allowed.slice(0, slot.min);
+    const picked: number[] = [];
+    for (const id of slot.allowed) {
+      if (picked.length >= slot.max || (picked.length >= slot.min && sum >= BigInt(threshold.min))) break;
+      const weight = threshold.weights[id];
+      if (weight === undefined || BigInt(weight) <= 0n) continue;
+      picked.push(id);
+      sum += BigInt(weight);
+    }
+    return picked;
+  });
   if (picks.some((picked, i) => picked.length < shape.slots[i]!.min)) return undefined;
   const times = (candidate: number): number => picks.flat().filter(i => i === candidate).length;
   const legal = shape.rules.every(rule => {
     switch (rule.rule) {
+      case 'weight_at_least': return rule === threshold && sum >= BigInt(rule.min);
       case 'distinct': {
         const seen = rule.slots.flatMap(slot => picks[slot] ?? []);
         return rule.slots.every(slot => slot < picks.length) && new Set(seen).size === seen.length;

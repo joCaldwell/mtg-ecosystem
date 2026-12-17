@@ -202,7 +202,7 @@ fn granted_equip_crew_and_resolved_effect_grants() {
     Driver::action(&mut g, crew);
     exec(
         &mut g,
-        "pickc 2; pick -; req; chk reason=Priority; chk tap 2=y; cast 3; t 0; pay 4..=6; settle_stack; chk zone 0=G0; chk has_type 1=Artifact; chk has_type 1=Creature",
+        "pickc 2; req; chk reason=Priority; chk tap 2=y; cast 3; t 0; pay 4..=6; settle_stack; chk zone 0=G0; chk has_type 1=Artifact; chk has_type 1=Creature",
     );
 
     // Herd Heirloom: trample + draw trigger outlives Disenchant, expires next turn; Turn to Frog removes both.

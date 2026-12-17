@@ -913,7 +913,9 @@ fn stack_activation_payment(
     {
         return Ok(None);
     }
-    txn.check_sacrifice_payment(stack, cast)?;
+    if !txn.sacrifice_payable(stack, cast) {
+        return Ok(None);
+    }
     let counter_term = terms
         .0
         .iter()
@@ -950,7 +952,7 @@ fn stack_activation_payment(
             return Err("activation's source cannot pay two tap costs".into());
         }
         if !txn.chosen_cost_payable(player, source, chosen, terms.taps_source(), subjects)? {
-            return Err("chosen-object cost is not payable".into());
+            return Ok(None);
         }
     }
     let spending = cast
