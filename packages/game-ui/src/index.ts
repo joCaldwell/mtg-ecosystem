@@ -19,7 +19,7 @@ export { PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, Pla
 export type { PlayPanelNames } from './PlayPanel.tsx';
 export { PlayLog } from './PlayLog.tsx';
 export type { PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogMore, PlayLogPart, PlayLogRun, PlayLogTurn, PlayLogWord } from './PlayLog.tsx';
-export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEffects, effectSubline } from './PlayEffects.tsx';
+export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEffects, effectLine, effectSubline } from './PlayEffects.tsx';
 export { usePlay } from './play-context.ts';
 export type * from './play-model.ts';
 export { Gallery, GalleryBar } from './Gallery.tsx';
