@@ -964,6 +964,12 @@ pub struct VisibleChoosing<O = ObjectHandle> {
     pub member: PlayerId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub picks: Vec<(PlayerId, O)>,
+    /// CR 101.4b: earlier answers to a public optional action, in turn order,
+    /// even if the player has since left. A missing earlier member was not
+    /// asked (could not act or left first) and did not decline. The member
+    /// being asked and those after them have no answer yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<(PlayerId, bool)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fate: Option<PickFate>,
 }
@@ -973,6 +979,7 @@ impl<O> VisibleChoosing<O> {
             chooser: self.chooser,
             member: self.member,
             picks: self.picks.iter().map(|(p, o)| (*p, T::from(o))).collect(),
+            answers: self.answers.clone(),
             fate: self.fate,
         }
     }
@@ -2072,7 +2079,7 @@ pub enum VisibleBatchCause {
 pub enum VisibleTableEvent {
     /// The cause of the results after it, until the next `batch` or the end of
     /// this delivery's events; the same cause may repeat. `pushed`,
-    /// `resolving`, `departed`, `revealed`, `piles_separated` and
+    /// `resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated` and
     /// `pile_chosen` stand on their own: a `batch` says nothing about them and
     /// they do not end it. Sent only before a result this seat sees.
     Batch {
@@ -2095,6 +2102,16 @@ pub enum VisibleTableEvent {
     Resolving {
         handle: StackHandle,
         passed: Vec<PlayerId>,
+    },
+    /// CR 608.2d: a player answered an optional effect during resolution.
+    /// A draw count above zero is a yes. Skipped players raise no event.
+    /// Neither answer to a question conditional on privately looked-at
+    /// cards is published (CR 402.3, 701.20e).
+    OptionalAnswered {
+        player: PlayerId,
+        accepted: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<StackHandle>,
     },
     Departed {
         handle: StackHandle,

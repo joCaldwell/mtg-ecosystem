@@ -1,5 +1,6 @@
 //! CAP-98: one filter-term lowering read at every site.
 //! CR 205.3, 603.3d, 607.2d, 608.2b-d, 608.2h, 611.2c, 611.3a, 903.3.
+use mtg_core::testkit::{Budget, VisibleTableEvent};
 use mtg_witness::{exec, record, run_cases, setup};
 
 const BASTION_PROTECTOR: &str = record!("858f53ef-3fec-4aa0-867d-b7f040614b3c");
@@ -50,8 +51,22 @@ fn commander_scope_and_negated_chosen_type() {
 fn chosen_type_links_and_locked_sets() {
     let horn = "0H Herald's Horn; 0B Island*3; 0L Grizzly Bears; libs Forest*8";
     let horn_miss = "0H Herald's Horn; 0B Island*3; 0L Forest; libs Forest*8";
-    // CR 701.20a: the "may" is asked whatever the hidden card is.
-    let horn_script = "play 0 pay=1,2,3 prio; choice; ctype Bear; settle; to_choice; opt y; settle";
+    // CR 402.3, 701.20e: neither the question nor its answer gives away a miss.
+    let horn_script = "play 0 pay=1,2,3 prio; choice; ctype Bear; settle; to_choice";
+    for answer in ["opt y", "opt n"] {
+        let mut g = setup(&[HERALDS_HORN], horn_miss);
+        exec(&mut g, horn_script);
+        exec(&mut g, answer);
+        let (_, events) = g.advance_with_table_events(Budget::unlimited());
+        assert!(
+            !events[1..]
+                .iter()
+                .flatten()
+                .any(|e| matches!(e, VisibleTableEvent::OptionalAnswered { .. })),
+            "{answer}"
+        );
+        exec(&mut g, "settle; chk zone 4=L0; recover");
+    }
     run_cases(&[
         (
             "Kindred Discovery draws for a Bear only",
@@ -66,15 +81,8 @@ fn chosen_type_links_and_locked_sets() {
             "Herald's Horn takes a Bear",
             &[HERALDS_HORN],
             horn,
-            horn_script,
+            &format!("{horn_script}; opt y; settle"),
             "zone 4=H0",
-        ),
-        (
-            "Herald's Horn leaves a Forest",
-            &[HERALDS_HORN],
-            horn_miss,
-            horn_script,
-            "zone 4=L0",
         ),
         (
             "Crippling Fear spares the chosen type",

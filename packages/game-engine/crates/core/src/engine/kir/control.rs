@@ -30,6 +30,32 @@ use evaluated::{StepDecisions, StepProgress, StepResults};
 /// One announced pick of an APNAP choice: the player it is for and the object.
 type Pick = (PlayerId, ObjectId);
 
+fn draw_accepted(count: &Quantity) -> bool {
+    *count > Quantity::zero()
+}
+
+/// The host collects beats while advancing, after the answer was submitted.
+fn optional_answered(txn: &mut RulesTxn, player: PlayerId, accepted: bool) -> Result<(), String> {
+    if txn.table_events.is_some() {
+        let source = txn.kernel_root()?.stack_id;
+        if let Some(events) = &mut txn.table_events {
+            events.push(publish::table_events::Beat::OptionalAnswered(
+                player, accepted, source,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// CR 101.4b: picks or answers already announced in an open APNAP choice.
+pub(in crate::engine) struct PublicChoice<'a> {
+    pub chooser: PlayerId,
+    pub member: PlayerId,
+    pub picks: &'a [Pick],
+    pub fate: mtg_contracts::PickFate,
+    pub answers: Vec<(PlayerId, bool)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Binding {
@@ -299,8 +325,7 @@ enum AskKind {
     /// CR 101.4, 101.4c: the members still to choose, in APNAP order, the
     /// current member's slot, and every object kept so far, once (CR 101.4b).
     /// A `decider` answers for every member. For a yes or no of each member
-    /// (CR 608.2d), `accepted` is the earlier members who said yes, in
-    /// APNAP order.
+    /// (CR 608.2d), `answers` holds earlier answers in APNAP order instead of picks.
     #[serde(rename = "choose_for_each")]
     Each {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -309,7 +334,7 @@ enum AskKind {
         slot: usize,
         picks: Vec<(PlayerId, ObjectId)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        accepted: Vec<PlayerId>,
+        answers: Vec<(PlayerId, bool)>,
     },
     #[serde(rename = "scalar_payment")]
     ScalarPayment {
@@ -718,31 +743,47 @@ impl Task {
                 if *shown_to == Shown::All || *shown_to == Shown::Only(viewer))
         })
     }
-    /// CR 101.4, 101.4b, 608.2d: an open APNAP choice among public objects:
-    /// the chooser, the player it is made for, the announced picks and what
-    /// the effect that follows does to them. A keep's picks are kept.
-    pub(in crate::engine) fn public_choice(
-        &self,
-    ) -> Option<(PlayerId, PlayerId, &[Pick], mtg_contracts::PickFate)> {
-        match &self.stage {
+    pub(in crate::engine) fn public_choice(&self) -> Option<PublicChoice<'_>> {
+        let (decider, remaining, picks, fate, answers) = match &self.stage {
             Stage::Step(StepProgress::Collect {
                 remaining,
                 chosen,
                 shown: Some(fate),
                 ..
-            }) => remaining.first().map(|&p| (p, p, chosen.as_slice(), *fate)),
+            }) => (None, remaining, chosen.as_slice(), *fate, vec![]),
             Stage::Ask(AskKind::Each {
                 decider,
                 remaining,
                 picks,
+                answers,
                 ..
-            }) => {
-                let member = *remaining.first()?;
-                let fate = mtg_contracts::PickFate::Kept;
-                Some((decider.unwrap_or(member), member, picks.as_slice(), fate))
-            }
-            _ => None,
-        }
+            }) => (
+                *decider,
+                remaining,
+                picks.as_slice(),
+                mtg_contracts::PickFate::Kept,
+                answers.clone(),
+            ),
+            Stage::Ask(AskKind::OptionalDraws { remaining, choices }) => (
+                None,
+                remaining,
+                &[][..],
+                mtg_contracts::PickFate::Kept,
+                choices
+                    .iter()
+                    .map(|(p, n)| (*p, draw_accepted(n)))
+                    .collect(),
+            ),
+            _ => return None,
+        };
+        let member = *remaining.first()?;
+        Some(PublicChoice {
+            chooser: decider.unwrap_or(member),
+            member,
+            picks,
+            fate,
+            answers,
+        })
     }
 
     pub(in crate::engine) fn random_stream(&self) -> Option<u64> {
