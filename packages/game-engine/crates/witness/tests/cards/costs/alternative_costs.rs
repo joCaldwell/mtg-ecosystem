@@ -52,7 +52,7 @@ fn alternative_cost_and_graveyard_scenarios() {
             "graveyard permission alternative cost sacrifices instead of the mana cost",
             &[SCOURGE],
             "0G Scourge of Nel Toth; 0B Grizzly Bears*2; 0B Swamp*2",
-            "cast 0; req; chk reason=Pay; pay 3,4; req; chk reason=0:SacrificeCost; pickc 1; req; pickc 2; settle",
+            "cast 0; req; chk reason=Pay; pay 3,4; req; chk reason=0:SacrificeCost; pickc 2,1; settle",
             "zone 0=B; zone 1=G0; zone 2=G0",
         ),
         (

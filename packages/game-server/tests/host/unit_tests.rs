@@ -1189,13 +1189,45 @@ mod policy {
             repeat: false,
         };
         let shape = Shape::Pick {
-            slots: vec![slot.clone(), slot],
+            slots: vec![slot.clone(), slot.clone()],
             rules: vec![JointRule::Distinct { slots: vec![0, 1] }],
         };
         assert_eq!(
             alternatives(&shape)[0],
             Answer::Pick {
                 picks: vec![vec![0], vec![1]]
+            }
+        );
+
+        let opening = include_str!("../../../game/fixtures/foundations-opening/opening-seat0.json");
+        let fixture: serde_json::Value = serde_json::from_str(opening).unwrap();
+        let mut obs: mtg_core::Observation =
+            serde_json::from_value(fixture["resume"]["state"]["observation"].clone()).unwrap();
+        let d = obs.decision.as_mut().unwrap();
+        d.reason = mtg_core::Reason::ChosenObjectCost {
+            action: mtg_core::CostChoiceAction::Tap,
+        };
+        d.candidates = (0..4)
+            .map(|player| mtg_core::Candidate::Player {
+                player: mtg_core::PlayerId(player),
+            })
+            .collect();
+        d.shape = Shape::Pick {
+            slots: vec![Slot {
+                allowed: vec![0, 1, 2, 3],
+                max: 4,
+                ..slot
+            }],
+            rules: vec![JointRule::WeightAtLeast {
+                weights: [0, 2, 4, 1].map(Into::into).to_vec(),
+                min: 7.into(),
+            }],
+        };
+        let mut seats = Seats::scripted(Automation::parse("0@0").unwrap());
+        assert_eq!(
+            seats.decide(0, &obs, 0).unwrap(),
+            Answer::Pick {
+                picks: vec![vec![1, 2, 3]]
             }
         );
     }

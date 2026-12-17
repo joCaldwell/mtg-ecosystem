@@ -203,7 +203,7 @@ fn grouped_attacks_and_equipped_counts() {
             "two Vehicles produce one Pilot that can crew alone",
             &[PROTOTYPE, FERRY],
             "0B Prodigy's Prototype; 0B Skybox Ferry; 0B Grizzly Bears*2; libs Island*6",
-            "act 0; pickc 2; pick -; settle; act 1; pickc 3; pick -; settle; atk 0->1,1->2; req; recover; settle; act 1; pickc T0; pick -; settle",
+            "act 0; pickc 2; settle; act 1; pickc 3; settle; atk 0->1,1->2; req; recover; settle; act 1; pickc T0; settle",
             "tok 0=1; tap T0=y; pt T0=1/1",
         ),
         (

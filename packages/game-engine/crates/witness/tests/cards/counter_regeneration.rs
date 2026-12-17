@@ -365,7 +365,7 @@ fn umbra_armor_and_static_regeneration_replace_destruction() {
             "total power 10 is paid",
             &[MOSSBRIDGE_TROLL, GIANT_OX],
             "0B Mossbridge Troll; 0B Giant Ox; 0B Colossal Dreadmaw; 0B Grizzly Bears*2; libs Forest*4",
-            "chk can_act 0=Tap creatures with total power 10 or greater: Give +20/+20=-; act 0; pickc 2; recover; pickc 3; pickc 4; pick -; req; recover; settle",
+            "chk can_act 0=Tap other creatures with total power 10 or greater: Give +20/+20=-; act 0; req; chk detail 0=Tap other creatures with total power 10 or greater; recover; pickc 4,2,3; req; recover; settle",
             "pt 0=25/25; tap 0=n; tap 1=n; tap 2=y; tap 3=y; tap 4=y",
         ),
     ]);

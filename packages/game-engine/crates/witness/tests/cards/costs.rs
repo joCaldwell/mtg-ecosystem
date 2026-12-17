@@ -191,6 +191,17 @@ fn core_cost_mechanics_table() {
             "ctr 0:+1=3; ctr 0:shield=0; tok 0=1; ctr 8:+1=2",
         ),
         (
+            "a departing counter source reopens the permanent choice",
+            &[
+                GHAVE,
+                POWER_CONDUIT,
+                record!("1380f0cc-e875-46ec-a802-c6684bf3965c"),
+            ],
+            "empty; 0H Ghave, Guru of Spores; 0B Power Conduit*2; 0B Plains; 0B Swamp; 0B Forest*3; 2>0B Grizzly Bears; 0H Protection Magic; 0B Plains*2",
+            "cast 0; pay 3..=7; settle; act 1; mode 1; t 8; pickc 0; settle; play 9 t=8 pay=10,11; act 2; mode 1; t 0; pickc 8; req; chk reason=ChooseValue; recover; concede 2; req; restore",
+            "reason=ChosenObjectCost; offer_objs=0",
+        ),
+        (
             "flameblast dragon: X chosen as its payment starts, saved mid-payment",
             &[FLAMEBLAST_DRAGON],
             "0B Flameblast Dragon; 0B Mountain*4",

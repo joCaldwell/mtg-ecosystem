@@ -712,7 +712,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             if (!cast.sacrifices.is_empty()
                 && !matches!(
                     txn.underlying_mana_frame(&s.rules.frame)?,
-                    Frame::SacrificeCost { .. } | Frame::Payment { order: Some(_), .. }
+                    Frame::Payment { order: Some(_), .. }
                 ))
                 || cast.origin.is_spell() != top.kind.is_spell()
                 || !valid_graveyard_slot
@@ -811,8 +811,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             {
                 return Err("snapshot payment target invariant".into());
             }
-            if let Frame::ChosenObjectCost { selected, .. } = stage {
-                txn.validate_chosen_cost_frame(top, cast, selected)?;
+            if let Frame::ChosenObjectCost { counter_source, .. } = stage {
+                txn.validate_chosen_cost_frame(top, cast, *counter_source)?;
             }
             if let Frame::Payment {
                 order: Some(order), ..

@@ -1428,13 +1428,9 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     pick0(&mut g);
     req1(&mut g);
     act_ab(&mut g, 2, 0);
+    req1(&mut g);
+    out.push(g.snapshot().unwrap());
     pick_obj(&mut g, 0);
-    ans(
-        &mut g,
-        Answer::Pick {
-            picks: vec![vec![]],
-        },
-    );
     req1(&mut g);
     out.push(g.snapshot().unwrap());
 

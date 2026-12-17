@@ -96,7 +96,9 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::SacrificeCost { .. } => {
             return txn.sacrifice_request();
         }
-        Frame::ChosenObjectCost { selected, .. } => return txn.chosen_cost_request(selected),
+        Frame::ChosenObjectCost { counter_source, .. } => {
+            return txn.chosen_cost_request(*counter_source);
+        }
         Frame::Payment {
             cast,
             order: Some(order),
