@@ -121,9 +121,14 @@ try {
   await page.goto(`/deck/${shared.deck.id}`);
   await page.getByRole("button", { name: /^Share(?:,|$)/ }).click();
   const sharing = page.getByRole("dialog", { name: "Share this deck", exact: true });
+  const bounds = await sharing.boundingBox();
+  await button(sharing, "Playgroups").click();
+  await sharing.locator('button[aria-pressed="true"]:enabled').filter({ hasText: "Playgroups" }).waitFor();
+  assert.deepEqual(await sharing.boundingBox(), bounds, "Playgroup access keeps the dialog and artwork steady");
   const pendingShare = await holdFailure(`**/api/decks/${shared.deck.id}/sharing`, "PATCH");
   await button(sharing, "Private").click();
   await pendingShare.arrived;
+  assert.deepEqual(await sharing.boundingBox(), bounds, "Saving keeps the dialog and artwork steady");
   assert.ok(await button(sharing, "Done").isDisabled());
   await page.keyboard.press("Escape");
   await page.mouse.click(5, 5);

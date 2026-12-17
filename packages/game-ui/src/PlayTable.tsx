@@ -19,6 +19,7 @@ import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
 import { useOverlayDismiss } from './play-dismiss.ts';
 import { PlayPreview, type PreviewDock } from './PlayPreview.tsx';
+import { settledBox } from './bar-flow.ts';
 import { placeOnStage, PREVIEW_GAIN, PREVIEW_STRIPS, PREVIEW_W, readStage } from './preview-place.ts';
 import { fitCards, FIT, joinRows, RATIO } from './play-fit.ts';
 import surface from './surface.module.css';
@@ -115,7 +116,8 @@ export interface PlayStage {
 /** How long a stage that went stays: its exit, and its own bar's void closing. */
 const STAGE_CLOSE_MS = 480;
 
-interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined }
+/** `asked`: shown by a click, not by pointing. */
+interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined; asked?: boolean | undefined }
 interface MenuState {
   target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined;
   /** A pile's menu instead of a card's. */
@@ -216,7 +218,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (timer.current) clearTimeout(timer.current);
     target.current = { id: card.id, element };
     if (!textCards.current) preloadFaces(card);
-    setShown({ card, element });
+    setShown({ card, element, asked: true });
   }, []);
   // The pointer on the preview's attachment chips keeps it open.
   const hold = useCallback((held: boolean) => {
@@ -472,13 +474,16 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const bounds = within({ left: inner.left + FIT.pad, right: inner.right - FIT.pad, top: Math.max(outer.top, 0), bottom: Math.min(outer.bottom, table.ownerDocument.documentElement.clientHeight) });
     const settle = (next: PreviewDock | null) => setDock((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     // A card on an open stage previews anywhere on the veiled table, clear of
-    // the choices; never smaller than worth showing, so some get none.
+    // the choices; never smaller than worth showing, so some get none, but a
+    // click always asks for one.
     const onStage = stageRef.current;
-    if (onStage?.hasAttribute('data-open') && onStage.contains(shown.element)) {
+    if (onStage?.contains(shown.element)) {
+      // A stage put away (View table, its end) takes its preview along.
+      if (!onStage.hasAttribute('data-open')) { setShown(null); return; }
       const read = readStage(table, onStage, shown.element, { ...bounds, top: Math.max(bounds.top, inner.top - outer.top + FIT.pad), bottom: bounds.bottom - FIT.pad });
       // A row shows its card's art alone, so its height says how large.
       const least = Math.min(read.card.right - read.card.left, (read.card.bottom - read.card.top) / RATIO) * PREVIEW_GAIN;
-      const place = least > PREVIEW_W && !adds ? null : placeOnStage(read.stage, read.card, Math.min(PREVIEW_W, least), frameHeight?.id === live.id ? frameHeight.height : undefined);
+      const place = least > PREVIEW_W && !adds && !shown.asked ? null : placeOnStage(read.stage, read.card, Math.min(PREVIEW_W, least), frameHeight?.id === live.id ? frameHeight.height : undefined);
       settle(place && { left: place.left, top: place.top, width: place.width, floor: read.floor, bounds, card: read.card, stage: { ...read.stage, over: place.over } });
       return;
     }
@@ -716,28 +721,38 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const firstBreak = fit?.seatBreaks.indexOf(true) ?? -1;
   const opened = drawer?.open ? drawer : null;
   const aside = Boolean(opened || listed);
-  // The stage spans the board over the battlefield, down to the bar.
+  // The stage spans the board over the battlefield, down to the bar, and
+  // follows the bar's height; a bar that replaces another is watched anew.
+  // While it closes, its bar already gone, it keeps the box it had.
+  const leaving = staged && !given_stage;
+  const barOf = () => (stageBarRef.current ?? promptRef.current)?.querySelector<HTMLElement>('section') ?? null;
+  const [stageFoot, setStageFoot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => { if (!leaving) setStageFoot(staged ? barOf() : null); });
   useLayoutEffect(() => {
     const frame = layout.current;
+    if (leaving) return;
     if (!staged || !frame) { setStageBox(null); return; }
     const measure = () => {
       const outer = frame.getBoundingClientRect();
       const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
-      const bar = (stageBarRef.current ?? promptRef.current)?.querySelector('section')?.getBoundingClientRect();
+      const bar = barOf();
       if (!field) return;
-      const floor = bar?.height ? bar.top - FIT.rowGap : field.bottom;
+      const floor = bar?.offsetHeight ? settledBox(bar).top - FIT.rowGap : field.bottom;
       const top = field.top - outer.top, left = field.left - outer.left;
       const pile = origin ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
         .find((el) => el.dataset.playPile === origin)?.getBoundingClientRect() : undefined;
-      const next: CSSProperties = { left, width: field.width, top, height: Math.max(0, floor - field.top),
-        ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} };
+      // Over the seats, veiled meanwhile, is room for more than the box holds.
+      const next = { left, width: field.width, top, height: Math.max(0, floor - field.top), '--game-stage-head': `${Math.max(0, top - FIT.pad)}px`,
+        ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} } as CSSProperties;
       setStageBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(frame);
+    const flow = stageFoot?.querySelector('[data-flow]');
+    if (flow) observer?.observe(flow);
     return () => observer?.disconnect();
-  }, [staged, origin, box, model]);
+  }, [staged, leaving, origin, box, model, stageFoot]);
   // A drawer or viewer opening takes over from the preview.
   const covered = Boolean(opened) || Boolean(overlay);
   useEffect(() => {

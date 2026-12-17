@@ -314,8 +314,6 @@
      width before the row wraps. */
   --memories-scope-w: 280px;
   --memories-search-min: 240px;
-  /* The share dialog's link field before its buttons wrap below it. */
-  --share-link-min: 240px;
   /* A toast's message beside its actions before they wrap below it. */
   --toast-message-min: 10ch;
   --toast-message-max: 440px;
