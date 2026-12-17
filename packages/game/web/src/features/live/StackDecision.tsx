@@ -8,18 +8,19 @@ const ORDER_ROW: LibraryRow = { id: 'order', label: 'Order', short: 'Resolves', 
 /** Triggers in a row that read the same stand as one pile from this many. */
 const PILE = 3;
 const unnumbered = ({ label, ordinal }: TableOption) => (ordinal ? label.replace(` · ${ordinal}`, '') : label);
-/** The shown order with each pile core listed in a row kept as one entry
- * while it stays together, unless it was split. */
-function pilesOf(shown: readonly number[], options: readonly TableOption[], split: ReadonlySet<number>): readonly (readonly number[])[] {
+/** The shown order with each pile core listed in a row kept as one entry,
+ * unless it was `split`; `parted` are the piles no longer together in it. */
+function pilesOf(shown: readonly number[], options: readonly TableOption[], split: ReadonlySet<number>): { readonly entries: readonly (readonly number[])[]; readonly parted: readonly number[] } {
   const runs: number[][] = [], said = (o: TableOption) => JSON.stringify([o.object, o.oracle, unnumbered(o), o.detail]);
   options.forEach((option, i) => { if (i && said(options[i - 1]!) === said(option)) runs.at(-1)!.push(option.index); else runs.push([option.index]); });
   const piles = new Map(runs.filter((run) => run.length >= PILE && !split.has(run[0]!)).map((run) => [run[0]!, run]));
-  const out: (readonly number[])[] = [];
-  for (let i = 0; i < shown.length; i += out.at(-1)!.length) {
-    const pile = piles.get(shown[i]!);
-    out.push(pile?.every((index, j) => shown[i + j] === index) ? pile : [shown[i]!]);
+  const entries: (readonly number[])[] = [], parted: number[] = [];
+  for (let i = 0; i < shown.length; i += entries.at(-1)!.length) {
+    const pile = piles.get(shown[i]!), whole = pile?.every((index, j) => shown[i + j] === index);
+    if (pile && !whole) parted.push(pile[0]!);
+    entries.push(whole ? pile! : [shown[i]!]);
   }
-  return out;
+  return { entries, parted };
 }
 
 /** A decision about the stack as the live table shows it. */
@@ -80,13 +81,18 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
     return { id: `order:${option.index}`, face: { name: option.label, image, art: artOf(image), typeLine: 'Triggered ability', text },
       onStack: { ability: true, tone: 0, controller: player, source: option.object, lines: [text] } };
   })) : null;
-  const order: PlayStackOrder | null = orderCards && {
-    cards: orderCards,
-    onChange: (ids) => setTriggerOrder({ identity, order: ids.map((id) => Number(id.slice('order:'.length))) }),
-  };
   // On the stage a mass return's many alike triggers are one pile, moved together.
   const apart = split?.identity === identity ? split.piles : new Set<number>();
-  const piles = new Map(ordering && shown ? pilesOf(shown, ordering.options, apart).map((pile) => [`order:${pile[0]}`, pile]) : []);
+  const order: PlayStackOrder | null = orderCards && {
+    cards: orderCards,
+    // A pile the stack's list takes apart stays apart: no card on the stage joins another as it moves.
+    onChange: (ids) => {
+      const next = ids.map((id) => Number(id.slice('order:'.length))), { parted } = pilesOf(next, ordering!.options, apart);
+      setTriggerOrder({ identity, order: next });
+      if (parted.length) setSplit({ identity, piles: new Set([...apart, ...parted]) });
+    },
+  };
+  const piles = new Map(ordering && shown ? pilesOf(shown, ordering.options, apart).entries.map((pile) => [`order:${pile[0]}`, pile]) : []);
   const stageCard = (id: string): PlayCard => {
     const card = orderCards!.find((c) => c.id === id)!, pile = piles.get(id);
     return pile && pile.length > 1 ? { ...card, face: { ...card.face, name: unnumbered(ordering!.options.find((option) => option.index === pile[0])!) } } : card;

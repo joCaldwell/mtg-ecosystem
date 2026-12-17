@@ -205,8 +205,8 @@ const castingIn = (view: View): LiveLog['casting'] =>
   Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete ? [[entry.spell, null]] : []));
 const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).map((outcome) => outcome.id));
 
-/** What a gap's two views show moving: objects outside the library and the stack. */
-const whereabouts = (v: View) => JSON.stringify([v.objects.flatMap((o) => (o.zone.zone === 'library' ? [] : [[o.handle, o.zone]])), v.stack.map((s) => s.handle)]);
+/** What a gap's two views show moving or changing sides: objects outside the library and the stack. */
+const whereabouts = (v: View) => JSON.stringify([v.objects.flatMap((o) => (o.zone.zone === 'library' ? [] : [[o.handle, o.zone, o.controller]])), v.stack.map((s) => s.handle)]);
 
 function advance(log: LiveLog, cursor: string, view: View, sent: readonly VisibleTableEvent[] | undefined): LiveLog {
   const before = log.view, events = sent ?? [];
@@ -616,11 +616,15 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       case 'library': break;
     }
   }
-  // Core sends no event as a permanent changes sides (CR 110.2): the two views say who took it from whom.
-  lines.at = undefined;
+  // Core sends no event as a permanent changes sides (CR 110.2): the two views say who
+  // took it from whom, after the player who left or in the step's one resolution.
+  const resolved = before.turn.number === view.turn.number ? soleEnd(events) : -1;
   for (const o of now.values()) {
     const prior = was.get(o.handle);
-    if (prior?.zone.zone === 'battlefield' && o.zone.zone === 'battlefield' && prior.controller !== o.controller) lines.group(o.controller, 'Gained control of', o, { after: [` from ${seatWords(view, prior.controller)}`], what: 'control' });
+    if (prior?.zone.zone !== 'battlefield' || o.zone.zone !== 'battlefield' || prior.controller === o.controller) continue;
+    const left = events.findIndex((e) => e.kind === 'player_left' && e.player === prior.controller);
+    lines.at = left >= 0 ? left + 0.5 : resolved >= 0 ? resolved - 0.5 : undefined;
+    lines.group(o.controller, 'Gained control of', o, { after: [` from ${seatWords(view, prior.controller)}`], what: 'control' });
   }
   for (const token of tokens) {
     lines.at = eventAt(events, (e) => e.kind === 'token_created' && e.object === token.handle);
@@ -970,6 +974,8 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
   }
 }
 
+/** The index at which the step's only resolution ended, or -1. */
+const soleEnd = (events: readonly VisibleTableEvent[]) => { const end = events.findIndex((e) => e.kind === 'departed'); return events.findLastIndex((e) => e.kind === 'departed') === end ? end : -1; };
 const SHUFFLED = { did: { what: 'shuffled' as const } };
 /** "Shuffled the library", or one line when several players shuffled in one
  * view ("Each player shuffled their library"), under the controller of the
