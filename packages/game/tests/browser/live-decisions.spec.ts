@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -48,7 +48,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     // A counterspell's target: every candidate is a spell on the stack.
     : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
     // Which of two permanents' replacement effects applies first (CR 616.1).
-    : mode === 'replace' ? {...base,reason:{reason:'replacement',affected:{entity:'player',player:0}},candidates:hand.slice(1,3).map(object=>({candidate:'replacement' as const,choice:{kind:'source' as const,object:object.handle}})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
+    : mode === 'replace' ? {...base,reason:{reason:'replacement',affected:{entity:'player',player:0}},candidates:hand.slice(1,3).map(object=>({candidate:'replacement' as const,choice:options.umbras ? {kind:'destroy' as const,effect:`e-${object.handle}`} : {kind:'source' as const,object:object.handle}})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
     : mode === 'keep' ? {...base,reason:{reason:'choose_for_each',member:1,slot:'creature'},candidates:hand.slice(1,3).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
     : mode === 'scry' ? {...base,reason:{reason:'library_partition',destination:'bottom'},candidates:hand.slice(1,1+(options.looked ?? 1)).map(object=>({candidate:'object' as const,object:object.handle})),
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[...Array(options.looked ?? 1).keys()],min:0,max:options.looked ?? 1}]}}
@@ -97,6 +97,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'players' ? 'Proliferate' : 'Choose',
       // As core does: the six searched cards are one oracle card and face.
       ...(mode === 'replace' ? { source: { ability: 0, kind: 'effect', object: hand[i + 1]!.handle, oracle_id: hand[i + 1]!.oracle_id!, text: 'If one or more artifact tokens would be created under your control, those tokens plus an additional 1/1 colorless Thopter artifact creature token with flying are created instead. '.repeat(2) } } : {}),
+      ...(options.umbras ? { text: 'Destroy Hyena Umbra instead', ordinal: i + 1 } : {}),
       ...(mode === 'search' ? { group: { first: 0, count: request.candidates.length } } : {}),
     })),
   };
@@ -711,6 +712,11 @@ test('which replacement applies first is chosen on the stage, its words whole, w
   await page.getByRole('button', { name: 'Show cards', exact: true }).click();
   await page.locator('[data-stage-card]').nth(1).getByRole('button', { name: /^Choose / }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+});
+
+test('two effects that replace a destroy say what each does instead, told apart', async ({ page }) => {
+  await host(page, 'replace', { umbras: true });
+  for (const n of [1, 2]) await expect(page.getByRole('button', { name: /^Choose / }).nth(n - 1)).toHaveAccessibleDescription(`Destroy Hyena Umbra instead · ${n}`);
 });
 
 test('a combination of colours splits on its source from nothing: letters add, Shift+letter takes back, Enter confirms once none is left', async ({ page }) => {

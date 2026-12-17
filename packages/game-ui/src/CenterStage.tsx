@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
 import { FLOW_EASE, FLOW_MS } from './bar-flow.ts';
 import { PlayFaceView, useTextFace } from './PlayCard.tsx';
 import { PlayManaText } from './PlayMana.tsx';
@@ -116,7 +116,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
   readonly choose?: undefined;
   readonly grouped?: boolean | undefined;
 } | { readonly choose: StageChoose; readonly rows?: readonly LibraryRow[]; readonly placement?: LibraryPlacement; readonly onChange?: undefined; readonly grouped?: undefined })) {
-  const play = usePlay();
+  const play = usePlay(), notes = useId();
   const listed = rows.map((row) => [row, placement[row.id] ?? []] as const);
   // Groups chosen whole, or ones cards move between.
   const whole = !!choose && rows.length > 0, grouped = whole || moved;
@@ -318,7 +318,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
         }} onKeyDown={(e) => key(e, id)}>
         <PlayFaceView face={shown.face} textOnly={textOnly(shown)} priority="high" onFail={onFail} />
       </button>
-      {noted && <span className={styles.note} data-stage-note="">
+      {noted && <span id={`${notes}${id}`} className={styles.note} data-stage-note="">
         {!textOnly(shown) && <span>{shown.face.typeLine}</span>}
         {line && <span className={styles.line}>{line}</span>}
       </span>}
@@ -329,7 +329,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
           onClick={() => { if (to !== row) put(id, to); }}>{to.short}</button>)}
       </span>}
       {choose && !whole && <span className={styles.pick}>
-        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`}
+        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`} aria-describedby={noted ? `${notes}${id}` : undefined}
           disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}>Choose</button>
       </span>}
     </div>;
