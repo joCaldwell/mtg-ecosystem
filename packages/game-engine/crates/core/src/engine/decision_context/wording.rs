@@ -727,20 +727,28 @@ pub(super) fn describe(
             commit = Some("Find");
             empty = Some("Find nothing");
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
-                ctx.detail = match (offers::reveal_types(&search.filter), caption) {
+                let detail = (n != 1
+                    && !search
+                        .filter
+                        .0
+                        .iter()
+                        .any(|a| matches!(a, Atom::Type { .. })))
+                .then(|| offers::reveal_types(&search.filter))
+                .flatten();
+                ctx.detail = match (detail, caption) {
                     (Some(types), Some(to)) => Some(format!("{types} · {to}")),
                     (types, to) => types.or(to.map(Into::into)),
                 };
-                offers::noun(&search.filter, "card")
+                offers::noun(&search.filter, "card", n == 1)
             } else {
-                "card"
+                "card".into()
             };
             (
                 "Library",
                 if n == 0 {
                     "No matching cards".into()
                 } else {
-                    counted(if min == n { "Find" } else { "Find up to" }, n, noun)
+                    counted(if min == n { "Find" } else { "Find up to" }, n, &noun)
                 },
             )
         }
@@ -809,32 +817,33 @@ pub(super) fn describe(
             ("Choice", prompt)
         }
         Sacrifice | ForcedSacrifice | SacrificeCost => {
-            let filter = match node {
-                Some(Node::Do(Verb::Sacrifice {
-                    what: SetExpr::Matching { filter, .. },
-                    ..
-                })) => Some(filter.clone()),
-                Some(Node::IfPays { payment, .. }) => {
-                    payment.chosen_object().map(|c| c.filter.clone())
+            let invocation = if matches!(frame, Frame::SacrificeCost { .. }) {
+                txn.top().ok().and_then(|e| txn.invocation_sacrifice(e))
+            } else {
+                None
+            };
+            let cost = match (frame, node) {
+                (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
+                (_, Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. })) => {
+                    payment.chosen_object()
                 }
-                _ if matches!(frame, Frame::SacrificeCost { .. }) => txn
-                    .top()
-                    .ok()
-                    .and_then(|e| txn.invocation_sacrifice(e))
-                    .map(|t| t.0),
                 _ => None,
             };
+            let (filter, another) = if let Some((filter, _, excluded)) = &invocation {
+                (Some(filter), excluded.is_some())
+            } else if let Some(cost) = cost {
+                (Some(&cost.filter), cost.another)
+            } else if let Some(Node::Do(Verb::Sacrifice {
+                what: SetExpr::Matching { filter, .. },
+                ..
+            })) = node
+            {
+                (Some(filter), false)
+            } else {
+                (None, false)
+            };
             commit = Some("Sacrifice");
-            (
-                "Sacrifice",
-                counted(
-                    "Sacrifice",
-                    n,
-                    filter
-                        .as_ref()
-                        .map_or("permanent", |p| offers::noun(p, "permanent")),
-                ),
-            )
+            ("Sacrifice", offers::sacrifice(n, filter, another))
         }
         ResolveEntityChoice if matches!(frame, Frame::ResolutionChoice { .. }) => {
             commit = Some("Set targets");
