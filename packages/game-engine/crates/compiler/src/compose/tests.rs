@@ -506,8 +506,17 @@ fn composed_blocks_integrity_and_null_rejections() {
         let c = [PIE, SPARK, SEAL][p[0].parse::<usize>().unwrap()];
         assert!(lc(&retext(c, p[1], p[2])).is_err());
     }
-    let cs = [PIE, STRIP, SEAL, MARSH];
+    let cs = [
+        PIE,
+        STRIP,
+        SEAL,
+        MARSH,
+        fx!("d9722ec3-aa5e-4c69-8ff0-cef1b1839fa4"),
+        fx!("492e0e6c-8c27-4376-938b-f8a8b6205810"),
+    ];
     for row in [
+        "4|0|/effects/1/steps/0/duration|",
+        r#"5|1|/effect/abilities/0/keyword|{"keyword":"protection","from":[{"scope":"everything"}]}"#,
         "0|0|/effects/1/steps/0/optional|true",
         r#"0|0|/abilityWord|"Delirium""#,
         "1|1|/effects/0/steps/0/unless|true",

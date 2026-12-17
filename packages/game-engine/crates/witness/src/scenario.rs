@@ -15,7 +15,7 @@
 //!             `div <t>,...|=` (one unit per listed target; `=` takes the offered defaults),
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
-//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`,
+//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`, `to_player_kw <s>`,
 //!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `dmg_dist <c>=<N>,...`,
 //!             `settle`, `settle_stack`, `settle_order`, `next_turn`, `concede <s>`, `restore`, `recover`,
 //!             `chk <expectation>`
@@ -24,7 +24,7 @@
 //!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
-//!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
+//!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
 //!   `qualities <c>=<name,...|->`, `blocks <blocker>=<attacker|!attacker>`, `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
@@ -939,23 +939,27 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "req" => _ = g.req(),
         "choice" => _ = advance_until(g, 1, 64, |_, d| d.reason != Reason::Priority),
-        // Stop before trigger placement, even mid-instruction.
-        "to_pending" => {
+        // Stop mid-resolution, before state-based actions or trigger placement.
+        "to_pending" | "to_player_kw" => {
             for _ in 0..128 {
-                if !g.state.rules.pending_triggers.is_empty() {
+                if match cmd {
+                    "to_pending" => !g.state.rules.pending_triggers.is_empty(),
+                    _ => !g.observe_seat(0).view.players[parse_u8(rest) as usize]
+                        .keywords
+                        .is_empty(),
+                } {
                     return;
                 }
-                let boundary = g.advance(Budget::new(1));
-                if matches!(boundary, Advance::Suspended { .. }) {
-                    continue;
-                }
-                let Some(d) = next_decision(boundary) else {
+                let Some(d) = (match g.advance(Budget::new(1)) {
+                    Advance::Suspended { .. } => continue,
+                    boundary => next_decision(boundary),
+                }) else {
                     return;
                 };
                 assert_eq!(d.reason, Reason::Priority);
                 g.reply(&d, d.pass());
             }
-            panic!("missing pending triggers");
+            panic!("did not reach {raw}");
         }
         "to_choice" => {
             advance_auto(g, |_, d| {
@@ -1064,25 +1068,20 @@ fn run_cmd(g: &mut Game, raw: &str) {
 #[track_caller]
 fn check_one(g: &Game, raw: &str) {
     let (lhs, rhs) = split_eq(raw);
-    let (key, arg) = lhs
-        .split_once(' ')
-        .map_or((lhs, ""), |(k, a)| (k, a.trim()));
+    let (key, arg) = lhs.split_once(' ').unwrap_or((lhs, ""));
+    let arg = arg.trim();
     let context = || g.observe_seat(parse_u8(arg)).decision_context.unwrap();
     let obj = || g.current(resolve_obj(g, arg)).unwrap();
     let permission = |name: &str| (name != "-").then(|| oracle_id(&g.prepared.catalog, name));
     let keywords = |s: &str| values(s).map(parse_keyword).collect::<Vec<_>>();
     let colors = || values(rhs).map(parse_color).collect::<Vec<_>>();
     match key {
-        "life" => {
-            let seat = parse_u8(arg);
-            assert_eq!(g.life(seat), Quantity::from(parse_i64(rhs)), "{raw}");
-        }
-        "poison" | "energy" => {
+        "life" | "poison" | "energy" => {
             let player = &g.state.rules.players[usize::from(parse_u8(arg))];
-            let balance = if key == "energy" {
-                &player.energy_counters
-            } else {
-                &player.poison_counters
+            let balance = match key {
+                "energy" => &player.energy_counters,
+                "poison" => &player.poison_counters,
+                _ => &player.life,
             };
             assert_eq!(*balance, Quantity::from(parse_i64(rhs)), "{raw}");
         }
@@ -1228,6 +1227,10 @@ fn check_one(g: &Game, raw: &str) {
                 None => (parse_u8(arg), None),
             };
             assert_eq!(g.tokens(seat, name).len(), parse_u32(rhs) as usize, "{raw}");
+        }
+        "player_kw" => {
+            let seat = parse_u8(arg) as usize;
+            assert_eq!(g.observe_seat(0).view.players[seat].keywords, keywords(rhs));
         }
         "kw" => {
             let mut got = g.current_keywords(resolve_obj(g, arg));
