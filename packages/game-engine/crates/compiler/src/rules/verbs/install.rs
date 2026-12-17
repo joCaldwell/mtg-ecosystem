@@ -18,22 +18,58 @@ fn until(effect: &str, duration: &Option<Box<ast::Duration>>) -> Result<Until, F
     }
 }
 
-/// CR 101.2, 611.2c: "[players] can't [action] this turn". The players
-/// are fixed as the rule is installed.
+pub(super) enum PlayerRule<'a> {
+    Rule(&'a ast::PlayerRule),
+    Grant(&'a ast::EffectPlayerGainAbilities),
+}
+
+/// CR 611.2a,c: require an explicit window before reading the fixed set of players.
 pub(super) fn player_rule(
     cx: &mut StepCx<'_>,
-    e: &ast::EffectPlayerRule,
+    duration: &Option<Box<ast::Duration>>,
+    printed: PlayerRule<'_>,
 ) -> Result<Instruction, Failure> {
-    let until = until("player-rule", &e.duration)?;
-    let (who, action) = restricted_action(&e.rule).map_err(|code| step("player-rule", &code))?;
-    let player = pilot_player(cx, who)?;
-    if reads_game_state(&player) {
-        return Err(step("player-rule", "conditional_players"));
-    }
-    Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::Player(PlayerRestriction { player, action }),
-        until,
-    }))
+    use crate::rules::statics::grants::{hand_size, player_grant};
+    let duration = required("player-rule", duration)?;
+    let until = match continuous::until(cx, Some(duration), None) {
+        Some(u @ (Until::EndOfTurn | Until::ControllerNextTurn | Until::Indefinite)) => u,
+        _ => return Err(operand("duration", variant(duration))),
+    };
+    let mut players = |who: &ast::PlayerRef| {
+        let player = pilot_player(cx, who)?;
+        if reads_game_state(&player) {
+            return Err(step("player-rule", "conditional_players"));
+        }
+        Ok(player)
+    };
+    let rule = match printed {
+        PlayerRule::Rule(ast::PlayerRule::MaximumHandSize(x)) => InstallableRule::MaximumHandSize {
+            player: players(&x.who)?,
+            change: hand_size(x)?,
+        },
+        PlayerRule::Rule(rule) => {
+            let (who, action) =
+                restricted_action(rule).map_err(|code| step("player-rule", &code))?;
+            InstallableRule::Player(PlayerRestriction {
+                player: players(who)?,
+                action,
+            })
+        }
+        PlayerRule::Grant(e) => {
+            let mut keywords = e
+                .abilities
+                .iter()
+                .map(player_grant)
+                .collect::<Result<Vec<_>, _>>()?;
+            keywords.sort_unstable();
+            keywords.dedup();
+            InstallableRule::PlayerKeywords {
+                player: players(&e.who)?,
+                keywords,
+            }
+        }
+    };
+    Ok(cx.act(Verb::InstallRule { rule, until }))
 }
 
 /// CR 502.3, 611.2a-b: "[that permanent] doesn't untap during its

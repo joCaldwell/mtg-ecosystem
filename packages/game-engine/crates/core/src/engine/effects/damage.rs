@@ -475,6 +475,7 @@ fn damage_application(
                     txn.resolved_prevention_application(tx, d, effect)?
                 }
 
+                kind if kind.protects_player(&d.recipient) => (Quantity::zero(), d.amount.clone()),
                 _ => return Err("resolved effect not applicable".into()),
             }
         }
@@ -792,6 +793,8 @@ fn apply_effect_event(
                 (
                     kernel!(InstallRule { rule, until } @ source_block),
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
+                    | ResolvedEffectKind::PlayerKeywords { .. }
+                    | ResolvedEffectKind::MaximumHandSize { .. }
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
                     | ResolvedEffectKind::ActivationProhibition { .. }
                     | ResolvedEffectKind::UntapSkip { .. }

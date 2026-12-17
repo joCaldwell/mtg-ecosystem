@@ -180,6 +180,12 @@ pub(super) enum EffectObjects<'a> {
     None,
 }
 impl ResolvedEffectKind {
+    /// CR 702.16e,j: only the grant protecting this hit's player prevents damage.
+    fn protects_player(&self, recipient: &DamageRecipient) -> bool {
+        matches!((self, recipient), (Self::PlayerKeywords { players, keywords }, DamageRecipient::Player { player })
+            if players.contains(player) && keywords.contains(&KeywordAbility::ProtectionFromEverything))
+    }
+
     /// CR 611.2c, 400.7: the incarnations this effect binds as it is created;
     /// their handles are captured with it.
     pub(super) fn bound_objects(&self) -> EffectObjects<'_> {
@@ -218,6 +224,8 @@ impl ResolvedEffectKind {
             }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
             | Self::DamageCantBePrevented { .. } => EffectObjects::None,
         }
@@ -245,6 +253,8 @@ impl ResolvedEffectKind {
             }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
             | Self::DamageCantBePrevented { .. } => EffectObjects::None,
         }
@@ -262,6 +272,8 @@ impl ResolvedEffectKind {
             | Self::PreventDamage { .. }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::SpellRule { .. }
@@ -281,6 +293,8 @@ impl ResolvedEffectKind {
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
             Self::CombatProhibition { .. } => matches!(verb, Verb::RestrictCombat { .. }),
             Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::UntapSkip { .. }
@@ -361,6 +375,14 @@ pub enum ResolvedEffectKind {
     PlayerRestriction {
         players: Vec<PlayerId>,
         action: mtg_contracts::kir::PlayerAction,
+    },
+    PlayerKeywords {
+        players: Vec<PlayerId>,
+        keywords: Vec<KeywordAbility>,
+    },
+    MaximumHandSize {
+        players: Vec<PlayerId>,
+        change: mtg_contracts::kir::HandSizeChange,
     },
     /// CR 615.12: damage of `kind` can't be prevented
     /// (`Verb::InstallRule`; the checker admits no source or recipient).

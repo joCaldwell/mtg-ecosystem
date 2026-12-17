@@ -2073,32 +2073,38 @@ fn player_keywords(
 ) -> Result<Vec<KeywordAbility>, String> {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     let summary = txn.static_summary();
-    if !summary.unresolved && !summary.player_keywords {
-        return Ok(vec![]);
+    let mut abilities = Vec::new();
+    for effect in txn.state.rules.effects.iter() {
+        if let ResolvedEffectKind::PlayerKeywords { players, keywords } = &effect.kind
+            && players.contains(&player)
+        {
+            abilities.extend_from_slice(keywords);
+        }
     }
-    let objects = live_battlefield_rules(txn, sources, |r| {
-        matches!(r, StaticRule::PlayerKeywords { .. })
-    })?
-    .into_iter()
-    .map(|(source, rule)| (source.controller, rule));
-    // CR 114.4: an emblem's rule applies with no condition
-    // (`kir::emblem_static_supported`); its owner is "you".
-    let emblems =
-        txn.emblem_statics()?
+    if summary.unresolved || summary.player_keywords {
+        let objects = live_battlefield_rules(txn, sources, |r| {
+            matches!(r, StaticRule::PlayerKeywords { .. })
+        })?
+        .into_iter()
+        .map(|(source, rule)| (source.controller, rule));
+        // CR 114.4: an emblem's rule applies with no condition
+        // (`kir::emblem_static_supported`); its owner is "you".
+        let emblems = txn
+            .emblem_statics()?
             .into_iter()
             .filter_map(|(emblem, _, effect)| match effect {
                 StaticEffect::Rule { rule, .. } => Some((emblem.owner, rule)),
                 _ => None,
             });
-    let mut abilities = Vec::new();
-    for (you, rule) in objects.chain(emblems) {
-        if let StaticRule::PlayerKeywords {
-            player: who,
-            keywords,
-        } = rule
-            && txn.static_player(who, you, player)
-        {
-            abilities.extend_from_slice(keywords);
+        for (you, rule) in objects.chain(emblems) {
+            if let StaticRule::PlayerKeywords {
+                player: who,
+                keywords,
+            } = rule
+                && txn.static_player(who, you, player)
+            {
+                abilities.extend_from_slice(keywords);
+            }
         }
     }
     abilities.sort_unstable();
@@ -2188,6 +2194,13 @@ fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>
                 ))
         })
         .collect();
+    for effect in txn.state.rules.effects.iter() {
+        if let ResolvedEffectKind::MaximumHandSize { players, change } = &effect.kind
+            && players.contains(&player)
+        {
+            changes.push(((effect.timestamp, 0), change));
+        }
+    }
     changes.sort_by_key(|(timestamp, _)| *timestamp);
     let mut size = Some(Quantity::from(7));
     for group in changes.chunk_by(|a, b| a.0 == b.0) {

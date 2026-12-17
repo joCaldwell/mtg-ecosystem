@@ -3368,6 +3368,8 @@ fn mark_effect_dirty(
             ..
         }
         | ResolvedEffectKind::PlayerRestriction { .. }
+        | ResolvedEffectKind::PlayerKeywords { .. }
+        | ResolvedEffectKind::MaximumHandSize { .. }
         | ResolvedEffectKind::SpellRule { .. } => true,
         ResolvedEffectKind::RegenerationShield { .. }
         | ResolvedEffectKind::MoveReplacement { .. }

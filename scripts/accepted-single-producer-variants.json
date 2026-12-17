@@ -20,5 +20,7 @@
  {"variant": "Amount::Least", "item": "CAP-198"},
  {"variant": "StaticRule::CostContribution", "item": "CAP-239"},
  {"variant": "StaticRule::ModifyTokens", "item": "CAP-242"},
- {"variant": "StaticRule::SkipStep", "item": "CAP-254"}
+ {"variant": "StaticRule::SkipStep", "item": "CAP-254"},
+ {"variant": "InstallableRule::PlayerKeywords", "item": "CAP-262"},
+ {"variant": "InstallableRule::MaximumHandSize", "item": "CAP-262"}
 ]

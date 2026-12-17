@@ -277,6 +277,9 @@ fn validate_aura_entry(
             AttachmentHost::Player { player } => {
                 RulesTxn::aura_enchants_player(txn.copiable_definition(object)?)
                     && txn.is_live(player)
+                    && !txn
+                        .player_keywords(player, None)?
+                        .contains(&KeywordAbility::ProtectionFromEverything)
                     && (chosen || txn.player_targetable_by(player, source.controller)?)
             }
         }
@@ -594,8 +597,11 @@ fn player_targetable_by(
 ) -> Result<bool, String> {
     // CR 702.11c: in Commander every other player is an opponent.
     let keywords = txn.player_keywords(player, None)?;
-    Ok(!keywords.contains(&KeywordAbility::Shroud)
-        && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)))
+    Ok(
+        !keywords.contains(&KeywordAbility::ProtectionFromEverything)
+            && !keywords.contains(&KeywordAbility::Shroud)
+            && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)),
+    )
 }
 fn targetable_players(txn: &RulesTxn, controller: PlayerId) -> Result<Vec<PlayerId>, String> {
     let mut players = txn.live_players();
@@ -698,6 +704,9 @@ fn attachment_sba_for(
         Some(AttachmentHost::Player { player }) => {
             aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
                 && txn.is_live(player)
+                && !txn
+                    .player_keywords(player, None)?
+                    .contains(&KeywordAbility::ProtectionFromEverything)
         }
         Some(AttachmentHost::Object(target)) => {
             target != o.id

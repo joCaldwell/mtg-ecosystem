@@ -13925,6 +13925,53 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 611.2c, 702.11c, 702.16j, 702.18a.",
+            "properties": {
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "player_keywords",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 402.2, 514.1.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented.",
             "properties": {
               "event": {
@@ -19735,7 +19782,7 @@
           },
           {
             "const": "indefinite",
-            "description": "No stated duration (CR 611.2a).",
+            "description": "No stated duration or the rest of the game (CR 611.2a).",
             "type": "string"
           }
         ]
@@ -34779,6 +34826,53 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 611.2c, 702.11c, 702.16j, 702.18a.",
+            "properties": {
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "player_keywords",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 402.2, 514.1.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented.",
             "properties": {
               "event": {
@@ -43609,7 +43703,7 @@
           },
           {
             "const": "indefinite",
-            "description": "No stated duration (CR 611.2a).",
+            "description": "No stated duration or the rest of the game (CR 611.2a).",
             "type": "string"
           }
         ]
@@ -46244,6 +46338,87 @@
               "origin",
               "players",
               "action",
+              "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "duration": {
+                "$ref": "#/definitions/VisibleDuration"
+              },
+              "effect": {
+                "const": "player_keywords",
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "origin": {
+                "$ref": "#/definitions/VisibleEffectSource"
+              },
+              "players": {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "origin",
+              "players",
+              "keywords",
+              "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "duration": {
+                "$ref": "#/definitions/VisibleDuration"
+              },
+              "effect": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "origin": {
+                "$ref": "#/definitions/VisibleEffectSource"
+              },
+              "players": {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "origin",
+              "players",
+              "change",
               "duration"
             ],
             "type": "object"
@@ -57047,6 +57222,53 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 611.2c, 702.11c, 702.16j, 702.18a.",
+            "properties": {
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "player_keywords",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 402.2, 514.1.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented.",
             "properties": {
               "event": {
@@ -66045,7 +66267,7 @@
           },
           {
             "const": "indefinite",
-            "description": "No stated duration (CR 611.2a).",
+            "description": "No stated duration or the rest of the game (CR 611.2a).",
             "type": "string"
           }
         ]
@@ -69082,6 +69304,87 @@
               "origin",
               "players",
               "action",
+              "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "duration": {
+                "$ref": "#/definitions/VisibleDuration"
+              },
+              "effect": {
+                "const": "player_keywords",
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "origin": {
+                "$ref": "#/definitions/VisibleEffectSource"
+              },
+              "players": {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "origin",
+              "players",
+              "keywords",
+              "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "duration": {
+                "$ref": "#/definitions/VisibleDuration"
+              },
+              "effect": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "origin": {
+                "$ref": "#/definitions/VisibleEffectSource"
+              },
+              "players": {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "origin",
+              "players",
+              "change",
               "duration"
             ],
             "type": "object"

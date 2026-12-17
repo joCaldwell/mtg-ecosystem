@@ -329,6 +329,18 @@ visible_effects! {
         action: PlayerAction,
         duration: VisibleDuration,
     },
+    PlayerKeywords(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        players: Vec<PlayerId>,
+        keywords: Vec<KeywordAbility>,
+        duration: VisibleDuration,
+    },
+    MaximumHandSize(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        players: Vec<PlayerId>,
+        change: mtg_contracts::kir::HandSizeChange,
+        duration: VisibleDuration,
+    },
     // CR 615.12: a resolved rule; damage of `kind` can't be prevented.
     DamageCantBePrevented(handle) {
         origin: VisibleEffectSource<O> => nested,

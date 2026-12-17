@@ -641,6 +641,20 @@ fn project_effect<
             count: count.clone(),
             duration,
         },
+        ResolvedEffectKind::PlayerKeywords { players, keywords } => VisibleEffect::PlayerKeywords {
+            handle,
+            origin,
+            players: players.clone(),
+            keywords: keywords.clone(),
+            duration,
+        },
+        ResolvedEffectKind::MaximumHandSize { players, change } => VisibleEffect::MaximumHandSize {
+            handle,
+            origin,
+            players: players.clone(),
+            change: change.clone(),
+            duration,
+        },
         ResolvedEffectKind::PlayerRestriction { players, action } => {
             VisibleEffect::PlayerRestriction {
                 handle,
@@ -767,6 +781,7 @@ fn visible_damage_effect_candidate(
         {
             ResolvedEffectKind::PreventDamage { .. } => DamageEffectKind::PreventDamage,
 
+            ResolvedEffectKind::PlayerKeywords { .. } => DamageEffectKind::ProtectionFromEverything,
             _ => return Err("non-damage effect in choice".into()),
         },
     };

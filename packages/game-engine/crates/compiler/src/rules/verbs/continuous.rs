@@ -23,7 +23,7 @@ pub(super) fn until(
     recipient: Option<&SetExpr>,
 ) -> Option<Until> {
     match duration {
-        None => Some(Until::Indefinite),
+        None | Some(ast::Duration::RestOfGame(_)) => Some(Until::Indefinite),
         Some(ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_)) => Some(Until::EndOfTurn),
         Some(ast::Duration::EndOfCombat(_)) => Some(Until::EndOfCombat),
         Some(ast::Duration::YourNextTurn(_)) => Some(Until::ControllerNextTurn),

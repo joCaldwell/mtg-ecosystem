@@ -69,6 +69,8 @@ impl VerbDesc for Modify {
                     }
                     walk.player(player)
                 }
+                InstallableRule::PlayerKeywords { player, .. }
+                | InstallableRule::MaximumHandSize { player, .. } => walk.player(player),
                 InstallableRule::DamageCantBePrevented { .. } => Ok(()),
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => walk
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
@@ -283,6 +285,8 @@ impl VerbDesc for Modify {
             Verb::InstallRule { rule, .. } => {
                 out.insert(match rule {
                     InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
+                    InstallableRule::PlayerKeywords { .. } => Capability::PlayerKeywordsV1,
+                    InstallableRule::MaximumHandSize { .. } => Capability::RuleStaticsV1,
                     InstallableRule::DamageCantBePrevented { .. } => {
                         Capability::UnpreventableDamageV1
                     }
@@ -1371,6 +1375,24 @@ impl Walk<'_, '_> {
             }) if self.permanent_target(*slot)? => Ok(()),
             InstallableRule::Activation(_) => unaudited("installed activation ban scope"),
             InstallableRule::Player(_) => Ok(()),
+            InstallableRule::PlayerKeywords { keywords, .. } => {
+                use crate::KeywordAbility::*;
+                if keywords.is_empty()
+                    || !keywords.windows(2).all(|pair| pair[0] < pair[1])
+                    || !keywords
+                        .iter()
+                        .all(|k| matches!(k, Hexproof | Shroud | ProtectionFromEverything))
+                {
+                    return unaudited("installed player keywords");
+                }
+                Ok(())
+            }
+            InstallableRule::MaximumHandSize { change, .. } => {
+                if matches!(change, HandSizeChange::Set { size } if size.is_negative()) {
+                    return unaudited("negative maximum hand size");
+                }
+                Ok(())
+            }
             InstallableRule::DamageCantBePrevented {
                 event:
                     DamageEvent {
