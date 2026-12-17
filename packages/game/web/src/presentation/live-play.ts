@@ -405,6 +405,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
     zone: (handle) => byHandle.get(handle)?.zone.zone ?? null,
+    keywords: (handle) => {
+      const object = byHandle.get(handle);
+      return object?.zone.zone === 'battlefield' && !object.phased_out ? object.keywords ?? [] : null;
+    },
     oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {
       const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;

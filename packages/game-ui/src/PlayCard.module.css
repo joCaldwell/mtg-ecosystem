@@ -332,9 +332,20 @@
 .badges .badgeIcon { font-size: 1.15em; }
 .badges > [data-effect-mark] { padding: .15em .4em; }
 .badges .count { padding: .15em .5em; }
-/* In the command zone the marks sit under the card. */
-.slot[data-size='mini']:has(> .badges) { margin-block-end: 1.75rem; }
-.slot[data-size='mini'] > .badges { inset-block-end: auto; inset-block-start: calc(100% + .3125rem); inset-inline: 0; align-items: center; max-inline-size: none; }
+/* In the command zone the marks lie over the card's foot, so one coming or
+   going moves nothing. A card covered by the next, such as a partner, has only
+   its name to show: its marks stand beside that, as icon and value. */
+.slot[data-size='mini'] > .badges { inset-inline: 0; align-items: center; max-inline-size: none; }
+.slot[data-size='mini']:has(> .badges) .textStats { display: none; }
+/* On a small card it hangs into the gap below, clear of a long name. The cost
+   it would cut is hidden in place: the rail's card size is measured from it. */
+@media (max-width: 80rem) {
+  .slot[data-size='mini'] > .badges { inset-block-end: -.375rem; }
+  .slot[data-size='mini']:has(> .badges) .textCost { visibility: hidden; }
+}
+/* Beside the card, but never past the 9.375rem rail's edge with two digits. */
+.slot[data-size='mini']:not(:last-child) > .badges { inset: 0 auto auto min(100% - .25rem, 50% + 2rem); }
+.slot[data-size='mini']:not(:last-child) > .badges .badgeIcon + .badgeShort { display: none; }
 /* The card's counters: one button that opens the counter panel. */
 .counters {
   display: flex;
