@@ -119,7 +119,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
       {facts.length > 0 && <ul className={styles.facts}>
         {facts.map((fact, i) => <li key={i}>{rules.has(fact) ? <PlayManaText text={fact} /> : fact}</li>)}
       </ul>}
-      {on.length > 0 && <PlayEffectLines effects={on} className={styles.effects} />}
+      {on.length > 0 && <PlayEffectLines effects={on} card={current.id} className={styles.effects} />}
       {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
       {attached.length > 0 && <ul className={styles.attached} aria-label="Attached"
         onPointerEnter={() => onHold?.(true)} onPointerLeave={() => { setFocus(null); onHold?.(false); }}>

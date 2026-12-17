@@ -554,6 +554,8 @@ export interface PlayEffect {
   readonly pending?: boolean;
   /** What it gives that a card does not have now: `no hexproof now`. */
   readonly unmet?: string;
+  /** That line for each card it misses, by card id. */
+  readonly unmetOn?: Readonly<Record<string, string>>;
   /** The cards and seats it applies to. */
   readonly cards?: readonly string[];
   readonly seats?: readonly string[];

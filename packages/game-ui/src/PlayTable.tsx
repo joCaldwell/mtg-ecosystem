@@ -855,7 +855,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {opened && <div className={styles.drawerBody} data-fill={opened.fill || undefined}>{opened.content}</div>}
       </aside>}
       {listed && <PlayStackArrows table={root} cards={listed.cards} pointed={pointed} />}
-      {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} /></div>}
+      {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} cards={'cards' in tip.at ? tip.at.cards : []} /></div>}
       {live && dock && (overlayPlacement !== 'card' || !onOverlayDismiss) && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
         textOnly={settings.textCards} effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
         onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}

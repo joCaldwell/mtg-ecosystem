@@ -51,6 +51,67 @@ pub(super) fn damage_replacement(
     ))
 }
 
+/// CR 614.1a, 701.19b: "If this creature would be destroyed, regenerate it."
+pub(super) fn destruction_replacement(
+    r: &ast::ReplacementInstruction,
+    event: &ast::ReplacementEventDestroy,
+) -> Result<StaticAbility, Failure> {
+    if r.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+        || r.condition.is_some()
+        || r.optional.is_some()
+    {
+        return Err(gap("replacement:destroy:qualifier"));
+    }
+    if !crate::references::names_source(&event.what) {
+        return Err(gap("replacement:destroy:subject"));
+    }
+    let regenerated = match &*r.replace {
+        ast::ReplacementInstructionReplace::Effects(result) => match result.effects.as_slice() {
+            [
+                ast::Sentence {
+                    steps,
+                    condition: None,
+                    condition_kind: None,
+                    condition_position: None,
+                    otherwise: None,
+                    bindings: None,
+                    after_conditional: None,
+                },
+            ] => match steps.as_slice() {
+                [ast::Effect::Regenerate(step)] => Some(&**step),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(ast::EffectRegenerate {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        what,
+    }) = regenerated
+    else {
+        return Err(gap("replacement:destroy:result"));
+    };
+    // The account resolves "it" only when it is the source's own
+    // destruction.
+    let affected = crate::references::object(what);
+    if !matches!(
+        affected,
+        Some(crate::references::Resolved {
+            entry: crate::resolution::RefEntry::Ref(row),
+        }) if matches!(row.r#ref.as_ref(), crate::resolution::ResolvedRef::Source(_))
+    ) {
+        return Err(gap("replacement:destroy:affected"));
+    }
+    Ok(StaticAbility::static_regeneration())
+}
+
 /// CR 119.10, 121.6, 614.1a, 614.16: one source's gain, an individual
 /// draw, or one nonzero group of counters.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt

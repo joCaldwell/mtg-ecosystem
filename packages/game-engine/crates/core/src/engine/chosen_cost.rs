@@ -141,22 +141,18 @@ impl RulesTxn {
         eligible_cost_objects(self, player, source, cost, reserve_source_tap, receipt)
     }
 
-    #[inline]
-    fn crew_power(&self, object: ObjectId) -> Result<Quantity, String> {
-        crew_power(self, object)
-    }
-
-    /// CR 702.122a: each next pick must admit a completion. Using all
+    /// CR 601.2h, 702.122a: each next pick must admit a completion. Using all
     /// remaining positive contributors as the upper bound lets players pick
     /// in any order without exposing private identities of face-down objects.
     #[inline]
-    pub(super) fn crew_choices(
+    pub(super) fn total_power_choices(
         &self,
         eligible: &[ObjectId],
         prefix: &[ObjectId],
         minimum: u32,
+        label: Option<ActivationKeyword>,
     ) -> Result<(Vec<ObjectId>, bool), String> {
-        crew_choices(self, eligible, prefix, minimum)
+        total_power_choices(self, eligible, prefix, minimum, label)
     }
 
     #[inline]
@@ -166,9 +162,10 @@ impl RulesTxn {
         source: ObjectId,
         terms: &ActivationCost,
         cost: &ChosenObjectCost,
+        label: Option<ActivationKeyword>,
         mana: Option<&ManaCost>,
     ) -> Result<bool, String> {
-        can_choose_cost(self, player, source, terms, cost, mana)
+        can_choose_cost(self, player, source, terms, cost, label, mana)
     }
 
     #[inline]
@@ -661,14 +658,17 @@ fn cost_candidate(
             .is_yes()
         }
 }
-fn crew_power(txn: &RulesTxn, object: ObjectId) -> Result<Quantity, String> {
-    contribution::power(txn, object)
+/// The keyword of the activation being paid for, which decides what a
+/// creature contributes to its total-power cost.
+fn activation_label(txn: &RulesTxn) -> Result<Option<ActivationKeyword>, String> {
+    Ok(txn.entry_activated(txn.top()?)?.keyword)
 }
-fn crew_choices(
+fn total_power_choices(
     txn: &RulesTxn,
     eligible: &[ObjectId],
     prefix: &[ObjectId],
     minimum: u32,
+    label: Option<ActivationKeyword>,
 ) -> Result<(Vec<ObjectId>, bool), String> {
     let selected: BTreeSet<_> = prefix.iter().copied().collect();
     if selected.len() != prefix.len()
@@ -683,7 +683,7 @@ fn crew_choices(
     let mut possible_power = Quantity::zero();
     let mut remaining = vec![];
     for &object in eligible {
-        let power = txn.crew_power(object)?;
+        let power = contribution::power(txn, object, label)?;
         if selected.contains(&object) {
             selected_power.add(&power);
         } else {
@@ -713,11 +713,12 @@ fn can_choose_cost(
     source: ObjectId,
     terms: &ActivationCost,
     cost: &ChosenObjectCost,
+    label: Option<ActivationKeyword>,
     mana: Option<&ManaCost>,
 ) -> Result<bool, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source(), true)?;
     if let Some(minimum) = cost.minimum_power {
-        let (choices, complete) = txn.crew_choices(&eligible, &[], minimum)?;
+        let (choices, complete) = txn.total_power_choices(&eligible, &[], minimum, label)?;
         return Ok(complete || !choices.is_empty());
     }
     // CR 107.3a, 601.2b: offered before X is announced, an X term counts
@@ -829,7 +830,8 @@ fn chosen_cost_request(
             txn.chosen_tap_reservation(entry),
             true,
         )?;
-        let (choices, complete) = txn.crew_choices(&eligible, selected, minimum)?;
+        let (choices, complete) =
+            txn.total_power_choices(&eligible, selected, minimum, activation_label(txn)?)?;
         return Ok((complete || !choices.is_empty()).then(|| {
             txn.pick(
                 entry.controller,
@@ -915,11 +917,16 @@ fn chosen_cost_step(
             txn.chosen_tap_reservation(entry),
             true,
         )?;
-        let (choices, complete) = txn.crew_choices(&eligible, &selected, minimum)?;
+        let (choices, complete) =
+            txn.total_power_choices(&eligible, &selected, minimum, activation_label(txn)?)?;
         if choices.is_empty() && !complete {
             let undo = cast.undo_mana;
             let resumes = cast.resume.is_some();
-            txn.reverse_cast(cast, "crew cost no longer payable", undo)?;
+            let reason = match activation_label(txn)? {
+                Some(ActivationKeyword::Crew) => "crew cost no longer payable",
+                _ => "total power cost no longer payable",
+            };
+            txn.reverse_cast(cast, reason, undo)?;
             if resumes {
                 return Ok(());
             }
@@ -929,7 +936,7 @@ fn chosen_cost_step(
             .rules_mut()
             .pending
             .take()
-            .ok_or("missing crew selection")?
+            .ok_or("missing total power selection")?
             .objects()?;
         if let [object] = picked.as_slice()
             && choices.binary_search(object).is_ok()
@@ -1000,7 +1007,8 @@ fn chosen_cost_payable(
 ) -> Result<bool, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
     Ok(if let Some(minimum) = cost.minimum_power {
-        txn.crew_choices(&eligible, selected, minimum)?.1
+        txn.total_power_choices(&eligible, selected, minimum, activation_label(txn)?)?
+            .1
     } else {
         u32::try_from(selected.len()) == Ok(cost.locked_count()?)
             && valid_selection_prefix(selected, &eligible)

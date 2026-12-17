@@ -202,7 +202,9 @@ fn public_move_characteristics(
 /// went counts: Kaya's Wrath ruling (2019-01-25), "If a creature you control
 /// is destroyed but put into a zone other than a graveyard, you will gain
 /// life for it." A regenerated (CR 701.19a) or indestructible (CR 702.12b)
-/// permanent did not move, so it is not one.
+/// permanent did not move, so it is not one. Nor is an Aura destroyed in
+/// place of one (CR 702.89a) that the instruction did not itself destroy:
+/// its receipt follows the proposed ones.
 fn finish_destruction(
     txn: &mut RulesTxn,
     frame: Resolving,
@@ -213,7 +215,14 @@ fn finish_destruction(
         ..StepResult::default()
     };
     let mut movements = vec![];
+    let proposed = match batch.map(|batch| &batch.group) {
+        Some(EventGroup::Simultaneous { occurrences }) => occurrences.len(),
+        _ => usize::MAX,
+    };
     for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
+        if matches!(receipt.id.path.last(), Some(leaf) if *leaf as usize >= proposed) {
+            continue;
+        }
         let Some(movement) = &receipt.actual.movement else {
             continue;
         };

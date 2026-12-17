@@ -8222,6 +8222,11 @@
             "type": "string"
           },
           {
+            "const": "static_destruction_replacement_v1",
+            "description": "CR 701.19b, 702.89a: a static ability replaces a destruction.",
+            "type": "string"
+          },
+          {
             "const": "finality_counters_v1",
             "description": "CR 122.1h: finality counters exile instead of a graveyard.",
             "type": "string"
@@ -11603,6 +11608,21 @@
               "exile_on_leave"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "DestroyedInstead": {
+        "description": "What a static ability does instead of a destruction.",
+        "oneOf": [
+          {
+            "const": "regenerate",
+            "description": "CR 701.19b: \"regenerate it\".",
+            "type": "string"
+          },
+          {
+            "const": "destroy_source",
+            "description": "CR 702.89a: \"instead remove all damage marked on it and destroy this\nAura\".",
+            "type": "string"
           }
         ]
       },
@@ -16856,6 +16876,28 @@
               "event",
               "affects",
               "to",
+              "instead"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1a, 701.8a: \"If [a permanent] would be destroyed, [this]\ninstead\". Only a printed static ability states it.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "event": {
+                "const": "destroyed",
+                "type": "string"
+              },
+              "instead": {
+                "$ref": "#/definitions/DestroyedInstead"
+              }
+            },
+            "required": [
+              "event",
+              "affects",
               "instead"
             ],
             "type": "object"
@@ -32176,6 +32218,21 @@
           }
         ]
       },
+      "DestroyedInstead": {
+        "description": "What a static ability does instead of a destruction.",
+        "oneOf": [
+          {
+            "const": "regenerate",
+            "description": "CR 701.19b: \"regenerate it\".",
+            "type": "string"
+          },
+          {
+            "const": "destroy_source",
+            "description": "CR 702.89a: \"instead remove all damage marked on it and destroy this\nAura\".",
+            "type": "string"
+          }
+        ]
+      },
       "DistinctCharacteristic": {
         "description": "The characteristic an [`Amount::Distinct`] counts the values of.",
         "enum": [
@@ -39967,6 +40024,28 @@
               "event",
               "affects",
               "to",
+              "instead"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1a, 701.8a: \"If [a permanent] would be destroyed, [this]\ninstead\". Only a printed static ability states it.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "event": {
+                "const": "destroyed",
+                "type": "string"
+              },
+              "instead": {
+                "$ref": "#/definitions/DestroyedInstead"
+              }
+            },
+            "required": [
+              "event",
+              "affects",
               "instead"
             ],
             "type": "object"
@@ -54406,6 +54485,21 @@
           }
         ]
       },
+      "DestroyedInstead": {
+        "description": "What a static ability does instead of a destruction.",
+        "oneOf": [
+          {
+            "const": "regenerate",
+            "description": "CR 701.19b: \"regenerate it\".",
+            "type": "string"
+          },
+          {
+            "const": "destroy_source",
+            "description": "CR 702.89a: \"instead remove all damage marked on it and destroy this\nAura\".",
+            "type": "string"
+          }
+        ]
+      },
       "DistinctCharacteristic": {
         "description": "The characteristic an [`Amount::Distinct`] counts the values of.",
         "enum": [
@@ -62292,6 +62386,28 @@
               "event",
               "affects",
               "to",
+              "instead"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1a, 701.8a: \"If [a permanent] would be destroyed, [this]\ninstead\". Only a printed static ability states it.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "event": {
+                "const": "destroyed",
+                "type": "string"
+              },
+              "instead": {
+                "$ref": "#/definitions/DestroyedInstead"
+              }
+            },
+            "required": [
+              "event",
+              "affects",
               "instead"
             ],
             "type": "object"

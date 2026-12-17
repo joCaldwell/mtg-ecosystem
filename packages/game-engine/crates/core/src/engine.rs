@@ -29,7 +29,7 @@ pub mod phasing;
 pub use commander_policy::policy_digest;
 pub use phasing::{PhaseReturn, PhasingSchedule};
 mod batch_settlement;
-pub mod regeneration;
+pub mod destruction;
 pub use batch_settlement::{BatchCompletion, PendingBatch};
 pub mod declaration_cost;
 pub mod face_down;

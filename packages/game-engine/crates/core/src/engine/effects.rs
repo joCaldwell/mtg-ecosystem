@@ -51,8 +51,8 @@ pub enum EffectKey {
         source: ObjectId,
         color: Color,
     },
-    /// CR 615.1, 614.1a: the static damage ability at `ability` of the
-    /// battlefield permanent `source`'s static abilities.
+    /// CR 615.1, 614.1a: the static damage or destruction replacement at
+    /// `ability` of the battlefield permanent `source`'s static abilities.
     StaticAbility {
         source: ObjectId,
         ability: u32,

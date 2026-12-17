@@ -699,7 +699,7 @@ enum BoundBatch<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum BatchAuthority<'a> {
+pub(in crate::engine) enum BatchAuthority<'a> {
     Ordinary,
     SpellToStack {
         player: PlayerId,

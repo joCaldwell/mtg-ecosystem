@@ -192,6 +192,8 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   assert.deepEqual([revealPick.subject, revealPick.single, revealPick.options.map(o => [o.index, o.handle])], [{ label: '', handle: 'h-a' }, true, [[0, null], [2, 'h-b']]]);
   const atkPair = tablePairing(atk, labels, null)!;
   assert.deepEqual(subjectSlots(atkPair, 'h-b').map(s => s.slot), [1]);
+  // A creature that can block no attacker is not offered.
+  assert.deepEqual(subjectSlots(tablePairing(combat('block_with', [{ subject: 0, allowed: [], max: 1 }]), labels, null)!, 'h-a'), []);
   let pDraft = pairTablePick(atk, emptyTableDraft(atk), 0, 2)!;
   assert.equal(pairTablePick(atk, pDraft, 0, 3), null);
   pDraft = pairTablePick(atk, pDraft, 1, 2)!;

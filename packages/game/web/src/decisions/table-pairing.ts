@@ -56,9 +56,10 @@ export function draftedPairs(pairing: TablePairing, draft: TableDraft): { slot: 
   }));
 }
 
-/** The slots whose subject sits on this handle. */
+/** The slots whose subject sits on this handle and has something to pair with:
+ * core also lists a creature that can block none of the attackers. */
 export function subjectSlots(pairing: TablePairing, handle: string): PairSlot[] {
-  return pairing.slots.filter((slot) => slot.subject.handle === handle);
+  return pairing.slots.filter((slot) => slot.subject.handle === handle && slot.allowed.length > 0);
 }
 
 /** A drag of subjects onto `handle`, as the playtester attacks by dropping
