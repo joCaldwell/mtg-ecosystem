@@ -593,7 +593,9 @@ pub(in crate::engine) fn is_self_pt_only_continuous(affects: &Scope, changes: &[
         && changes.iter().all(|change| {
             matches!(
                 change,
-                Change::PowerToughness { .. } | Change::SetPowerToughness { .. }
+                Change::PowerToughness { .. }
+                    | Change::SetPowerToughness { .. }
+                    | Change::SwitchPowerToughness
             )
         })
 }
