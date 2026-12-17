@@ -80,9 +80,9 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
   const counters = current.counters ?? [], marks = current.marks ?? [];
   const stats = current.liveStats ?? current.manualStats;
   const on = effects?.filter((effect) => effect.cards?.includes(current.id)) ?? [];
-  // Only a stack object's modes, X and costs (card and core text) show mana as
-  // symbols; other facts can carry a player's own name.
-  const stackLines = new Set(current.onStack?.lines);
+  // Only rules text and a stack object's modes, X and costs (card and core text)
+  // show mana as symbols; other facts can carry a player's own name.
+  const rules = new Set([...current.rules ?? [], ...current.onStack?.lines ?? []]);
   // A face-down card is the real face for a viewer allowed to see it
   // (CR 708.5), otherwise its back; either way marked, with whatever stats the host states.
   const down = current.faceDown;
@@ -117,7 +117,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
         {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
       </div>}
       {facts.length > 0 && <ul className={styles.facts}>
-        {facts.map((fact, i) => <li key={i}>{stackLines.has(fact) ? <PlayManaText text={fact} /> : fact}</li>)}
+        {facts.map((fact, i) => <li key={i}>{rules.has(fact) ? <PlayManaText text={fact} /> : fact}</li>)}
       </ul>}
       {on.length > 0 && <PlayEffectLines effects={on} className={styles.effects} />}
       {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}

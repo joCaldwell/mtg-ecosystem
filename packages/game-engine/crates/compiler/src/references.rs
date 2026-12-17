@@ -798,6 +798,28 @@ fn placed(table: &Table, step: &ast::Effect) -> Option<String> {
     at.flatten()
 }
 
+/// CR 106.6, 608.2c: `nodes`, which the account leaves out with the mana
+/// rider that prints them, name the spell of that rider's event. A node the
+/// account did answer keeps its answer.
+pub(crate) fn name_event_spell(nodes: &[&ast::ObjectRef]) {
+    BLOCK.with(|block| {
+        let mut block = block.borrow_mut();
+        let Some(table) = block.as_mut() else {
+            return;
+        };
+        for node in nodes.iter().map(|node| Node::Object(node)) {
+            let Some(held) = table.nodes.get_mut(&node.address()) else {
+                continue;
+            };
+            if held.answer.is_none() && node.is(&held.node) {
+                held.answer = Some(Resolved {
+                    entry: crate::resolution::event_spell(&held.path),
+                });
+            }
+        }
+    });
+}
+
 /// The instructions from `from` on were joined into the one instruction at
 /// `from`: a step lowered to one of them now lies inside it, so it is no
 /// longer an instruction of its own.

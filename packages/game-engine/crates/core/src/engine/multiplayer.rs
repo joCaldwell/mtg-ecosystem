@@ -43,6 +43,11 @@ impl CommanderLedger {
     pub fn history(&self, card: CardId) -> Option<&CommanderHistory> {
         self.records.get(&card)
     }
+    /// CR 903.3, 903.3d: whose commander a spell cast as `card` is. A cast
+    /// copy of a card (CR 707.12) has its own identity and is none.
+    pub(super) fn owner(&self, card: CardId) -> Option<PlayerId> {
+        self.history(card).map(|history| history.owner)
+    }
     pub(super) fn casts_from_command(&self, caster: PlayerId) -> Quantity {
         self.records
             .values()

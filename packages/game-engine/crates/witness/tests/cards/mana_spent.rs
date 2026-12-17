@@ -242,3 +242,68 @@ fn spent_mana_adds_entry_counters() {
     exec(&mut g, "settle");
     check(&g, "ctr 0:+1=1; ctr 0:loyalty=3");
 }
+
+const STUDY_HALL: &str = record!("eb735501-19e7-4910-aa6a-6667fff6f4e5");
+const GOGGLES: &str = record!("f76bcbfe-483f-4e63-8425-76feca1abf3e");
+const GILANRA: &str = record!("4bda947d-493f-47a0-b0d2-516a6ef6b2c0");
+
+/// CR 106.6, 701.22b, 903.8: Study Hall counts the event commander's casts from the command zone,
+/// this one included; a cast from hand counts none, and another spell makes no trigger.
+#[test]
+fn study_hall_scries_by_command_zone_casts_of_the_spell() {
+    let recast =
+        "play 0 pay=2 check; play 7 t=0 pay=6 prio; choice; flag cmd; settle; mana 4; mana 5; req";
+    for (zone, before, cast, white, triggers, scries) in [
+        ("C", recast, "cast 0", Some(2), 1, vec![2]),
+        ("H", "req", "cast 0", None, 1, vec![]),
+        ("C", "req", "cast 8", None, 0, vec![]),
+    ] {
+        let mut g = setup(
+            &[STUDY_HALL],
+            &format!(
+                "0{zone}! Isamaru, Hound of Konda; 0B Study Hall; 0B Plains*4; 0B Mountain; 0H Lightning Bolt; 0H Soul's Attendant; libs Forest*6"
+            ),
+        );
+        let hall = g.obj(1);
+        exec(&mut g, before);
+        exec(&mut g, "mana 1; pick 1; pay 3; col W");
+        exec(&mut g, cast);
+        let un = white.map(|n: i64| (Color::W, n.into()));
+        spend_restricted(&mut g, un.into_iter().collect(), None);
+        assert_eq!(triggers_from(&g, hall), triggers);
+        exec(&mut g, "restore");
+        assert_eq!(settle_scries(&mut g), scries);
+    }
+}
+
+/// CR 603.7c, 608.2h, 707.10c: Pyromancer's Goggles copies the spell its mana paid for, even after
+/// that spell was countered.
+#[test]
+fn goggles_copy_a_spell_countered_under_the_trigger() {
+    let mut g = setup(
+        &[GOGGLES, super::colour_counts::COUNTERSPELL],
+        "0B Pyromancer's Goggles; 0H Lightning Bolt; 1H Counterspell; 1B Island*2",
+    );
+    exec(&mut g, "mana 0; req; cast 1; t p1");
+    spend_restricted(&mut g, BTreeMap::new(), None);
+    exec(
+        &mut g,
+        "chk stack=2; restore; pass; cast 2; t s0; pay 3,4; pass 4; req; chk zone 1=G0; chk stack=1; restore; pass 4; t p2; settle",
+    );
+    check(&g, "life 1=40; life 2=37");
+}
+
+/// CR 605.1a: Gilanra's delayed draw is no part of the mana ability, which uses no stack.
+#[test]
+fn gilanra_draws_for_a_spell_of_mana_value_six() {
+    for (spell, green, drawn) in [("Colossal Dreadmaw", 5, 1), ("Gilded Lotus", 4, 0)] {
+        let board =
+            format!("0B Gilanra, Caller of Wirewood; 0H {spell}; 0B Forest*5; libs Forest*4");
+        let mut g = setup(&[GILANRA], &board);
+        exec(&mut g, "mana 0; req; chk stack=0; mana 2; mana 3; mana 4");
+        exec(&mut g, "mana 5; mana 6; req; cast 1");
+        spend_restricted(&mut g, BTreeMap::from([(Color::G, green.into())]), None);
+        exec(&mut g, "restore; settle");
+        check(&g, &format!("hand 0={drawn}"));
+    }
+}

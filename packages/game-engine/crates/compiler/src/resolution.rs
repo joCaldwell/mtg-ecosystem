@@ -910,6 +910,17 @@ pub(crate) fn object_role_label(role: kir::EventObjectRole) -> &'static str {
     }
 }
 
+/// The entry of the node at `path` that names the spell of its event.
+pub(crate) fn event_spell(path: &str) -> RefEntry {
+    RefEntry::Ref(Box::new(RefEntryRef {
+        path: path.to_owned(),
+        scope: None,
+        r#ref: Box::new(ResolvedRef::EventObject(Box::new(ResolvedRefEventObject {
+            role: object_role_label(kir::EventObjectRole::CastSpell).to_owned(),
+        }))),
+    }))
+}
+
 pub(crate) fn object_role(label: &str) -> Option<kir::EventObjectRole> {
     kir::EventObjectRole::ALL
         .into_iter()

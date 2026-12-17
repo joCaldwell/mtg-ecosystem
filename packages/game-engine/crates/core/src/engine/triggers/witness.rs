@@ -475,7 +475,7 @@ fn collect_pass(
                         *controller_at_match = you;
                     }
                     if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
-                        && definition.programs().any(spell_copy::copies_event_spell)
+                        && spell_copy::freezes_announcement(definition)
                     {
                         cast.announcement =
                             Some(observers.freeze_spell_announcement(observers.top()?)?);

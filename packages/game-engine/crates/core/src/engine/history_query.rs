@@ -529,6 +529,8 @@ pub struct HistoryContext<'a> {
     /// CR 608.2h: the member a player filter is testing.
     pub bound_player: Option<PlayerId>,
     pub event: Option<&'a HistoryId>,
+    /// CR 608.2h: the spell of the trigger's event, as its witness froze it.
+    pub event_spell: Option<ObjectId>,
     pub cast: Option<StackId>,
     pub staged_cast: Option<&'a StackInstance>,
     /// CR 400.7d, 614.12: the prospective entrant for a linked cast test.
@@ -545,6 +547,7 @@ impl HistoryContext<'_> {
             event_player: None,
             bound_player: None,
             event: None,
+            event_spell: None,
             cast: None,
             staged_cast: None,
             entrant: None,
@@ -1476,12 +1479,16 @@ fn read_history(
         }
         // CR 903.8, 903.3d: one card's casts from the command zone, keyed
         // by card like the tax, whoever cast it.
-        if *query == HistoryQuery::source_command_casts() {
-            let card = context
-                .source
-                .ok_or("command casts read without a source")?
-                .card;
-            return Ok(rules.commanders.casts_of(card));
+        for (counted, object) in [
+            (HistoryQuery::source_command_casts(), context.source),
+            (HistoryQuery::event_command_casts(), context.event_spell),
+        ] {
+            if *query == counted {
+                let card = object
+                    .ok_or("command casts read without their object")?
+                    .card;
+                return Ok(rules.commanders.casts_of(card));
+            }
         }
         if !query.command_zone_casts() {
             return Err("history game aggregate has no retained summary".into());
