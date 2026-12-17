@@ -17,7 +17,7 @@ use mtg_contracts::{Catalog, canonical, digest, sha256};
 use mtg_core::{
     Advance, Answer, Budget, CommittedObservation, CoreInputIdentity, Game, InputProcessingCause,
     InputProcessingFact, MatchConfig, Observation, PlayerId, Prepared, QueryResult, QueryValue,
-    TraceMode,
+    TraceMode, VisibleTableEvent,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -292,7 +292,24 @@ type PilotedAnswer = (
     Answer,
     Option<crate::protocol::PilotPass>,
 );
-type TableEvents = [Vec<mtg_core::VisibleTableEvent>; 4];
+type TableEvents = [Vec<VisibleTableEvent>; 4];
+/// Keep a pathological resolution from growing a private queue across
+/// advances. Drop the whole animation, never a prefix. `batch` markers are not
+/// counted: at most one goes before each event.
+#[doc(hidden)]
+pub fn buffer_table_events(mut buffers: TableEvents, suffix: TableEvents) -> Option<TableEvents> {
+    let counted = |events: &[VisibleTableEvent]| {
+        let marker = |e: &&VisibleTableEvent| matches!(e, VisibleTableEvent::Batch { .. });
+        events.len() - events.iter().filter(marker).count()
+    };
+    for (buffer, suffix) in buffers.iter_mut().zip(suffix) {
+        if counted(buffer) + counted(&suffix) > 1024 {
+            return None;
+        }
+        buffer.extend(suffix);
+    }
+    Some(buffers)
+}
 pub struct Worker {
     /// Live animation facts across a budget suspension. None skips an
     /// oversized sequence until the next publication. Never recovered.
@@ -1530,16 +1547,8 @@ impl Worker {
         )?;
         let (coherent, terminal) = finish_advance(&mut host, &expected_return);
         let mut pending = self.pending_events.replace(Default::default());
-        if let Some(buffers) = &mut pending {
-            for (buffer, suffix) in buffers.iter_mut().zip(events) {
-                // Keep a pathological resolution from growing a private queue
-                // across advances. Drop the whole animation, never a prefix.
-                if buffer.len() + suffix.len() > 1024 {
-                    pending = None;
-                    break;
-                }
-                buffer.extend(suffix);
-            }
+        if let Some(buffers) = pending.take() {
+            pending = buffer_table_events(buffers, events);
         }
         let suspended = matches!(expected_return, AdvanceStop::Suspended);
         // None (an animation dropped as oversized) publishes events as unknown.

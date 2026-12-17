@@ -307,15 +307,31 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
         g.expect_decision(0, Reason::SacrificeCost).candidates,
         vec![Candidate::Object { object: g.obj(2) }]
     );
-    let old = g.handle_for(PlayerId(1), g.obj(2)).unwrap();
-    exec(&mut g, "pickc 2; req; restore");
-    let view = g.observe_seat(1).view;
-    let paid = view.stack[0].paid_costs.as_ref().unwrap();
-    assert!(
-        matches!(paid.sacrificed.as_slice(), [bear] if bear.handle == old && bear.name.as_deref() == Some("Grizzly Bears"))
-    );
-    exec(&mut g, "settle");
+    let old = [0, 1, 2, 3].map(|s| [2, 3].map(|c| g.handle_for(PlayerId(s), g.obj(c)).unwrap()));
+    let events = g.capture_table_events(|g| {
+        exec(g, "pickc 2; req; restore");
+        let view = g.observe_seat(1).view;
+        let paid = view.stack[0].paid_costs.as_ref().unwrap();
+        assert!(
+            matches!(paid.sacrificed.as_slice(), [bear] if bear.handle == old[1][0] && bear.name.as_deref() == Some("Grizzly Bears"))
+        );
+        exec(g, "settle");
+    });
     check(&g, "zone 2=G0; zone 3=G1");
+    // CR 601.2h, 608.2: every seat reads the sacrifice as the spell's cost and
+    // the destruction as its resolution.
+    for (seat, old) in events.iter().zip(&old) {
+        use {VisibleBatchCause::*, VisibleTableEvent::*};
+        assert!(
+            matches!(&seat[..], [
+                Batch { cause: Cost { stack: paid } }, Moved { previous: Some(bears), .. },
+                Resolving { handle, .. },
+                Batch { cause: Resolution { stack } }, Moved { previous: Some(dreadmaw), .. },
+                Departed { .. },
+            ] if [paid, stack] == [handle; 2] && [bears, dreadmaw] == old.each_ref()),
+            "{seat:?}"
+        );
+    }
 }
 
 /// Cycling privacy, typecycling filter + always-shuffle, flashback exile/reversal/trigger, and

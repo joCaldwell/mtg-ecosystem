@@ -802,7 +802,7 @@ fn finish_ability_with_children(
             } else {
                 Exit::Fizzled
             };
-            events.pending.push(Beat::Depart(id, outcome, None, None));
+            events.push(Beat::Depart(id, outcome, None, None));
         }
         txn.unstack(index)?;
     }
