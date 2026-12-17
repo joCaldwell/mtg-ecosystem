@@ -161,6 +161,71 @@ fn grants<'a>(
     })
 }
 
+/// The printed text of each quote of the one token a block creates.
+pub(super) struct TokenQuotes {
+    block: usize,
+    texts: Vec<(ast::Ability, String)>,
+}
+
+/// CR 111.3-111.4: the quotes of a block with exactly one token-creating
+/// step, nested included, when the text of each is located. With more, the
+/// tokens have no label; one is never required.
+pub(super) fn token_quotes(site: &QuotedSite<'_>) -> Option<TokenQuotes> {
+    let mut created = vec![];
+    site.tree.visit_steps(|_, effect| {
+        if let ast::Effect::CreateToken(e) = effect {
+            created.push(&e.token);
+        }
+    });
+    let [token] = created[..] else { return None };
+    let ast::TokenSpec::SpecifiedTokenSpec(spec) = &**token else {
+        return None;
+    };
+    let line = site.line;
+    let texts = super::quoted_abilities(spec.abilities.as_deref()?)
+        .map(|ability| {
+            let path = quoted_path(ability, site).ok()?;
+            let start = (*line.node_starts.get(path)?)?;
+            let quote = quote_text(&line.text, start, *line.node_ends.get(path)?)?;
+            Some((ability.clone(), line.printed(quote)?))
+        })
+        .collect::<Option<_>>()?;
+    let block = site.block;
+    Some(TokenQuotes { block, texts })
+}
+
+/// The labels of the token whose quoted abilities are `grants`: a block per
+/// quote, which every ability it lowered to names. Its programs keep the
+/// creator's block index, so each block up to that one holds the token's
+/// whole quoted text, never the creator's line.
+pub(super) fn token_labels(
+    quotes: &TokenQuotes,
+    grants: &[ast::GainedAbility],
+) -> Option<SourceLabels> {
+    let mut labels = SourceLabels::default();
+    let mut texts = vec![];
+    for ability in super::quoted_abilities(grants) {
+        let (_, text) = quotes.texts.iter().find(|(quote, _)| quote == ability)?;
+        let block = (quotes.block + 1 + texts.len()) as u32;
+        match resolving_quoted(ability).ok()? {
+            QuotedAbility::Mana(_) => labels.mana.push(block),
+            QuotedAbility::Activated(_) => labels.activated.push(block),
+            QuotedAbility::Triggered(_) => labels.triggered.push(block),
+            QuotedAbility::Static(lowered) => {
+                labels.statics.extend(lowered.iter().map(|_| block));
+            }
+        }
+        texts.push(text.clone());
+    }
+    if texts.is_empty() {
+        return None;
+    }
+    labels.text = texts.join("\n");
+    labels.blocks = vec![labels.text.clone(); quotes.block + 1];
+    labels.blocks.extend(texts);
+    Some(labels)
+}
+
 /// The quoted-grant changes of `changes`, by key. A keyword grant never
 /// competes for the block's quoted ability, so it is not a site.
 fn change_sites(

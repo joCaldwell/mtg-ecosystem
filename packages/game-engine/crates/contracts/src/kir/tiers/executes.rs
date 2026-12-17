@@ -2065,32 +2065,39 @@ fn validate_face(d: &Definition, source: Option<&serde_json::Value>) -> Result<(
     if let Some(labels) = &d.source_labels
         && (source
             .is_some_and(|source| source["oracle_text"].as_str() != Some(labels.text.as_str()))
-            || labels.blocks.iter().any(|s| s.is_empty())
-            || labels
-                .activated
-                .iter()
-                .chain(&labels.triggered)
-                .chain(&labels.mana)
-                .chain(&labels.statics)
-                .any(|b| *b as usize >= labels.blocks.len())
-            || labels.activated.len() != d.activated.len()
-            || labels.triggered.len() != d.triggered.len()
-            || labels.mana.len() != d.mana_abilities.len()
-            || labels.statics.len() != d.static_abilities.len()
-            || d.spell_programs()
-                .chain(d.activated.iter().flat_map(ActivatedAbility::programs))
-                .chain(d.triggered.iter().flat_map(TriggeredAbility::programs))
-                .flat_map(|program| &program.instructions)
-                .any(|instruction| instruction.source_block() as usize >= labels.blocks.len())
-            || !labels.clauses.is_sorted_by(|a, b| a.at < b.at)
-            || labels
-                .clauses
-                .iter()
-                .any(|clause| clause.text.is_empty() || !clause_in_range(d, labels, clause.at)))
+            || !labels_fit(d, labels))
     {
         return Err("invalid source label provenance".into());
     }
     surfaces(d)
+}
+
+/// Whether `labels` names one printed block for each ability of `d` and one
+/// for each block its programs read: a printed face's, or a token's.
+pub(crate) fn labels_fit(d: &Definition, labels: &crate::SourceLabels) -> bool {
+    let blocks = labels.blocks.len();
+    labels.blocks.iter().all(|s| !s.is_empty())
+        && labels
+            .activated
+            .iter()
+            .chain(&labels.triggered)
+            .chain(&labels.mana)
+            .chain(&labels.statics)
+            .all(|b| (*b as usize) < blocks)
+        && labels.activated.len() == d.activated.len()
+        && labels.triggered.len() == d.triggered.len()
+        && labels.mana.len() == d.mana_abilities.len()
+        && labels.statics.len() == d.static_abilities.len()
+        && d.spell_programs()
+            .chain(d.activated.iter().flat_map(ActivatedAbility::programs))
+            .chain(d.triggered.iter().flat_map(TriggeredAbility::programs))
+            .flat_map(|program| &program.instructions)
+            .all(|instruction| (instruction.source_block() as usize) < blocks)
+        && labels.clauses.is_sorted_by(|a, b| a.at < b.at)
+        && labels
+            .clauses
+            .iter()
+            .all(|clause| !clause.text.is_empty() && clause_in_range(d, labels, clause.at))
 }
 
 /// Whether a clause key names a block, or a grant change, of `d`.

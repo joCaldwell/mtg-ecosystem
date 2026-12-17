@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod executes;
+pub(crate) use executes::labels_fit;
 pub use executes::Route as TargetRoute;
 #[doc(hidden)]
 pub fn check_executes_program(

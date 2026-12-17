@@ -191,6 +191,16 @@ thread_local! {
     /// (`references::Copied`), so a quote is found by value, not address.
     static RESOLVING: std::cell::RefCell<Vec<(ast::Ability, Result<QuotedAbility, Failure>)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// CR 111.3-111.4: the printed text of each quote of the one token the
+    /// block creates ([`clauses::TokenQuotes`]), set and dropped with
+    /// `RESOLVING`.
+    static TOKEN_QUOTES: std::cell::RefCell<Option<clauses::TokenQuotes>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The labels of a token recipe whose quoted abilities are `grants`.
+pub(crate) fn token_labels(grants: &[ast::GainedAbility]) -> Option<SourceLabels> {
+    TOKEN_QUOTES.with(|quotes| clauses::token_labels(quotes.borrow().as_ref()?, grants))
 }
 
 /// The block's resolving quoted grants while it lowers; dropped with it.
@@ -252,6 +262,7 @@ impl ResolvingQuotes {
                 RESOLVING.with(|lowered| lowered.borrow_mut().push((ability.clone(), quote)));
             }
         }
+        TOKEN_QUOTES.with(|quotes| *quotes.borrow_mut() = clauses::token_quotes(site));
         Self
     }
 }
@@ -259,6 +270,7 @@ impl ResolvingQuotes {
 impl Drop for ResolvingQuotes {
     fn drop(&mut self) {
         RESOLVING.with(|lowered| lowered.borrow_mut().clear());
+        TOKEN_QUOTES.with(|quotes| *quotes.borrow_mut() = None);
     }
 }
 
