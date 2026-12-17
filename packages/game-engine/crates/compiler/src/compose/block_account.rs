@@ -2974,7 +2974,7 @@ impl<'a> Walker<'a> {
         filtered: &ast::PlayerRefFiltered,
         read: crate::rules::card_result::PlayerResultRead,
     ) -> Proof<String> {
-        use crate::rules::card_result::PlayerResultRead::{Drew, Unable};
+        use crate::rules::card_result::PlayerResultRead::{Drew, Performed, Unable};
         use ast::{Effect as E, PlayerRef as P};
         let base = filtered.base.as_ref();
         if !matches!(base, P::EachPlayer(_) | P::EachOpponent(_)) {
@@ -2992,6 +2992,11 @@ impl<'a> Walker<'a> {
         };
         let subject = match (read, effect) {
             (Drew, E::Draw(draw)) if draw.optional.is_none() => draw.who.as_ref(),
+            // CR 608.2d: "[group] may [act]. For each [of them] who does".
+            (Performed, E::OptionalGroup(group)) => group.who.as_ref(),
+            (Performed, step) if let Some(Some(decider)) = super::control::may_decider(step) => {
+                decider
+            }
             (Unable, E::Discard(discard))
                 if discard.optional.is_none()
                     && discard.random.is_none()

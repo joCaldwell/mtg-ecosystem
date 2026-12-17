@@ -1409,6 +1409,8 @@ fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<usize, Failure> {
 pub(crate) enum PlayerResultRead {
     Drew,
     Unable,
+    /// CR 608.2c, 608.2d: the members of a group "may" who said yes.
+    Performed,
 }
 
 pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<PlayerResultRead> {
@@ -1416,10 +1418,13 @@ pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<Pl
         return None;
     }
     let filter = &filtered.filter;
-    if filter.preceding_action == Some(ast::PlayerFilterPrecedingAction::Unable)
-        && crate::operands::player_filter_fields(filter) == ["precedingAction"]
-    {
+    let preceding = (crate::operands::player_filter_fields(filter) == ["precedingAction"])
+        .then_some(filter.preceding_action)
+        .flatten();
+    if preceding == Some(ast::PlayerFilterPrecedingAction::Unable) {
         Some(PlayerResultRead::Unable)
+    } else if preceding == Some(ast::PlayerFilterPrecedingAction::Performed) {
+        Some(PlayerResultRead::Performed)
     } else if reads_draw_players(filter) {
         Some(PlayerResultRead::Drew)
     } else {
@@ -1513,6 +1518,10 @@ pub(super) fn reported_players(
     let compatible = match (read, action.verb()) {
         (PlayerResultRead::Drew, Some(Verb::Draw { player, .. })) => player == &base,
         (PlayerResultRead::Unable, Some(verb)) => kir::group_movement_player(verb) == Some(&base),
+        // The account proved the producer is the group's "may", which the
+        // block's control wraps after it lowers (`compose::control`); the
+        // kernel checker proves the wrapped step projects its players.
+        (PlayerResultRead::Performed, Some(_)) => true,
         _ => false,
     };
     if from < cx.floor.instructions
@@ -1531,7 +1540,7 @@ pub(super) fn reported_players(
         },
     };
     Ok(match read {
-        PlayerResultRead::Drew => actual,
+        PlayerResultRead::Drew | PlayerResultRead::Performed => actual,
         PlayerResultRead::Unable => {
             let member = cx.vars.bind();
             let var = member.id();
