@@ -122,6 +122,52 @@ impl Walk<'_, '_> {
                 self.bound.pop();
                 result
             }
+            // CR 101.4, 608.2d, 608.2f: "each player may [act]". Each live
+            // member says yes or no in APNAP order; the members who said
+            // yes are bound together as `var` for a body performed once.
+            Node::Choose {
+                var,
+                chooser:
+                    ChoiceBy::Each {
+                        member,
+                        players,
+                        decider: None,
+                    },
+                domain:
+                    ChoiceDomain::Players {
+                        players:
+                            PlayerExpr::Is {
+                                who: Ref::BoundVar { id },
+                            },
+                        minimum,
+                        maximum,
+                    },
+                body,
+            } if id == member
+                && minimum.as_fixed() == Some(&Quantity::zero())
+                && maximum.as_fixed() == Some(&Quantity::from(1)) =>
+            {
+                // CR 608.2d: core asks only a member who can act, so each
+                // step's possibility must be readable for one member.
+                let steps = match body.as_ref() {
+                    Node::Seq(steps) => steps.as_slice(),
+                    step => std::slice::from_ref(step),
+                };
+                if !self.scan
+                    && !steps.iter().all(|step| {
+                        matches!(step, Node::Do(Verb::CreateTokens { .. }))
+                            || super::super::optional_feasible(step)
+                    })
+                {
+                    return unaudited("optional action feasibility");
+                }
+                self.control_player(players, false)?;
+                self.bind(*var, RefKind::Players)?;
+                // The body is performed once (`Node::performed_once_at`).
+                let result = self.nested_with(body, true, false);
+                self.bound.pop();
+                result
+            }
             // CR 101.4, 101.4b: one public choice of battlefield objects
             // for each player, in APNAP order, bound together for a body
             // performed once. A member's choice reads that member as
