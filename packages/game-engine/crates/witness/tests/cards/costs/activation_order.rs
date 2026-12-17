@@ -191,3 +191,41 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
         );
     });
 }
+
+/// CR 113.7a, 201.5c, 601.2h, 602.1a: each printed term is paid by the
+/// activator before the effect resolves, including a granted ability's costs.
+#[test]
+fn joined_named_and_quoted_activation_costs() {
+    use crate::granted_activated::{act_grant, grant_of};
+
+    run(
+        &[record!("be6155de-c5b2-415c-ad83-142f9926462a")],
+        "any; 0B Khalni Heart Expedition; 0H Forest*3; libs Island*6",
+        "land 1; choice; opt y; settle; to_main 0; land 2; choice; opt y; settle; chk ctr 0:quest=2; chk can_act 0=n; \
+         to_main 0; land 3; choice; opt y; settle; chk ctr 0:quest=3; chk can_act 0=y; act 0; req; chk reason=0:Priority; chk zone 0=G0; choice",
+        "reason=0:SearchLibrary",
+    );
+    run(
+        &[
+            record!("ac830812-2f33-4f9e-ba3a-ea665989011c"),
+            record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+        ],
+        "any; 0B Paladin Danse, Steel Maverick; 0B Ornithopter; 0B Kamahl, Pit Fighter; 0B Grizzly Bears",
+        "act 0; req; chk stack=1; chk zone 0=E; settle",
+        "has_kw 1=indestructible; has_kw 2=indestructible; no_kw 3=indestructible",
+    );
+    let mut g = setup(
+        &[
+            record!("739ad367-a4ff-4779-8888-3c27f0f60253"),
+            record!("06e0459f-d691-4470-884a-27c09b6612d2"),
+        ],
+        "any; 0B Hollowhead Sliver; 0B Muscle Sliver; 0H Forest; 0H Unsummon; 0B Island; 0L Mountain",
+    );
+    let action = act_grant(g.obj(1), grant_of(&g, 0));
+    Driver::action(&mut g, action);
+    exec(
+        &mut g,
+        "pickc 2; req; chk stack=1; chk tap 1=y; chk zone 2=G0; restore; play 3 t=0 pay=4 prio; settle",
+    );
+    check(&g, "zone 0=H0; zone 5=H0");
+}
