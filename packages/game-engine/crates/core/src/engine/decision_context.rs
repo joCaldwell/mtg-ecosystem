@@ -1270,6 +1270,17 @@ fn candidate_label(
         ..CandidateLabel::default()
     }
 }
+/// The context of a decision `entry` asks for, named at first by its token
+/// source (CR 111.4) as its stack row names it; `wording::describe` keeps
+/// that name only when the decision has no subject of its own.
+fn entry_context(txn: &RulesTxn, viewer: PlayerId, entry: &StackInstance) -> DecisionContext {
+    let named = publish::visibility::stack_ability_source(txn, entry);
+    DecisionContext {
+        name: named.ok().and_then(|(_, name)| name).unwrap_or_default(),
+        source: txn.stack_description(viewer, entry),
+        ..Default::default()
+    }
+}
 fn provenance(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -1283,7 +1294,10 @@ fn provenance(
         let (source_block, candidate) = txn.kernel_choice_context(task).ok()?;
         let labels = txn.program_labels(entry);
         if task.has_library_choice() && labels.is_none() {
-            return None;
+            return Some(DecisionContext {
+                source: None,
+                ..entry_context(txn, viewer, entry)
+            });
         }
         let instruction = if let (Reason::ChooseValue { .. }, Some(object)) = (reason, candidate) {
             let handle = txn.handle_for(viewer, object).ok()?;
@@ -1312,9 +1326,8 @@ fn provenance(
                 })
         };
         return Some(DecisionContext {
-            source: txn.stack_description(viewer, entry),
             instruction,
-            ..Default::default()
+            ..entry_context(txn, viewer, entry)
         });
     }
 
@@ -1413,10 +1426,7 @@ fn provenance(
         ) => txn.top().ok()?,
         _ => return None,
     };
-    let mut context = DecisionContext {
-        source: txn.stack_description(viewer, entry),
-        ..Default::default()
-    };
+    let mut context = entry_context(txn, viewer, entry);
     let Some(labels) = txn.program_labels(entry) else {
         return Some(context);
     };
