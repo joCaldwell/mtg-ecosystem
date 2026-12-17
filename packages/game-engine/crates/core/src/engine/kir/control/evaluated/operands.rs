@@ -1101,6 +1101,18 @@ fn evaluated_objects(
             witness.live_event_members(txn, *role)?
         }
         SetExpr::Captured {} => txn.resolution_capture_members(txn.kernel_root()?)?,
+        // CR 400.7, 702.26b: those still on the battlefield, and creatures.
+        SetExpr::TappedFor { .. } => {
+            let mut members = txn.tapped_for()?;
+            members.retain(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield));
+            let mut kinds = members
+                .iter()
+                .map(|&id| Ok(txn.characteristics(id)?.has_type(CardKind::Creature)))
+                .collect::<Result<Vec<_>, String>>()?
+                .into_iter();
+            members.retain(|_| kinds.next() == Some(true));
+            members
+        }
         SetExpr::LiveResult { step, zone, filter } => {
             return txn.live_result(task, *step, *zone, filter);
         }

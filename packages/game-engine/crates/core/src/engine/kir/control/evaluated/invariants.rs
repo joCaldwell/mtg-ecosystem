@@ -377,6 +377,12 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     if let Stage::Repeat { iteration, .. } = task.stage {
         order.extend([(0, iteration), (u32::MAX, 0)]);
     }
+    // CR 701.44d: likewise between two members' turns.
+    if let Stage::Order { done, .. } = task.stage
+        && let Some(last) = done.checked_sub(1)
+    {
+        order.extend([(0, last), (u32::MAX, 0)]);
+    }
     // A completion follows every descendant of this action.
     if matches!(
         task.stage,
@@ -486,6 +492,14 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     {
                         return Err("invalid captured object iteration binding".into());
                     }
+                }
+                if matches!(
+                    over,
+                    Domain::Objects {
+                        set: SetExpr::TappedFor { .. }
+                    }
+                ) {
+                    in_turn::validate_turn(txn, task, &prefix, *var)?;
                 }
                 let kind = match over {
                     Domain::Players { .. } => kir::RefKind::Player,

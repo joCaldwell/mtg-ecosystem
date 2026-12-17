@@ -235,7 +235,7 @@ impl RulesTxn {
                 pending_triggers: vec![],
                 linked_exile: vec![],
                 linked_returns: vec![],
-                mana_origin_facts: Vec::new(),
+                departed_facts: Vec::new(),
                 resolution_triggers: Shared::default(),
                 next_trigger_id: 0,
                 libraries: prepared.config.initial.libraries.clone().into(),

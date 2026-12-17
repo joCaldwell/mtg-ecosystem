@@ -105,7 +105,10 @@ pub(super) fn tapped_for(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<Set
         && references::object(of).and_then(|of| of.event_object_role())
             == Some(kir::EventObjectRole::Entered);
     let creatures = crate::operands::present_fields(filter).len() == 2
-        && filter.types.as_deref().is_some_and(|types| types == ["creature"]);
+        && filter
+            .types
+            .as_deref()
+            .is_some_and(|types| types == ["creature"]);
     (creatures && !references::in_quoted() && (entered || references::names_source(of))).then_some(
         SetExpr::TappedFor {
             cost: kir::TapCost::Convoke,

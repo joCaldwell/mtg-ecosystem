@@ -82,17 +82,22 @@ impl RulesTxn {
     // CR 608.2h/113.7a: retain the exact last-known incarnation before it
     // leaves, including paid tap state; a successor cannot become this source.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+    // `departs` says whether the object is leaving the battlefield now.
     #[inline]
-    pub(crate) fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String> {
-        retain_source_lki(self, object)
+    pub(crate) fn retain_source_lki(
+        &mut self,
+        object: ObjectId,
+        departs: bool,
+    ) -> Result<(), String> {
+        retain_source_lki(self, object, departs)
     }
 
     // CR 608.2h/113.7a: every pending trigger and every invocation's single
     // owner (its stack entry, or the detached entry a frame still resolves)
     // receives a departure's last-known facts. A frame holds no invocation.
     #[inline]
-    pub(crate) fn retain_source_facts(&mut self, fact: &ObjectBefore) {
-        retain_source_facts(self, fact)
+    pub(crate) fn retain_source_facts(&mut self, fact: &ObjectBefore, departs: bool) {
+        retain_source_facts(self, fact, departs)
     }
 
     /// CR 608.2h/702.26b: a phased-out source is unavailable even though
@@ -245,26 +250,22 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         characteristics: txn.characteristics(object)?,
     })
 }
-fn retain_source_lki(txn: &mut RulesTxn, object: ObjectId) -> Result<(), String> {
+fn retain_source_lki(txn: &mut RulesTxn, object: ObjectId, departs: bool) -> Result<(), String> {
     // This exile incarnation has no printed or activated source characteristics.
     if txn.current(object)?.exiled_face_down.is_some() {
         return Ok(());
     }
     let fact = txn.object_before(object)?;
-    txn.retain_source_facts(&fact);
+    txn.retain_source_facts(&fact, departs);
     Ok(())
 }
-fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
+fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore, departs: bool) {
     let object = fact.object;
     let rules = txn.rules_mut();
-    // CR 603.7e: a departing producer's trigger mana still in a pool
-    // keeps the facts its delayed trigger's source is read with.
-    if triggers::pools_mana_from(rules, object) {
-        let ledger = &mut rules.mana_origin_facts;
-        match ledger.binary_search_by_key(&object, |kept| kept.object) {
-            Ok(at) => ledger[at] = fact.clone(),
-            Err(at) => ledger.insert(at, fact.clone()),
-        }
+    // CR 608.2h: pooled trigger mana and convoked spells read a departed
+    // permanent as it last existed.
+    if departs && last_known::is_named(rules, object) {
+        last_known::remember(rules, fact.clone());
     }
     if !rules.resolution_triggers.is_empty() {
         for row in rules.resolution_triggers.values_mut().flatten() {

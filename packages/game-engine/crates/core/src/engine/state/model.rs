@@ -453,14 +453,13 @@ pub(in crate::engine) struct PaidPermanent {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct StackPaymentReceipt {
-    pub convoked_by: Vec<PaidPermanent>,
     pub sacrificed: Vec<PaidPermanent>,
     pub returned: Vec<PaidPermanent>,
 }
 
 impl StackPaymentReceipt {
     pub(in crate::engine) fn is_empty(&self) -> bool {
-        self.convoked_by.is_empty() && self.sacrificed.is_empty() && self.returned.is_empty()
+        self.sacrificed.is_empty() && self.returned.is_empty()
     }
 }
 
@@ -545,6 +544,10 @@ pub struct StackInstance {
     pub paid: Option<ManaCost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) paid_costs: Option<Box<StackPaymentReceipt>>,
+    /// CR 702.51c, 707.10: the creatures that convoked this spell, in
+    /// payment order; a copy keeps the original's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::engine) convoked_by: Vec<PaidPermanent>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mana_uncounterable: bool,
     /// CR 106.6, 106.6a: the entry-counter riders of the mana that paid
@@ -586,6 +589,14 @@ impl StackInstance {
     pub(crate) fn source_id(&self) -> Result<ObjectId, String> {
         self.source
             .ok_or_else(|| "this invocation has no object source".into())
+    }
+
+    /// The event a triggered ability was put on the stack for.
+    pub(in crate::engine) fn trigger_witness(&self) -> Option<&triggers::TriggerEventWitness> {
+        match &self.kind {
+            StackKind::Triggered { witness, .. } => Some(witness),
+            _ => None,
+        }
     }
 
     /// A triggered ability's intervening-condition bindings (CR 603.4).

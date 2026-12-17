@@ -161,7 +161,7 @@ impl Published {
             // Read only when a vote begins, which changes the list.
             next_vote: _,
             pending_triggers,
-            mana_origin_facts,
+            departed_facts,
             // Delayed-trigger rows (controller, event, capture) are fixed at
             // registration; a row appears or retires with a stack or turn
             // change, and its targets' zones are read from `objects`.
@@ -236,7 +236,7 @@ impl Published {
             && *monarch == was.monarch
             && *players == was.players
             && *pending_triggers == was.pending_triggers
-            && *mana_origin_facts == was.mana_origin_facts
+            && *departed_facts == was.departed_facts
             && *random_outcomes == was.random_outcomes
             && *votes == was.votes
             && *combat == was.combat

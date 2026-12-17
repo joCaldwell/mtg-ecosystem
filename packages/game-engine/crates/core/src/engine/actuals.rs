@@ -2017,7 +2017,7 @@ fn publish_actuals(
             .filter(|o| o.zone == Zone::Battlefield)
         {
             if txn.current(o.id).is_err() {
-                txn.retain_source_facts(&before.object_before(o.id)?);
+                txn.retain_source_facts(&before.object_before(o.id)?, true);
             }
         }
     }

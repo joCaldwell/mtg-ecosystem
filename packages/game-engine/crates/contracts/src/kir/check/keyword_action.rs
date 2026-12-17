@@ -108,7 +108,7 @@ impl Walk<'_, '_> {
         let participant = match object {
             Ref::Source => true,
             Ref::Target { slot } => self.scan || self.permanent_target(*slot)?,
-            Ref::BoundVar { id } => self.acting_member.take() == Some(*id),
+            Ref::BoundVar { id } => self.scan || self.acting_member.take() == Some(*id),
             Ref::EventObject {
                 role:
                     role @ (EventObjectRole::Entered
