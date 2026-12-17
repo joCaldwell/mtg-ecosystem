@@ -337,6 +337,7 @@
    its name to show: its marks stand beside that, as icon and value. */
 .slot[data-size='mini'] > .badges { inset-inline: 0; align-items: center; max-inline-size: none; }
 .slot[data-size='mini']:has(> .badges) .textStats { display: none; }
+@media (max-width: 80rem) { .slot[data-size='mini']:has(> .badges) .textCost { display: none; } }
 .slot[data-size='mini']:not(:last-child) > .badges { inset: 0 auto auto calc(100% - .25rem); }
 .slot[data-size='mini']:not(:last-child) > .badges .badgeIcon + .badgeShort { display: none; }
 /* The card's counters: one button that opens the counter panel. */
