@@ -44,9 +44,16 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure
             | N::Player(ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_))
             | N::DamageTarget(ast::DamageTarget::AnyTarget(_))
             | N::Effect(E::DeclareTarget(_)) => targets = true,
-            N::Effect(E::AddMana(_) | E::DoubleManaPool(_)) => {
+            N::Effect(E::AddMana(added)) => {
                 adds = true;
+                // CR 106.6: a spend rider's delayed trigger is its own ability.
+                for (index, rider) in added.riders.iter().flatten().enumerate() {
+                    if matches!(rider, ast::ManaSpendingRider::DelayedTrigger(_)) {
+                        separate_bodies.push(format!("{path}/riders/{index}/effects"));
+                    }
+                }
             }
+            N::Effect(E::DoubleManaPool(_)) => adds = true,
             N::Effect(E::LookTopMayRevealForMana(_)) => {
                 adds = true;
                 moves_library_card = true;
@@ -566,6 +573,38 @@ pub(crate) fn lower_spend_rule(
     Ok(Some(rule))
 }
 
+/// CR 903.3d: "your commander" as a purchase: a spell that is a commander
+/// the player who casts it owns.
+fn your_commander(purchase: &ast::ManaSpendingUse, context: kir::Context) -> Option<Pred> {
+    matches!(purchase, ast::ManaSpendingUse::CastCommander(cast)
+        if matches!(*cast.whose, ast::PlayerRef::You(_)))
+    .then(|| {
+        Pred(vec![Atom::CommanderOf {
+            player: PlayerExpr::you(context),
+        }])
+    })
+}
+
+/// CR 903.8: the object whose casts from the command zone this game
+/// "the number of times [it]'s been cast from the command zone" counts.
+pub(super) fn command_zone_cast_object(cast: &ast::AmountTimesCast) -> Option<&ast::ObjectRef> {
+    let ast::AmountTimesCast {
+        what,
+        from,
+        during: ast::LitThisGame::ThisGame,
+    } = cast;
+    let ast::AmountTimesCastWhat::ObjectRef(what) = what.as_ref() else {
+        return None;
+    };
+    let command = ast::ZoneRef {
+        zone: ast::Zone::Command,
+        position: None,
+        depth: None,
+        owner: None,
+    };
+    (**from == command).then_some(what)
+}
+
 /// CR 106.6, 614.1c: "If that mana is spent on [spell], that creature
 /// enters with N additional [kind] counters on it." "That creature" or "it"
 /// is the spell's permanent; a filter on it may only restate the purchase.
@@ -577,15 +616,9 @@ fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpend
     let [purchase] = rider.spent_on.as_slice() else {
         return Err(reject());
     };
-    let spell = match purchase {
-        ast::ManaSpendingUse::CastCommander(cast)
-            if matches!(*cast.whose, ast::PlayerRef::You(_)) =>
-        {
-            Pred(vec![Atom::CommanderOf {
-                player: kir::PlayerExpr::you(kir::Context::Spell),
-            }])
-        }
-        purchase => match spend_purchase(purchase)? {
+    let spell = match your_commander(purchase, kir::Context::Spell) {
+        Some(commander) => commander,
+        None => match spend_purchase(purchase)? {
             ManaSpendPermit::Spell { filter } => filter,
             _ => return Err(reject()),
         },
@@ -615,12 +648,7 @@ fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpend
         crate::operands::object_counter_kind(&effect.counter.r#type).map_err(|_| reject())?;
     let amount = match effect.count.as_ref() {
         ast::Amount::TimesCast(cast)
-            if matches!(cast.what.as_ref(), ast::AmountTimesCastWhat::ObjectRef(what)
-                if matches!(what.as_ref(), ast::ObjectRef::It(_)))
-                && cast.from.zone == ast::Zone::Command
-                && cast.from.position.is_none()
-                && cast.from.depth.is_none()
-                && cast.from.owner.is_none() =>
+            if matches!(command_zone_cast_object(cast), Some(ast::ObjectRef::It(_))) =>
         {
             kir::HistoryQuery::source_command_casts().amount()
         }
@@ -664,8 +692,79 @@ pub(crate) fn lower_spend_trigger(
     rider: &ast::ManaSpendingRiderDelayedTrigger,
     block: usize,
 ) -> Result<TriggeredAbility, Failure> {
-    let reject = |detail: &str| unsupported("mana", format!("mana-spent trigger: {detail}"));
-    let [ast::ManaSpendingUse::Cast(cast)] = rider.spent_on.as_slice() else {
+    let [purchase] = rider.spent_on.as_slice() else {
+        return Err(spend_trigger_reject("purchase"));
+    };
+    let spell = match your_commander(purchase, kir::Context::Triggered) {
+        Some(commander) => commander,
+        None => spend_trigger_filter(purchase)?,
+    };
+    let condition = TriggerCondition::Event {
+        pattern: EventPattern::ManaSpent { spell },
+        intervening_if: None,
+        match_if: None,
+        once_each_turn: false,
+        action_once_each_turn: false,
+        your_turn: false,
+    };
+    name_spent_spell(&rider.effects);
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    // CR 603.7a: the delayed trigger is its own ability.
+    super::triggered_effects(
+        &condition,
+        None,
+        &rider.effects,
+        block,
+        &mut program,
+        &VarIds::default(),
+    )?;
+    Ok(TriggeredAbility {
+        chapter: None,
+        modal: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition,
+        program,
+    })
+}
+
+/// CR 608.2c: in a rider of one instruction, "it" and "that spell" name the
+/// spell the mana was spent on when the instruction mentions no other
+/// object. The account omits the rider, so nothing else answers for them.
+fn name_spent_spell(effects: &[ast::Sentence]) {
+    let [sentence] = effects else {
+        return;
+    };
+    if sentence.steps.len() != 1 {
+        return;
+    }
+    let mut mentions = vec![];
+    sentence.visit_operands(|_, node| {
+        if let ast::AbilityNode::Object(object) = node {
+            mentions.push(object);
+        }
+    });
+    let names_spell = |object: &&ast::ObjectRef| match object {
+        ast::ObjectRef::It(_) => true,
+        ast::ObjectRef::That(that) => {
+            that.plural.is_none()
+                && that.filter.cls == Some(ast::ObjectFilterCls::Spell)
+                && present_fields(&that.filter) == ["cls"]
+        }
+        _ => false,
+    };
+    if mentions.iter().all(names_spell) {
+        crate::references::name_event_spell(&mentions);
+    }
+}
+
+fn spend_trigger_reject(detail: &str) -> Failure {
+    unsupported("mana", format!("mana-spent trigger: {detail}"))
+}
+
+/// The spell a "when you spend this mana to cast [spell]" trigger watches.
+fn spend_trigger_filter(purchase: &ast::ManaSpendingUse) -> Result<Pred, Failure> {
+    let reject = spend_trigger_reject;
+    let ast::ManaSpendingUse::Cast(cast) = purchase else {
         return Err(reject("purchase"));
     };
     if cast.from.is_some() || cast.filter.cls != Some(ast::ObjectFilterCls::Spell) {
@@ -696,31 +795,7 @@ pub(crate) fn lower_spend_trigger(
     if relations.len() > 1 {
         return Err(reject("spell relation"));
     }
-    let condition = TriggerCondition::Event {
-        pattern: EventPattern::ManaSpent { spell },
-        intervening_if: None,
-        match_if: None,
-        once_each_turn: false,
-        action_once_each_turn: false,
-        your_turn: false,
-    };
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    // CR 603.7a: the delayed trigger is its own ability.
-    super::triggered_effects(
-        &condition,
-        None,
-        &rider.effects,
-        block,
-        &mut program,
-        &VarIds::default(),
-    )?;
-    Ok(TriggeredAbility {
-        chapter: None,
-        modal: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        condition,
-        program,
-    })
+    Ok(spell)
 }
 
 fn cannot_counter_purchased_spell(effects: &[ast::Sentence]) -> bool {

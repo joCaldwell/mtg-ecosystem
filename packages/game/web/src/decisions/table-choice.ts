@@ -108,12 +108,18 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
 
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}{}+-]+/gu, ' ').trim();
 
-/** What a choice does, to read beside its question: for an offer core's
- * `detail`, unless that only repeats the question; for a choice of player,
- * what its line says after asking for one (Sylvan Offering asks twice). */
+/** Core's `detail`, unless it only repeats the question. */
+export function detailNote({ prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string | null {
+  return detail && plain(detail) !== plain(prompt) ? detail : null;
+}
+
+/** What a choice does, to read beside its question: for an offer (an accept,
+ * or plays beside a decline) core's `detail`, unless that only repeats the
+ * question; for a choice of player, what its line says after asking for one (Sylvan Offering asks twice). */
 export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
-  const offer = request.candidates.some((c) => c.candidate === 'flag' && c.flag === 'accept');
-  if (offer) return context.detail && plain(context.detail) !== plain(context.prompt) ? context.detail : null;
+  const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
+  const offer = flag('accept') || (flag('decline') && request.candidates.some((c) => c.candidate === 'action'));
+  if (offer) return detailNote(context);
   const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
   return request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
 }

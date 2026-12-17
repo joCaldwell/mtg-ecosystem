@@ -905,12 +905,8 @@ fn cast_spending_riders(
     };
     // CR 903.3d: casting a commander is a spell that is a commander; "your"
     // commander is one its caster owns.
-    let commander = txn
-        .state
-        .rules
-        .commanders
-        .history(stack.source_id()?.card)
-        .is_some_and(|history| history.owner == stack.controller);
+    let commander =
+        txn.state.rules.commanders.owner(stack.source_id()?.card) == Some(stack.controller);
     let mut riders = SpentRiders::default();
     for unit in &cast.spending_restricted {
         riders.uncounterable |= unit.restriction.prevents_countering(&spell);

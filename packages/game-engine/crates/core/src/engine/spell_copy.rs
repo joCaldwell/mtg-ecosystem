@@ -11,6 +11,12 @@ pub(super) use retarget::{
     valid_target_update, validate_live_target_update, validate_target_occurrence,
 };
 
+/// CR 707.10: whether a trigger copies the spell of its event, so its
+/// witness freezes that spell's announcement.
+pub(super) fn freezes_announcement(definition: &TriggeredAbility) -> bool {
+    definition.programs().any(copies_event_spell)
+}
+
 pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
     program
         .instructions

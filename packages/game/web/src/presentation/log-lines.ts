@@ -19,8 +19,10 @@ export interface Did {
     | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'accepted' | 'declined' | 'targeted';
   /** The cards it happened to. */
   readonly cards?: readonly Card[];
-  /** How many cards, unnamed ones included, or the life gained (lost: below 0). */
+  /** How many cards, unnamed ones included, the life gained (lost: below 0), or the counters got in all. */
   readonly n?: number;
+  /** The kind of counter got (lost: `n` below 0). */
+  readonly counter?: string;
   /** When its cards lead the line: the words after them, as one card reads. */
   readonly words?: readonly LogPart[];
   /** Damage: what dealt it, and each hit on a player or a card. */

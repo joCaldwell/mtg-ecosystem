@@ -1337,7 +1337,7 @@ fn validate_trigger_branch(
             txn.valid_cast_facts(cast)?
                 && txn.validate_frozen_announcement(
                     cast,
-                    definition.programs().any(spell_copy::copies_event_spell),
+                    spell_copy::freezes_announcement(definition),
                 )?
                 && (reads_targets || cast.target_facts.is_empty())
                 && cast
