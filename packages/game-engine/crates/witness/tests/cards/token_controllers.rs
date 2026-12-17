@@ -8,6 +8,7 @@ pub(crate) const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac
 const SLAUGHTER_SPECIALIST: &str = record!("ab431f93-73bb-49d9-9321-a0712f096ed7");
 const VARCHILD: &str = record!("26ae37ab-91f8-4113-beb0-1154f9b62d28");
 const TRANSMOGRIFYING_WAND: &str = record!("921345ce-2eaf-4b95-b65d-1c27204665ed");
+const TEMPTING_CONTRACT: &str = record!("cc4f1023-09e4-4f27-8712-be72e9694a80");
 
 /// Cast Act of Aggression (`card`) on `object`, paying {R} for each Phyrexian symbol with `lands`.
 pub(crate) fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
@@ -89,6 +90,16 @@ fn token_controllers_lki_damage_theft_and_batches() {
             },
         );
     }
+
+    // Tempting Contract: opponents answer in APNAP order; a yes-sayer who concedes creates nothing
+    // and is not counted (CR 101.4, 800.4a); the yes-sayers create at once (CR 608.2f).
+    run(
+        &[TEMPTING_CONTRACT],
+        "any; 1B Tempting Contract; libs Island*6",
+        "to_choice; chk reason=2:OptionalEffect; flag y; choice; chk reason=3:OptionalEffect; \
+         concede 2; recover; flag n; choice; chk reason=0:OptionalEffect; flag y; settle",
+        "tok 0:Treasure Token=1; tok 3:Treasure Token=0; tok 1:Treasure Token=1; live 2=n",
+    );
 
     // Slaughter Specialist: all three opponents create Human tokens in one simultaneous batch.
     let g = run(

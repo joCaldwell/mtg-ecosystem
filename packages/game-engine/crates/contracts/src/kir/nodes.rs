@@ -839,6 +839,19 @@ impl Node {
         }
     }
 
+    /// CR 608.2c, 608.2d: "each player may [act]" exposes only the players
+    /// who said yes to later siblings ("for each player who does").
+    pub fn projects_players(&self) -> bool {
+        matches!(
+            self,
+            Self::Choose {
+                chooser: ChoiceBy::Each { .. },
+                domain: ChoiceDomain::Players { .. },
+                ..
+            }
+        )
+    }
+
     /// CR 608.2c: these control steps expose only a number to later siblings.
     pub fn projects_number(&self) -> bool {
         self.called_choice() || self.repeated_flipper().is_some()
