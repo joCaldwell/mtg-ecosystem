@@ -343,8 +343,8 @@ test('review cases: next-turn durations, spent permissions and object-only preve
   const grant = effect('continuous', { targets: [target('a'), target('b'), target('c')], changes: [{ change: 'add_keywords', keywords: ['hexproof', 'flying'] }] });
   const forbid = effect('continuous', { targets: [target('a')], changes: [{ change: 'forbid_keywords', keywords: ['hexproof'] }] });
   const keywords = (handle: string) => ({ a: ['flying'], b: ['hexproof', 'flying'] })[handle] ?? null;
-  assert.deepEqual([[grant], [grant, forbid]].map((all) => liveEffects(all, { ...names, keywords })[0]!.unmet),
-    ['Alpha: no hexproof now', 'Alpha: no hexproof now (Source Card)']);
+  assert.deepEqual([[grant], [grant, forbid]].map((all) => liveEffects(all, { ...names, keywords })[0]!).map((e) => [e.unmet, e.unmetOn]),
+    [['Alpha: no hexproof now', { 'card-a': 'No hexproof now' }], ['Alpha: no hexproof now (Source Card)', { 'card-a': 'No hexproof now (Source Card)' }]]);
 
   // A protection the drawn face's keyword line prints is not said again; one
   // only a sentence of it grants is gained.

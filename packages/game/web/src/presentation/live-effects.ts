@@ -81,7 +81,7 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, all: reado
     endsLabel: ends.label,
     duration: ends.inline,
     ...(pending ? { pending: true } : {}),
-    ...(unmet ? { unmet } : {}),
+    ...(unmet ? { unmet: unmet.text, unmetOn: Object.fromEntries(unmet.on.map(([handle, text]) => [card(handle), text])) } : {}),
     cards: (said.cards ?? []).map(card),
     seats: (said.players ?? []).map((player) => `seat:${player}`),
     ...(said.table ? { table: true } : {}),
@@ -91,8 +91,8 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, all: reado
 
 /** Keywords the effect grants that core does not list on its target now, as
  * "no hexproof now". Its cause is named only when another effect on that
- * target says it can't have the keyword. */
-function unmetKeywords(effect: Arm<'continuous'>, names: EffectNames, all: readonly VisibleEffect[]): string | null {
+ * target says it can't have the keyword. `on` is each target's own line. */
+function unmetKeywords(effect: Arm<'continuous'>, names: EffectNames, all: readonly VisibleEffect[]): { text: string; on: [string, string][] } | null {
   const given = effect.changes.flatMap((change) => change.change === 'add_keywords' ? change.keywords : []);
   const qualities = effect.changes.flatMap((change) => change.change === 'quality_protection' ? change.qualities : []);
   const shown = effect.targets.flatMap((target) => target.current ? [target.current] : []);
@@ -117,7 +117,9 @@ function unmetKeywords(effect: Arm<'continuous'>, names: EffectNames, all: reado
   }
   const lines = [...says].map(([text, on]) => on.length === shown.length ? capital(text)
     : `${on.length === 1 ? names.object(on[0]!) : `${on.length} permanents`}: ${text}`);
-  return lines.length ? lines.join('; ') : null;
+  if (!lines.length) return null;
+  const own = (handle: string) => [...says].flatMap(([text, on]) => on.includes(handle) ? [text] : []).join('; ');
+  return { text: lines.join('; '), on: shown.flatMap((handle): [string, string][] => own(handle) ? [[handle, capital(own(handle))]] : []) };
 }
 
 /** Another seat's effect names its controller: its oracle "you" is theirs. */
