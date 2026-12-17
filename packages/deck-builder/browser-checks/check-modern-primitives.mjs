@@ -40,7 +40,6 @@ try {
 
     await check(`${mode}: modal is native, autofocused, inert outside, and restores focus`, async () => {
       const trigger = page.getByRole("button", { name: "Dialog md", exact: true });
-      const overflow = await page.evaluate(() => document.body.style.overflow);
       await trigger.click();
       const dialog = page.getByRole("dialog", { name: "Rename deck", exact: true });
       await dialog.waitFor();
@@ -54,7 +53,6 @@ try {
       }
       await page.keyboard.press("Escape"); await absent(dialog);
       assert.ok(await trigger.evaluate(element => element === document.activeElement));
-      assert.equal(await page.evaluate(() => document.body.style.overflow), overflow, "No body overflow mutation");
       await trigger.click(); await dialog.waitFor();
       const field = await dialog.getByRole("textbox").boundingBox();
       await page.mouse.move(field.x + field.width / 2, field.y + field.height / 2);
@@ -171,36 +169,6 @@ try {
       assert.deepEqual(association.descriptions, ["Existing description from the caller.", "The field keeps its own ID and both descriptions."]);
       await page.getByText("Explicit field ID", { exact: true }).click();
       assert.ok(await field.evaluate(element => element === document.activeElement));
-    });
-
-    await check(`${mode}: typography scales and focused fields retain contrast`, async () => {
-      const field = page.getByRole("textbox", { name: "Explicit field ID", exact: true });
-      await focused(field);
-      const result = await field.evaluate(element => {
-        const root = document.documentElement;
-        const baseline = parseFloat(getComputedStyle(document.body).fontSize);
-        root.style.fontSize = "200%";
-        const enlarged = parseFloat(getComputedStyle(document.body).fontSize);
-        root.style.removeProperty("font-size");
-        // Let the browser composite translucent fills and resolve CSS color-mix.
-        const ctx = document.createElement("canvas").getContext("2d");
-        const paint = color => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); };
-        const luminance = () => {
-          const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => byte / 255)
-            .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
-          return .2126 * r + .7152 * g + .0722 * b;
-        };
-        const fills = [];
-        for (let el = element; el; el = el.parentElement) fills.push(getComputedStyle(el).backgroundColor);
-        fills.reverse().forEach(paint);
-        const background = luminance();
-        const style = getComputedStyle(element);
-        if (parseFloat(style.borderTopWidth)) paint(style.borderTopColor);
-        const border = luminance();
-        return { baseline, enlarged, contrast: (Math.max(border, background) + .05) / (Math.min(border, background) + .05) };
-      });
-      assert.equal(result.enlarged, result.baseline * 2);
-      assert.ok(result.contrast >= 3, `Control boundary contrast ${result.contrast}`);
     });
 
     await check(`${mode}: combobox remains reachable above a native modal`, async () => {

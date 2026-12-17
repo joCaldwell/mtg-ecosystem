@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Observation, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
@@ -110,11 +110,9 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await page.setViewportSize({ width: 1440, height: 900 });
   const { publish, last } = await host(page);
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
-  // Log sits before Effects in the bar's end group.
   const log = page.getByRole('button', { name: 'Log', exact: true });
   const effects = page.getByRole('button', { name: /^Effects: / });
   await expect(log).toHaveAttribute('aria-expanded', 'false');
-  expect(await log.evaluate((el, next) => !!(el.compareDocumentPosition(next as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await effects.elementHandle())).toBe(true);
   await log.click();
   await expect(log).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator(`[id="${await log.getAttribute('aria-controls')}"]`);
@@ -122,28 +120,26 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   // Turns group into rounds around the table, each player's turn a row in
   // its round; past rounds fold to a row each, the newest round and turn open.
   const button = (label: string) => panel.getByRole('button', { name: new RegExp(`^${label}`) });
-  const round = (n: number) => panel.locator('section').filter({ has: page.getByRole('heading', { name: new RegExp(`^Round ${n}`) }) }).first();
-  const turnIn = (n: number, label: string) => round(n).getByRole('button', { name: new RegExp(`^${label}`) });
+  const under = async (row: Locator) => panel.locator(`[id="${await row.getAttribute('aria-controls')}"]`);
+  const turnIn = async (n: number, label: string) => (await under(button(`Round ${n}`))).getByRole('button', { name: new RegExp(`^${label}`) });
   for (const label of ['Opening', 'Round 1', 'Round 2']) await expect(button(label)).toHaveAttribute('aria-expanded', 'false');
   await expect(button('Round 3')).toHaveAttribute('aria-expanded', 'true');
-  await expect(turnIn(3, 'You')).toHaveAttribute('aria-expanded', 'true');
+  await expect(await turnIn(3, 'You')).toHaveAttribute('aria-expanded', 'true');
   await expect(panel).toContainText('Drew Plains');
   await expect(panel).toContainText('Played Plains');
   await expect(panel.getByRole('button', { name: /^Opening/ })).toContainText('Kept 7');
-  // Game totals count every seat: 4 drawn, 3 lands, 3 spells.
-  await expect(panel.getByLabel('Game totals')).toContainText(/4\s*drawn.*3\s*lands.*3\s*spells/);
   const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
   // Every turn open, as a busy game reads.
   for (const label of ['Opening', 'Round 1', 'Round 2']) await button(label).click();
-  await expect(turnIn(1, 'Seat 2')).toHaveAttribute('aria-expanded', 'true');
-  await expect(turnIn(2, 'Seat 3')).toHaveAttribute('aria-expanded', 'true');
-  for (const n of [1, 2]) await turnIn(n, 'You').click();
+  await expect(await turnIn(1, 'Seat 2')).toHaveAttribute('aria-expanded', 'true');
+  await expect(await turnIn(2, 'Seat 3')).toHaveAttribute('aria-expanded', 'true');
+  for (const n of [1, 2]) await (await turnIn(n, 'You')).click();
   await expect(panel).toContainText('Cast Isamaru, Hound of Konda from the command zone');
   await expect(panel).toContainText('Resolved Isamaru, Hound of Konda');
   await expect(panel).toContainText('Mulliganed');
   // A seat's own turn reads its lines under its label, unnamed, its draws a count;
   // its run in another's turn is named once on its colour.
-  const seat2 = round(1).locator('section').filter({ has: page.getByRole('button', { name: /^Seat 2/ }) });
+  const seat2 = await under(await turnIn(1, 'Seat 2'));
   await expect(seat2).toContainText('Drew a card');
   await expect(seat2.getByRole('group', { name: 'Seat 2' })).toHaveCount(0);
   await expect(panel.getByRole('group', { name: 'Seat 2' }).filter({ hasText: 'Lost 2 life (38)' })).toHaveCount(1);

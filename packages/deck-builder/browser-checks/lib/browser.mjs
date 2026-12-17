@@ -74,7 +74,7 @@ export const VIEWPORTS = {
 
 /**
  * Runs in the page before any app script: frozen Date, seeded Math.random,
- * layout-shift tally, and held long timers.
+ * and held long timers.
  *
  * Long timers (3 s or more: toasts, delayed hints) would otherwise fire
  * whenever wall-clock time says, so a toast could be in one run's screenshot
@@ -128,12 +128,6 @@ function initScript(frozenNow) {
     }
   };
   window.__uxShot = () => { generation++; };
-  window.__uxShift = 0;
-  try {
-    new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) if (!e.hadRecentInput) window.__uxShift += e.value;
-    }).observe({ type: "layout-shift", buffered: true });
-  } catch { /* not supported: reported as 0 */ }
 }
 
 /** A fresh browser context for one capture. */
