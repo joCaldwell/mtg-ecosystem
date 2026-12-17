@@ -13,6 +13,8 @@ const PROSPER: &str = record!("1e9b0fd6-5aae-401a-8df5-d94ce6442696");
 const PIA_NALAAR: &str = record!("65d4ebdb-8757-4e5e-9411-d78597e20d57");
 const RECKLESS_IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
 const ISOCHRON_SCEPTER: &str = record!("ddd649f4-dbaf-48ec-8ff7-95581257772d");
+const TILLER_ENGINE: &str = record!("62f6baba-da3b-45b8-a3c1-efb75763cca8");
+const DWARVEN_MINE: &str = record!("74ed0bd3-ac31-41a4-8220-d8e7c8c1c437");
 
 fn resolve(g: &mut Game, pick: ObjectId) {
     for _ in 0..64 {
@@ -113,4 +115,21 @@ fn land_plays_vs_put_and_exile_cards_vs_cast_copies() {
     resolve(&mut g, imprint);
     assert_restorable(&g);
     check(&g, "tok 0:Treasure Token=2; tok 0:Thopter Token=3");
+}
+
+/// CR 110.5b, 603.6a: an entry trigger reads the status the permanent entered with.
+#[test]
+fn entry_status_is_read_as_the_permanent_enters() {
+    // Entered tapped: Tiller Engine untaps the Mine, whose own "enters untapped" stays silent.
+    let mut g = setup(
+        &[TILLER_ENGINE, DWARVEN_MINE],
+        "any; 0B Tiller Engine; 0B Mountain*2; 0H Dwarven Mine; libs Mountain*8",
+    );
+    exec(&mut g, "land 3; chk tap 3=y; mode 0; chk stack=1; recover; settle; chk tap 3=n; chk tok 0=0");
+    // Entered untapped: only the Mine's own ability triggers.
+    let mut g = setup(
+        &[TILLER_ENGINE, DWARVEN_MINE],
+        "any; 0B Tiller Engine; 0B Mountain*3; 0H Dwarven Mine; libs Mountain*8",
+    );
+    exec(&mut g, "land 4; chk tap 4=n; chk stack=1; settle; chk tok 0=1");
 }

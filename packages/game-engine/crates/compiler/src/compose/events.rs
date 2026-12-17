@@ -587,8 +587,19 @@ pub(super) fn pattern(
     // CR 603.2c, 603.6c, 509.3a: one alternative of an any-of event, read
     // as the object event the alternatives share.
     let alternative = |event: &ast::Trigger| -> Result<Option<(Kind, Pred)>, Failure> {
+        let mut status = None;
         let (kind, what) = match event {
-            T::Enters(enters) if only(event, &["what", "from"]) => {
+            T::Enters(enters)
+                if only(event, &["what", "from", "tapped", "untapped"])
+                    && !(enters.tapped.is_some() && enters.untapped.is_some()) =>
+            {
+                // CR 110.5b, 603.6a: "enters tapped" and "enters untapped"
+                // read the entrant's status in the facts its entry is
+                // matched on, so a later tap or untap changes neither.
+                status = enters
+                    .tapped
+                    .map(|_| Atom::Tapped)
+                    .or(enters.untapped.map(|_| Atom::Untapped));
                 let from = match enters.from.as_deref() {
                     None => None,
                     Some(zone) => {
@@ -644,7 +655,9 @@ pub(super) fn pattern(
             }
             _ => return Ok(None),
         };
-        Ok(Some((kind, subject(card, what)?)))
+        let mut object = subject(card, what)?;
+        object.0.extend(status);
+        Ok(Some((kind, object)))
     };
     let single = |event: &ast::Trigger| -> Result<Option<EventPattern>, Failure> {
         Ok(alternative(event)?.map(|(kind, object)| kind.event(object)))
@@ -1158,6 +1171,17 @@ pub(super) fn pattern(
         T::AnyOf(any) => tiers(None, Err(unbound()), &|| {
             if !only(trigger, &["events"]) || any.events.len() < 2 {
                 return Ok(None);
+            }
+            // An entry status beside another event is not read yet.
+            for (index, event) in any.events.iter().enumerate() {
+                if let T::Enters(enters) = event
+                    && (enters.tapped.is_some() || enters.untapped.is_some())
+                {
+                    let field = if enters.tapped.is_some() { "tapped" } else { "untapped" };
+                    let mut failure = trigger_field(event.tag(), field);
+                    failure.path = format!("abilities.trigger.events[{index}].{}", failure.path);
+                    return Err(failure);
+                }
             }
             // Same-kind object alternatives are one predicate, preserving a
             // scalar subject and the exact role of that primitive event.
