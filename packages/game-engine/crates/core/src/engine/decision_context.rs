@@ -1200,7 +1200,11 @@ fn candidate_label(
                 CounterKind::PlusOnePlusOne => "+1/+1".into(),
                 CounterKind::MinusOneMinusOne => "-1/-1".into(),
                 CounterKind::Named { name } => name.clone(),
-                CounterKind::Keyword { keyword } => format!("{keyword:?}"),
+                CounterKind::Keyword { keyword } => {
+                    let mut name = wording::keyword_name(keyword);
+                    name[..1].make_ascii_uppercase();
+                    name
+                }
                 _ => format!("{counter:?}"),
             }
         }

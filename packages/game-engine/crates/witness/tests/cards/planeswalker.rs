@@ -215,7 +215,7 @@ fn command_zone_emblems() {
     mtg_witness::run(
         &[ELSPETH],
         "0B Elspeth, Sun's Champion; 0B Grizzly Bears",
-        "use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; use 0.2",
+        "chk can_act 0.0=+1: Create tokens=-; use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; use 0.2",
         "zone 0=G0; pt 1=4/4; has_kw 1=Flying",
     );
     // CR 903.3a, 113.6n: "can be your commander" works only in deck

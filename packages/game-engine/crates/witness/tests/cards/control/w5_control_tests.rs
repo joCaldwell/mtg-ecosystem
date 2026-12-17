@@ -7,6 +7,7 @@ const TOMB_BLADE: &str = record!("c857de66-f4e0-4e97-ad01-fac623af8225");
 const QUICKLING: &str = record!("109899e1-abd7-4582-8b67-b0852755bf75");
 const COMPULSIVE_RESEARCH: &str = record!("f947808c-a1cc-41ea-9d06-e1279a0da527");
 const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
+const ASHNODS_ALTAR: &str = record!("4d18bcba-a346-445e-a182-6cc30b7e066d");
 
 #[test]
 fn optional_triggers_unless_pays_and_conditional_replacements() {
@@ -42,6 +43,43 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
                 ),
             );
         }
+    }
+
+    // CR 605.3a, 608.2g: Ashnod's Altar's mana paying the trigger reads under it,
+    // its sacrifice marked (CR 701.21a); made to cast a spell, it reads `other`.
+    let mut g = setup(
+        &[ASHNODS_ALTAR],
+        "life 0=20; life 1=20; 0H Grizzly Bears; 0B Forest*2; 1B Rhystic Study; 0B Ashnod's Altar; 0B Grizzly Bears; libs Forest*4",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=2 prio; to_choice; restore; recover; flag y",
+    );
+    let paid = g.capture_table_events(|g| exec(g, "mana 4; pickc 5; recover; pay; settle_stack"));
+    let mut g = setup(
+        &[ASHNODS_ALTAR],
+        "0H Grizzly Bears; 0B Forest; 0B Ashnod's Altar; 0B Grizzly Bears",
+    );
+    let cast = g.capture_table_events(|g| exec(g, "cast 0; mana 2; pickc 3; pay 1"));
+    for (paid, cast) in paid.iter().zip(&cast) {
+        use {VisibleBatchCause::*, VisibleTableEvent::*};
+        assert!(
+            matches!(&paid[..], [Batch { cause: Resolution { stack } }, Moved { sacrificed: true, .. }, Departed { handle, .. }, ..] if stack == handle),
+            "{paid:?}"
+        );
+        assert!(
+            matches!(
+                &cast[1..],
+                [
+                    Batch { cause: Other },
+                    Moved {
+                        sacrificed: true,
+                        ..
+                    }
+                ]
+            ),
+            "{cast:?}"
+        );
     }
 
     // Soul's Attendant: gains 1 life only when accepted.

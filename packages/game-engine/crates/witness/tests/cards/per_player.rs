@@ -226,7 +226,7 @@ fn named_player_cards_and_permanents() {
             "the chosen opponent picks after the target returns",
             &[skullwinder],
             "0H Skullwinder; 0B Forest*3; 0G Plains; 1G Island; 2G Mountain; 2G Forest",
-            "cast 0; pay 1,2,3; choice; t 4; choice; chk zone 4=H0; pickp 2; choice; recover; chk reason=2:ResolveCardChoice; chk offer_objs=6,7; pickc 7; settle",
+            "cast 0; pay 1,2,3; choice; t 4; choice; chk zone 4=H0; pickp 2; choice; recover; chk reason=2:ResolveCardChoice; chk prompt 2=Return a card from graveyard to hand; chk offer_objs=6,7; pickc 7; settle",
             "zone 7=H2; zone 6=G2; zone 5=G1",
         ),
         (

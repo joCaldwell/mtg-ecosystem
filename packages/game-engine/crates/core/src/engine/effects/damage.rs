@@ -108,9 +108,9 @@ impl RulesTxn {
         damage_offer(self, tx)
     }
 
-    /// One effect applies without a choice, except that a CR 615.7 shield
-    /// offered for several simultaneous events lets the recipient choose
-    /// which damage it prevents.
+    /// One effect, or only protections, apply without a choice, except that
+    /// a CR 615.7 shield offered for several simultaneous events lets the
+    /// recipient choose which damage it prevents.
     #[inline]
     pub(in crate::engine) fn automatic_damage_pair(&self, pairs: &[DamageEffectCandidate]) -> bool {
         automatic_damage_pair(self, pairs)
@@ -601,6 +601,24 @@ fn automatic_damage_pair(txn: &RulesTxn, pairs: &[DamageEffectCandidate]) -> boo
     let Some(first) = pairs.first() else {
         return false;
     };
+    // CR 616.1, 702.16e: when every offered effect is a protection, each
+    // prevents the same whole hit, so the order changes nothing; the first
+    // in offer order applies. An offered pair already matches its hit.
+    let protection = |pair: &DamageEffectCandidate| match pair.effect {
+        EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::IntrinsicProtectionFromQuality { .. }
+        | EffectKey::IntrinsicProtectionFromEverything { .. } => true,
+        EffectKey::Resolved { id } => txn
+            .state
+            .rules
+            .effects
+            .iter()
+            .any(|e| e.id == id && matches!(e.kind, ResolvedEffectKind::PlayerKeywords { .. })),
+        _ => false,
+    };
+    if pairs.iter().all(protection) {
+        return true;
+    }
     let shield = match first.effect {
         EffectKey::Resolved { id } => txn.state.rules.effects.iter().any(|e| {
             e.id == id

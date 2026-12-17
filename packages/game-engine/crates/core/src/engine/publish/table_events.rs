@@ -12,8 +12,15 @@ pub struct TableEvents {
 /// A beat with the cause of the batch it settled in. A beat pushed outside
 /// [`TableEvents::settled`] has none: its event stands on its own.
 pub(in crate::engine) struct Queued {
-    cause: Option<Arc<BatchCause>>,
+    cause: Option<Arc<Settled>>,
     beat: Beat,
+}
+
+/// A batch's cause and, for mana made while a resolving object asks for a
+/// payment, that object (CR 605.3a, 608.2g). Never saved.
+struct Settled {
+    cause: BatchCause,
+    paid_for: Option<StackId>,
 }
 
 pub(in crate::engine) enum Exit {
@@ -31,7 +38,7 @@ pub(in crate::engine) enum Beat {
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId, Option<String>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
-    /// The last field holds the seats shown the card as it moved.
+    /// The seats shown the card as it moved, then whether it was sacrificed.
     Move(
         Zone,
         Zone,
@@ -39,6 +46,7 @@ pub(in crate::engine) enum Beat {
         ObjectId,
         Option<ZoneRedirect>,
         [bool; 4],
+        bool,
     ),
     Token(PlayerId, ObjectId),
     Counters(CounterChange),
@@ -146,7 +154,23 @@ impl TableEvents {
         occurrences: &[OccurrenceResult],
         actuals: &[Vec<Actual>],
     ) {
-        let batch = Arc::new(cause.clone());
+        // CR 605.3a, 608.2g: mana made for a resolving object's payment,
+        // read from the payment its mana ability resumes.
+        let paid_for = matches!(
+            cause,
+            BatchCause::ManaActivation { .. } | BatchCause::TriggeredMana { .. }
+        )
+        .then(|| {
+            frame::retained_effect_frame(&before.state.rules.frames, &before.state.rules.frame)
+        })
+        .and_then(|frame| match frame {
+            Frame::ResolutionPayment { frame, .. } => Some(frame.stack_id),
+            _ => None,
+        });
+        let batch = Arc::new(Settled {
+            cause: cause.clone(),
+            paid_for,
+        });
         let mut push = |beat| {
             let cause = Some(Arc::clone(&batch));
             self.pending.push(Queued { cause, beat });
@@ -258,6 +282,11 @@ impl TableEvents {
                     push(Beat::Draw(*player));
                     continue;
                 }
+                // CR 701.21a: the sacrifice and its move share one member.
+                let sacrificed = matches!(
+                    actual.facet(FacetKind::ZoneAction),
+                    Some(Facet::ZoneAction(ZoneAction::Sacrifice { .. }))
+                );
                 for facet in &actual.facets {
                     let beat = match facet {
                         Facet::LeftGame {
@@ -305,6 +334,7 @@ impl TableEvents {
                                 m.successor,
                                 m.redirect.clone(),
                                 shown(m),
+                                sacrificed,
                             )
                         }
                         Facet::Created { creator, .. } => {
@@ -443,8 +473,8 @@ impl Queued {
         events: &mut Vec<Event>,
         marked: &mut Option<VisibleBatchCause>,
     ) {
-        let project = |cause: &BatchCause| {
-            visible_cause(cause, |id| {
+        let project = |settled: &Settled| {
+            visible_cause(&settled.cause, settled.paid_for, |id| {
                 let old = before.stack_handle_for(seat, id);
                 old.or_else(|_| after.stack_handle_for(seat, id)).ok()
             })
@@ -495,10 +525,16 @@ impl Queued {
 /// object; a cause without one is `Other`, never a missing or wrong link.
 fn visible_cause(
     cause: &BatchCause,
+    paid_for: Option<StackId>,
     stack: impl Fn(StackId) -> Option<StackHandle>,
 ) -> VisibleBatchCause {
     use VisibleBatchCause as Cause;
     match *cause {
+        BatchCause::ManaActivation { .. } | BatchCause::TriggeredMana { .. }
+            if let Some(stack_id) = paid_for =>
+        {
+            stack(stack_id).map_or(Cause::Other, |stack| Cause::Resolution { stack })
+        }
         BatchCause::Instruction { stack_id, .. }
         | BatchCause::InstructionDraw { stack_id, .. }
         | BatchCause::SpellCompletion { stack_id, .. } => {
@@ -580,7 +616,7 @@ impl Beat {
                     .filter(|_| !destination.is_some_and(hidden))
                     .and_then(new),
             },
-            Self::Move(from, to, prev, next, ref redirect, shown) => {
+            Self::Move(from, to, prev, next, ref redirect, shown, sacrificed) => {
                 let previous = old(prev).filter(|_| !hidden(from));
                 let successor = new(next).filter(|_| !hidden(to));
                 // The card that moved, read where it has left, so a face-down
@@ -599,6 +635,7 @@ impl Beat {
                     previous,
                     successor,
                     oracle_id,
+                    sacrificed,
                     replaced: redirect.as_ref().map(|r| VisibleMoveReplacement {
                         proposed: r.proposed_destination,
                         by: r

@@ -9,6 +9,7 @@ mod chosen_sacrifice;
 mod options;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
+pub(in crate::engine) use options::rider_effect;
 mod query;
 mod resolve;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
