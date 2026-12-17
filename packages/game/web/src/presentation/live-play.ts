@@ -210,13 +210,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const goaders = object.designations?.goaders.map(name) ?? [];
     const shown = facesOf(object, printed, images);
     // The current types, only where they differ from the face's type line
-    // (less its supertypes, which core does not restate here). Art prints
+    // (less its supertypes, of which only a lost Legendary is said). Art prints
     // the copied card's own line, without what a copy's exceptions changed.
     const types = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
       ? `${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
     const line = shown.face.image && object.copy_exceptions?.length ? faceOf({ ...object, copy_exceptions: [] }, printed, images).typeLine : shown.face.typeLine;
-    const now = types && types.toLowerCase() !== line?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase()
-      ? `Now: ${types}` : null;
+    const unlegendary = !c?.legendary && /\bLegendary\b/.test(line ?? '');
+    const now = types && (unlegendary || types.toLowerCase() !== line?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase())
+      ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${types}` : null;
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
@@ -584,8 +585,8 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const set = object.copy_exceptions?.flatMap((e) => e.exception === 'colors' ? [e.colors] : [])[0];
   const recolored = set ? c?.colors ?? set : [];
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
-    // A token names its front face; turned over, it is the face shown.
-    name: own && object.token && object.token.name !== faces?.front_name ? object.token.name : f.name,
+    // The host's token name is not the copied face's once it turns over or copies something else.
+    name: f.name,
     image: f.image_url ? images(f.image_url, object.zone.zone) : null,
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them, mana cost included.
@@ -597,7 +598,7 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
     ...(own && recolored.length ? { colors: recolored } : {}),
   });
   const tokenText = object.token ? keywordText(object.token.keywords) : null;
-  if (!face || !card) return { face: { name: object.token?.name ?? active ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };
+  if (!face || !card) return { face: { name: active ?? object.token?.name ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };
   // Only a card core gives a face pair has another face to turn to; a copy
   // of one half of a split spell has only that half (CR 707.10).
   const at = card.faces.indexOf(face);

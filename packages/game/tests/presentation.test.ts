@@ -281,8 +281,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(surf.status === 'supported' && surf.control.kind === 'quantity' && surf.control.subject?.label === 'Card A');
   // X beside its own cost: the spell's, or the ability's (Chatterfang, Squirrel General).
   const ability = { kind: 'activated', oracle_id: '', text: '{B}, Sacrifice X Squirrels: Target creature gets +X/-X until end of turn.' } as const;
-  assert.deepEqual([xCost({ ...ability, kind: 'spell' }, '{X}{R}'), xCost(ability, '{2}{G}'), xCost({ ...ability, text: 'Cycling {X}{U} ({X}{U}, Discard this card: Draw a card.)' }, null)],
-    ['{X}{R}', '{B}, Sacrifice X Squirrels', null]);
+  assert.deepEqual([xCost({ ...ability, kind: 'spell' }, '{X}{R}'), xCost({ ...ability, kind: 'spell' }, '{2}{B}'), xCost(ability, '{2}{G}'), xCost({ ...ability, text: 'Cycling {X}{U} ({X}{U}, Discard this card: Draw a card.)' }, null)],
+    ['{X}{R}', null, '{B}, Sacrifice X Squirrels', null]);
   const imaged = metadata.cards.find(c => c.faces.length === 1 && c.faces[0]!.image_url)!;
   assert.equal(printedSources(metadata).get(imaged.oracle_id)?.image, null);
   const twoFace: (typeof metadata.cards)[number] = { ...imaged, oracle_id: 'synthetic-two-face', faces: [imaged.faces[0]!, { ...imaged.faces[0]!, face_index: 1 }] };
