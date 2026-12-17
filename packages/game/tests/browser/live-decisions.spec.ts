@@ -94,6 +94,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
       verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Choose',
       // As core does: the six searched cards are one oracle card and face.
+      ...(mode === 'replace' ? { source: { ability: 0, kind: 'effect', object: hand[i + 1]!.handle, oracle_id: hand[i + 1]!.oracle_id!, text: 'If one or more artifact tokens would be created under your control, those tokens plus an additional 1/1 colorless Thopter artifact creature token with flying are created instead. '.repeat(2) } } : {}),
       ...(mode === 'search' ? { group: { first: 0, count: request.candidates.length } } : {}),
     })),
   };
@@ -692,11 +693,14 @@ test('a target only on the stack is chosen on the stage, never opening the stack
   await expect(peek).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('which replacement applies first is chosen on the stage, which Esc sets aside at once', async ({ page }) => {
+test('which replacement applies first is chosen on the stage, its words whole, which Esc sets aside at once', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
   const proof = await host(page, 'replace');
   await expect(page.locator('[data-stage-card]')).toHaveCount(2);
-  // Each card's own text and the note under it show whole.
-  expect(await page.locator('[data-stage-card] [data-play-rules], [data-stage-note] *').evaluateAll((all) => all.filter((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflow !== 'visible').length)).toBe(0);
+  // Each card's text and the long note under it show whole, above the bar.
+  const cut = () => page.locator('[data-stage-card], [data-stage-card] *').evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().bottom > e.closest('[data-open]')!.getBoundingClientRect().bottom + 1
+    || getComputedStyle(e).overflow !== 'visible' && e.scrollHeight > e.clientHeight).length);
+  await expect.poll(cut).toBe(0);
   // The sources sit on another seat's board, yet the first Esc from a card sets the stage aside.
   await page.locator('[data-stage-card] [data-face]').first().focus();
   await page.keyboard.press('Escape');
