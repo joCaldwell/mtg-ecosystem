@@ -384,7 +384,8 @@ pub(crate) fn names_cost(node: &ast::ObjectRef) -> bool {
 /// An own-cast body that reads that spell needs an exact stack binding, as
 /// "copy this spell" has (CR 707.10, `rules/verbs/copy_spell.rs`). A
 /// reference scoped to a quoted ability names the object that has that
-/// ability, not this spell (CR 113.10a, 201.5a).
+/// ability, not this spell (CR 113.7). The card's own name there is
+/// unscoped: it names this spell (CR 201.5a), so it is refused.
 pub(crate) fn effects_read_cast_source() -> bool {
     BLOCK.with(|block| {
         block.borrow().as_ref().is_some_and(|table| {

@@ -155,6 +155,14 @@ fn require(ok: bool, what: &str) -> Result<(), KirError> {
     if ok { Ok(()) } else { Err(unread(what)) }
 }
 
+/// CR 601.2a, 113.7a: the source of an own-cast trigger is a spell, and the
+/// trigger may outlive it. The trigger's condition reader has no facts of a
+/// spell, so a condition about that source is refused. One about the cast
+/// itself ("if it was kicked") reads the turn's history instead.
+fn trigger_source(pattern: &EventPattern) -> Result<(), KirError> {
+    require(!pattern.casts_source(), "own_cast_source")
+}
+
 struct Checker<'a> {
     site: CondSite<'a>,
     vars: Vec<u32>,
@@ -208,7 +216,7 @@ impl Checker<'_> {
                 set: SetExpr::One {
                     object: Ref::Source,
                 },
-            } if matches!(self.site, CondSite::Trigger { .. }) => Ok(()),
+            } if let CondSite::Trigger { pattern } = self.site => trigger_source(pattern),
             Cond::Exists { set } => match (self.site, attached_to_source(set)) {
                 (CondSite::Static | CondSite::Rule { source: true }, Some(rest)) => self.set(&rest),
                 _ => self.set(set),
@@ -456,7 +464,8 @@ impl Checker<'_> {
                 Amount::UpkeepsInControl {
                     object: Ref::Source,
                     player,
-                } if matches!(self.site, CondSite::Trigger { .. }) => {
+                } if let CondSite::Trigger { pattern } = self.site => {
+                    trigger_source(pattern)?;
                     self.player(player)?;
                     return Ok(true);
                 }
@@ -614,7 +623,8 @@ impl Checker<'_> {
             // match the source may have left the battlefield.
             // CR 702.62b: and its own counters of one kind, read live in
             // the zone it functions in ("if this card is suspended").
-            (CondSite::Trigger { .. }, Ref::Source) => {
+            (CondSite::Trigger { pattern }, Ref::Source) => {
+                trigger_source(pattern)?;
                 let rest = Pred(
                     filter
                         .0
