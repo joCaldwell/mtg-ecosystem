@@ -1203,6 +1203,25 @@ pub(crate) fn instruction_of(step: &str) -> Option<usize> {
     })
 }
 
+/// CR 608.2c: "each player" performs the step that lowered to the
+/// instruction at `instruction`, still an instruction of its own.
+pub(crate) fn each_player_performs(instruction: usize) -> bool {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let Some(table) = block.as_ref() else {
+            return false;
+        };
+        let mut steps = table.lowered.iter().filter(|(_, at)| **at == instruction);
+        let (Some((step, _)), None) = (steps.next(), steps.next()) else {
+            return false;
+        };
+        table.nodes.values().any(|held| {
+            held.path.strip_prefix(step.as_str()) == Some("/who")
+                && matches!(held.node, Owned::Player(ast::PlayerRef::EachPlayer(_)))
+        })
+    })
+}
+
 /// The program instruction of the account's step that encloses `path`, a
 /// selection that step made ("/effects/0/steps/0/what"), while it is still
 /// an instruction of its own.

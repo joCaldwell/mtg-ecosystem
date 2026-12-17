@@ -212,16 +212,7 @@ pub(super) fn step_result(
         if movement_mention(object, kir::ResultZone::Exile).is_none() {
             return Ok(None);
         }
-        let base = instructions[start..]
-            .iter()
-            .rposition(|instruction| instruction.source_block() != cx.source_block)
-            .map_or(start, |index| start + index + 1);
-        base + producer(
-            instructions[base..]
-                .iter()
-                .map(|Instruction::Kernel { node, .. }| node),
-            ResultFamily::Exile,
-        )?
+        exile_producer(cx)?
     } else {
         index
     };
@@ -264,6 +255,64 @@ pub(super) fn step_result(
         },
     };
     Ok(Some((set, produced.slot)))
+}
+
+/// The one earlier instruction of this block that exiled cards.
+fn exile_producer(cx: &StepCx<'_>) -> Result<usize, Failure> {
+    let instructions = &cx.program.instructions;
+    let start = cx.floor.instructions;
+    let base = instructions[start..]
+        .iter()
+        .rposition(|instruction| instruction.source_block() != cx.source_block)
+        .map_or(start, |index| start + index + 1);
+    Ok(base
+        + producer(
+            instructions[base..]
+                .iter()
+                .map(|Instruction::Kernel { node, .. }| node),
+            ResultFamily::Exile,
+        )?)
+}
+
+/// CR 406.2, 608.2c: "each player puts ... all cards they exiled this way":
+/// the cards still in exile that this block's one exile moved there, when
+/// "they" names `who` and that exile was "each player" exiling their own
+/// cards. `None` when `filter` is not that mention.
+pub(super) fn exiled_by_each(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<SetExpr>, Failure> {
+    use ast::ObjectRelationEventResultEvent::Exile;
+    use ast::ObjectRelationEventResultScope::ThisWay;
+
+    let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref() else {
+        return Ok(None);
+    };
+    let (Exile, ThisWay, Some(they), None) = (
+        relation.event,
+        relation.scope,
+        relation.who.as_deref(),
+        &relation.period,
+    ) else {
+        return Ok(None);
+    };
+    let same = matches!(who, ast::PlayerRef::EachPlayer(_))
+        && crate::references::player(they)
+            .zip(crate::references::player_path(who))
+            .is_some_and(|(they, who)| they.names_member(&who));
+    if !same || present_fields(filter) != ["cls", "relation"] {
+        return Err(operand("result", "qualified_event_result"));
+    }
+    let index = exile_producer(cx)?;
+    if !crate::references::each_player_performs(index) || !claim(cx, index) {
+        return Err(operand("result", "qualified_event_result"));
+    }
+    Ok(Some(SetExpr::LiveResult {
+        step: 0,
+        zone: kir::ResultZone::Exile,
+        filter: kir::Pred::default(),
+    }))
 }
 
 /// CR 400.7j, 608.2c: a permanent named by the block account, even

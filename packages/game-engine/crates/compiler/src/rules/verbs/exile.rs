@@ -85,8 +85,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let mover = if let Some(who) = who {
         let player = pilot_player(cx, who)?;
-        if !(player.is_target() || player.is_event_player())
-            || !referent::mover_matches(cx, who, &player, what)?
+        // CR 101.4, 406.2: all the players' cards are exiled in one event.
+        // Only graveyards: `exiled_by_each` relies on each player owning what
+        // they exile.
+        if !referent::each_graveyard(who, what)
+            && (!(player.is_target() || player.is_event_player())
+                || !referent::mover_matches(cx, who, &player, what)?)
         {
             return Err(step("exile", "mover"));
         }
