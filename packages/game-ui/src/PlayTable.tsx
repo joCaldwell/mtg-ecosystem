@@ -386,6 +386,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     observer.observe(element, { box: 'border-box' });
     return () => observer.disconnect();
   }, [prompted]);
+  // The row eases to a bar's new height (a second row, a tray), so the board
+  // above slides and resizes to fit rather than snapping.
+  const promptRow = useEase(prompted ? promptHeight : 0);
   // Every player has a chip in the band, the viewer's among them, in an order
   // that never changes: showing another seat's board only marks its chip.
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
@@ -434,15 +437,16 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const split = candidateSplit(adapter);
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
-      prompt: prompted ? promptHeight : 0, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
-  }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows, peeking, tableWidth]);
+      prompt: promptRow, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
+  }, [box, model, adapter, opening, seats, shownSeat, promptRow, settings.rows, peeking, tableWidth]);
   const plain = usePlainSeats(band, seats.map(({ seat }, i) => {
     const offer = adapter.candidate?.(seat.id);
     return [seat.id, offer?.short ?? offer?.label ?? '', fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : candidateCount(seat.cards, adapter) + pileCandidates(seat.piles, adapter)].join(':');
   }).join());
-  const sizing = (fit ? {
-    '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
-  } : {}) as CSSProperties;
+  const sizing = {
+    ...fit ? { '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px` } : {},
+    ...promptRow ? { '--game-prompt-row': `${promptRow}px` } : {},
+  } as CSSProperties;
 
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
   // The preview has one home, the field's top right beside the rail, at one
@@ -1128,6 +1132,30 @@ function useSlide(lane: { readonly current: HTMLElement | null }, order: string)
     }
   });
 }
+
+/** `target`, reached over EASE_MS when it changes from one height to another;
+ * at once when either is 0 (the row comes or goes) or motion is reduced. */
+function useEase(target: number): number {
+  const [value, setValue] = useState(target);
+  const now = useRef(target);
+  useLayoutEffect(() => {
+    const from = now.current;
+    if (from === target) return;
+    const set = (to: number) => { now.current = to; setValue(to); };
+    if (!from || !target || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) { set(target); return; }
+    let frame = 0, start: number | null = null;
+    const step = (time: number) => {
+      start ??= time;
+      const t = Math.min(1, (time - start) / EASE_MS);
+      set(t < 1 ? from + (target - from) * (1 - (1 - t) ** 3) : target);
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [target]);
+  return value;
+}
+const EASE_MS = 200;
 
 /** A rail stack's label and count, above its cards. */
 function StackHead({ label, count }: { label: string; count: number }) {
