@@ -18,10 +18,12 @@ export const ART_GRACE_MS = 250;
 type ArtPriority = 'high' | 'auto' | 'low';
 
 /** Whether a face shows as text: text cards are on, it has no image, or its
- * image failed, which the PlayFaceView given `onFail` reports. */
-export function useTextFace() {
+ * image failed, which the PlayFaceView given `onFail` reports. A failed image
+ * is asked for again once text cards are switched or a lone card's `image` changes. */
+export function useTextFace(image?: string | null) {
   const { settings } = usePlay();
   const [failed, setFailed] = useState<readonly string[]>([]);
+  useEffect(() => setFailed((was) => was.length ? [] : was), [settings.textCards, image]);
   return {
     textFace: (face: PlayFace) => settings.textCards || !face.image || failed.includes(face.image),
     onFail: useCallback((src: string) => setFailed((was) => was.includes(src) ? was : [...was, src]), []),
@@ -224,7 +226,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // A battlefield card takes drops where the host asks for them, such as a
   // blocker dropped on the attacker it blocks.
   const drop = useDrop({ zone, card: card.id }, false, false, size === 'field' && zone === 'battlefield' && !!play.adapter.cardDrops);
-  const { textFace, onFail } = useTextFace(), showText = textFace(card.face);
+  const { textFace, onFail } = useTextFace(card.face.image), showText = textFace(card.face);
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
   // The host's own menu on a stack object replaces the card menu there.
   const stackMenu = zone === play.stackZone && (play.adapter.stackMenu?.has(card.id) ?? false);
