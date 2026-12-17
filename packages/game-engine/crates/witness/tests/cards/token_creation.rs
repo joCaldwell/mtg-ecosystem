@@ -369,12 +369,34 @@ const NINJA_OF_THE_DEEP_HOURS: &str = record!("1f3c2b00-0000-4ae1-9650-9553accac
 /// the same player. It deals the only combat damage, and its trigger draws.
 #[test]
 fn ninjutsu_swaps_in_for_an_unblocked_attacker() {
-    run(
-        &[BEARS, NINJA_OF_THE_DEEP_HOURS],
-        "any; 0B Grizzly Bears; 0H Ninja of the Deep Hours; 0B Island*2",
-        "atk 0->1; blk -; act 1; pay 2,3; req; pickc 0; restore; settle; chk tap 1=y; to_choice; opt y; to PostcombatMain",
-        "zone 0=H0; zone 1=B; hand 0=2; life 1=38",
-    );
+    // CR 903.9b, 702.84a: restore the paid return while ninjutsu waits on the stack.
+    let zombie = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
+    for (card, attacker, prepare, redirect, result) in [
+        (BEARS, "0B Grizzly Bears", "", "", "zone 0=H0; hand 0=2"),
+        (
+            BEARS,
+            "0B! Grizzly Bears",
+            "",
+            "pick 0; flag cmd;",
+            "zone 0=C0; hand 0=1",
+        ),
+        (
+            zombie,
+            "0G Dregscape Zombie",
+            "act 0; pay 4; settle;",
+            "",
+            "zone 0=E; hand 0=1",
+        ),
+    ] {
+        run(
+            &[card, NINJA_OF_THE_DEEP_HOURS],
+            &format!("any; {attacker}; 0H Ninja of the Deep Hours; 0B Island*2; 0B Swamp"),
+            &format!(
+                "{prepare} atk 0->1; blk -; act 1; pay 2,3; req; pickc 0; {redirect} req; chk stack=1; restore; settle; chk tap 1=y; to_choice; opt y; to PostcombatMain"
+            ),
+            &format!("{result}; zone 1=B; life 1=38"),
+        );
+    }
 }
 
 const KAALIA: &str = record!("cb8d80c9-ed58-4f2d-aa8c-c383370c7f1a");
