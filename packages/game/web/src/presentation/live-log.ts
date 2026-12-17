@@ -35,6 +35,8 @@ export interface LiveLog {
   readonly rolled: number;
   /** Spells still being cast, by object handle: the zone each came from. */
   readonly casting: Readonly<Record<string, ZoneName | null>>;
+  /** Abilities on the stack, by the name their own line gave them, or the first view that showed them. */
+  readonly called: ReadonlyMap<string, LogPart>;
   /** Each turn's owner, as the views showed it. */
   readonly owners: Readonly<Record<number, number>>;
   readonly entries: readonly LogEntry[];
@@ -50,7 +52,7 @@ const MAX_ENTRIES = 3000;
  * A view without events (a gap) can span any number of moves, so none is
  * read from it (`advance`). */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
-  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, owners: {}, entries: [], open: null };
+  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), owners: {}, entries: [], open: null };
   for (const { cursor, observation, events } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
     next = advance(next, cursor, observation.view, events);
@@ -93,8 +95,10 @@ class Lines {
   readonly #unordered: ReadonlySet<number>;
   readonly #apnap: (player: number) => number;
   readonly #apnapEarlier: (player: number) => number;
-  constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = [], before: View | null = null, open: Resolving | null = null) {
-    this.now = now; this.earlier = earlier;
+  /** Abilities by the name their own line gave them, this view's added. */
+  readonly called: Map<string, LogPart>;
+  constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = [], before: View | null = null, open: Resolving | null = null, called: LiveLog['called'] = new Map()) {
+    this.now = now; this.earlier = earlier; this.called = new Map(called);
     // A line from the earlier turn orders from that turn's active player.
     this.#apnap = apnap(view);
     this.#apnapEarlier = before && earlier !== now ? apnap(before) : this.#apnap;
@@ -194,7 +198,7 @@ const whereabouts = (v: View) => JSON.stringify([v.objects.flatMap((o) => (o.zon
 
 function advance(log: LiveLog, cursor: string, view: View, sent: readonly VisibleTableEvent[] | undefined): LiveLog {
   const before = log.view, events = sent ?? [];
-  const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view), view, events, before, log.open);
+  const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view), view, events, before, log.open, log.called);
   let { since, rolled, casting } = log;
   if (!before) {
     // The opening is cumulative, so a view in it replays it whole; a view
@@ -228,11 +232,15 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
       }
     }
   }
-  const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name: rowName })
+  const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name: (row, at) => lines.called.get(row.handle ?? '') ?? rowName(row, at) })
     : { entries: placed.length ? [...log.entries, ...placed.map((p) => p.entry).reduce(alike, [])] : log.entries, open: missed(log.open, view) };
   const entries = filed.entries.length > MAX_ENTRIES ? filed.entries.slice(-MAX_ENTRIES) : filed.entries;
   const owners = view.setup || log.owners[view.turn.number] === view.turn_owner ? log.owners : { ...log.owners, [view.turn.number]: view.turn_owner };
-  return { scope: log.scope, cursor, view, since, rolled, casting, owners, entries, open: filed.open };
+  const called = new Map(view.stack.flatMap((row) => {
+    const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
+    return name ? [[row.handle!, name] as const] : [];
+  }));
+  return { scope: log.scope, cursor, view, since, rolled, casting, called, owners, entries, open: filed.open };
 }
 
 /** While a vote is open its record is last, even on a fresh resume. */
@@ -642,6 +650,7 @@ const rowName = (row: StackIdentity, view: View) => { const objects = new Map(vi
 
 function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefined): void {
   const trigger = entry.triggered?.ability;
+  if (entry.handle && name) lines.called.set(entry.handle, name);
   if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry)]).pushes = entry.handle ?? undefined;
   else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`]);
   else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`]);
@@ -655,6 +664,8 @@ function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefin
 function departures(lines: Lines, prior: PreviousStack, events: readonly VisibleTableEvent[], was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, casting: LiveLog['casting']): Set<string> {
   const named = new Set<string>();
   const pushes = new Map<string, { entry: Pushed; at: number }>();
+  // An ability keeps the name it went on the stack under, though its source turned over since.
+  const nameOf = (entry: StackIdentity | undefined) => lines.called.get(entry?.handle ?? '') ?? (entry?.spell ? stackName(entry, was, now) : stackName(entry, now, was));
   for (const [i, e] of events.entries()) {
     if (e.kind === 'pushed') pushes.set(e.handle, { entry: e, at: i });
     if (e.kind !== 'departed' || e.outcome.result === 'withdrawn') continue;
@@ -663,7 +674,7 @@ function departures(lines: Lines, prior: PreviousStack, events: readonly Visible
     const entry = previous ?? push?.entry;
     if (!entry) continue;
     const became = entry.spell && !previous ? ended(events, e.successor, now) : undefined;
-    const name = became ? { object: became } : stackName(entry, was, now);
+    const name = became ? { object: became } : nameOf(entry);
     // A copy made and gone between views was never seen.
     if (entry.spell && !name) continue;
     if (entry.spell) named.add(entry.spell);
@@ -679,7 +690,7 @@ function departures(lines: Lines, prior: PreviousStack, events: readonly Visible
     const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
     const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`] : [];
     const by = e.outcome.result === 'countered'
-      ? [' by ', stackName(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry, was, now) ?? 'An ability'] : [];
+      ? [' by ', nameOf(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry) ?? 'An ability'] : [];
     const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
     // A card's ability reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
     const kind = name && typeof name !== 'string' ? (entry.ability ? ' ability' : entry.triggered ? ' trigger' : '') : '';

@@ -77,8 +77,9 @@ test('a view change applies to the current view; a digest mismatch reads a full 
   const r = rig({ async resume() { return { ...structuredClone(original), next: resumes++ ? two : original.next }; },
     poll: async (_after, _signal, base) => { const page = pages.shift(); return page ? resolved(base, page) : new Promise<never>(() => {}); } });
   void r.controller.join('seat0');
-  const read = async () => { await new Promise(done => setTimeout(done, 20)); return r.controller.getSnapshot(); };
-  const first = await read();
+  // The digests are async: wait for the full view, not for a time.
+  for (const end = Date.now() + 5000; r.controller.getSnapshot().read?.next !== two && Date.now() < end;) await new Promise(setImmediate);
+  const first = r.controller.getSnapshot();
   assert.ok(resumes === 2 && first.read?.next === two && first.read.state.status === 'available');
   assert.deepEqual(first.read.state.observation, base);
   assert.deepEqual(first.trail.map(step => step.cursor), [original.next, one, two]);

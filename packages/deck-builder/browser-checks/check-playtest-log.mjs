@@ -1,7 +1,7 @@
 // Against a disposable fixture server (node serve.ts --port 8830): plays a
 // four-player game through the API, three turns then a long fourth with an
 // opponent's turn, and checks the Log panel. The drawer has no head, close
-// button or outline and its top meets the seat row's; past turns fold to
+// button or outline and stands 12px inside the seat band's top; past turns fold to
 // 40px rows with one label column, thumbnails (opponents' ringed, "+N" past
 // four) and one chevron edge; the current turn is open and follows the
 // newest entry under its stuck header; every line keeps the 24px rhythm,
@@ -150,18 +150,18 @@ assert.ok(view.session.log.length > normalLog);
 const stored = structuredClone(view.session.log);
 
 await openLog();
-// The drawer: no head, close button or outline; its top meets the seat row's.
+// The drawer: no head, close button or outline; a panel inset from the seat band, which runs to the table's edge.
 assert.equal(await drawer.getByRole('heading', { level: 2 }).count(), 0, 'no drawer title');
 assert.equal(await drawer.getByRole('button', { name: /^Close/ }).count(), 0, 'no close button');
 const box = await drawer.evaluate((el) => {
   const style = getComputedStyle(el), r = el.getBoundingClientRect();
   const seat = [...document.querySelectorAll('[data-play-seat], [data-seat]')].map((s) => s.closest('[class*="seats"]')).find(Boolean);
   const outlined = style.borderTopWidth !== '0px' && style.borderTopColor !== 'rgba(0, 0, 0, 0)';
-  return { outlined, top: r.top, right: innerWidth - r.right, seatTop: seat?.getBoundingClientRect().top ?? null };
+  return { outlined, top: r.top, right: innerWidth - r.right, seatTop: seat.getBoundingClientRect().top };
 });
 assert.equal(box.outlined, false, 'no visible border');
 assert.equal(box.right, 8);
-if (box.seatTop !== null) assert.ok(Math.abs(box.top - box.seatTop) <= 1, `drawer top ${box.top} meets the seat row ${box.seatTop}`);
+assert.equal(box.top - box.seatTop, 12, `drawer top ${box.top} inside the seat band ${box.seatTop}`);
 
 // Rows: one height, one label column, one chevron edge; the current turn open.
 const rows = await drawer.evaluate((el) => [...el.querySelectorAll('h3 button, [role="group"]:not([aria-label^="Opponent"])')]
