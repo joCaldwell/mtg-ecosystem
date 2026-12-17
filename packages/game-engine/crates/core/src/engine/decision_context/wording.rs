@@ -408,15 +408,16 @@ pub fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) ->
     format!("{}.", groups.join("; "))
 }
 
-/// CR 113.7a: a source that has left (it keeps no handle) is named by the
-/// printed card its published oracle id already shows this viewer, or by the
-/// token name `provenance` read when that id is empty (CR 111.4).
+/// CR 111.4: a token source keeps the name its stack row shows, which
+/// `entry_context` read. CR 113.7a: any other source that has left (it keeps
+/// no handle) is named by the printed card its published oracle id already
+/// shows this viewer.
 fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> Option<String> {
+    if !context.name.is_empty() {
+        return Some(context.name.clone());
+    }
     let source = context.source.as_ref()?;
     let Some(handle) = source.object.as_ref() else {
-        if !context.name.is_empty() {
-            return Some(context.name.clone());
-        }
         let card = txn
             .prepared
             .catalog

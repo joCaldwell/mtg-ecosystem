@@ -2524,6 +2524,33 @@ type StackIdentity<H, O, E> = (
     bool,
 );
 
+/// The published oracle id of a stack ability's source and, for a token
+/// source without one, its name; neither for a spell or a sourceless ability.
+pub(in crate::engine) fn stack_ability_source(
+    txn: &RulesTxn,
+    instance: &StackInstance,
+) -> Result<(Option<String>, Option<String>), String> {
+    let Some(source) = instance.source.filter(|_| !instance.kind.is_spell()) else {
+        return Ok((None, None));
+    };
+    let oracle_id = match instance.kind {
+        // CR 113.7a, 707.9a: a printed ability names the card whose values
+        // it was activated from, which a copy exception's ability is
+        // printed on.
+        StackKind::Activated {
+            ability: ActivatedAbilityIdentity::Printed { .. },
+            ..
+        } => txn
+            .key_oracle_id(instance.program_key()?)?
+            .unwrap_or_default(),
+        _ => txn.visible_ability_oracle_id(source)?.into(),
+    };
+    let name =
+        txn.visible_ability_source_name(&oracle_id, source, instance.source_facts.as_ref())?;
+    let name = name.map(str::to_owned);
+    Ok((Some(oracle_id), name))
+}
+
 /// CR 602.2a, 603.3: the viewer's stack identity is available before targets and costs are chosen.
 pub(super) fn stack_identity<
     H: for<'a> From<&'a HandleId<b's'>>,
@@ -2534,31 +2561,7 @@ pub(super) fn stack_identity<
     viewer: PlayerId,
     instance: &StackInstance,
 ) -> Result<StackIdentity<H, O, E>, String> {
-    // CR 113.7a, 707.9a: a printed activated ability names the card whose
-    // values it was activated from, which a copy exception's ability is
-    // printed on; any other ability names its source.
-    let oracle_id: Option<std::borrow::Cow<'_, str>> = match (&instance.kind, instance.source) {
-        (StackKind::Spell, _) | (_, None) => None,
-        (
-            StackKind::Activated {
-                ability: ActivatedAbilityIdentity::Printed { .. },
-                ..
-            },
-            _,
-        ) => Some(
-            txn.key_oracle_id(instance.program_key()?)?
-                .unwrap_or_default()
-                .into(),
-        ),
-        (_, Some(source)) => Some(txn.visible_ability_oracle_id(source)?.into()),
-    };
-    let source_name = match (&oracle_id, instance.source) {
-        (Some(oracle_id), Some(source)) => txn
-            .visible_ability_source_name(oracle_id, source, instance.source_facts.as_ref())?
-            .map(str::to_owned),
-        _ => None,
-    };
-    let oracle_id = oracle_id.map(std::borrow::Cow::into_owned);
+    let (oracle_id, source_name) = stack_ability_source(txn, instance)?;
     let (spell, ability, triggered) = match &instance.kind {
         StackKind::Spell => (
             Some(

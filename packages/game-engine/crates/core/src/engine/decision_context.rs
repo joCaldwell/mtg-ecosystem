@@ -1270,37 +1270,15 @@ fn candidate_label(
         ..CandidateLabel::default()
     }
 }
-/// A context from `source`, named at first as a token `object` that has left
-/// (CR 111.4); `wording::describe` keeps that name only when nothing else
-/// titles the decision.
-fn source_context(
-    txn: &RulesTxn,
-    source: DecisionSource,
-    object: ObjectId,
-    kept: Option<&ObjectBefore>,
-) -> DecisionContext {
-    let name = match source.object {
-        Some(_) => None,
-        None => txn
-            .visible_ability_source_name(&source.oracle_id, object, kept)
-            .ok()
-            .flatten(),
-    };
-    DecisionContext {
-        name: name.unwrap_or_default().into(),
-        source: Some(source),
-        ..Default::default()
-    }
-}
+/// The context of a decision `entry` asks for, named at first by its token
+/// source (CR 111.4) as its stack row names it; `wording::describe` keeps
+/// that name only when the decision has no subject of its own.
 fn entry_context(txn: &RulesTxn, viewer: PlayerId, entry: &StackInstance) -> DecisionContext {
-    match (txn.stack_description(viewer, entry), entry.source) {
-        (Some(source), Some(object)) => {
-            source_context(txn, source, object, entry.source_facts.as_ref())
-        }
-        (source, _) => DecisionContext {
-            source,
-            ..Default::default()
-        },
+    let named = publish::visibility::stack_ability_source(txn, entry);
+    DecisionContext {
+        name: named.ok().and_then(|(_, name)| name).unwrap_or_default(),
+        source: txn.stack_description(viewer, entry),
+        ..Default::default()
     }
 }
 fn provenance(
@@ -1316,7 +1294,10 @@ fn provenance(
         let (source_block, candidate) = txn.kernel_choice_context(task).ok()?;
         let labels = txn.program_labels(entry);
         if task.has_library_choice() && labels.is_none() {
-            return None;
+            return Some(DecisionContext {
+                source: None,
+                ..entry_context(txn, viewer, entry)
+            });
         }
         let instruction = if let (Reason::ChooseValue { .. }, Some(object)) = (reason, candidate) {
             let handle = txn.handle_for(viewer, object).ok()?;
@@ -1414,8 +1395,9 @@ fn provenance(
                     DecisionSourceKind::ManaAbility,
                     activation.printed_index(),
                 )
-                .map(|source| {
-                    source_context(txn, source, activation.source, activation.paid_source())
+                .map(|source| DecisionContext {
+                    source: Some(source),
+                    ..Default::default()
                 });
         }
         (Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. }, _) => {

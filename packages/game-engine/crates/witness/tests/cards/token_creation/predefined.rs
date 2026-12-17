@@ -58,6 +58,7 @@ fn finish_discard(g: &mut Game, card: u32) {
         },
     );
     assert_recoverable_pending(g);
+    check(g, "title 0=Blood Token");
     let before = g.observe_seat(1);
     let ans = d.pick_one(&Candidate::Object { object: obj }).unwrap();
     assert!(before.decision.is_none() && g.respond(PlayerId(1), d.id, ans.clone()).is_err());
@@ -179,14 +180,8 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
     exec(&mut g, "pay 2");
     finish_discard(&mut g, 4);
     check(&g, "zone 4=E; hand 0=0");
-    let view = g.observe_seat(1).view;
-    let name = view.stack[0]
-        .ability
-        .as_ref()
-        .unwrap()
-        .source_name
-        .as_deref();
-    assert_eq!(name, Some("Blood Token"));
+    let blood_use = g.observe_seat(1).view.stack.remove(0).ability.unwrap();
+    assert_eq!(blood_use.source_name.as_deref(), Some("Blood Token"));
     let recs = &g.state.rules.history.records;
     assert!(g.object_id(blood.card).is_none()
         && recs.iter().filter(|r| r.player == PlayerId(0) && matches!(r.fact, HistoryFact::Discarded { cycled: false })).count() == 1
