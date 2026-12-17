@@ -992,6 +992,7 @@ mod tests {
             case,
             state_sha256: Some(game.state_digest().unwrap()),
             journal_sha256: Some(mtg_contracts::digest(&game.replay_journal()).unwrap()),
+            views_sha256: Some(game.view_history_sha256().unwrap()),
             error: None,
         };
         let dir = test_output("terminal");
