@@ -171,7 +171,7 @@ pub(super) fn claim(cx: &mut StepCx<'_>, index: usize) -> bool {
 }
 
 /// The step result the block account resolved `object` to.
-fn account_step_result(
+pub(super) fn account_step_result(
     object: &ast::ObjectRef,
 ) -> Option<crate::resolution::vocabulary::ResolvedRefStepResult> {
     use crate::resolution::vocabulary::{RefEntry, ResolvedRef};

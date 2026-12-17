@@ -55,6 +55,7 @@ mod regenerate;
 mod return_to_hand;
 pub(crate) mod reveal;
 mod sacrifice;
+mod search_run;
 mod selection;
 mod simultaneous;
 mod tap;
@@ -1203,40 +1204,6 @@ pub(crate) fn append_spell_effects(
                 "unconsumed conditional instruction",
             ));
         }
-        // CR 701.23a, 701.24a: a search whose reveal or move begins the next
-        // sentence ("Search your library for .... Reveal those cards, put
-        // them into your hand, then shuffle.") is one search run.
-        let joined;
-        let sentence = match (sentence.steps.as_slice(), sentences.peek()) {
-            ([ast::Effect::Search(_)], Some(next))
-                if sentence.bindings.as_ref().is_none_or(Vec::is_empty)
-                    && next.condition.is_none()
-                    && next.condition_kind.is_none()
-                    && next.bindings.as_ref().is_none_or(Vec::is_empty)
-                    && matches!(
-                        next.steps.first(),
-                        Some(ast::Effect::Reveal(_) | ast::Effect::MoveZone(_))
-                    ) =>
-            {
-                let next = sentences.next().expect("peeked");
-                let printed: Vec<&ast::Effect> = sentence.steps.iter().chain(&next.steps).collect();
-                let mut copy = crate::references::Copied::new(ast::Sentence {
-                    condition: None,
-                    condition_kind: None,
-                    condition_position: None,
-                    bindings: None,
-                    steps: printed.iter().map(|&step| step.clone()).collect(),
-                    otherwise: None,
-                    after_conditional: None,
-                });
-                for (index, step) in printed.into_iter().enumerate() {
-                    copy.register(step, |joined| &joined.steps[index]);
-                }
-                joined = copy;
-                &*joined
-            }
-            _ => sentence,
-        };
         let chosen;
         let sentence = match declared {
             Some(object) if target_group::names_chosen(sentence) => {
@@ -1336,11 +1303,10 @@ pub(crate) fn append_spell_effects(
                     }
                     cx.x = bound.clone();
                 }
-                let (instructions, consumed) = library::search(&mut cx, &sentence.steps[at..])?;
+                let consumed = search_run::lower(&mut cx, sentence, at, &mut sentences)?;
                 if (cx.x.is_some() && !cx.x_consumed) || reads(at + 1..at + consumed) {
                     return Err(unsupported("bindings", "unconsumed count binding"));
                 }
-                program.instructions.extend(instructions);
                 at += consumed;
                 continue;
             }

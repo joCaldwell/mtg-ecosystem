@@ -3,6 +3,8 @@
 use mtg_witness::{record, run_cases};
 
 const GIFT: &str = record!("1bd70be6-752c-4ecb-a3e8-2bacec4b94fc");
+const EXPLORER: &str = record!("a3055ae8-990d-495a-9cb5-971407990cfa");
+const TRAVERSE: &str = record!("0d49cf51-af1f-4c17-9cf4-b82bc7c2c72e");
 const GLADEMUSE: &str = record!("028f2c1d-9c1d-4ac3-adf4-644b5166502b");
 const IMPACT: &str = record!("2bf65e7d-6d31-4ad6-93cd-623612d3175d");
 const STONE: &str = record!("d0f06250-25a5-4003-8f3a-6d85ef32ea10");
@@ -19,6 +21,20 @@ fn player_condition_and_amount_bindings() {
             "any; seed=18; empty; 0H Gift of Estates; 0B Plains*2; 1B Island; 3B Island; 2B Island; 0L Plains",
             "play 0 pay=1,2 check",
             "hand 0=0",
+        ),
+        (
+            "Oreskos Explorer reveals up to two Plains for two opponents ahead on lands",
+            &[EXPLORER],
+            "any; empty; 0H Oreskos Explorer; 0B Plains*2; 1B Island*3; 2B Forest*3; 0L Plains*3; 0L Island",
+            "play 0 pay=1,2 prio; choice; chk offer_slot 0=0..2; chk private 0=4; recover; pickc 9,10; settle",
+            "zone 9=H0; zone 10=H0; known 1=2/; shuffles 0=1",
+        ),
+        (
+            "Traverse the Outlands puts three basic lands onto the battlefield tapped",
+            &[TRAVERSE, record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e")],
+            "any; empty; 0H Traverse the Outlands; 0B Forest*5; 0B Centaur Courser; 0L Island*4",
+            "play 0 pay=1..=5 prio; choice; chk offer_slot 0=0..3; recover; pickc 7,8,9; settle",
+            "zone 7=B; tap 7=y; zone 8=B; tap 8=y; zone 9=B; tap 9=y; shuffles 0=1",
         ),
         (
             "Glademuse does not draw for active player casting on own turn",
