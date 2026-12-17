@@ -155,8 +155,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     if (c.history.owner === player || (value === '0' && c.history.owner !== view.viewer)) return [];
     return [commanderDamageBadge(`damage:${c.history.owner}:${c.oracle_id}`, commanderName(c) ?? 'Commander', value)];
   });
-  // A commander card, by Oracle identity and owner (CR 903.3), in any zone
-  // as the playtester shows it: it carries its tax for the next cast (CR 903.8).
+  // A commander card, by Oracle identity and owner (CR 903.3), in any zone.
   const commanderOf = (object: VisibleObject) => object.token || object.copied_oracle_id ? undefined
     : view.commanders.find((c) => c.oracle_id === object.oracle_id && c.history.owner === object.owner);
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
@@ -197,7 +196,6 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const c = object.characteristics;
     const faces = object.faces;
     const isCommander = commanderOf(object);
-    const tax = isCommander ? commanderTaxMark(isCommander.history.command_casts[String(object.owner)] ?? '0') : null;
     // A foretold card may be cast from the turn after (CR 702.143a); every seat sees the mark.
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
@@ -260,9 +258,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
         ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
         ...(goaders.length ? [{ key: 'goaded', short: 'Goaded', label: `Goaded by ${goaders.join(', ')}` }] : []),
-        ...(tax ? [tax] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
+        // Keywords core says it lost (CR 613.1f), struck through over its printed face.
+        ...(object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword)),
         ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
@@ -457,6 +456,11 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
 }
 
 const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
+/** A keyword core says a permanent lost, as a struck mark on the card. */
+function lostKeywordMark(keyword: string): PlayBadge {
+  const name = words(keyword);
+  return { key: `lost:${keyword}`, short: name, label: `Lost ${name.toLowerCase()}`, struck: true };
+}
 /** Keyword abilities as rules text: "Flying, first strike". */
 export const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
 /** Card types in the order type lines print them: "Artifact Creature". */
@@ -480,11 +484,10 @@ const RESTRICTION_WORDS: Record<string, string> = {
 };
 
 /** What core states about a permanent now and its printed card cannot show:
- * keyword changes (CR 613.1f, 707.2), granted abilities (CR 113.10a), combat
- * restrictions, an activation ban and a choice made as it entered. */
+ * gained keywords (CR 613.1f, 707.2; lost ones are struck marks), granted
+ * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered. */
 function objectState(object: VisibleObject, name: (player: number) => string): string[] {
   const gained = keywordText(object.keyword_changes?.gained ?? []);
-  const lost = keywordText(object.keyword_changes?.lost ?? []);
   // Core's granting lines (CR 113.10a); a count by kind while any lacks one.
   const grants = object.granted_abilities ?? [];
   // Identical lines (two grantors of one name) show once, counted.
@@ -496,7 +499,6 @@ function objectState(object: VisibleObject, name: (player: number) => string): s
   const choice = object.entry_selection;
   return [
     gained ? `Gained: ${gained}` : null,
-    lost ? `Lost: ${lost}` : null,
     ...(granted.size ? [] : lines),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
@@ -743,7 +745,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     ? JSON.stringify([entry.controller, face.name, face.text ?? null, targetNames, lines]) : null;
   if (object) {
     const shown = card(object);
-    return { ...shown, id, face: { ...shown.face, art: artOf(shown.face.image) },
+    // The commander tax core locked into this cast (CR 903.8); never counted here.
+    const tax = entry.tax != null ? commanderTaxMark(entry.tax) : null;
+    return { ...shown, id, face: { ...shown.face, art: artOf(shown.face.image) }, ...(tax ? { marks: [...shown.marks ?? [], tax] } : {}),
       facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
   }
   const source = sourceFace(entry, byHandle, printed, images);

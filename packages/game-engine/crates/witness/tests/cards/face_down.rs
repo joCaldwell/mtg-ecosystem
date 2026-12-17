@@ -156,13 +156,16 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
 
     // Leaving battlefield reveals to hand (known_searched_hand) and graveyard; reversed cast stays unrevealed.
     let mut g = setup(
-        &[HERMIT, AINOK],
-        "any; profile=face-down; unstarted; empty; 0H Thelonite Hermit; 0H Ainok Survivalist; 0B Forest*6; 0H Unsummon; 0B Island; 0H Lightning Bolt; 0B Mountain",
+        &[HERMIT, AINOK, GRIPTIDE],
+        "any; profile=face-down; unstarted; empty; 0H Thelonite Hermit; 0H Ainok Survivalist; 0B Forest*6; 0H Unsummon; 0B Island; 0H Lightning Bolt; 0B Mountain; 0H Griptide; 0B Island*4",
     );
-    exec(
-        &mut g,
-        "cast_down 0; pay 2..=4; settle_stack; play 8 t=0 pay=9; chk zone 0=H0; chk face_down 0=n; recover",
-    );
+    exec(&mut g, "cast_down 0; pay 2..=4; settle_stack");
+    // CR 708.9: every seat learns the card as it moves.
+    let moves = g.capture_moves(|g| exec(g, "play 8 t=0 pay=9"));
+    exec(&mut g, "chk zone 0=H0; chk face_down 0=n; recover");
+    let (owner, named) = (PlayerId(0), Some(hermit_def.oracle_id.clone()));
+    let hand = Zone::Hand { owner };
+    assert_eq!(moves[1], [(Zone::Battlefield, hand, true, false, named)]);
     assert!(
         g.observe_seat(1)
             .view
@@ -171,8 +174,14 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
     );
     exec(
         &mut g,
-        "cast_down 1; pay 5..=7; settle_stack; chk face_down 1=y; play 10 t=1 pay=11; chk zone 1=G0",
+        "cast_down 1; pay 5..=7; settle_stack; chk face_down 1=y",
     );
+    // CR 401.4: a card put into a library is never named.
+    let mut top = g.fork();
+    let moves = top.capture_moves(|g| exec(g, "play 12 t=1 pay=13..=16"));
+    let library = Zone::Library { owner };
+    assert_eq!(moves[1], [(Zone::Battlefield, library, true, false, None)]);
+    exec(&mut g, "play 10 t=1 pay=11; chk zone 1=G0");
     let gy = g
         .observe_seat(1)
         .view
@@ -371,11 +380,12 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
     exec(&mut g, "to_turn 0; chk can_cast 0=y");
     // CR 400.2, 702.143a: the cast makes the foretold card public; every seat links it.
     let moves = g.capture_moves(|g| exec(g, "cast 0; t 4; req; chk cost=0+R; pay 1"));
-    let want = [(Zone::Exile, Zone::Stack, true, true)];
+    let want = [(Zone::Exile, Zone::Stack, true, true, None)];
     assert!(moves[..2].iter().all(|m| m == &want), "{moves:?}");
     exec(&mut g, "settle_stack; chk zone 4=G1; chk zone 0=G0");
 }
 
+const GRIPTIDE: &str = record!("5a6bbc45-6cb8-40ff-9f7c-7b2c5713dd78");
 const REALITY_SHIFT: &str = record!("70dc830e-d05b-4fc7-88dd-879e140b3fbf");
 const ETHEREAL_AMBUSH: &str = record!("c0604afb-eae2-41c8-b390-dbc0f7e025ed");
 const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
@@ -615,7 +625,8 @@ fn hideaway_play_reads_this_turns_attackers_and_per_opponent_damage() {
         );
         // CR 400.2, 702.75a: the played hidden card is public; every seat links it.
         let moves = g.capture_moves(|g| exec(g, outcome));
-        let want = &[(Zone::Exile, Zone::Battlefield, true, true)][..usize::from(outcome == plays)];
+        let want =
+            &[(Zone::Exile, Zone::Battlefield, true, true, None)][..usize::from(outcome == plays)];
         assert!(moves[..2].iter().all(|m| m == want), "{moves:?}");
     }
 }
