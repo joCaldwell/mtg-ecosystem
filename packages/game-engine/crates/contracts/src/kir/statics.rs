@@ -1710,6 +1710,7 @@ pub(super) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::LinkedExile {}
+        | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }
         | SetExpr::Union { .. } => false,

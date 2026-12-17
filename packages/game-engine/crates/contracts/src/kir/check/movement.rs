@@ -79,6 +79,7 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::LinkedExile {}
+        | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. } => false,
     }
 }

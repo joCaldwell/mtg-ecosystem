@@ -18,6 +18,30 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// CR 701.44d, 701.50c: a group connives or explores one member at a
+    /// time, in an order its controllers pick.
+    pub(super) fn one_at_a_time(&mut self, member: u32, body: &Node) -> Result<(), KirError> {
+        if !matches!(body, Node::Perform {
+            participant: Ref::BoundVar { id },
+            action: KeywordAction::Connive | KeywordAction::Explore,
+            ..
+        } if *id == member)
+        {
+            return unaudited("a group's keyword action");
+        }
+        if !self.scan
+            && (self.env.context != Context::Spell || self.nested_trigger || self.iterated)
+        {
+            return scope("a group's keyword action outside its own spell");
+        }
+        self.bind(member, RefKind::Object)?;
+        self.acting_member = Some(member);
+        let result = self.nested(body, true);
+        self.acting_member = None;
+        self.bound.pop();
+        result
+    }
+
     fn tempt(&mut self, actor: u32, object: &Ref, body: &Node) -> Result<(), KirError> {
         if self.action.is_some() || !matches!(object, Ref::Controller { .. }) {
             return unaudited("player action participant");
@@ -79,10 +103,12 @@ impl Walk<'_, '_> {
         // CR 701.44c, 701.50b: the participant is a permanent the
         // ability names: its source, a permanent target, or the
         // battlefield object its trigger event supplies (CR 510.1:
-        // combat damage is dealt by a permanent).
+        // combat damage is dealt by a permanent), or one member of a
+        // group acting in turn.
         let participant = match object {
             Ref::Source => true,
             Ref::Target { slot } => self.scan || self.permanent_target(*slot)?,
+            Ref::BoundVar { id } => self.acting_member.take() == Some(*id),
             Ref::EventObject {
                 role:
                     role @ (EventObjectRole::Entered

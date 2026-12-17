@@ -81,6 +81,38 @@ pub(super) fn event_members(object: &ast::ObjectRef) -> Result<Option<SetExpr>, 
     Ok(Some(SetExpr::EventMembers { role }))
 }
 
+/// CR 400.7d, 702.51c: "each creature that convoked this spell" or, as the
+/// spell's own permanent enters, "that convoked it". Any other term leaves
+/// the operand to the plain filters.
+pub(super) fn tapped_for(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    let ast::ObjectRef::Each(each) = object else {
+        return None;
+    };
+    let filter = &each.filter;
+    let Some(ast::ObjectRelation::TappedForCost(relation)) = filter.relation.as_deref() else {
+        return None;
+    };
+    let ast::ObjectRelationTappedForCost {
+        period: None,
+        who: None,
+        action: ast::ObjectRelationTappedForCostAction::Convoke,
+        of,
+    } = relation.as_ref()
+    else {
+        return None;
+    };
+    let entered = cx.event_is_source
+        && references::object(of).and_then(|of| of.event_object_role())
+            == Some(kir::EventObjectRole::Entered);
+    let creatures = crate::operands::present_fields(filter).len() == 2
+        && filter.types.as_deref().is_some_and(|types| types == ["creature"]);
+    (creatures && !references::in_quoted() && (entered || references::names_source(of))).then_some(
+        SetExpr::TappedFor {
+            cost: kir::TapCost::Convoke,
+        },
+    )
+}
+
 /// CR 301.5, 303.4, 608.2c: a battlefield "all"/"each" set whose printed
 /// "attached to it" names the permanent the account resolved the pronoun
 /// to, read as the set is. Any other set lowers unchanged.

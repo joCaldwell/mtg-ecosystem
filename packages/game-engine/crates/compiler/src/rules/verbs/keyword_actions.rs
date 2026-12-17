@@ -388,6 +388,31 @@ fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Fai
     }
 }
 
+/// The variable each member of a group is bound to, and the group.
+type Group = Option<(u32, SetExpr)>;
+
+/// The one permanent that performs a keyword action, or the variable bound
+/// to each member of the group that does.
+fn performer(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<(Ref, Group), Failure> {
+    let Some(set) = referent::tapped_for(cx, what) else {
+        return Ok((pilot_object(cx, what)?, None));
+    };
+    let id = cx.vars.bind().id();
+    Ok((Ref::BoundVar { id }, Some((id, set))))
+}
+
+/// CR 701.44d, 701.50c: a group's members act one at a time.
+fn each_in_turn(group: Group, once: kir::Node) -> kir::Node {
+    match group {
+        None => once,
+        Some((var, set)) => kir::Node::ForEach {
+            var,
+            over: kir::Domain::Objects { set },
+            body: Box::new(once),
+        },
+    }
+}
+
 /// CR 701.44a–c: reveal in place. With no land (even an empty library)
 /// the permanent gets its counter before the optional graveyard move.
 pub(super) fn explore(
@@ -396,7 +421,7 @@ pub(super) fn explore(
     times: Option<&ast::Amount>,
 ) -> Result<Instruction, Failure> {
     use kir::{Cond, Destination, InspectSource, InspectVisibility, Node};
-    let object = pilot_object(cx, what)?;
+    let (object, group) = performer(cx, what)?;
     let acting = cx.vars.bind();
     let actor = acting.id();
     let viewer = PlayerExpr::Is {
@@ -451,7 +476,8 @@ pub(super) fn explore(
         body: Box::new(body),
     };
     let node = match times {
-        None => once,
+        None => each_in_turn(group, once),
+        Some(_) if group.is_some() => return Err(step("explore", "times")),
         Some(n) => {
             let n = crate::operands::fixed_count(n)
                 .filter(|n| *n > 0)
@@ -472,7 +498,7 @@ pub(super) fn connive(
     count: Option<&ast::Amount>,
 ) -> Result<Instruction, Failure> {
     use kir::Node;
-    let object = pilot_object(cx, what)?;
+    let (object, group) = performer(cx, what)?;
     let acting = cx.vars.bind();
     let actor = acting.id();
     let player = PlayerExpr::Is {
@@ -512,12 +538,13 @@ pub(super) fn connive(
     let node = if amount == Amount::fixed(0) {
         Node::Seq(vec![])
     } else {
-        Node::Perform {
+        let once = Node::Perform {
             actor,
             participant: object,
             action: kir::KeywordAction::Connive,
             body: Box::new(body),
-        }
+        };
+        each_in_turn(group, once)
     };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,

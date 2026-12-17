@@ -726,6 +726,8 @@ struct Walk<'a, 'e> {
     divided_hit: Option<u32>,
     bound_reads: BTreeSet<u32>,
     action: Option<(u32, Ref)>,
+    /// CR 701.44d, 701.50c: the member whose own action the next node is.
+    acting_member: Option<u32>,
     /// CR 701.54c: the node is one half of an adjacent named command-zone
     /// grant and the tempting action that follows it ([`Walk::sequence`]).
     tempting: bool,
@@ -1035,6 +1037,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             divided_hit: None,
             bound_reads: BTreeSet::new(),
             action: None,
+            acting_member: None,
             tempting: false,
             reads: BTreeSet::new(),
             absent_reads: None,
@@ -1081,6 +1084,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             divided_hit: None,
             bound_reads: BTreeSet::new(),
             action: None,
+            acting_member: None,
             tempting: false,
             reads: BTreeSet::new(),
             absent_reads: None,
@@ -1806,6 +1810,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ok(())
             }
             SetExpr::LinkedExile {} => scope("linked exile read outside an ability of its object"),
+            // CR 702.51c: read only by its two own operands
+            // ([`Walk::tapped_for`], [`Walk::one_at_a_time`]).
+            SetExpr::TappedFor { .. } if self.scan => Ok(()),
+            SetExpr::TappedFor { .. } => unaudited("permanents tapped for a cost"),
             SetExpr::One { object } => self
                 .expect(
                     object,
@@ -3270,6 +3278,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.control_body(child, true)
             }
+            Node::ForEach {
+                var,
+                over:
+                    Domain::Objects {
+                        set: SetExpr::TappedFor { .. },
+                    },
+                body,
+            } => self.one_at_a_time(*var, body),
             Node::ForEach { var, over, body } => {
                 let bound = match over {
                     Domain::Players { players } => {
