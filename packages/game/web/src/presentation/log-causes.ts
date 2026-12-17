@@ -11,14 +11,17 @@ export type Under = `${'r' | 'c'}:${string}` | `${'d' | 'a'}:${number}`;
 /** Events that stand on their own: a marker says nothing of them, and they don't end it. */
 const ALONE = new Set<VisibleTableEvent['kind']>(['pushed', 'resolving', 'optional_answered', 'departed', 'revealed', 'piles_separated', 'pile_chosen']);
 
+/** The object still resolving as an update ends; `latest`: nothing has followed its own last result. */
+export interface Resolving { readonly handle: string; readonly latest: boolean }
+
 /** Each event's `Under`, null when core ties it to nothing the log shows; `open`: the
  * object already resolving as the update began. Events that stand alone belong to the
  * object resolving around them (CR 608.2). */
-export function causesOf(events: readonly VisibleTableEvent[], open: string | null): readonly (Under | null)[] {
-  let resolving = open, cause: Under | null = null;
+export function causesOf(events: readonly VisibleTableEvent[], open: Resolving | null): readonly (Under | null)[] {
+  let resolving = open?.handle ?? null, cause: Under | null = null;
   /** What a state-based batch here directly follows (CR 704.3): core links it to no
    * stack object, so anything between but that object's own departure parts them. */
-  let last: Under | null = null;
+  let last: Under | null = open?.latest ? `r:${open.handle}` : null;
   return events.map((e, i) => {
     if (e.kind === 'batch') {
       const by = e.cause;
@@ -40,6 +43,12 @@ export function causesOf(events: readonly VisibleTableEvent[], open: string | nu
     if (e.kind === 'departed' && e.handle === resolving) resolving = null;
     return around;
   });
+}
+
+/** `Resolving.latest` once these events have passed. */
+export function latest(events: readonly VisibleTableEvent[], causes: readonly (Under | null)[], open: Resolving): boolean {
+  const at = events.findLastIndex((e) => e.kind !== 'batch' && e.kind !== 'resolving');
+  return at < 0 ? open.latest : !ALONE.has(events[at]!.kind) && causes[at] === `r:${open.handle}`;
 }
 
 type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;

@@ -306,6 +306,13 @@ test('a cost reads under its cast and a death under the damage it follows, even 
   const expected = ['You: Cast [Zap] · sacrificed Elf', '  Sacrificed [Elf]', 'You: [Zap] resolved · Bear died', "  Dealt 3 damage to [Bear]", "  Seat 2's [Bear] died", 'You: [Alpha] died'];
   assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...cast!, events: paid }, { ...done!, events: burned }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...done!, events: [...paid, ...burned] }])), expected);
+  // So does a permanent that entered and died between two updates.
+  const [whole, dead] = steps(view({ objects: [card('h', 'bear', hand())] }), view({ objects: [card('g', 'bear', yard())] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [whole!, { ...dead!, events: [paid[0]!, ended('k', { destination: field, successor: 'b' }), by('state_based'), { ...died(bear), to: yard(), successor: 'g' } as Event] }])),
+    ['You: Cast [Bear]', 'You: [Bear] resolved', 'You: [Bear] died']);
+  // A choice between the damage and the end of its spell parts them into two updates.
+  const [, aiming, , paused, end] = steps(held!.observation.view, cast!.observation.view, held!.observation.view, cast!.observation.view, done!.observation.view);
+  assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...aiming!, events: paid }, { ...paused!, events: burned.slice(0, 3) }, { ...end!, events: burned.slice(3) }])), expected);
 });
 test('a resolution names its keyword actions once, with the cards they put somewhere', () => {
   const library: Zone = { zone: 'library', owner: 1 }, names = ['alpha', 'bear', 'elf'], yarded = names.map((o, i) => card(`m${i}`, o, yard(1), 1));

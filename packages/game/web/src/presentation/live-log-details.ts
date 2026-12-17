@@ -1,6 +1,6 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { seatHandle, type View } from './live-play.ts';
-import type { Under } from './log-causes.ts';
+import { latest, type Resolving, type Under } from './log-causes.ts';
 import { alike, both, cardPart, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 
 /* One line per action: what a resolution caused nests under its "resolved"
@@ -11,8 +11,7 @@ import { alike, both, cardPart, isType, list, lower, plural, sameCard, seatOwns,
 
 type StackRow = View['stack'][number];
 /** A resolution core began and has not finished; it can pause for choices (CR 608.2d). */
-export interface OpenResolution {
-  readonly handle: string;
+export interface OpenResolution extends Resolving {
   /** Its stack row and the table as it began. */
   readonly row: StackRow | null;
   readonly before: View;
@@ -84,7 +83,7 @@ export function fileLines(entries: readonly LogEntry[], open: OpenResolution | n
   return {
     entries: !added.length && !moved.size ? entries : [...(moved.size ? entries.filter((e) => !moved.has(e.key)) : entries), ...added],
     open: pausing && { ...pausing.open, keys: [...pausing.open.keys, ...paused.flatMap((e) => (shown.has(e.key) ? [e.key] : []))],
-      silent: pausing.open.silent && quiet(events.slice(pausing.from + 1)) },
+      silent: pausing.open.silent && quiet(events.slice(pausing.from + 1)), latest: latest(events, causes, pausing.open) },
   };
 }
 /** A line under another opens no further: what it caused reads after it. */
@@ -94,7 +93,7 @@ const quiet = (events: readonly VisibleTableEvent[]) => events.every((e) => e.ki
 
 /** A view whose events were lost: a resolution still on the stack was only partly seen. */
 export const missed = (open: OpenResolution | null, view: View): OpenResolution | null =>
-  open && view.stack.some((row) => row.handle === open.handle) ? { ...open, silent: false } : null;
+  open && view.stack.some((row) => row.handle === open.handle) ? { ...open, silent: false, latest: false } : null;
 
 /** Each resolution these events show, the open one first: from its `resolving`, or
  * for one begun before the log saw it, from core's first result of it. */
@@ -102,7 +101,7 @@ function resolutions(open: OpenResolution | null, { events, before, view }: LogS
   const spans: Span[] = [];
   let from = -1, at = open;
   const begin = (handle: string, i: number, silent: boolean) => {
-    from = i; at = { handle, row: [...before.stack, ...view.stack].find((r) => r.handle === handle) ?? null, before, keys: [], silent };
+    from = i; at = { handle, row: [...before.stack, ...view.stack].find((r) => r.handle === handle) ?? null, before, keys: [], silent, latest: false };
   };
   for (const [i, e] of events.entries()) {
     if (e.kind === 'resolving') begin(e.handle, i, true);
