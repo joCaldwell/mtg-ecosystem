@@ -1983,6 +1983,37 @@ pub struct VisibleBlock {
     pub attacker: ObjectHandle,
 }
 
+/// The keyword action a [`VisibleTableEvent::KeywordAction`] completed
+/// (CR 701.1).
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "keyword", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TableKeywordAction {
+    /// CR 701.17a-b: `count` cards actually left the library, which is fewer
+    /// than instructed when the library ran out.
+    Mill {
+        count: u32,
+    },
+    Surveil,
+    Explore,
+    Connive,
+    Tempt,
+    ManifestDread,
+}
+
+impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
+    fn from(action: mtg_contracts::kir::KeywordAction) -> Self {
+        use mtg_contracts::kir::KeywordAction as Kir;
+        match action {
+            Kir::Surveil => Self::Surveil,
+            Kir::Explore => Self::Explore,
+            Kir::Connive => Self::Connive,
+            Kir::Tempt => Self::Tempt,
+            Kir::ManifestDread => Self::ManifestDread,
+        }
+    }
+}
+
 /// CR 700.3: each seat sees the size, only seats shown the pool see oracle ids.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -2107,6 +2138,17 @@ pub enum VisibleTableEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<ObjectHandle>,
         looked: bool,
+    },
+    /// CR 701.17a, 701.50a: `player` completed `action`, after the moves it
+    /// made. `objects` are this seat's handles, in its handle order: the
+    /// milled cards in whatever public zone they reached (701.17c), the
+    /// permanent that explored or connived, or the chosen Ring-bearer. One
+    /// without a handle for this seat is dropped, so a mill's `count` can
+    /// exceed them. A mill that moved no card is not sent.
+    KeywordAction {
+        player: PlayerId,
+        action: TableKeywordAction,
+        objects: Vec<ObjectHandle>,
     },
     /// CR 700.3a,d: selected pile first, then the remainder, each in look order.
     PilesSeparated {
