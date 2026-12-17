@@ -62,7 +62,7 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
     );
     exec(
         &mut g,
-        "chk can_act 0={W/U}{W/U}{W/U}{W/U}, {T}, sacrifice this: Draw=-; act 0; req; chk cost=0",
+        "chk can_act 0={W/U}{W/U}{W/U}{W/U}, {T}, sacrifice this: Draw cards=-; act 0; req; chk cost=0",
     );
     let locket = [
         Mana(Color::W),

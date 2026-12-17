@@ -28,6 +28,7 @@ const CLOUD: &str = record!("8512bd08-ecba-4e0e-b65c-8209764a65e5");
 const FERVENT_CHAMPION: &str = record!("8de50bda-1ef6-4ccf-9efc-fab10b7eb2e5");
 const ELDRAZI_DISPLACER: &str = record!("9b1f552a-bddc-4fcb-ac67-b4a65b2f48ba");
 const ENDBRINGER: &str = record!("db1ea6e0-4076-49dd-92f7-7e6d7eb65a27");
+const FETID_HEATH: &str = record!("42bf259d-4bb9-49c3-b4ec-223dca62f4d6");
 
 fn act_lock(g: &mut Game, id: u32, ability: u32, target: Option<u32>, cost: &str) {
     let action = Action::ActivateAbility {
@@ -194,12 +195,18 @@ fn battlefield_statics_and_mana_ability_cost_locks() {
 #[test]
 fn colorless_activation_costs() {
     let mut g = setup(
-        &[ELDRAZI_DISPLACER, ENDBRINGER],
-        "0B Eldrazi Displacer; 0B Grizzly Bears; 0B Plains*3; 0B Sol Ring*2; 0B Endbringer; libs Island*4",
+        &[ELDRAZI_DISPLACER, ENDBRINGER, FETID_HEATH],
+        "0B Eldrazi Displacer; 0B Grizzly Bears; 0B Plains*3; 0B Sol Ring*2; 0B Endbringer; 0B Fetid Heath; libs Island*4",
     );
+    // CR 107.4e, 605.3a: Fetid Heath's menu names its hybrid cost.
+    let mut heath = g.fork();
+    exec(&mut heath, "mana 8");
+    heath.req();
+    let labels = heath.observe_seat(0).decision_context.unwrap().candidates;
+    assert_eq!(labels[1].text, "Add {W}{W} or {W}{B} or {B}{B} · Pay {W/B}");
     exec(
         &mut g,
-        "act 0; t 1; pay 2,3,4; chk tap 2=n; chk zone 1=B; \
+        "chk can_act 7.1={C}, {T}: Can't attack or block=-; act 0; t 1; pay 2,3,4; chk tap 2=n; chk zone 1=B; \
          act 0; t 1; pay 2,5; settle_stack; chk tap 1=y; \
          act 7.2; pay 6; settle_stack; chk hand 0=1",
     );

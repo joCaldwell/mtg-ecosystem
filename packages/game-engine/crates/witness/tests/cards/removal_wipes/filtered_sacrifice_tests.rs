@@ -93,6 +93,13 @@ fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
         &restored,
         "zone 5=G0; zone 6=G1; zone 7=G1; zone 8=B; zone 9=G3",
     );
+    // Korvold's own sacrifice asks for another permanent (CR 109.1).
+    mtg_witness::run(
+        &[KORVOLD],
+        "0H Korvold, Fae-Cursed King; 0B Swamp; 0B Mountain; 0B Forest*3; 0B Grizzly Bears",
+        "play 0 pay=1..=5 prio; choice; chk prompt 0=Sacrifice another permanent",
+        "",
+    );
 
     // Crackling Doom: each opponent compares own greatest power; P1's unique Bears go unasked
     // (CR 608.2d), P2's tied Elves still ask, P3 (Sol Ring only) skipped.
