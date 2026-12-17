@@ -5,12 +5,17 @@
 import { useRef, useState } from "react";
 import { api } from "../../../api/client.ts";
 import { href } from "../../../app/routes.ts";
-import { Button, ButtonLink, Checkbox, Dialog, ErrorLine, Eyebrow, Icon, Segmented, Stack, Text, TextField } from "../../../ui/index.ts";
+import { Button, ButtonLink, Checkbox, Dialog, ErrorLine, Eyebrow, Icon, Row, Segmented, Spacer, Stack, Text, TextField } from "../../../ui/index.ts";
 import { creditedArt } from "../../../domain/art.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useAttempt } from "./useAttempt.ts";
-import styles from "./ShareDialog.module.css";
 
+const audience = {
+  private: "Only you can view this deck.",
+  playgroups: "Only your playgroups have access.",
+  unlisted: "Anyone with the link has access.",
+  public: "Anyone can find this deck in Browse.",
+};
 
 export function ShareDialog({ onClose }: { onClose: () => void }) {
   const state = useDeckState();
@@ -39,7 +44,17 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Dialog title="Share this deck" art={creditedArt(state.cards.filter((c) => c.role === "commander" && !c.maybe))[0]} busy={busy} onClose={onClose} footer={<Button onClick={onClose} disabled={busy}>Done</Button>}>
+    <Dialog
+      title="Share this deck"
+      art={creditedArt(state.cards.filter((c) => c.role === "commander" && !c.maybe))[0]}
+      busy={busy}
+      onClose={onClose}
+      footer={<>
+        {link && <ButtonLink href={link} target="_blank" rel="noreferrer">Preview page</ButtonLink>}
+        <Spacer />
+        <Button onClick={onClose} disabled={busy}>Done</Button>
+      </>}
+    >
       <Stack gap={6}>
         <Stack gap={3}>
           <Segmented
@@ -54,21 +69,25 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
               { value: "public", label: <><Icon name="globe" /> Public</> },
             ]}
           />
+          <Text tone="muted" as="p" size="sm">{audience[deck.visibility]}</Text>
         </Stack>
 
         <Stack gap={3}>
-          <Eyebrow as="h3">Link</Eyebrow>
-          {link ? (
-            <div className={styles.link}>
-              <TextField readOnly value={link} aria-label="Link to this deck" onFocus={(e) => e.currentTarget.select()} />
-              <Button onClick={() => void copy()} disabled={busy || deck.visibility === "private"}>Copy link</Button>
-              <ButtonLink href={href({ page: "shared", slug: deck.slug! })} target="_blank" rel="noreferrer">Preview {deck.visibility === "playgroups" ? "shared" : "public"} page</ButtonLink>
-            </div>
-          ) : (
-            <Text tone="muted" as="p">Choose Playgroups, Unlisted or Public to create a link.</Text>
-          )}
-          {deck.visibility === "playgroups" && <Text tone="muted" as="p" size="sm">Only members of your playgroups can open it.</Text>}
-          <Text role="status" as="p" size="sm" className={styles.status}>{copyStatus}</Text>
+          <Row justify="between">
+            <Eyebrow as="h3">Link</Eyebrow>
+            <Text role="status" tone="muted" size="sm">{busy ? "Saving sharing settings…" : copyStatus}</Text>
+          </Row>
+          <Row>
+            <TextField
+              readOnly
+              disabled={!link}
+              value={link ?? ""}
+              placeholder="Share to create a link"
+              aria-label="Link to this deck"
+              onFocus={(e) => e.currentTarget.select()}
+            />
+            <Button onClick={() => void copy()} disabled={!link || busy || deck.visibility === "private"}>Copy link</Button>
+          </Row>
         </Stack>
 
         <Stack gap={3}>
@@ -80,7 +99,6 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
             label="Show this deck's decisions log on its page"
           />
         </Stack>
-        <Text role="status" tone="muted" as="p" className={styles.status}>{busy ? "Saving sharing settings…" : ""}</Text>
         {error && <ErrorLine>{error}</ErrorLine>}
       </Stack>
     </Dialog>
