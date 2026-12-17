@@ -379,8 +379,10 @@ test('a creature growing a counter at a time folds whatever its size; another co
   const views = [1, 2, 3, 4, 5].map((n) => view({ objects: [card('t', '', field, 0, size(Math.min(n, 4))), card('u', '', field, 0, size(n < 5 ? 3 : 4))] }));
   const got = (object: string) => [{ kind: 'counters_changed' as const, counter: { counter: 'plus_one_plus_one' as const }, holder: { entity: 'object' as const, object }, previous: '0', current: '1' }];
   const log = observeLog(null, 'match', steps(...views).map((s, i) => ({ ...s, events: i ? got(i < 4 ? 't' : 'u') : [] })));
-  assert.deepEqual(foldLines(liveLogPanel(log, log.view!, metadata).turns.flatMap((r) => r.turns ?? [r]).at(-1)!.runs()[0]!.lines).map((l) => l.parts.map(text).join('')),
-    ['[Gem] got 1 +1/+1 counter (×3)', '[Gem] got 1 +1/+1 counter']);
+  const folded = (l: LiveLog) => foldLines(liveLogPanel(l, l.view!, metadata).turns.flatMap((r) => r.turns ?? [r]).at(-1)!.runs()[0]!.lines).map((line) => line.parts.map(text).join(''));
+  assert.deepEqual(folded(log), ['[Gem] got 1 +1/+1 counter (×3)', '[Gem] got 1 +1/+1 counter']);
+  const [a, b] = steps(views[3]!, views[4]!);
+  assert.deepEqual(folded(observeLog(null, 'match', [a!, { ...b!, events: ['t', 'u', 'u', 't'].flatMap(got) }])), ['[Gem] ×2 got 1 +1/+1 counter each (×2)']);
 });
 test('cards core names as they go to another player\'s hand read by name, the rest as a count, a face-down one included', () => {
   const [a, b] = steps(view({ objects: [card('b1', '', field, 1, { face_down: true })], players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] }), view({ players: [seat(0), seat(1, { library_count: 46 })] }));

@@ -36,13 +36,14 @@ export function foldLines(lines: readonly PlayLogLine[]): readonly PlayLogLine[]
 function counted(group: readonly PlayLogLine[]): PlayLogLine {
   const first = group[0]!, end = group.at(-1)!.parts.at(-1), tail = first.parts.at(-1);
   const total = typeof end === 'string' ? TOTAL.exec(end)?.[0] ?? '' : '';
-  // Copies new to each line add up ("Created Treasure Token ×2" five times reads ×10). Otherwise,
+  // One card's copies new to each line add up ("Created Treasure Token ×2" five times reads ×10). Otherwise,
   // where " ×N" would read as more copies, a bigger amount or more seats ("Bears ×2 got 1 +1/+1
   // counter each"), the line's own count is bracketed: "(×3)".
   const copies = typeof tail === 'string' ? COPIES.exec(tail) : null, n = group.length;
   const own = first.on || (typeof tail === 'object' && !('word' in tail)) || first.parts.some((p) => typeof p === 'string' && COPIES.test(p));
   const times = own ? ` (×${n})` : ` ×${n}`;
-  const parts = copies && first.adds ? [...first.parts.slice(0, -1), ` ×${Number(copies[1]) * n}`]
+  const sole = first.parts.filter((p) => typeof p === 'object' && !('word' in p)).length === 1;
+  const parts = copies && first.adds && sole ? [...first.parts.slice(0, -1), ` ×${Number(copies[1]) * n}`]
     : typeof tail === 'string' ? [...first.parts.slice(0, -1), `${tail.replace(TOTAL, '')}${times}${total}`] : [...first.parts, times];
   const lit = (k: 'cards' | 'seats') => [...new Set(group.flatMap((line) => line.lights?.[k] ?? []))];
   return { ...first, parts, ...(group.some((line) => line.lights) ? { lights: { cards: lit('cards'), seats: lit('seats') } } : {}) };

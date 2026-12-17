@@ -44,6 +44,8 @@ export interface LogEntry {
   readonly lights?: readonly string[];
   /** The objects or seats its counters or damage land on (PlayLogLine). */
   readonly on?: readonly string[];
+  /** The copies of its one card the line counts, once lines merged (`alike`). */
+  readonly copies?: readonly string[];
 }
 export interface LiveLog {
   /** The match and seat the log belongs to. */
@@ -189,16 +191,19 @@ function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
   for (let at = run(entries[j]); now && at && at.object.handle !== now.object.handle && !sameCard(at.object, now.object); at = run(entries[--j]));
   const prev = entries[j], was = run(prev);
   if (!prev || !was || !now || now.object.handle === was.object.handle || !sameCard(was.object, now.object)) return [...entries, entry];
+  const held = (e: LogEntry, { handle }: VisibleObject) => e.copies ?? (e.on?.includes(handle) ? e.on : [handle]);
+  const copies = [...held(prev, was.object), ...held(entry, now.object)];
+  if (new Set(copies).size < copies.length) return [...entries, entry];
   const count = (e: LogEntry, at: number) => Number(COUNT.exec(String(e.parts[at + 1]))?.[1] ?? 0);
   const n = (count(prev, was.at) || 1) + (count(entry, now.at) || 1);
   const lights = [...prev.lights ?? [], ...entry.lights ?? []], on = [...new Set([...prev.on ?? [], ...entry.on ?? []])];
   const parts = [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + (count(entry, now.at) ? 2 : 1)).map((p, i) => (i || typeof p !== 'string' ? p : p.replace(/^ was /, ' were ')))];
   const merged = entries.slice();
-  merged[j] = { ...prev, parts: parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+ (?:combat )?damage) to $/, '$1 each to ') : p)), ...(lights.length ? { lights } : {}), ...(on.length ? { on } : {}) };
+  merged[j] = { ...prev, copies, parts: parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+ (?:combat )?damage) to $/, '$1 each to ') : p)), ...(lights.length ? { lights } : {}), ...(on.length ? { on } : {}) };
   return merged;
 }
 const COUNT = /^ ×(\d+)$/;
-const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds', 'on']);
+const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds', 'on', 'copies']);
 /** A line's words with each card as a slot and any count dropped. */
 const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')]) : 'object' in p || 'oracle_id' in p ? [0] : [p]));
 /** A line's only card, when it names exactly one and carries no more than handles. */
@@ -923,16 +928,18 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   const printed = printedCards(metadata, tokens);
   const tones = seatTones(view);
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
-  const card = (object: VisibleObject, on?: readonly string[]): PlayLogCard => {
+  const card = (object: VisibleObject, first = new Map<string, string>()): PlayLogCard => {
     const face = faceOf(object, printed, images);
+    // A token's size and types, as `first` logged it, tell it from its namesakes.
+    const key = object.token && !object.face_down ? first.get(object.handle) ?? JSON.stringify([cardKey(object), face.stats, face.typeLine]) : cardKey(object);
+    first.set(object.handle, key);
     return {
-      // A token's size and types tell it from its namesakes, unless the line's `on` already does.
-      key: object.token && !object.face_down && !on?.includes(object.handle) ? JSON.stringify([cardKey(object), face.stats, face.typeLine]) : cardKey(object),
+      key,
       name: face.name, image: face.image, preview: () => ({ id: `log:${object.handle}`, face }),
     };
   };
   const named = (oracle_id: string) => oracleCard(printed, images, oracle_id);
-  const part = (p: LogPart, on?: readonly string[]): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object, on) : 'word' in p ? { word: p.word, seat: seat(p.player) } : named(p.oracle_id));
+  const part = (p: LogPart, first?: Map<string, string>): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object, first) : 'word' in p ? { word: p.word, seat: seat(p.player) } : named(p.oracle_id));
   const entries = winner === undefined ? log?.entries ?? [] : [...log?.entries ?? [], { key: 'won', turn: turnOf(view), player: winner, parts: ['Won the game'] }];
   const groups: { turn: number; entries: LogEntry[] }[] = [];
   for (const entry of entries) {
@@ -957,7 +964,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
       counts,
       played: lines.flatMap((e) => (e.played ? [{ card: card(e.played), seat: seat(e.player) }] : [])),
       runs: () => {
-        const runs: { player: number; seat: number; name: string; lines: PlayLogLine[]; hidden: number }[] = [];
+        const runs: { player: number; seat: number; name: string; lines: PlayLogLine[]; hidden: number }[] = [], first = new Map<string, string>();
         for (const e of lines) {
           let run = runs.at(-1);
           // A player's lines read unnamed only as the first run of their own
@@ -973,7 +980,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
             continue;
           }
           run.hidden = e.hidden ?? 0;
-          run.lines.push({ key: e.key, parts: e.parts.map((p) => part(p, e.on)), ...(e.lights ? { lights: { cards: e.lights } } : {}), ...(e.adds ? { adds: e.adds } : {}), ...(e.on ? { on: [...e.on].sort() } : {}) });
+          run.lines.push({ key: e.key, parts: e.parts.map((p) => part(p, first)), ...(e.lights ? { lights: { cards: e.lights } } : {}), ...(e.adds ? { adds: e.adds } : {}), ...(e.on ? { on: [...e.on].sort() } : {}) });
         }
         return runs.map(({ seat: s, name, lines: l }): PlayLogRun => ({ seat: s, name, lines: l }));
       },
