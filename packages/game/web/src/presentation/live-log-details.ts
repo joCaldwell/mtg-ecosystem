@@ -161,8 +161,8 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
 /** What this stack object's effects give or forbid players, for how long, as
  * core lists them once it resolved ("You have hexproof this turn"). */
 function rules(before: View, view: View, row: StackRow): LogPart[][] {
-  const own = row.spell ?? row.triggered?.source?.announced, had = new Set((before.effects ?? []).map((e) => e.handle));
-  const players = view.players.map((p) => p.player), nothing = () => null;
+  const own = row.spell ?? (row.ability ?? row.triggered)?.source?.announced, had = new Set((before.effects ?? []).map((e) => e.handle));
+  const players = view.players.flatMap((p) => p.status === 'left' ? [] : [p.player]), nothing = () => null;
   const names: EffectNames = { viewer: view.viewer, turn: view.turn.number, active: view.active, players, object: nothing, zone: nothing, oracle: nothing,
     player: (p) => (p === view.viewer ? 'You' : seatWords(view, p)), source: () => ({ name: '' }) };
   const fresh = (view.effects ?? []).filter((e) => e.effect !== 'delayed_trigger' && e.origin.source.announced === own && !had.has(e.handle));

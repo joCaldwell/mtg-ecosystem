@@ -296,11 +296,11 @@ button.designation:disabled { cursor: default; }
 }
 .lifeMarks > :nth-child(2) { --game-ring-at: -45deg; }
 .lifeMarks > :nth-child(3) { --game-ring-at: 135deg; }
-.lifeMarks > :nth-child(4) { --game-ring-at: -135deg; }
-.lifeMarks > :nth-child(5) { --game-ring-at: 0deg; }
-.lifeMarks > :nth-child(6) { --game-ring-at: 180deg; }
-.lifeMarks > :nth-child(7) { --game-ring-at: 90deg; }
-.lifeMarks > :nth-child(8) { --game-ring-at: -90deg; }
+.lifeMarks > :nth-child(4) { --game-ring-at: 0deg; }
+.lifeMarks > :nth-child(5) { --game-ring-at: 180deg; }
+.lifeMarks > :nth-child(6) { --game-ring-at: 90deg; }
+.lifeMarks > :nth-child(7) { --game-ring-at: -90deg; }
+.lifeMarks > :nth-child(8) { --game-ring-at: -135deg; }
 
 /* Compact cells (play-fit's seatForm), for a band too narrow for full
    seats: no life steps (the total still edits on click). From

@@ -28,7 +28,7 @@ export interface StackDecision {
  * table. The table, set aside by View table or Esc, keeps the draft. The
  * answer is the caller's: it maps the shown order, and a chosen card takes
  * its options. */
-export function useStackDecision({ identity, current, ordering, choosing, replacing, outcomes, picks, stack, cardAt, printed, player, title, source, onTake }: {
+export function useStackDecision({ identity, current, ordering, choosing, replacing, outcomes, picks, stack, cardAt, printed, effectOracle, player, title, source, onTake }: {
   /** The decision's identity: a new one drops the order and shows the stage. */
   readonly identity: string;
   readonly current: boolean;
@@ -45,6 +45,8 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   readonly stack: readonly PlayCard[];
   readonly cardAt: (id: string) => PlayCard | undefined;
   readonly printed: ReadonlyMap<string, PrintedSource>;
+  /** The card an ongoing effect came from. */
+  readonly effectOracle: (effect: string) => string | undefined;
   /** The viewer's name, as a trigger's controller. */
   readonly player: string;
   readonly title: string;
@@ -72,15 +74,16 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const onStack = new Map(stack.map((card) => [card.id, card]));
   // A hit's effect may come from a spell that is gone: its printed card stands for it.
   const sourceCard = (option: TableOption): Pick<PlayCard, 'face'> | undefined => {
-    const gone = option.hit && option.oracle ? printed.get(option.oracle) : undefined;
-    return (option.handle ? cardAt(option.handle) : undefined) ?? (gone && { face: { name: gone.name, image: decisionImage(undefined, gone) } });
+    const on = option.hit ? option.hit.source : option.handle, gone = option.hit && printed.get(effectOracle(option.hit.effect) ?? '');
+    return (on ? cardAt(on) : undefined) ?? (gone && { face: { name: gone.name, image: decisionImage(undefined, gone) } });
   };
   const effects = open && replacing && offers.every(sourceCard)
     ? offers.map((option) => { const card = sourceCard(option)!;
       // A hit says what it comes to first ("Colossal Dreadmaw · 6 → 0 to you"); the card above names the effect.
-      const lines = option.hit ? [[option.label.replace(`${card.face.name} · `, ''), option.detail].filter(Boolean).join('. ')] : [(!outcomes && option.detail) || option.label];
+      const lead = option.hit && [card.face.name, option.hit.line].find((name) => name && option.label.startsWith(`${name} · `));
+      const lines = option.hit ? [[lead ? option.label.slice(lead.length + 3) : option.label, option.detail].filter(Boolean).join('. ')] : [(!outcomes && option.detail) || option.label];
       return { options: [option], card: { ...card, id: `effect:${option.index}`,
-        onStack: { ability: true, tone: 0, controller: player, source: option.handle, lines } } satisfies PlayCard }; })
+        onStack: { ability: true, tone: 0, controller: player, source: option.hit ? option.hit.source : option.handle, lines } } satisfies PlayCard }; })
     : null;
   const aimed = !effects && open && offers.every((option) => option.handle && onStack.has(option.handle))
     ? [...stack].reverse().flatMap((card) => {

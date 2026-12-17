@@ -270,7 +270,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const stackDecision = useStackDecision({ identity, current: !!current, ordering,
     choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement',
     outcomes: !!asked?.candidates.some((c) => c.candidate === 'replacement' && c.choice.kind === 'destroy'), picks: state.picks,
-    stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, player: model.player.name, title: explanation?.prompt ?? '',
+    stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, player: model.player.name,
+    effectOracle: (effect) => view.effects?.flatMap((e) => e.handle === effect && e.effect !== 'delayed_trigger' ? [e.origin.oracle_id] : [])[0], title: explanation?.prompt ?? '',
     source: explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null,
     onTake: take });
   const { order: stackOrder, shown: orderShown } = stackDecision;

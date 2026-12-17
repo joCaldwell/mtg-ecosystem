@@ -18,8 +18,8 @@ export interface TableOption {
   readonly detail: string;
   readonly object: string | null;
   readonly oracle: string | null;
-  /** The choice is which effect changes one hit: `handle` and `oracle` are the effect's source. */
-  readonly hit?: true;
+  /** The choice is which effect changes one hit: the effect, its source while that is seen, and the line it came from. */
+  readonly hit?: { readonly effect: string; readonly source: string | null; readonly line: string | null };
   /** A colour candidate's colour, for its mana symbol. */
   readonly color?: Option['color'];
 }
@@ -93,8 +93,6 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const options: TableOption[] = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const option = candidateOption(request, labels, context, index);
     const label = context?.candidates?.[index];
-    if (oneHit) return { index, slot: i, verb: option.label, label: option.label, detail: option.detail, hit: true as const,
-      handle: label!.hit!.effect_source.current, object: label!.hit!.effect_source.current, oracle: label!.source?.oracle_id ?? null };
     const slotLabel = context?.slots?.[i];
     // The tray names the prior target. Seat chips use the shorter action.
     const role = slot.role.role === 'target' && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
@@ -103,6 +101,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
       ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
       object: option.object ?? null, oracle: option.oracle ?? null,
+      ...(oneHit ? { hit: { effect: label!.hit!.effect, source: label!.hit!.effect_source.current ?? null, line: label!.hit!.label ?? null } } : {}),
       ...(option.color ? { color: option.color } : {}) };
   }));
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'

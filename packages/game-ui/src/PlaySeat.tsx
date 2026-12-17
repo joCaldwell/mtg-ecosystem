@@ -258,7 +258,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
           line and no room, so one gained or lost moves nothing. It names them; a press lists them. */}
       {keywords.length > 0 && <button type="button" className={styles.keywords} title={keywordList} data-play-keywords=""
         aria-label={`${seat.name}: ${keywordList}`} aria-haspopup="dialog" aria-expanded={panel !== null}
-        onClick={() => { setMenu(null); setPanel(panel ? null : opened.current); }}>
+        onClick={(e) => { setMenu(null); setPanel(panel ? null : e.currentTarget); }}>
         <PlayIcon name="shield" />{keywords.length > 1 && <span>{keywords.length}</span>}
       </button>}
     </LifeTotal>
