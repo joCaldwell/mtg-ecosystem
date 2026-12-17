@@ -968,13 +968,11 @@ impl ResultFamily {
     }
 }
 
-/// Read the printed relation, leaving the same card predicate shared by
-/// library and other public result reads. A different relation is handled
-/// by its own operand lowerer.
-pub(crate) fn card_result(
+/// The action a printed "this way" names, and the filter without it. A
+/// different relation is handled by its own operand lowerer.
+fn this_way(
     filter: &ast::ObjectFilter,
-    context: Context,
-) -> Result<Option<(ResultFamily, Pred)>, Failure> {
+) -> Result<Option<(ResultFamily, ast::ObjectFilter)>, Failure> {
     use ast::ObjectRelationEventResultEvent as Event;
     let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref() else {
         return Ok(None);
@@ -1003,6 +1001,18 @@ pub(crate) fn card_result(
     }
     let mut filter = filter.clone();
     filter.relation = None;
+    Ok(Some((family, filter)))
+}
+
+/// Read the printed relation, leaving the same card predicate shared by
+/// library and other public result reads.
+pub(crate) fn card_result(
+    filter: &ast::ObjectFilter,
+    context: Context,
+) -> Result<Option<(ResultFamily, Pred)>, Failure> {
+    let Some((family, filter)) = this_way(filter)? else {
+        return Ok(None);
+    };
     // CR 608.2h: a permanent that left the battlefield is read as it last
     // existed there, so its filter is a permanent's.
     let filter = match family {
@@ -1042,15 +1052,18 @@ pub(crate) fn producer<'a>(
     producer.ok_or_else(|| operand("result", "unbound_event_result"))
 }
 
+/// CR 109.4, 608.2h: how many permanents an earlier step destroyed or
+/// exiled were last controlled by `player`. Each is read as it last existed
+/// on the battlefield, so its filter is a permanent's.
 /// CR 701.8, 614.6: a destroyed permanent need not have reached a
 /// graveyard. Only an explicit arrival clause tests the final destination.
-pub(super) fn destroyed_by_controller(
+pub(super) fn last_controlled_count(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
     player: PlayerExpr,
 ) -> Result<Amount, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any;
-    let (mut filter, destination) = match filter.relation.as_deref() {
+    let (family, subject, destination) = match filter.relation.as_deref() {
         Some(ast::ObjectRelation::ZoneChange(change))
             if change.scope.is_some()
                 && change.period.is_none()
@@ -1063,19 +1076,23 @@ pub(super) fn destroyed_by_controller(
         {
             let mut subject = filter.clone();
             subject.relation = None;
-            let pred =
-                crate::operands::lower_permanent_filter(&subject, &PlayerExpr::you(cx.context))?;
-            (pred, Some(kir::ZoneExpr::Graveyards))
+            (
+                ResultFamily::Destroy,
+                subject,
+                Some(kir::ZoneExpr::Graveyards),
+            )
         }
-        _ => {
-            let Some((ResultFamily::Destroy, pred)) = card_result(filter, cx.context)? else {
-                return Err(operand("result", "destruction"));
-            };
-            (pred, None)
-        }
+        _ => match this_way(filter)? {
+            Some((family @ (ResultFamily::Destroy | ResultFamily::Exile), subject)) => {
+                (family, subject, None)
+            }
+            _ => return Err(operand("result", "last_controller")),
+        },
     };
+    let mut filter =
+        crate::operands::lower_permanent_filter(&subject, &PlayerExpr::you(cx.context))?;
     filter.0.push(Atom::ControlledBy { player });
-    link(cx, ResultFamily::Destroy)?;
+    link(cx, family)?;
     Ok(Amount::Count {
         set: SetExpr::Result {
             step: 0,

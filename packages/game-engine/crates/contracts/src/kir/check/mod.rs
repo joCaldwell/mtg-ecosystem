@@ -2064,25 +2064,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     Some(_) => return unaudited("result destination"),
                 }
-                // CR 608.2h: a destroyed or sacrificed permanent keeps its
-                // last-known controller, which the filter may test; a
-                // discarded card's is its owner, who discarded it (CR 108.4a).
-                // A scan, which knows no producers, admits nothing.
-                let controlled = self.scan
-                    || self
-                        .steps
-                        .get(*step as usize)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|producer| {
-                            producer.signature.is_some_and(|s| {
-                                matches!(
-                                    s.verb,
-                                    EvaluatedVerb::Destroy
-                                        | EvaluatedVerb::Sacrifice
-                                        | EvaluatedVerb::Discard
-                                )
-                            })
-                        });
+                // CR 111.1, 608.2h: a destroyed, sacrificed or exiled
+                // permanent keeps its last-known controller and whether it
+                // is a token, which the filter may test; a discarded card's
+                // controller is its owner, who discarded it (CR 108.4a).
+                // A scan, which knows no producers, admits both.
+                let producer = self.steps.get(*step as usize).and_then(Option::as_ref);
+                let verb = producer.and_then(|p| p.signature).map(|s| s.verb);
+                let permanents = self.scan
+                    || matches!(
+                        verb,
+                        Some(EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)
+                    )
+                    || verb == Some(EvaluatedVerb::Move)
+                        && producer.and_then(|p| p.result_zone) == Some(ResultZone::Exile);
+                let controlled = permanents || verb == Some(EvaluatedVerb::Discard);
                 let mut printed = vec![];
                 for atom in &filter.0 {
                     match atom {
@@ -2091,6 +2087,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         {
                             self.player(player)?;
                         }
+                        Atom::Token | Atom::NotToken if permanents => {}
                         atom => printed.push(atom.clone()),
                     }
                 }
