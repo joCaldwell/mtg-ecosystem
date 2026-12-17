@@ -951,6 +951,9 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     ) {
         return txn.move_request(task);
     }
+    if let Stage::Order { remaining, .. } = &task.stage {
+        return in_turn::request(txn, remaining);
+    }
     let Some(player) = task.chooser().filter(|p| txn.is_live(*p)) else {
         return Ok(None);
     };

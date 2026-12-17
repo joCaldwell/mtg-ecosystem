@@ -392,6 +392,13 @@ fn cost_lock_charge(txn: &RulesTxn) -> usize {
                         .as_deref()
                         .map_or(0, stored_history::payload_charge),
                 )
+                .saturating_add(
+                    entry
+                        .convoked_by
+                        .iter()
+                        .map(stored_history::payload_charge)
+                        .sum(),
+                )
         })
 }
 fn cost_lock_inputs(

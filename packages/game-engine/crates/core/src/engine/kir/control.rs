@@ -14,6 +14,7 @@ mod attach;
 mod divide;
 mod each;
 mod execution;
+mod in_turn;
 mod inspect;
 mod queries;
 mod transfer;
@@ -291,6 +292,12 @@ enum Stage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         more: Option<u32>,
     },
+    /// CR 701.44d, 701.50c: permanents acting one at a time. `done` have
+    /// acted or begun to, and the rest wait.
+    Order {
+        remaining: Vec<ObjectId>,
+        done: u32,
+    },
     #[serde(untagged)]
     Ask(AskKind),
 }
@@ -456,6 +463,13 @@ impl Task {
                         .clone()
                 }
             }
+            // CR 701.44c, 701.50b: one of several acting in turn.
+            Ref::BoundVar { id } => match self.bindings.get(id) {
+                Some(Binding::Objects(bound)) if let [member] = bound[..] => {
+                    in_turn::member_facts(txn, member)?
+                }
+                _ => return Err("missing action participant".into()),
+            },
             _ => return Err("unsupported action participant".into()),
         };
         if participant.zone != Zone::Battlefield {
@@ -908,7 +922,9 @@ impl Task {
             | Stage::AwaitProcedure
             | Stage::Complete { .. }
             | Stage::Step(_)
-            | Stage::Repeat { .. } => None,
+            | Stage::Repeat { .. }
+            // Worked out each time, from the members left (`in_turn`).
+            | Stage::Order { .. } => None,
             Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Value { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })

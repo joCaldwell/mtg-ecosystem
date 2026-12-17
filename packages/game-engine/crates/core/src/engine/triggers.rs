@@ -486,11 +486,9 @@ impl RulesTxn {
 }
 
 fn mana_producer_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore, String> {
-    let ledger = &txn.state.rules.mana_origin_facts;
-    match ledger.binary_search_by_key(&source, |fact| fact.object) {
-        Ok(at) => Ok(ledger[at].clone()),
-        Err(_) => txn.object_before(source),
-    }
+    last_known::departed(txn, source)
+        .cloned()
+        .map_or_else(|| txn.object_before(source), Ok)
 }
 
 /// Whether some pool holds a unit whose delayed trigger names `object`.
@@ -503,13 +501,6 @@ pub(crate) fn pools_mana_from(rules: &state::RulesTables, object: ObjectId) -> b
                 .is_some_and(|(_, o)| o == origin)
         })
     })
-}
-
-/// CR 106.4: emptied mana takes its delayed triggers with it.
-pub(crate) fn forget_spent_origins(rules: &mut state::RulesTables) {
-    let mut ledger = std::mem::take(&mut rules.mana_origin_facts);
-    ledger.retain(|fact| pools_mana_from(rules, fact.object));
-    rules.mana_origin_facts = ledger;
 }
 
 fn type_comparison_sets(spell: &Pred) -> impl Iterator<Item = &kir::SetExpr> {

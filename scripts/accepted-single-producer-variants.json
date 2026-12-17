@@ -22,5 +22,6 @@
  {"variant": "StaticRule::ModifyTokens", "item": "CAP-242"},
  {"variant": "StaticRule::SkipStep", "item": "CAP-254"},
  {"variant": "InstallableRule::PlayerKeywords", "item": "CAP-262"},
- {"variant": "InstallableRule::MaximumHandSize", "item": "CAP-262"}
+ {"variant": "InstallableRule::MaximumHandSize", "item": "CAP-262"},
+ {"variant": "SetExpr::TappedFor", "item": "CAP-264"}
 ]
