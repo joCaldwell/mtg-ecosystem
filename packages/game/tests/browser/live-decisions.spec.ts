@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean; piles?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -54,6 +54,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[...Array(options.looked ?? 1).keys()],min:0,max:options.looked ?? 1}]}}
     // Brainstorm: two of three hand cards back on top, first on top.
     : mode === 'put-back' ? {...base,reason:{reason:'order_library_top'},candidates:hand.slice(1,4).map(object=>({candidate:'object' as const,object:object.handle})),shape:{shape:'order',items:[0,1,2],min:2,max:2}}
+    // Fact or Fiction: five revealed cards into two piles.
+    : options.piles ? {...base,reason:{reason:'separate_piles'},candidates:hand.slice(1,6).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4],min:0,max:5}]}}
     // Impulse: one of three looked-at cards.
     : mode === 'inspected' ? {...base,reason:{reason:'choose_inspected'},candidates:hand.slice(1,4).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2]}]}}
     : mode === 'type' ? {...base,reason:{reason:'choose_value',kind:'creature_type'},candidates:['Elf','Goblin','Human','Merfolk','Zombie','Angel','Dragon','Faerie','Giant','Knight','Soldier','Wizard'].map(kind=>({candidate:'creature_type' as const,kind})),
@@ -794,6 +796,34 @@ test('Brainstorm: row keys put two hand cards on top, in order, and Put back sen
   await expect.poll(async () => (await order()).slice(0, 2)).toEqual([`T:${b}`, `T:${a}`]);
   await page.getByRole('button', { name: 'Put back', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [1, 0] }]);
+});
+
+for (const [what, mode, options] of [['six cards to scry', 'scry', { looked: 6 }], ['five cards to split', 'inspected', { piles: true }]] as const)
+  test(`every pick for ${what} is whole and clear of the bar beside an open drawer`, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await host(page, mode, options);
+    await page.getByRole('button', { name: /^Effects/ }).first().click();
+    // The drawer has narrowed the stage, and every slide has ended.
+    await page.waitForTimeout(700);
+    const faults = await page.getByRole('group', { name: /: put on$/ }).getByRole('button').evaluateAll((picks) => picks.map((pick) => {
+      const box = pick.getBoundingClientRect(), words = document.createRange();
+      words.selectNodeContents(pick);
+      const covered = [box.top + 2, box.bottom - 2].some((y) => !pick.contains(document.elementFromPoint((box.left + box.right) / 2, y)));
+      return [covered && 'covered', words.getBoundingClientRect().right > box.right && 'cut'].filter(Boolean).join();
+    }));
+    expect(faults.length).toBeGreaterThan(0);
+    expect(faults.filter(Boolean)).toEqual([]);
+  });
+
+test('a click on the list Gallery’s large card previews it until another row is pointed at', async ({ page }) => {
+  await host(page, 'search');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await page.getByRole('complementary', { name: 'Preview' }).getByRole('button').click();
+  const preview = page.locator('[data-play-popup][aria-hidden="true"]');
+  await page.waitForTimeout(600);
+  await expect(preview).toBeVisible();
+  await page.getByRole('group', { name: / shown$/ }).getByRole('button').first().hover();
+  await expect(preview).toHaveCount(0);
 });
 
 test('a looked-at card is chosen on the stage by its face, and the stage closes once another player acts', async ({ page }) => {
