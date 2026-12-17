@@ -297,6 +297,9 @@ fn production(mana: &ast::ManaProduction, x: Option<&Amount>) -> Result<ManaProd
         M::Fixed(fixed) if !fixed.symbols.is_empty() => ManaProduction::Fixed {
             symbols: mana_symbols(&fixed.symbols)?,
         },
+        M::EachColorAmong(each) => ManaProduction::EachColorAmong {
+            set: crate::operands::lower_board_set(&each.among, kir::Context::Activated, false)?,
+        },
         M::ScaledSymbol(scaled) => {
             let count = source_counter_amount(&scaled.amount)?;
             ManaProduction::Repeated {

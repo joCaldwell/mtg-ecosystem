@@ -143,7 +143,7 @@ impl RulesTxn {
         player: PlayerId,
         source: Option<ObjectId>,
         production: &'a ManaProduction,
-    ) -> Result<&'a ManaProduction, String> {
+    ) -> Result<std::borrow::Cow<'a, ManaProduction>, String> {
         active_mana_production(self, player, source, production)
     }
 
@@ -751,18 +751,32 @@ fn active_mana_production<'a>(
     player: PlayerId,
     source: Option<ObjectId>,
     production: &'a ManaProduction,
-) -> Result<&'a ManaProduction, String> {
+) -> Result<std::borrow::Cow<'a, ManaProduction>, String> {
     use mtg_contracts::{
         ManaReplacementCondition as Test,
         kir::{CondSite, check_cond},
     };
+    use std::borrow::Cow;
+    if let ManaProduction::EachColorAmong { set } = production {
+        return crate::query::mana_among(
+            txn.state
+                .rules
+                .objects
+                .values()
+                .map(|o| txn.object_facts(o)),
+            player,
+            set,
+        )
+        .map(Cow::Owned)
+        .ok_or_else(|| "unreadable mana colors".into());
+    }
     let ManaProduction::Instead {
         condition,
         original,
         replacement,
     } = production
     else {
-        return Ok(production);
+        return Ok(Cow::Borrowed(production));
     };
     let replace = match condition {
         // An activation condition read with the producing permanent as its
@@ -784,7 +798,7 @@ fn active_mana_production<'a>(
             txn.state.rules.active == Some(player) && turn.lands_played > 0
         }
     };
-    Ok(if replace { replacement } else { original })
+    Ok(Cow::Borrowed(if replace { replacement } else { original }))
 }
 
 fn mana_colors(
@@ -794,7 +808,10 @@ fn mana_colors(
     source: Option<ObjectId>,
 ) -> Result<Vec<Color>, String> {
     Ok(
-        match txn.active_mana_production(player, source, production)? {
+        match txn
+            .active_mana_production(player, source, production)?
+            .as_ref()
+        {
             ManaProduction::Fixed { symbols } => symbols.clone(),
             ManaProduction::SourceChosenColor
             | ManaProduction::Choose {
@@ -836,25 +853,12 @@ fn mana_colors(
                 .collect(),
             // CR 702.124c, 903.4: both designations contribute their
             // original color identities, independently of zone or control.
+            ManaProduction::EachColorAmong { .. } => return Err("unresolved mana colors".into()),
             ManaProduction::CommanderColor => {
-                let mut commanders = txn
-                    .state
-                    .rules
-                    .commanders
-                    .records
-                    .values()
-                    .filter(|history| history.owner == player)
-                    .peekable();
-                match commanders.next() {
-                    None => Vec::new(),
-                    Some(history) if commanders.peek().is_none() => history.color_identity.clone(),
-                    Some(history) => std::iter::once(history)
-                        .chain(commanders)
-                        .flat_map(|owner| owner.color_identity.iter().copied())
-                        .collect::<BTreeSet<_>>()
-                        .into_iter()
-                        .collect(),
-                }
+                crate::query::commander_colors(txn.state.rules.commanders.records.values(), player)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect()
             }
         },
     )

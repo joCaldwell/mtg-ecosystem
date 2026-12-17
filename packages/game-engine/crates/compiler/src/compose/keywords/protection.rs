@@ -4,6 +4,7 @@ use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
 
 #[derive(Default)]
 pub(crate) struct Protection {
+    pub(crate) dynamic: Option<kir::ColorsValue>,
     pub(crate) keywords: Vec<KeywordAbility>,
     pub(crate) qualities: Vec<kir::Pred>,
     pub(super) names: Vec<String>,
@@ -29,6 +30,9 @@ impl Protection {
 
     pub(crate) fn changes(self) -> Vec<kir::Change> {
         let mut out = Vec::new();
+        if let Some(colors) = self.dynamic {
+            out.push(kir::Change::ColorProtection { colors });
+        }
         if !self.keywords.is_empty() {
             let colors = self
                 .keywords
@@ -56,6 +60,15 @@ pub(crate) fn protection(from: &[ast::ProtectionScope]) -> Result<Protection, St
     }
     for scope in from {
         let quality = match scope {
+            P::ColorsOutsideCommanderIdentity(x)
+                if from.len() == 1 && matches!(*x.whose, ast::PlayerRef::You(_)) =>
+            {
+                result.dynamic = Some(kir::ColorsValue::OutsideCommanderIdentity {});
+                result
+                    .names
+                    .push("each color that's not in your commander's color identity".into());
+                continue;
+            }
             P::AllColors(_) if from.len() == 1 => {
                 result.keywords.extend(KEYWORDS);
                 result.names.push("each color".into());
