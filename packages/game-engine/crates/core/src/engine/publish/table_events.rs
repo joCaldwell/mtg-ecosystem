@@ -29,7 +29,7 @@ pub(in crate::engine) enum Beat {
     EffectStarted,
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
-    OptionalAnswered(PlayerId, bool, StackId),
+    OptionalAnswered(PlayerId, bool, StackId, Option<String>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
     /// The last field holds the seats shown the card as it moved.
     Move(
@@ -50,7 +50,12 @@ pub(in crate::engine) enum Beat {
     Life(LifeChange),
     Reveal(Reveal),
     /// CR 701.1: who completed the action, and the objects it names.
-    KeywordAction(PlayerId, TableKeywordAction, Vec<ObjectId>),
+    KeywordAction(
+        PlayerId,
+        TableKeywordAction,
+        Vec<ObjectId>,
+        Option<Box<[Option<publish::StoredObjectHandle>; 4]>>,
+    ),
     PilesSeparated(PlayerId, kir::Shown, Vec<VisiblePile>),
     PileChosen(PlayerId, u8),
     Attacks(Vec<(ObjectId, PlayerId, Option<ObjectId>)>),
@@ -324,21 +329,37 @@ impl TableEvents {
                                 .map(|m| m.successor)
                                 .collect();
                             let count = *count as u32;
-                            Beat::KeywordAction(*player, TableKeywordAction::Mill { count }, milled)
+                            Beat::KeywordAction(
+                                *player,
+                                TableKeywordAction::Mill { count },
+                                milled,
+                                None,
+                            )
                         }
                         Facet::KeywordAction {
                             player,
                             action,
                             completion,
                         } => {
-                            let named = completion.as_deref().and_then(|done| {
-                                let participant = done.object().map(|before| before.object);
-                                participant.or_else(|| done.chosen())
-                            });
+                            // CR 701.50b, 707.10: read the resolving entry, including
+                            // a copy, before it leaves the stack. Never retain handles.
+                            let (named, receipt) = match completion.as_deref() {
+                                Some(CompletedAction::Object { binding, .. }) => {
+                                    let id = binding.participant.object;
+                                    let row =
+                                        before.entry(binding.origin.stack).ok().and_then(|entry| {
+                                            entry.convoked_by.iter().find(|row| row.object == id)
+                                        });
+                                    (Some(id), row.map(|row| Box::new(row.handles.clone())))
+                                }
+                                Some(CompletedAction::Player { chosen, .. }) => (*chosen, None),
+                                None => (None, None),
+                            };
                             Beat::KeywordAction(
                                 *player,
                                 (*action).into(),
                                 named.into_iter().collect(),
+                                receipt,
                             )
                         }
                         _ => continue,
@@ -539,7 +560,8 @@ impl Beat {
                 handle: stack(id)?,
                 passed: passed.clone(),
             },
-            Self::OptionalAnswered(player, accepted, id) => Event::OptionalAnswered {
+            Self::OptionalAnswered(player, accepted, id, ref answer) => Event::OptionalAnswered {
+                answer: answer.clone(),
                 player,
                 accepted,
                 source: stack(id),
@@ -748,12 +770,14 @@ impl Beat {
                 }
             }
             // CR 701.17a: in this seat's handle order, never the library's.
-            Self::KeywordAction(player, action, ref ids) => {
+            Self::KeywordAction(player, action, ref ids, ref receipt) => {
                 let mut objects: Vec<_> = ids
                     .iter()
                     .filter_map(|&id| {
                         let new = after.object_handle_id(seat, id);
-                        new.or_else(|_| before.object_handle_id(seat, id)).ok()
+                        new.or_else(|_| before.object_handle_id(seat, id))
+                            .ok()
+                            .or_else(|| receipt.as_ref()?[seat.0 as usize].as_ref())
                     })
                     .collect();
                 objects.sort();

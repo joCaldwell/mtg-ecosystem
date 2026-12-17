@@ -5,14 +5,29 @@
 .body {
   display: grid;
   flex: 1;
-  grid-template-columns:
-    minmax(0, 1fr)
-    clamp(
-      var(--panel-w-min),
-      var(--deck-panel-w, clamp(var(--panel-w), var(--panel-grow), var(--panel-w-wide))),
-      min(var(--panel-w-max), 100% - var(--list-w-min))
-    );
+  grid-template-rows: auto minmax(0, 1fr);
+  --panel-width: clamp(
+    var(--panel-w-min),
+    var(--deck-panel-w, clamp(var(--panel-w), var(--panel-grow), var(--panel-w-wide))),
+    min(var(--panel-w-max), 100% - var(--list-w-min))
+  );
+  grid-template-columns: minmax(0, 1fr) var(--panel-width);
   min-height: 0;
+}
+
+/* Measure the toolbar independently of the panel so lifting it never
+   squeezes the controls or changes the decision on the next resize. */
+.body > .toolbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: calc(100% - var(--panel-width));
+  width: max-content;
+  max-width: 100%;
+}
+
+.body[data-raised-panel] > .panelPane {
+  grid-column: 2;
+  grid-row: 1 / -1;
 }
 
 .listPane {

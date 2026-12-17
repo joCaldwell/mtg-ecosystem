@@ -36,12 +36,48 @@ fn draw_accepted(count: &Quantity) -> bool {
 }
 
 /// The host collects beats while advancing, after the answer was submitted.
-fn optional_answered(txn: &mut RulesTxn, player: PlayerId, accepted: bool) -> Result<(), String> {
+fn optional_answered(
+    txn: &mut RulesTxn,
+    task: &Task,
+    node: &Node,
+    player: PlayerId,
+    accepted: bool,
+) -> Result<(), String> {
     if txn.table_events.is_some() {
         let source = txn.kernel_root()?.stack_id;
+        // CR 402.3: the event itself is unchanged, but identifying a branch
+        // under a private look could disclose which card the player saw.
+        let mut ancestor = queries::node_at_path(txn, &[])?.0;
+        let mut private = false;
+        let mut branch = false;
+        for &index in task.path() {
+            match ancestor {
+                Node::Inspect { visibility, .. } => {
+                    private |= !matches!(visibility, mtg_contracts::kir::InspectVisibility::Public)
+                }
+                Node::If { .. } if private => {
+                    branch = true;
+                    break;
+                }
+                _ => {}
+            }
+            ancestor = ancestor
+                .child(index)
+                .ok_or("invalid kernel continuation address")?;
+        }
+        let answer = if branch {
+            None
+        } else {
+            let (words, no) = decision_context::answer_words(node, task.on_decline(txn));
+            if accepted {
+                words.map(|(_, yes)| yes.into())
+            } else {
+                no
+            }
+        };
         if let Some(events) = &mut txn.table_events {
             events.push(publish::table_events::Beat::OptionalAnswered(
-                player, accepted, source,
+                player, accepted, source, answer,
             ));
         }
     }
@@ -589,7 +625,10 @@ impl Task {
     }
 
     /// The suspended parent proves the exact action and actor of this child.
-    fn action_parent<'a>(&self, txn: &'a RulesTxn) -> Result<Option<&'a ActionBinding>, String> {
+    pub(in crate::engine) fn action_parent<'a>(
+        &self,
+        txn: &'a RulesTxn,
+    ) -> Result<Option<&'a ActionBinding>, String> {
         let mut parent = self.clone();
         parent.path.clear();
         for &index in &self.path {

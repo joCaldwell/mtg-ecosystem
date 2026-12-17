@@ -201,6 +201,7 @@ export function candidateOption(
   const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
   const mana = label?.mana ? ` ${costText(label.mana)}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
+  const oracle = label?.departed_oracle_id ?? (label?.hit ? null : source?.oracle_id);
   const permission = label?.permission_oracle_id;
   const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
@@ -208,7 +209,7 @@ export function candidateOption(
   const detail = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   return {
     id: String(index), label: name + ordinal + (grantor ? ` (${grantor})` : '') + mana + terms, detail: detail || (c?.candidate === 'object' ? c.object : ''),
-    ...(object ? { object } : {}), ...(source && !label?.hit ? { oracle: source.oracle_id } : {}),
+    ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : {}),
   };
 }
