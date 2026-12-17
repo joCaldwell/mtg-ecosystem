@@ -1,0 +1,129 @@
+import type { PlayLogCounts } from '@multiverse/game-ui';
+import { keywordText, type View } from './live-play.ts';
+
+/* A live log line and the words its modules share (live-log, live-log-details). */
+
+export type VisibleObject = View['objects'][number];
+/** A card on a line: an object, or one core named as it went out of sight, by Oracle identity alone. */
+export type Card = VisibleObject | { readonly oracle_id: string };
+export const seen = (card: Card): card is VisibleObject => 'handle' in card;
+
+/** Words, a card as the line's view showed it, a card the view names by
+ * Oracle identity alone (a card revealed from another player's hand), a word
+ * in a player's colour, or the rest of a long list, `rest` unnamed ones past it. */
+export type LogPart = string | { readonly object: VisibleObject } | { readonly oracle_id: string } | { readonly word: string; readonly player: number }
+  | { readonly more: readonly LogPart[]; readonly count: number; readonly rest: number };
+/** What a line says happened, for its resolution's digest and lists (live-log-details). */
+export interface Did {
+  readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'command' | 'left' | 'countered' | 'phased' | 'created'
+    | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'milled' | 'hand' | 'revealed' | 'shuffled' | 'voted' | 'targeted';
+  /** The cards it happened to. */
+  readonly cards?: readonly Card[];
+  /** How many cards, unnamed ones included, or the life gained (lost: below 0). */
+  readonly n?: number;
+  /** When its cards lead the line: the words after them, as one card reads. */
+  readonly words?: readonly LogPart[];
+  /** Damage: what dealt it, and each hit on a player or a card. */
+  readonly by?: readonly LogPart[];
+  readonly hits?: readonly { readonly n: number; readonly to: number | VisibleObject }[];
+  /** Its own words for the digest. */
+  readonly phrase?: readonly LogPart[];
+}
+export interface LogEntry {
+  /** Unique and stable: the view's cursor and the line's place in it. */
+  readonly key: string;
+  /** The turn it happened in; 0 is the opening. */
+  readonly turn: number;
+  readonly player: number;
+  readonly parts: readonly LogPart[];
+  readonly counts?: Partial<PlayLogCounts>;
+  /** The land or spell it put on the table. */
+  readonly played?: VisibleObject;
+  /** Cards another player drew, unnamed. */
+  readonly hidden?: number;
+  readonly mulligan?: true;
+  readonly kept?: number;
+  /** A card list of objects new to the line ("Discarded A ×2"): repeats add up (PlayLogLine). */
+  readonly adds?: true;
+  /** Object handles pointing at the line lights. */
+  readonly lights?: readonly string[];
+  /** The objects or seats its counters or damage land on (PlayLogLine). */
+  readonly on?: readonly string[];
+  /** The copies of its one card the line counts, once lines merged (`alike`). */
+  readonly copies?: readonly string[];
+  readonly did?: Did;
+  /** What its resolution or combat damage came to, and each line it caused. */
+  readonly digest?: readonly LogPart[];
+  readonly details?: readonly LogEntry[];
+}
+
+/** Cards a line names before "and N more". */
+const MAX_NAMES = 5;
+
+export const seatWords = (view: View, player: number) => (player === view.viewer ? 'you' : `Seat ${player + 1}`);
+export const seatOwns = (view: View, player: number) => (player === view.viewer ? 'your' : `Seat ${player + 1}'s`);
+export const amount = (value: string | undefined) => { const n = Number(value ?? 0); return Number.isFinite(n) ? n : 0; };
+export const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+export const isType = (object: VisibleObject, type: string) => object.characteristics?.kind === type || (object.characteristics?.additional_types ?? []).some((t) => t === type);
+
+/** Only collapse repeated names when the same printing can represent them. */
+export const cardKey = (o: VisibleObject) => o.face_down ? `handle:${o.handle}` : o.token
+  ? JSON.stringify([o.copied_oracle_id, o.token.creator_oracle_id, o.token.name, o.token.keywords]) : o.copied_oracle_id ?? o.oracle_id;
+export const sameCard = (a: Card, b: Card): boolean => !seen(a) || !seen(b) ? !seen(a) && !seen(b) && a.oracle_id === b.oracle_id : !a.face_down && !b.face_down && cardKey(a) === cardKey(b)
+  && (!a.token || (a.characteristics?.power === b.characteristics?.power && a.characteristics?.toughness === b.characteristics?.toughness
+    && a.characteristics?.colors?.join() === b.characteristics?.colors?.join()));
+export const cardPart = (card: Card): LogPart => (seen(card) ? { object: card } : { oracle_id: card.oracle_id });
+/** Cards by name, a card's copies once with a count ("Grizzly Bears ×2"), then how many more, `rest` unnamed ones included. */
+export const list = (objects: readonly Card[], rest = 0): LogPart[] => {
+  const runs: { readonly object: Card; n: number }[] = [];
+  for (const object of objects) { const run = runs.find((r) => sameCard(r.object, object)); if (run) run.n++; else runs.push({ object, n: 1 }); }
+  const named = (some: typeof runs) => some.flatMap(({ object, n }, i): LogPart[] => {
+    const token = seen(object) && !object.face_down && object.token;
+    const detail = token && some.some(({ object: o }) => seen(o) && !o.face_down && o.token?.name === token.name && o.token.keywords.join() !== token.keywords.join())
+      ? keywordText(token.keywords) : null;
+    return [...(i ? [', '] : []), cardPart(object), ...(n > 1 ? [` ×${n}`] : []), ...(detail ? [` (${detail})`] : [])];
+  });
+  const hidden = runs.slice(MAX_NAMES);
+  return [...named(runs.slice(0, MAX_NAMES)), ...(hidden.length ? [{ more: named(hidden), count: hidden.reduce((n, r) => n + r.n, 0), rest }] : rest > 0 ? [` and ${rest} more`] : [])];
+};
+
+/** In a run of one view's lines by one player that say the same of one card
+ * each, copies of a card read as one line with a count whatever their order
+ * ("Grizzly Bears ×3 died"); one card twice stays two lines. Only a line
+ * naming one card and carrying nothing but handles merges, so no tally is
+ * lost; damage reads per card ("Grizzly Bears ×2 dealt 2 combat damage each
+ * to Seat 2", "Dealt 2 damage each to Grizzly Bears ×2"). */
+export function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
+  const now = soleCard(entry);
+  const run = (e: LogEntry | undefined) => e && e.player === entry.player && e.turn === entry.turn && shape(e.parts) === shape(entry.parts) ? soleCard(e) : null;
+  let j = entries.length - 1;
+  for (let at = run(entries[j]); now && at && at.object.handle !== now.object.handle && !sameCard(at.object, now.object); at = run(entries[--j]));
+  const prev = entries[j], was = run(prev);
+  if (!prev || !was || !now || now.object.handle === was.object.handle || !sameCard(was.object, now.object)) return [...entries, entry];
+  const held = (e: LogEntry, { handle }: VisibleObject) => e.copies ?? (e.on?.includes(handle) ? e.on : [handle]);
+  const copies = [...held(prev, was.object), ...held(entry, now.object)];
+  if (new Set(copies).size < copies.length) return [...entries, entry];
+  const count = (e: LogEntry, at: number) => Number(COUNT.exec(String(e.parts[at + 1]))?.[1] ?? 0);
+  const n = (count(prev, was.at) || 1) + (count(entry, now.at) || 1);
+  const lights = [...prev.lights ?? [], ...entry.lights ?? []], on = [...new Set([...prev.on ?? [], ...entry.on ?? []])];
+  const parts = [...prev.parts.slice(0, was.at + 1), ` ×${n}`, ...entry.parts.slice(now.at + (count(entry, now.at) ? 2 : 1)).map((p, i) => (i || typeof p !== 'string' ? p : p.replace(/^ was /, ' were ')))];
+  const merged = entries.slice();
+  merged[j] = { ...prev, copies, parts: parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+ (?:combat )?damage) to $/, '$1 each to ') : p)), ...(lights.length ? { lights } : {}), ...(on.length ? { on } : {}),
+    ...(prev.did && entry.did ? { did: both(prev.did, entry.did) } : {}) };
+  return merged;
+}
+/** Two lines that say the same of different cards, as one. */
+export const both = (a: Did, b: Did): Did => ({ ...a,
+  ...(a.cards && b.cards ? { cards: [...a.cards, ...b.cards] } : {}), ...(a.hits && b.hits ? { hits: [...a.hits, ...b.hits] } : {}) });
+const COUNT = /^ ×(\d+)$/;
+const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds', 'on', 'copies', 'did']);
+/** A line's words with each card as a slot and any count dropped. */
+export const shape = (parts: readonly LogPart[]) => JSON.stringify(parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')])
+  : 'object' in p || 'oracle_id' in p ? [0] : 'more' in p ? [p.count] : [p]));
+/** A line's only card, when it names exactly one and carries no more than handles. */
+function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
+  if (!Object.keys(entry).every((k) => MERGEABLE.has(k))) return null;
+  const cards = entry.parts.flatMap((p, at) => typeof p === 'object' && ('object' in p || 'oracle_id' in p) ? [{ at, p }] : []);
+  const only = cards.length === 1 ? cards[0]! : null;
+  return only && 'object' in only.p ? { at: only.at, object: only.p.object } : null;
+}

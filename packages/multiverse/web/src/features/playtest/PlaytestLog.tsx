@@ -1,7 +1,7 @@
 import { useMemo } from "react";
-import { PlayLog, panelNames, type PlayLogCard, type PlayLogTurn } from "@multiverse/game-ui";
+import { PlayLog, panelNames, type PlayLogCard, type PlayLogLine, type PlayLogTurn } from "@multiverse/game-ui";
 import type { PlaytestView } from "../../api/client.ts";
-import { logRuns, logTurns, openingSummary, type LogPart } from "./playLog.ts";
+import { lineText, listedCards, logRuns, logTurns, openingSummary, type LogLine, type LogPart } from "./playLog.ts";
 import { opponentsOf, printedCard } from "./playModel.ts";
 
 /** A card by its oracle id, with its full print and the table's preview. */
@@ -9,6 +9,20 @@ export function logCard(view: PlaytestView, oracle: string, name: string): PlayL
   return { key: oracle, name, image: view.session.cards[oracle]?.image_normal, preview: () => printedCard(view, oracle) };
 }
 const part = (view: PlaytestView) => (p: LogPart) => (typeof p === "string" ? p : logCard(view, p.oracle, p.name));
+const SHOWN = 5;
+/** An entry of several cards opens to them, naming the first two beside it. */
+function logLine(view: PlaytestView, line: LogLine): PlayLogLine {
+  const listed = listedCards(view.session, line);
+  if (!listed) return { key: line.key, parts: line.parts.map(part(view)) };
+  const list = (cards: typeof listed.cards): LogPart[] => cards.flatMap(({ card, n }, i) => [...(i ? [", "] : []), card, ...(n > 1 ? [` ×${n}`] : [])]);
+  const count = (cards: typeof listed.cards) => cards.reduce((sum, { n }) => sum + n, 0);
+  const { cards } = listed, named = cards.slice(0, 2), rest = count(cards.slice(2)), more = cards.slice(SHOWN);
+  return {
+    key: line.key, parts: listed.head.map(part(view)), digest: `${lineText(list(named))}${rest ? ` and ${rest} more` : ""}`,
+    details: [{ key: `${line.key}.cards`, parts: [...list(cards.slice(0, SHOWN)).map(part(view)),
+      ...(more.length ? [", ", { more: list(more).map(part(view)), count: count(more) }] : [])] }],
+  };
+}
 
 /** The log on game-ui's shared panel (PlayLog), shaped from the session's log
  * by turn. Folding and run grouping are presentation only; the log itself is
@@ -26,7 +40,7 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
     played: turn.played.map((p) => ({ card: logCard(view, p.oracle, s.cards[p.oracle]?.name ?? ""), seat: p.seat })),
     runs: () => logRuns(s, turn.lines).map((run) => ({
       seat: run.seat, name: run.seat ? name(run.seat) : "",
-      lines: run.lines.map((line) => ({ key: line.key, parts: line.parts.map(part(view)) })),
+      lines: run.lines.map((line) => logLine(view, line)),
     })),
   }));
   const size = shaped.reduce((n, t) => n + t.lines.length, 0);

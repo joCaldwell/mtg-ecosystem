@@ -2,10 +2,10 @@ import { useState, type PointerEvent } from 'react';
 import { usePlay } from './play-context.ts';
 import type { PlayCard } from './play-model.ts';
 import {
-  PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelRow, PlayPanelRun, PlayPanelSeat,
+  PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelDigest, PlayPanelFeed, PlayPanelGroup, PlayPanelLine, PlayPanelRow, PlayPanelRun, PlayPanelSeat,
   PlayPanelSummary, PlayPanelWords, seatTone, type PlayPanelNames,
 } from './PlayPanel.tsx';
-import { foldLines } from './log-fold.ts';
+import { foldLines, isLogCard } from './log-fold.ts';
 import styles from './PlayLog.module.css';
 
 /** A card in a log line or a folded turn's strip. */
@@ -19,7 +19,9 @@ export interface PlayLogCard {
 }
 /** A word in a seat's colour, such as a stack object's outcome in its controller's. */
 export interface PlayLogWord { readonly word: string; readonly seat: number }
-export type PlayLogPart = string | PlayLogCard | PlayLogWord;
+/** The rest of a long list, behind a "+N" that opens it in place. */
+export interface PlayLogMore { readonly more: readonly PlayLogPart[]; readonly count: number }
+export type PlayLogPart = string | PlayLogCard | PlayLogWord | PlayLogMore;
 export interface PlayLogLine {
   readonly key: string;
   readonly parts: readonly PlayLogPart[];
@@ -30,6 +32,10 @@ export interface PlayLogLine {
   /** The objects or seats its amount lands on, sorted: alike lines landing
    * on different copies of a card stay apart. */
   readonly on?: readonly string[] | undefined;
+  /** What it came to in at most two phrases, faint after the line. */
+  readonly digest?: string | undefined;
+  /** What it caused, in order: the line opens to these, collapsed at first. */
+  readonly details?: readonly PlayLogLine[] | undefined;
 }
 /** Called with a line its `lights` while it is pointed at, and null after. */
 type Light = ((line: PlayLogLine | null) => void) | undefined;
@@ -51,11 +57,15 @@ export interface PlayLogTurn {
   /** A round in place of lines: each player's turn in it, folded alike. */
   readonly turns?: readonly PlayLogTurn[] | undefined;
 }
-/** Which groups the reader opened or closed, by key. */
+/** Which groups and lines the reader opened or closed, by key. */
 interface Folds { readonly open: (key: string, fallback: boolean) => boolean; readonly toggle: (key: string, open: boolean) => void }
 
 /** Thumbnails a folded turn shows before "+N". */
 const SHOWN = 4;
+/** Details an open line shows before "Show N more". */
+const DETAILS = 8;
+/** Focus follows a button that gave way to what it opened. */
+const land = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
 
 const COUNTS = [['drawn', 'drawn'], ['lands', 'land', 'lands'], ['spells', 'spell', 'spells']] as const;
 const countWords = (counts: PlayLogCounts, all = false) => COUNTS.filter(([key]) => all || counts[key] > 0)
@@ -99,19 +109,43 @@ const glued = (part: PlayLogPart | undefined, by: RegExp) => (typeof part === 's
 
 /** Every card a line names is a chip, which never wraps away from the
  * brackets, count and stops around it ("(Lier)", "Bears ×2,"). */
-function Line({ line, names, light }: { line: PlayLogLine; names: PlayPanelNames | null; light: Light }) {
-  const lit = light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(null) } : {};
-  const { parts } = line;
-  const chip = (at: number) => { const part = parts[at]; return typeof part === 'object' && !('word' in part); };
-  return <li {...lit}>{parts.map((part, i) => {
+function Words({ parts, names }: { parts: readonly PlayLogPart[]; names: PlayPanelNames | null }) {
+  const [all, setAll] = useState(false);
+  return <>{parts.map((part, i) => {
     if (typeof part === 'string') {
-      const text = part.slice(chip(i - 1) ? glued(part, CLOSES).length : 0, part.length - (chip(i + 1) ? glued(part, OPENS).length : 0));
+      const text = part.slice(isLogCard(parts[i - 1]) ? glued(part, CLOSES).length : 0, part.length - (isLogCard(parts[i + 1]) ? glued(part, OPENS).length : 0));
       return text && <PlayPanelWords key={i} text={text} names={names} />;
     }
     if ('word' in part) return <PlayPanelSeat key={i} seat={part.seat}>{part.word}</PlayPanelSeat>;
+    if ('more' in part) {
+      return all ? <span key={i} ref={land} tabIndex={-1} className={styles.shown}><Words parts={part.more} names={names} /></span>
+        : <button key={i} type="button" className={styles.more} aria-label={`Show ${part.count} more`} onClick={() => setAll(true)}>+{part.count}</button>;
+    }
     const open = glued(parts[i - 1], OPENS), close = glued(parts[i + 1], CLOSES);
     return open || close ? <span key={i} className={styles.keep} data-open={open || undefined} data-stop={/^[)\]},.;:!?]/u.test(close) || undefined}>{open}<Card card={part} />{close}</span> : <Card key={i} card={part} />;
-  })}</li>;
+  })}</>;
+}
+
+function Line({ line, names, light, folds }: { line: PlayLogLine; names: PlayPanelNames | null; light: Light; folds: Folds }) {
+  const open = !!line.details && folds.open(line.key, false);
+  const lit = light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(null) } : {};
+  return <PlayPanelLine {...lit} open={open} onToggle={() => folds.toggle(line.key, !open)}
+    details={line.details && (() => <Details lines={line.details!} names={names} light={light} lit={line} />)}>
+    <Words parts={line.parts} names={names} />
+    {line.digest && <PlayPanelDigest><PlayPanelWords text={line.digest} names={names} /></PlayPanelDigest>}
+  </PlayPanelLine>;
+}
+/** An open line's consequences. Pointing at one lights its own cards; off it, the line's (`lit`) again. */
+function Details({ lines, names, light, lit }: { lines: readonly PlayLogLine[]; names: PlayPanelNames | null; light: Light; lit: PlayLogLine }) {
+  const [all, setAll] = useState(false);
+  const folded = foldLines(lines), more = all || folded.length <= DETAILS ? 0 : folded.length - DETAILS;
+  return <>
+    {folded.slice(0, folded.length - more).map((line, i) => <li key={line.key} {...(all && i === DETAILS ? { ref: land, tabIndex: -1, className: styles.shown } : {})}
+      {...(light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(lit.lights ? lit : null) } : {})}>
+      <Words parts={line.parts} names={names} />
+    </li>)}
+    {more > 0 && <li><button type="button" className={styles.more} onClick={() => setAll(true)}>Show {more} more</button></li>}
+  </>;
 }
 
 /** A turn is one row: folded, its label and what it played; open, its counts
@@ -136,7 +170,7 @@ function Turn({ turn, open, folds, names, light }: { turn: PlayLogTurn; open: bo
       {inner.map((t, i) => <Turn key={t.key} turn={t} open={folds.open(t.key, i === inner.length - 1)} folds={folds} names={names} light={light} />)}
       {runs.map((run) => {
         const lines = foldLines(run.lines);
-        const items = lines.map((line) => <Line key={line.key} line={line} names={names} light={light} />);
+        const items = lines.map((line) => <Line key={line.key} line={line} names={names} light={light} folds={folds} />);
         if (!run.seat && !run.name) return <ol key={lines[0]!.key}>{items}</ol>;
         return <PlayPanelRun key={lines[0]!.key} seat={run.seat} name={run.name}><ol>{items}</ol></PlayPanelRun>;
       })}
