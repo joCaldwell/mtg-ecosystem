@@ -7,6 +7,11 @@
 //!   later steps that read it ([`inspect`]). A choice among a revealed
 //!   library prefix and "the rest" lower in `selection`.
 //!
+//! * "Reveal cards from the top of your library until you reveal N [filter]
+//!   card(s)" with every move printed after it, in its sentence or the next
+//!   ones: one public library-top [`Node::Inspect`] over those moves
+//!   ([`until_put`]).
+//!
 //! * "[player] reveals the top card of their library. If it's a [filter]
 //!   card, [they] put it onto the battlefield": the last step of a sentence
 //!   and the whole next sentence, a public library-top [`Node::Inspect`] of one card over a
