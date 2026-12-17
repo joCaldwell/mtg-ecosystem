@@ -1177,7 +1177,11 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         return Ok(Some(
             txn.pick(
                 player,
-                Reason::ChooseInspected,
+                if txn.node_at(task)?.0.pile_partition().is_some() {
+                    Reason::SeparatePiles
+                } else {
+                    Reason::ChooseInspected
+                },
                 offered
                     .into_iter()
                     .map(|object| Candidate::Object { object })

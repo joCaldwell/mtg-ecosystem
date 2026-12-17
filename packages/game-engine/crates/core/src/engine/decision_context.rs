@@ -923,6 +923,7 @@ fn candidate_label(
     let mut mana = None;
     let mut terms = Vec::new();
     let mut permission_oracle_id = None;
+    let mut objects = None;
     let mut text = match candidate {
         Candidate::CostTerm { order } => wording::payment_order(txn, viewer, order)
             .unwrap_or_else(|| "Choose payment order".into()),
@@ -1167,6 +1168,26 @@ fn candidate_label(
         }
         Candidate::CardType { kind } => kind.name().into(),
         Candidate::Instruction { index } => wording::anchor_word(&txn.state.rules.frame, *index)
+            .or_else(|| {
+                let cards = txn.instruction_option_objects(*index)?;
+                let handles = cards
+                    .iter()
+                    .map(|&id| {
+                        identified_candidate_object(txn, viewer, id)?;
+                        txn.handle_for(viewer, id).ok()
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let names = cards
+                    .iter()
+                    .map(|id| Some(txn.card_definition(id.card).ok()?.name.as_str()))
+                    .collect::<Option<Vec<_>>>()?;
+                objects = Some(handles);
+                Some(if names.is_empty() {
+                    "Hand: empty pile".into()
+                } else {
+                    format!("Hand: {}", names.join(", "))
+                })
+            })
             .or_else(|| txn.instruction_option_label(*index))
             .unwrap_or_else(|| format!("Option {}", u32::from(*index) + 1)),
         Candidate::Color { color } => wording::colour(color).into(),
@@ -1262,6 +1283,7 @@ fn candidate_label(
     }
     CandidateLabel {
         text,
+        objects,
         source,
         hit,
         mana,

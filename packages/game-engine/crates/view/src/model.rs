@@ -448,6 +448,8 @@ pub enum Reason<S: Space> {
     SearchSplitBattlefield,
     /// CR 701.20e, 608.2d: choose among cards only the chooser looked at.
     ChooseInspected,
+    /// CR 700.3a,d: pick the first pile, leaving the rest in the second.
+    SeparatePiles,
     /// CR 608.2c-d: choose cards of the decider's own hand or graveyard while
     /// applying an instruction. The shape's bounds say how many must be chosen.
     ResolveCardChoice,
@@ -514,6 +516,7 @@ impl<S: Space> Reason<S> {
             Self::UntapStep { .. } => 48,
             Self::Divide => 49,
             Self::ChooseForEach { .. } => 50,
+            Self::SeparatePiles => 51,
         }
     }
 }
