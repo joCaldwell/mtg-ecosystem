@@ -57,7 +57,7 @@ pub(crate) fn static_interference(
                     | Change::SwitchPowerToughness
                     | Change::SetPowerToughness { .. } => reaches_source,
                     // CR 702.16: protection never changes what a tap can do.
-                    Change::ColorProtection { .. } => false,
+                    Change::ColorProtection { .. } | Change::QualityProtection { .. } => false,
                     Change::AddKeywords { keywords }
                     | Change::RemoveKeywords { keywords }
                     | Change::ForbidKeywords { keywords } => {

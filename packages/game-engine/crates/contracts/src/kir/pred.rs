@@ -287,6 +287,26 @@ impl Atom {
 pub struct Pred(pub Vec<Atom>);
 
 impl Pred {
+    /// CR 702.16a,g: fixed characteristic qualities. A lone color has
+    /// its own keyword. Even inside an alternative, X is outside this surface.
+    pub fn valid_protection(qualities: &[Self]) -> bool {
+        fn fixed(pred: &Pred) -> bool {
+            !pred.is_empty()
+                && pred.0.iter().all(|atom| match atom {
+                    Atom::ManaCostX {} => false,
+                    Atom::AnyOf { alternatives } => alternatives.iter().all(fixed),
+                    _ => true,
+                })
+        }
+        !qualities.is_empty()
+            && qualities.iter().enumerate().all(|(i, q)| {
+                q.characteristics_only()
+                    && fixed(q)
+                    && !matches!(q.0.as_slice(), [Atom::Color { .. }])
+                    && !qualities[..i].contains(q)
+            })
+    }
+
     /// True when the predicate has no atoms and admits every object.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()

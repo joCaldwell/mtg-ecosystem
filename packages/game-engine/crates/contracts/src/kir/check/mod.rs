@@ -5117,6 +5117,7 @@ fn locks_its_reads(verb: &Verb) -> bool {
             matches!(colors, ColorsValue::Listed { .. })
         }
         Change::AddKeywords { .. }
+        | Change::QualityProtection { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::RemoveAllAbilities { .. }
