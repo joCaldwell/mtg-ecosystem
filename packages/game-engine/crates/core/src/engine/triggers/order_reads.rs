@@ -29,8 +29,16 @@ struct StackRead {
 }
 
 impl OrderReads {
-    pub(super) fn into_bound(self) -> Option<Box<BoundReads>> {
-        BoundReads::new(vec![], self.amount)
+    pub(super) fn into_bound(mut self) -> Option<Box<BoundReads>> {
+        use EventPlayerRole::*;
+        // The controller read is conditional on the viewer knowing the object.
+        // A stack binding is public, so never carry that role over.
+        self.players.retain(|role, _| match role {
+            ControllerOfEventObject => false,
+            Caster | ActivatingPlayer | DamagedPlayer | DrawingPlayer | DefendingPlayer
+            | AttackingPlayer | AttackingOpponent | ActivePlayer | TargetingPlayer => true,
+        });
+        BoundReads::new(self.players, vec![], self.amount)
     }
 
     pub(super) fn is_empty(&self) -> bool {

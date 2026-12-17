@@ -18,7 +18,12 @@ pub(super) fn zone(zone: Zone) -> &'static str {
     }
 }
 
-pub(super) fn noun(filter: &Pred, fallback: &'static str) -> &'static str {
+/// Keep the existing primary type for compound filters and plural counts.
+/// A subtype or union is safe only as a complete, singular description.
+pub(super) fn noun(filter: &Pred, fallback: &str, single: bool) -> String {
+    if single && let Some(types) = reveal_types(filter) {
+        return types;
+    }
     filter
         .0
         .iter()
@@ -27,6 +32,7 @@ pub(super) fn noun(filter: &Pred, fallback: &'static str) -> &'static str {
             _ => None,
         })
         .unwrap_or(fallback)
+        .to_owned()
 }
 
 pub(super) fn destination(to: &Destination) -> &'static str {
@@ -279,17 +285,41 @@ pub(super) fn chosen(
     action: &CostChoiceAction,
 ) -> (String, &'static str, &'static str) {
     use CostChoiceAction::*;
-    let spending = matches!(txn.state.rules.frame, Frame::SpendMana { .. });
-    let (prompt, action) = match action {
-        Tap if matches!(txn.state.rules.frame, Frame::ChosenObjectCost { .. })
-            && txn
-                .top()
-                .ok()
-                .and_then(|e| txn.invocation_chosen_cost(e).ok()?)
-                .is_some_and(|c| c.minimum_power.is_some()) =>
-        {
+    let frame = &txn.state.rules.frame;
+    let spending = matches!(frame, Frame::SpendMana { .. });
+    let cost = match frame {
+        Frame::ChosenObjectCost { .. } => txn
+            .top()
+            .ok()
+            .and_then(|e| txn.invocation_chosen_cost(e).ok()?),
+        Frame::ManaAbility { activation } => activation.ability.costs.chosen().cloned(),
+        Frame::Kernel { .. } => match pending_node(txn) {
+            Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. }) => {
+                payment.chosen_object().cloned()
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(cost) = cost.filter(|c| CostChoiceAction::from(c.action) == *action) {
+        if cost.minimum_power.is_some() {
             return ("Tap creatures to crew".into(), "Crew", "Finish crew");
         }
+        let (verb, _, item) = object_terms(&cost, true);
+        let mut prompt = single_object(verb, &item, cost.another);
+        prompt.push_str(match action {
+            ReturnToHand => " to hand",
+            Exile {
+                from: CostCardZone::Hand,
+            } => " from hand",
+            Exile {
+                from: CostCardZone::Graveyard,
+            } => " from graveyard",
+            _ => "",
+        });
+        return (prompt, verb, "Use mana");
+    }
+    let (prompt, action) = match action {
         Tap => ("Tap a permanent", "Tap"),
         Discard => ("Discard a card", "Discard"),
         Exile { .. } if spending => ("Exile cards for delve", "Delve"),
@@ -527,22 +557,37 @@ pub(in crate::engine::decision_context) fn payment_order(
 }
 
 fn article(item: &str) -> &'static str {
-    if item.starts_with(['a', 'e', 'i', 'o', 'u']) {
+    let item = item.to_ascii_lowercase();
+    if !item.starts_with("unicorn") && item.starts_with(['a', 'e', 'i', 'o', 'u']) {
         "an"
     } else {
         "a"
     }
 }
 
+pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String {
+    let item = filter.map_or_else(|| "permanent".into(), |p| noun(p, "permanent", n == 1));
+    if n == 1 {
+        single_object("Sacrifice", &item, another)
+    } else {
+        counted("Sacrifice", n, &item)
+    }
+}
+
+fn single_object(verb: &str, item: &str, another: bool) -> String {
+    let which = if another { "another" } else { article(item) };
+    format!("{verb} {which} {item}")
+}
+
 fn object_cost_name(cost: &ChosenObjectCost) -> String {
-    let (verb, _, item) = object_terms(cost);
+    let (verb, _, item) = object_terms(cost, cost.fixed_count() == Some(1));
     let color = cost.filter.0.iter().find_map(|atom| match atom {
         Atom::Color { color } => Some(colour(color).to_lowercase()),
         _ => None,
     });
     let noun = color.map_or_else(|| item.to_owned(), |color| format!("{color} {item}"));
     if cost.fixed_count() == Some(1) {
-        format!("{verb} {} {noun}", article(&noun))
+        single_object(verb, &noun, cost.another)
     } else {
         object_count(verb, cost, &noun)
     }
@@ -577,8 +622,8 @@ pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) 
         match terms.as_slice() {
             [CostTerm::Mana { cost }] => row.mana = Some(cost.clone()),
             [term] if let Some(cost) = term.chosen_object() => {
-                let (verb, _, item) = object_terms(cost);
-                row.text = format!("Entwine — {}", object_count(verb, cost, item));
+                let (verb, _, item) = object_terms(cost, cost.fixed_count() == Some(1));
+                row.text = format!("Entwine — {}", object_count(verb, cost, &item));
             }
             _ => {}
         }
@@ -611,8 +656,8 @@ pub(super) fn escalate(txn: &RulesTxn) -> Option<String> {
         }
         [term] => {
             let cost = term.chosen_object()?;
-            let (verb, _, item) = object_terms(cost);
-            object_count(verb, cost, item)
+            let (verb, _, item) = object_terms(cost, cost.fixed_count() == Some(1));
+            object_count(verb, cost, &item)
         }
         _ => return None,
     };
@@ -630,7 +675,7 @@ fn object_action(action: ChosenCostAction) -> (&'static str, &'static str) {
     }
 }
 
-fn object_terms(cost: &mtg_contracts::ChosenObjectCost) -> Selection {
+fn object_terms(cost: &ChosenObjectCost, single: bool) -> (&'static str, &'static str, String) {
     let (verb, skip) = object_action(cost.action);
     let item = noun(
         &cost.filter,
@@ -639,14 +684,16 @@ fn object_terms(cost: &mtg_contracts::ChosenObjectCost) -> Selection {
         } else {
             "card"
         },
+        single,
     );
     (verb, skip, item)
 }
 
 pub(super) fn reveal_types(filter: &Pred) -> Option<String> {
     match filter.0.as_slice() {
+        [Atom::Type { kind }] => Some(kind_name(kind).into()),
         [Atom::Subtype { subtype }] => Some(subtype.clone()),
-        [Atom::AnyOf { alternatives }] => Some(
+        [Atom::AnyOf { alternatives }] if !alternatives.is_empty() => Some(
             alternatives
                 .iter()
                 .map(reveal_types)
@@ -808,20 +855,74 @@ fn use_source(txn: &RulesTxn, viewer: PlayerId, ctx: &DecisionContext) -> Offer 
     )
 }
 
+/// CR 118.12a, 608.2c: declining performs the first step. Only describe
+/// a personal consequence when the instruction names the payer directly.
+fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, String)> {
+    use mtg_contracts::kir::DamageTo;
+    let step = first_step(body);
+    let draw = || ("Pay to stop the draw?", "Allow draw".into());
+    if let Node::Optional { node, .. } = step {
+        return matches!(first_step(node).verb(), Some(Verb::Draw { .. })).then(draw);
+    }
+    let words = match step.verb()? {
+        Verb::Counter { .. } => return Some(("Pay to avoid the counter?", "Allow counter".into())),
+        Verb::Draw { .. } => return Some(draw()),
+        Verb::Discard {
+            player,
+            amount,
+            what: None,
+            random,
+        } if player == payer => match amount {
+            None if !random => "Discard your hand".into(),
+            Some(n) => format!(
+                "Discard {}{}",
+                n.as_fixed()?,
+                if *random { " at random" } else { "" }
+            ),
+            _ => return None,
+        },
+        Verb::Sacrifice {
+            player,
+            count: Some(count),
+            what: SetExpr::Matching { filter, .. },
+        } if player == payer => sacrifice(count.as_fixed()?.to_u32()?, Some(filter), false),
+        Verb::LoseLife { player, amount } if player == payer => amount
+            .as_fixed()
+            .map_or_else(|| "Lose life".into(), |n| format!("Lose {n} life")),
+        Verb::Damage { hits, .. }
+            if let [hit] = hits.as_slice()
+                && match (hit.to.as_slice(), payer) {
+                    ([DamageTo::Players { players }], _) => players == payer,
+                    ([DamageTo::Ref { who }], PlayerExpr::Is { who: player }) => who == player,
+                    _ => false,
+                } =>
+        {
+            hit.amount
+                .as_fixed()
+                .map_or_else(|| "Take damage".into(), |n| format!("Take {n} damage"))
+        }
+        _ => return None,
+    };
+    Some(("Pay this cost?", words))
+}
+
 /// The specific wording of an optional node, or `None` when it has none.
 fn optional_node(task: &kir::Task, node: &Node) -> Option<Offer> {
     Some(match node {
-        Node::IfPays { payment, node, .. } | Node::UnlessPays { payment, node, .. } => {
+        Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => {
+            let decline = match node {
+                Node::UnlessPays { payer, node, .. } => {
+                    unless_decline(payer, node).map(|(_, words)| words)
+                }
+                _ => None,
+            };
             if let Some(cost) = payment.chosen_object() {
-                let (verb, skip, item) = object_terms(cost);
-                let article = article(item);
-                let decline = match first_step(node).verb() {
-                    Some(Verb::Discard {
-                        amount: Some(n), ..
-                    }) if let Some(amount) = n.as_fixed() => format!("Discard {amount}"),
-                    _ => skip.into(),
-                };
-                return Some(offer(&format!("{verb} {article} {item}?"), verb, &decline));
+                let (verb, skip) = object_action(cost.action);
+                return Some(offer(
+                    &format!("{}?", object_cost_name(cost)),
+                    verb,
+                    decline.as_deref().unwrap_or(skip),
+                ));
             }
             if let Some(n) = task.scalar_payment() {
                 let action = match payment {
@@ -830,9 +931,17 @@ fn optional_node(task: &kir::Task, node: &Node) -> Option<Offer> {
                     }
                     _ => format!("Pay {n} life"),
                 };
-                return Some(offer(&format!("{action}?"), &action, "Pay nothing"));
+                return Some(offer(
+                    &format!("{action}?"),
+                    &action,
+                    decline.as_deref().unwrap_or("Pay nothing"),
+                ));
             }
-            offer("Pay this cost?", "Pay", "Don't pay")
+            offer(
+                "Pay this cost?",
+                "Pay",
+                decline.as_deref().unwrap_or("Don't pay"),
+            )
         }
         // CR 608.2d: "each player may [act]" asks each member the same.
         Node::Optional { node, .. }
@@ -899,18 +1008,11 @@ pub(super) fn optional(
                         mana = None;
                         offer("Pay X?", "Choose X", "Don't pay")
                     }
-                    Some(Node::UnlessPays { node, .. }) if matches!(first_step(node),Node::Optional{node,..} if matches!(first_step(node).verb(),Some(Verb::Draw{..}))) => {
-                        offer("Pay to stop the draw?", "Pay", "Allow draw")
+                    Some(Node::UnlessPays { payer, node, .. })
+                        if let Some((prompt, no)) = unless_decline(payer, node) =>
+                    {
+                        offer(prompt, "Pay", &no)
                     }
-                    Some(Node::UnlessPays { node, .. }) => match first_step(node).verb() {
-                        Some(Verb::Counter { .. }) => {
-                            offer("Pay to avoid the counter?", "Pay", "Allow counter")
-                        }
-                        Some(Verb::Draw { .. }) => {
-                            offer("Pay to stop the draw?", "Pay", "Allow draw")
-                        }
-                        _ => offer("Pay this cost?", "Pay", "Don't pay"),
-                    },
                     _ => offer("Pay this cost?", "Pay", "Don't pay"),
                 }
             }

@@ -26,7 +26,8 @@ export function causesOf(events: readonly VisibleTableEvent[], open: Resolving |
   return events.map((e, i) => {
     if (e.kind === 'batch') {
       const by = e.cause;
-      if (by.kind === 'resolution' || by.kind === 'cost') cause = `${by.kind === 'cost' ? 'c' : 'r'}:${by.stack}`;
+      if (by.kind === 'resolution') last = cause = `r:${by.stack}`;
+      else if (by.kind === 'cost') cause = `c:${by.stack}`;
       else if (by.kind === 'state_based') cause = last;
       else if (by.kind === 'combat') {
         const end = events.findIndex((n, j) => j > i && n.kind === 'batch'), own = events.slice(i + 1, end < 0 ? undefined : end);
@@ -51,7 +52,10 @@ export function causesOf(events: readonly VisibleTableEvent[], open: Resolving |
 /** `Resolving.latest` once these events have passed. */
 export function latest(events: readonly VisibleTableEvent[], causes: readonly (Under | null)[], open: Resolving): boolean {
   let at = events.length - 1;
-  while (events[at]?.kind === 'batch' || events[at]?.kind === 'resolving' || events[at]?.kind === 'optional_answered') at--;
+  while (events[at]?.kind === 'batch' || events[at]?.kind === 'resolving' || events[at]?.kind === 'optional_answered') {
+    const e = events[at--]!;
+    if (e.kind === 'batch' && e.cause.kind === 'resolution') return e.cause.stack === open.handle;
+  }
   return at < 0 ? open.latest : !ALONE.has(events[at]!.kind) && causes[at] === `r:${open.handle}`;
 }
 
