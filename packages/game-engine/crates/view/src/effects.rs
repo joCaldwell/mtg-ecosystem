@@ -16,7 +16,9 @@ pub enum ResolvedChange {
     /// effect's targets, in the same order (CR 611.2c). A uniform change
     /// repeats one delta; a delta read from each member's own stat
     /// (CR 701.10b) differs per member.
-    PowerToughness { deltas: Vec<VisiblePtDelta> },
+    PowerToughness {
+        deltas: Vec<VisiblePtDelta>,
+    },
     /// Layer 7b (CR 613.4b): either characteristic can be left alone.
     SetPowerToughness {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -28,21 +30,39 @@ pub enum ResolvedChange {
     /// after every other layer-7 effect and counter, so two switches cancel.
     SwitchPowerToughness,
     /// Layer 6.
-    AddKeywords { keywords: Vec<KeywordAbility> },
+    AddKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
+    QualityProtection {
+        qualities: Vec<Pred>,
+    },
     /// Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.
-    RemoveKeywords { keywords: Vec<KeywordAbility> },
+    RemoveKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
     /// Layer 6 (CR 113.11): the object loses these keywords and cannot gain them.
-    ForbidKeywords { keywords: Vec<KeywordAbility> },
+    ForbidKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
     /// Layer 6 (CR 113.10, 613.1f).
-    RemoveAllAbilities { except_own_grants: bool },
+    RemoveAllAbilities {
+        except_own_grants: bool,
+    },
     /// Layer 6 (CR 113.10a, 611.2c): the quoted ability the change of the
     /// source face's `step`th resolving grant instruction names, at the same
     /// change position (`Definition::grant_steps`).
-    GrantAbility { step: u32 },
+    GrantAbility {
+        step: u32,
+    },
     /// Layer 5.
-    Colors { op: ChangeOp, colors: Vec<Color> },
+    Colors {
+        op: ChangeOp,
+        colors: Vec<Color>,
+    },
     /// Layer 4.
-    AddTypes { kinds: Vec<CardKind> },
+    AddTypes {
+        kinds: Vec<CardKind>,
+    },
     /// Layer 4 (CR 205.1b, 205.3d).
     Subtypes {
         op: ChangeOp,
@@ -52,7 +72,9 @@ pub enum ResolvedChange {
     /// Layer 4 (CR 205.3m).
     AllCreatureTypes,
     /// Layer 2.
-    Controller { player: PlayerId },
+    Controller {
+        player: PlayerId,
+    },
     /// Layer 2 (CR 108.3): each target's owner.
     Owners,
 }
@@ -121,6 +143,7 @@ pub enum DamageEffectKind {
     RedirectDamage,
     ProtectionFromEverything,
     ProtectionFromColor,
+    ProtectionFromQuality,
     /// CR 122.1c: a shield counter's prevention effect.
     ShieldCounter,
 }

@@ -463,6 +463,8 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protection_qualities: Vec<mtg_contracts::kir::Pred>,
     /// CR 613.1f, 707.2: net keyword changes on a battlefield permanent.
     /// Absent when unchanged or in another zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -567,6 +569,7 @@ impl<H, E> VisibleObject<H, E> {
             attached_player: self.attached_player,
             attachments: self.attachments.into_iter().map(&mut convert).collect(),
             keywords: self.keywords,
+            protection_qualities: self.protection_qualities,
             keyword_changes: self.keyword_changes,
             granted_abilities: self
                 .granted_abilities
@@ -615,6 +618,7 @@ impl<H, E> VisibleObject<H, E> {
             attached_player: self.attached_player,
             attachments: self.attachments.iter().map(&mut convert).collect(),
             keywords: self.keywords.clone(),
+            protection_qualities: self.protection_qualities.clone(),
             keyword_changes: self.keyword_changes.clone(),
             granted_abilities: self
                 .granted_abilities

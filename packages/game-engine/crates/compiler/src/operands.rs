@@ -1321,50 +1321,18 @@ fn lower_color_cardinality(
     }
     match filter.monocolored {
         None => {}
-        Some(true) => atoms.push(Atom::AnyOf {
-            alternatives: COLORS
-                .map(|only| {
-                    Pred(
-                        COLORS
-                            .map(|color| {
-                                if color == only {
-                                    Atom::Color { color }
-                                } else {
-                                    Atom::NotColor { color }
-                                }
-                            })
-                            .into(),
-                    )
-                })
-                .into(),
-        }),
+        Some(true) => atoms.push(Atom::monocolored()),
         Some(false) => return Err(operand("filter", "monocolored:false")),
     }
     match filter.multicolored {
         None => {}
-        Some(true) => atoms.push(multicolored()),
+        Some(true) => atoms.push(Atom::multicolored()),
         Some(false) => return Err(operand("filter", "multicolored:false")),
     }
     Ok(())
 }
 
 const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
-
-fn multicolored() -> Atom {
-    let alternatives = COLORS
-        .iter()
-        .enumerate()
-        .flat_map(|(index, &first)| {
-            COLORS[index + 1..].iter().map(move |&second| {
-                Pred(vec![
-                    Atom::Color { color: first },
-                    Atom::Color { color: second },
-                ])
-            })
-        })
-        .collect();
-    Atom::AnyOf { alternatives }
-}
 
 /// One conjunct containing only a disjunction of at least two alternatives.
 fn single_group(all_of: &[ast::ObjectFilter]) -> Option<&[ast::ObjectFilter]> {
@@ -2437,11 +2405,14 @@ pub(crate) fn lower_token_recipe(
                 return crate::compose::keywords::landwalk(kind, k).map(|w| vec![w]);
             }
             if k.keyword == "protection" && crate::compose::keywords::parameters(k) == ["from"] {
-                return crate::compose::keywords::fixed_color_protection(
-                    CardKind::Creature,
-                    k.from.as_deref().unwrap_or_default(),
-                    None,
-                );
+                let p = crate::compose::keywords::protection(k.from.as_deref().unwrap_or_default())
+                    .map_err(|why| {
+                        unsupported("effects.token.keywords", format!("protection:{why}"))
+                    })?;
+                if !p.qualities.is_empty() {
+                    return Err(unsupported("effects.token.keywords", "protection:quality"));
+                }
+                return Ok(p.keywords);
             }
             if !crate::compose::keywords::bare(k) {
                 return Err(unsupported(
@@ -3560,7 +3531,7 @@ pub(crate) fn bind_graveyard_target(
         if !required {
             return Err(invalid_filter());
         }
-        predicate.0.push(multicolored());
+        predicate.0.push(Atom::multicolored());
     }
     if permanent.is_some() {
         predicate.0.push(Atom::permanent_card());

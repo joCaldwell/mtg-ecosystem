@@ -135,7 +135,7 @@ pub(super) fn lower(
             && protection.is_none()
         {
             bare_keyword(ability, Some(from))?;
-            protection = Some(protection_colors(vars, from, &mut fresh)?);
+            protection = Some(protection_changes(vars, from, &mut fresh)?);
         } else {
             keywords.push(keyword(ability)?);
         }
@@ -153,12 +153,12 @@ pub(super) fn lower(
     };
     let (what, until) = continuous::late_until(cx, Some(duration), early, what, &unread)?;
     let keywords = (!keywords.is_empty()).then_some(kir::Change::AddKeywords { keywords });
-    let protection = protection.map(|colors| kir::Change::ColorProtection { colors });
+
     let instruction = cx.act(continuous::effect(
         what,
         keywords
             .into_iter()
-            .chain(protection)
+            .chain(protection.into_iter().flatten())
             .chain(quoted)
             .collect(),
         until,
@@ -188,12 +188,17 @@ pub(super) fn lower(
 /// CR 702.16a: the colours one protection grant names. "The color of your
 /// choice" binds `fresh`, a colour chosen as the effect is applied; "the
 /// chosen color" reads an enclosing colour choice (CR 608.2d, 105.4).
-fn protection_colors<'v>(
+fn protection_changes<'v>(
     vars: &'v crate::compose::vars::VarIds,
     from: &[ast::ProtectionScope],
     fresh: &mut Option<crate::compose::vars::BoundId<'v>>,
-) -> Result<kir::ColorsValue, Failure> {
+) -> Result<Vec<kir::Change>, Failure> {
     use ast::ProtectionScope as P;
+    let chosen_change = |var| {
+        vec![kir::Change::ColorProtection {
+            colors: kir::ColorsValue::Chosen { var },
+        }]
+    };
     match from {
         [P::FreshChoice(choice)]
             if choice.category == ast::ProtectionScopeFreshChoiceCategory::Color
@@ -202,18 +207,18 @@ fn protection_colors<'v>(
             let bound = vars.bind();
             let var = bound.id();
             *fresh = Some(bound);
-            Ok(kir::ColorsValue::Chosen { var })
+            Ok(chosen_change(var))
         }
         [P::ChosenValue(chosen)]
             if chosen.value.category == ast::ChosenValueCategory::Color
                 && chosen.value.which == ast::ObjectFilterChosenColorWhich::Chosen =>
         {
             crate::operands::read_chosen_color()
-                .map(|var| kir::ColorsValue::Chosen { var })
+                .map(chosen_change)
                 .ok_or_else(|| operand("granted_protection", "chosen_value"))
         }
-        _ => crate::compose::keywords::fixed_color_grant(from)
-            .map(|colors| kir::ColorsValue::Listed { colors })
+        _ => crate::compose::keywords::protection(from)
+            .map(|p| p.changes())
             .map_err(|reason| operand("granted_protection", reason)),
     }
 }

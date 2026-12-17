@@ -267,6 +267,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
     let (source, controller, announced, printed) = match key {
         EffectKey::IntrinsicProtectionFromEverything { source }
         | EffectKey::IntrinsicProtectionFromColor { source, .. }
+        | EffectKey::IntrinsicProtectionFromQuality { source }
         | EffectKey::ShieldCounter { object: source }
         | EffectKey::StaticAbility { source, .. } => (
             *source,
@@ -736,6 +737,7 @@ fn visible_damage_effect_candidate(
             DamageEffectKind::ProtectionFromEverything
         }
         EffectKey::IntrinsicProtectionFromColor { .. } => DamageEffectKind::ProtectionFromColor,
+        EffectKey::IntrinsicProtectionFromQuality { .. } => DamageEffectKind::ProtectionFromQuality,
         EffectKey::ShieldCounter { .. } => DamageEffectKind::ShieldCounter,
         EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
         EffectKey::StaticAbility { source, ability } => match txn
@@ -766,6 +768,11 @@ fn visible_damage_effect_candidate(
     let origin = txn.effect_origin_view(viewer, &pair.effect)?;
 
     let label = match pair.effect {
+        EffectKey::IntrinsicProtectionFromQuality { .. } => a
+            .qualification
+            .as_deref()
+            .and_then(|q| q.quality.as_ref()?.protection_name())
+            .map(|name| format!("Protection from {name}")),
         EffectKey::IntrinsicProtectionFromColor { color, .. } => {
             fixed_color_protection::color_name(color).map(|name| format!("Protection from {name}"))
         }

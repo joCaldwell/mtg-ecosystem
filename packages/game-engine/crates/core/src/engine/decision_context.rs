@@ -643,6 +643,7 @@ fn effect_candidate_source(
         }
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::IntrinsicProtectionFromQuality { .. }
         | EffectKey::ShieldCounter { .. }
         | EffectKey::Delayed { .. } => return None,
     };
@@ -1130,6 +1131,7 @@ fn candidate_label(
                     DamageEffectKind::ModifyDamage => "Modify damage",
                     DamageEffectKind::RedirectDamage => "Redirect damage",
                     DamageEffectKind::ProtectionFromEverything => "Protection from everything",
+                    DamageEffectKind::ProtectionFromQuality => "Protection from a quality",
                     DamageEffectKind::ProtectionFromColor => "Protection from a color",
                     DamageEffectKind::ShieldCounter => "Shield counter",
                 };
@@ -1501,6 +1503,7 @@ fn effect_decision_context(
         // mapping for intrinsic keywords. The candidate names its source.
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::IntrinsicProtectionFromQuality { .. }
         | EffectKey::ShieldCounter { .. }
         | EffectKey::StaticAbility { .. }
         | EffectKey::Delayed { .. } => return None,

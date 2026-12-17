@@ -1,20 +1,13 @@
 use super::*;
 
-/// CR 702.16a, 702.16g: a granted protection from named colors, or from
-/// each color, is one independent protection keyword per color, read by
-/// the protection runtime as a printed one is. Any other quality keeps a
-/// located `modifier:protection:<quality>`. `Ok(None)` is protection from
-/// the colors of each recipient itself ("from its own colors"): the
-/// account resolves that object to the effect's own member, and
-/// [`own_color_protection`] lowers it per color. Every other grant is
-/// [`keyword`]'s.
+/// CR 702.16a,g: None denotes the existing per-member own-color rule.
 pub(super) fn granted_keywords(
     grant: &ast::GainedAbility,
     what: &ast::ObjectRef,
-) -> Result<Option<Change>, Failure> {
+) -> Result<Option<Vec<Change>>, Failure> {
     let one = |k| Change::AddKeywords { keywords: vec![k] };
     let ast::GainedAbility::Keyword(g) = grant else {
-        return keyword(grant).map(|k| Some(one(k)));
+        return keyword(grant).map(|k| Some(vec![one(k)]));
     };
     let ast::GainedAbilityKeyword {
         keyword: k,
@@ -33,7 +26,7 @@ pub(super) fn granted_keywords(
     }
     let k = &**k;
     let (true, Some(from)) = (k.keyword == "protection", k.from.as_deref()) else {
-        return keyword(grant).map(|k| Some(one(k)));
+        return keyword(grant).map(|k| Some(vec![one(k)]));
     };
     let mut bare = k.clone();
     bare.from = None;
@@ -58,12 +51,8 @@ pub(super) fn granted_keywords(
                 _ => Err(gap("modifier:protection:colors-of")),
             }
         }
-        scopes => crate::compose::keywords::fixed_color_grant(scopes)
-            .map(|colors| {
-                Some(Change::ColorProtection {
-                    colors: kir::ColorsValue::Listed { colors },
-                })
-            })
+        scopes => crate::compose::keywords::protection(scopes)
+            .map(|p| Some(p.changes()))
             .map_err(|reason| gap(&format!("modifier:protection:{reason}"))),
     }
 }

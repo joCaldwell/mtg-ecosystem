@@ -3731,6 +3731,7 @@ fn modify(
                 plain!(m);
                 // CR 113.10, 613.1f: one layer-6 effect may add keywords and
                 // quoted abilities; each kind is its own change.
+                let mut qualities = vec![];
                 let (mut keywords, mut quoted, mut protection) =
                     (Vec::new(), Vec::new(), Vec::new());
                 for grant in &m.abilities {
@@ -3754,34 +3755,44 @@ fn modify(
                                 quoted.push(ability);
                                 continue;
                             }
-                            match granted_keywords(other, &x.what)? {
-                                Some(Change::AddKeywords { keywords: granted }) => {
-                                    keywords.extend(granted)
+                            if let Some(grants) = granted_keywords(other, &x.what)? {
+                                for grant in grants {
+                                    match grant {
+                                        Change::AddKeywords { keywords: granted } => {
+                                            keywords.extend(granted)
+                                        }
+                                        Change::ColorProtection {
+                                            colors: kir::ColorsValue::Listed { colors },
+                                        } => protection.extend(colors),
+                                        Change::QualityProtection { qualities: granted } => {
+                                            qualities.extend(granted)
+                                        }
+                                        _ => return Err(gap("modifier:grant")),
+                                    }
                                 }
-                                Some(Change::ColorProtection {
-                                    colors: kir::ColorsValue::Listed { colors },
-                                }) => protection.extend(colors),
-                                Some(_) => return Err(gap("modifier:grant")),
-                                None => own_colors = true,
+                            } else {
+                                own_colors = true;
                             }
                         }
                     }
                 }
-                // One change per quoted ability: each is a grant of its own.
-                changes.extend(
-                    quoted
-                        .into_iter()
-                        .map(|ability| Change::GrantAbility { ability }),
-                );
+                if !keywords.is_empty() {
+                    changes.push(Change::AddKeywords { keywords });
+                }
                 if !protection.is_empty() {
                     changes.push(Change::ColorProtection {
                         colors: kir::ColorsValue::Listed { colors: protection },
                     });
                 }
-                if keywords.is_empty() {
-                    continue;
+                if !qualities.is_empty() {
+                    changes.push(Change::QualityProtection { qualities });
                 }
-                Change::AddKeywords { keywords }
+                changes.extend(
+                    quoted
+                        .into_iter()
+                        .map(|ability| Change::GrantAbility { ability }),
+                );
+                continue;
             }
             M::Colors(m) => {
                 plain!(m);

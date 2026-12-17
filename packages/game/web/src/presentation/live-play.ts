@@ -3,7 +3,7 @@ import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, da
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { counterName } from './counter-name.ts';
-import { byOther, liveEffects, type EffectNames } from './live-effects.ts';
+import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
@@ -417,6 +417,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
     zone: (handle) => byHandle.get(handle)?.zone.zone ?? null,
+    qualities: (handle) => {
+      const object = byHandle.get(handle);
+      return object?.zone.zone === 'battlefield' && !object.phased_out && !object.face_down ? object.protection_qualities ?? [] : null;
+    },
     keywords: (handle) => {
       const object = byHandle.get(handle);
       return object?.zone.zone === 'battlefield' && !object.phased_out ? object.keywords ?? [] : null;
@@ -503,6 +507,7 @@ function objectState(object: VisibleObject, name: (player: number) => string): s
   if ([...said.values()].reduce((a, n) => a + n, 0) < grants.length) for (const grant of grants) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
+    object.protection_qualities?.length ? words(protectionText(object.protection_qualities)) : null,
     gained ? `Gained: ${gained}` : null,
     ...(granted.size ? [] : lines),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,

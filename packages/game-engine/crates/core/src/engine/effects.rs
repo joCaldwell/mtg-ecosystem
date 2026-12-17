@@ -44,6 +44,9 @@ pub enum EffectKey {
     IntrinsicProtectionFromEverything {
         source: ObjectId,
     },
+    IntrinsicProtectionFromQuality {
+        source: ObjectId,
+    },
     IntrinsicProtectionFromColor {
         source: ObjectId,
         color: Color,
@@ -450,6 +453,8 @@ pub struct DamageApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DamageReplacementQualification {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<Pred>,
     pub effect_source: ObjectBefore,
     pub damage_source: ObjectBefore,
 }

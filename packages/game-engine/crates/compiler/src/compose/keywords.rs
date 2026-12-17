@@ -576,15 +576,8 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     if keyword.amount.is_some() && amount(keyword).is_none() {
         return Err(gap(format!("keyword:{name}:amount")));
     }
-    if keyword.from.as_deref().is_some_and(|from| {
-        from.iter().any(|scope| {
-            !matches!(
-                scope,
-                ast::ProtectionScope::Color(_) | ast::ProtectionScope::AllColors(_)
-            )
-        })
-    }) {
-        return Err(gap("keyword:protection:quality".into()));
+    if let Some(from) = &keyword.from {
+        protection(from).map_err(|why| gap(format!("keyword:protection:{why}")))?;
     }
     Ok(())
 }
@@ -599,27 +592,11 @@ fn amount(keyword: &ast::KeywordInstance) -> Option<u32> {
 }
 
 pub(super) fn lower(
-    kind: CardKind,
-    keywords: &[ast::KeywordInstance],
-    text: &str,
-) -> Result<Vec<KeywordAbility>, Failure> {
-    lower_with_protection_text(kind, keywords, Some(text))
-}
-
-/// Companion evergreen/protection/landwalk keywords sharing a triggered-keyword
-/// line; `triggered_printed` validates the entire line's token spelling.
-pub(super) fn lower_triggered_companion(
-    kind: CardKind,
-    keywords: &[ast::KeywordInstance],
-) -> Result<Vec<KeywordAbility>, Failure> {
-    lower_with_protection_text(kind, keywords, None)
-}
-
-fn lower_with_protection_text(
-    kind: CardKind,
+    definition: &mut Definition,
     keywords: &[ast::KeywordInstance],
     protection_text: Option<&str>,
-) -> Result<Vec<KeywordAbility>, Failure> {
+) -> Result<(), Failure> {
+    let kind = definition.characteristics.kind;
     if keywords.is_empty() {
         return Err(unsupported("abilities.keywords", "empty keyword block"));
     }
@@ -642,7 +619,20 @@ fn lower_with_protection_text(
                     format!("keyword:{}:parameters", keyword.keyword),
                 ));
             }
-            lowered.extend(fixed_color_protection(kind, from, protection_text)?);
+            let gap = |why: &str| unsupported("keyword", format!("keyword:protection:{why}"));
+            if kind != CardKind::Creature {
+                return Err(gap("source"));
+            }
+            let p = protection(from).map_err(|why| gap(&why))?;
+            if let Some(text) = protection_text {
+                let text = text.to_lowercase();
+                let clause = p.phrase().to_lowercase();
+                if text != clause && !text.ends_with(&format!(", {clause}")) {
+                    return Err(gap("printed_quality"));
+                }
+            }
+            definition.protection_qualities.extend(p.qualities);
+            lowered.extend(p.keywords);
         } else {
             let ability = TABLE
                 .iter()
@@ -654,82 +644,12 @@ fn lower_with_protection_text(
             lowered.push(ability);
         }
     }
-    Ok(lowered)
+    definition.keywords.extend(lowered);
+    Ok(())
 }
 
-/// The printed colors of a protection list, when it names only colors.
-fn protection_colors(from: &[ast::ProtectionScope]) -> Option<Vec<&'static str>> {
-    from.iter()
-        .map(|scope| match scope {
-            ast::ProtectionScope::Color(scope) => Some(scope.color.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// CR 702.16a, 702.16h: the independent fixed-colour protection qualities
-/// of a static or resolving grant ([`mtg_contracts::kir::Change::ColorProtection`]).
-pub(crate) fn fixed_color_grant(from: &[ast::ProtectionScope]) -> Result<Vec<Color>, String> {
-    use ast::ProtectionScope as P;
-    use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
-    let keywords = if matches!(from, [P::AllColors(_)]) {
-        KEYWORDS.to_vec()
-    } else {
-        let mut keywords = Vec::new();
-        for scope in from {
-            let P::Color(color) = scope else {
-                return Err(variant(scope));
-            };
-            let keyword = keyword_for_name(color.color.as_str()).ok_or("color")?;
-            if keywords.contains(&keyword) {
-                return Err("repeated".into());
-            }
-            keywords.push(keyword);
-        }
-        keywords
-    };
-    Ok(keywords
-        .iter()
-        .filter_map(|k| k.fixed_protection_color())
-        .collect())
-}
-
-// CR 702.16a,g,h: each printed color is an independent protection ability.
-pub(crate) fn fixed_color_protection(
-    kind: CardKind,
-    from: &[ast::ProtectionScope],
-    text: Option<&str>,
-) -> Result<Vec<KeywordAbility>, Failure> {
-    use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
-    let gap = |detail| unsupported("keyword", format!("keyword:protection:{detail}"));
-    if kind != CardKind::Creature {
-        return Err(gap("source"));
-    }
-    let colors = protection_colors(from);
-    let (phrase, abilities) = match (from, colors.as_deref()) {
-        ([ast::ProtectionScope::AllColors(_)], _) => ("each color".to_owned(), KEYWORDS.to_vec()),
-        (_, Some([color])) => (
-            (*color).to_owned(),
-            vec![keyword_for_name(color).ok_or_else(|| gap("color"))?],
-        ),
-        (_, Some([color, other])) if color != other => (
-            format!("{color} and from {other}"),
-            vec![
-                keyword_for_name(color).ok_or_else(|| gap("color"))?,
-                keyword_for_name(other).ok_or_else(|| gap("color"))?,
-            ],
-        ),
-        _ => return Err(gap("quality_list")),
-    };
-    if let Some(text) = text {
-        let text = text.to_ascii_lowercase();
-        let clause = format!("protection from {phrase}");
-        if text != clause && !text.ends_with(&format!(", {clause}")) {
-            return Err(gap("printed_quality"));
-        }
-    }
-    Ok(abilities)
-}
+mod protection;
+pub(crate) use protection::protection;
 
 /// The source's keyword list (Scryfall `keywords`) and the lowered intrinsic
 /// keywords must name the same evergreen keywords. A source that lists Flash
@@ -738,16 +658,21 @@ pub(crate) fn fixed_color_protection(
 pub(super) fn printed(
     source: &crate::ingest::Source,
     lowered: &[KeywordAbility],
+    has_qualities: bool,
 ) -> Result<(), Failure> {
-    check_printed(source, lowered, |_| false)
+    check_printed(source, lowered, has_qualities, |_| false)
 }
 
 pub(super) fn printed_with_grants(
     source: &crate::ingest::Source,
     definition: &Definition,
 ) -> Result<(), Failure> {
-    check_printed(source, &definition.keywords, |ability| {
-        matches!(
+    check_printed(
+        source,
+        &definition.keywords,
+        !definition.protection_qualities.is_empty(),
+        |ability| {
+            matches!(
             definition.characteristics.kind,
             CardKind::Instant | CardKind::Sorcery
         ) && definition
@@ -755,16 +680,20 @@ pub(super) fn printed_with_grants(
             .flat_map(|program| &program.instructions)
             .any(|instruction| {
                 matches!(instruction.verb(), Some(kir::Verb::Continuous { changes, .. })
-                    if changes.iter().any(|change| change.grants_keywords()
-                        && change.possible_keywords().contains(ability)))
+                    if changes.iter().any(|change| match ability {
+                        Some(k) => change.grants_keywords() && change.possible_keywords().contains(k),
+                        None => matches!(change, kir::Change::ColorProtection { .. } | kir::Change::QualityProtection { .. }),
+                    }))
             })
-    })
+        },
+    )
 }
 
 fn check_printed(
     source: &crate::ingest::Source,
     lowered: &[KeywordAbility],
-    also_granted: impl Fn(&KeywordAbility) -> bool,
+    has_qualities: bool,
+    also_granted: impl Fn(Option<&KeywordAbility>) -> bool,
 ) -> Result<(), Failure> {
     let mismatch = || unsupported("source.keywords", "keyword list differs from the AST");
     // An absent list cannot witness the AST's keywords; an empty one can.
@@ -782,13 +711,13 @@ fn check_printed(
         // A spell's metadata can index a combat keyword its effect grants
         // (CR 113.10a, 611.2c). The exact lowered grant accounts for this
         // extra tag. A missing intrinsic keyword still fails the test.
-        if observed && also_granted(ability) {
+        if observed && also_granted(Some(ability)) {
             continue;
         }
         return Err(mismatch());
     }
-    if listed.contains("protection") != lowered.iter().any(|k| k.fixed_protection_color().is_some())
-    {
+    let intrinsic = has_qualities || lowered.iter().any(|k| k.is_color_protection());
+    if listed.contains("protection") != intrinsic && (intrinsic || !also_granted(None)) {
         return Err(mismatch());
     }
     // Scryfall lists both "Landwalk" and the exact "[type]walk" keyword.
@@ -2363,25 +2292,17 @@ fn consume_keyword<'a>(
         if keyword.keyword != "protection" {
             return None;
         }
-        use mtg_contracts::fixed_color_protection::keyword_for_name;
-        let rest = consume_words(tokens, &["protection", "from"])?;
-        return match (from.as_slice(), protection_colors(from).as_deref()) {
-            ([ast::ProtectionScope::AllColors(_)], _) => consume_words(rest, &["each", "color"])
-                .or_else(|| consume_words(rest, &["all", "colors"])),
-            (_, Some([color])) if keyword_for_name(color).is_some() => {
-                consume_word(rest, &color.to_ascii_lowercase())
+        let p = protection(from).ok()?;
+        let mut rest = consume_words(tokens, &["protection", "from"])?;
+        for (i, name) in p.names.iter().enumerate() {
+            if i > 0 {
+                rest = consume_protection_separator(rest)?;
             }
-            (_, Some([color, other]))
-                if color != other
-                    && keyword_for_name(color).is_some()
-                    && keyword_for_name(other).is_some() =>
-            {
-                let rest = consume_word(rest, &color.to_ascii_lowercase())?;
-                let rest = consume_protection_separator(rest)?;
-                consume_word(rest, &other.to_ascii_lowercase())
+            for word in name.to_lowercase().split_whitespace() {
+                rest = consume_word(rest, word)?;
             }
-            _ => None,
-        };
+        }
+        return Some(rest);
     }
     let (name, _) = TABLE.iter().find(|(name, _)| *name == keyword.keyword)?;
     let mut rest = tokens;
