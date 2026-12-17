@@ -336,14 +336,22 @@ pub(crate) fn top_card_put(
     })())
 }
 
-/// "Reveal cards from the top of your library until you reveal N [filter]
-/// card(s)": the count of found cards and their filter.
-fn reveal_until(step: &ast::Effect) -> Option<(u32, &ast::ObjectFilter)> {
+/// "[You may] reveal cards from the top of your library until you reveal N
+/// [filter] card(s)", or "each opponent reveals cards from the top of their
+/// library until they reveal" them.
+struct RevealUntil<'a> {
+    may: bool,
+    opponents: bool,
+    count: u32,
+    filter: &'a ast::ObjectFilter,
+}
+
+fn reveal_until(step: &ast::Effect) -> Option<RevealUntil<'_>> {
     let ast::Effect::ScanLibrary(scan) = step else {
         return None;
     };
     let ast::EffectScanLibrary {
-        optional: None,
+        optional,
         decided_by: None,
         starting_with: None,
         for_each: None,
@@ -362,25 +370,208 @@ fn reveal_until(step: &ast::Effect) -> Option<(u32, &ast::ObjectFilter)> {
         return None;
     };
     let count = u32::try_from(count.value).ok().filter(|n| *n > 0)?;
-    (matches!(who.as_ref(), ast::PlayerRef::You(_))
-        && matches!(
-            library.as_ref(),
-            ast::ZoneRef {
-                zone: ast::Zone::Library,
-                owner: Some(owner),
-                depth: None,
-                position: None,
-            } if **owner == Owner::Your
-        ))
-    .then_some((count, until.matching.as_ref()))
+    let opponents = match who.as_ref() {
+        ast::PlayerRef::You(_) => false,
+        ast::PlayerRef::EachOpponent(_) if optional.is_none() => true,
+        _ => return None,
+    };
+    library::zone_is(
+        library,
+        ast::Zone::Library,
+        Some(owner_word(opponents)),
+        None,
+    )
+    .then_some(RevealUntil {
+        may: optional.is_some(),
+        opponents,
+        count,
+        filter: until.matching.as_ref(),
+    })
+}
+
+/// "Your", or the "their" of each opponent.
+fn owner_word(opponents: bool) -> &'static Owner {
+    if opponents {
+        &Owner::Their
+    } else {
+        &Owner::Your
+    }
+}
+
+/// One printed move of the cards a reveal "until" showed (CR 608.2c).
+#[derive(Clone, Copy, PartialEq)]
+enum Put {
+    /// The found cards, into your hand.
+    FoundHand,
+    /// The found cards, onto the battlefield.
+    FoundEnters { may: bool, tapped: bool },
+    /// Every revealed card, into your hand.
+    AllHand,
+    /// Every revealed card, into its owner's graveyard.
+    AllGraveyard,
+    /// Every revealed card but the found ones, on the bottom of the library
+    /// in a random order.
+    Rest,
+}
+
+/// The moves printed after a reveal "until", in the order they are performed
+/// (CR 608.2c), and how many of the `next` sentences print them: `rest` are
+/// the steps after it in its own sentence. `None` for any other words.
+fn puts(
+    reveal: &RevealUntil<'_>,
+    rest: &[ast::Effect],
+    next: &[&ast::Sentence],
+) -> Option<(Vec<Put>, usize)> {
+    match (rest, next) {
+        ([all], _) => every_card(all, reveal).map(|put| (vec![put], 0)),
+        // With several libraries revealed, "that card" is one per player.
+        _ if reveal.opponents => None,
+        // "Put that card [somewhere] and the rest on the bottom": one
+        // instruction. The rest moves first: no card it names can be affected
+        // by a found card entering the battlefield.
+        ([], [both, ..]) if matches!(both.steps.as_slice(), [ast::Effect::Simultaneous(_)]) => {
+            Some((vec![Put::Rest, found_and_rest(both, reveal.count)?], 1))
+        }
+        // "You may put that card onto the battlefield. If you don't, put it
+        // into your hand. Put the rest on the bottom".
+        ([], [may, fallback, rest, ..]) if reveal.count == 1 && plain(may) && plain(rest) => {
+            let ([ast::Effect::MoveZone(enters)], [hand], [rest]) = (
+                may.steps.as_slice(),
+                fallback.steps.as_slice(),
+                rest.steps.as_slice(),
+            ) else {
+                return None;
+            };
+            let mut enters = enters.clone();
+            enters.optional.take()?;
+            let Some(Put::FoundEnters { may: false, tapped }) =
+                found_put(&ast::Effect::MoveZone(enters), 1)
+            else {
+                return None;
+            };
+            let declined = matches!(
+                fallback.condition.as_deref(),
+                Some(ast::Condition::YouDont(_))
+            ) && fallback.condition_kind == Some(ast::SentenceConditionKind::If)
+                && fallback.bindings.as_ref().is_none_or(Vec::is_empty);
+            (declined && found_put(hand, 1) == Some(Put::FoundHand) && rest_bottom(rest)).then(
+                || {
+                    let enters = Put::FoundEnters { may: true, tapped };
+                    (vec![enters, Put::FoundHand, Put::Rest], 3)
+                },
+            )
+        }
+        _ => None,
+    }
+}
+
+/// "Put that card (those cards, it) into your hand (onto the battlefield
+/// [tapped])", of the `count` found cards.
+fn found_put(step: &ast::Effect, count: u32) -> Option<Put> {
+    let PlainMove {
+        what,
+        to,
+        order: None,
+        tapped,
+        controller: None,
+        who: None,
+    } = plain_move(step)?
+    else {
+        return None;
+    };
+    let found = match what {
+        ast::ObjectRef::It(_) => count == 1,
+        ast::ObjectRef::That(that) => {
+            super::card_result::bare_card_filter(&that.filter)
+                && that.plural.is_some() == (count > 1)
+        }
+        _ => false,
+    };
+    let battlefield = library::zone_is(to, ast::Zone::Battlefield, None, None);
+    match tapped {
+        _ if !found => None,
+        None if own_zone(to, ast::Zone::Hand) => Some(Put::FoundHand),
+        tapped if battlefield => Some(Put::FoundEnters {
+            may: false,
+            tapped: tapped == Some(true),
+        }),
+        _ => None,
+    }
+}
+
+/// "Put the rest on the bottom of your library in a random order".
+fn rest_bottom(step: &ast::Effect) -> bool {
+    matches!(
+        plain_move(step),
+        Some(PlainMove {
+            what: ast::ObjectRef::Rest(rest),
+            to,
+            order: Some(ast::EffectMoveZoneOrder::Random),
+            tapped: None,
+            controller: None,
+            who: None,
+        }) if matches!(rest.as_ref(), ast::ObjectRefRest { of: None, exclude: None })
+            && library::zone_is(
+                to,
+                ast::Zone::Library,
+                Some(&Owner::Your),
+                Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Bottom),
+            )
+    )
+}
+
+/// "Put all cards revealed this way (those cards) into your hand", or each
+/// opponent "puts those cards into their graveyard". After
+/// "until you reveal a card", only the revealed cards are several, so "those
+/// cards" are all of them; after "until you reveal two cards" the words could
+/// mean the found ones.
+fn every_card(step: &ast::Effect, reveal: &RevealUntil<'_>) -> Option<Put> {
+    let PlainMove {
+        what,
+        to,
+        order: None,
+        tapped: None,
+        controller: None,
+        who,
+    } = plain_move(step)?
+    else {
+        return None;
+    };
+    let all = match what {
+        ast::ObjectRef::All(all) => revealed_this_way(&all.filter),
+        ast::ObjectRef::That(that) => {
+            reveal.count == 1
+                && that.plural.is_some()
+                && super::card_result::bare_card_filter(&that.filter)
+        }
+        _ => false,
+    };
+    let into = |zone| library::zone_is(to, zone, Some(owner_word(reveal.opponents)), None);
+    match who {
+        _ if !all => None,
+        None if !reveal.opponents && into(ast::Zone::Hand) => Some(Put::AllHand),
+        Some(ast::PlayerRef::EachOpponent(_)) if reveal.opponents && into(ast::Zone::Graveyard) => {
+            Some(Put::AllGraveyard)
+        }
+        _ => None,
+    }
+}
+
+/// "Cards revealed this way", nothing else printed.
+fn revealed_this_way(filter: &ast::ObjectFilter) -> bool {
+    crate::operands::present_fields(filter) == ["cls", "relation"]
+        && filter.cls == Some(ast::ObjectFilterCls::Card)
+        && matches!(filter.relation.as_deref(), Some(ast::ObjectRelation::EventResult(result))
+            if result.event == ast::ObjectRelationEventResultEvent::Reveal
+                && result.scope == ast::ObjectRelationEventResultScope::ThisWay
+                && result.who.is_none()
+                && result.period.is_none())
 }
 
 /// "Put that card (those cards) [into your hand | onto the battlefield
 /// [tapped]] and the rest on the bottom of your library in a random order":
 /// where the found cards go.
-/// Where the found cards go: `None` for the hand, or whether they enter
-/// the battlefield tapped.
-fn found_and_rest(next: &ast::Sentence, count: u32) -> Option<Option<bool>> {
+fn found_and_rest(next: &ast::Sentence, count: u32) -> Option<Put> {
     let [ast::Effect::Simultaneous(group)] = next.steps.as_slice() else {
         return None;
     };
@@ -400,103 +591,132 @@ fn found_and_rest(next: &ast::Sentence, count: u32) -> Option<Option<bool>> {
     let [found, rest] = steps.as_slice() else {
         return None;
     };
-    let found = plain_move(found)?;
-    let rest = plain_move(rest)?;
-    let ast::ObjectRef::That(that) = found.what else {
-        return None;
-    };
-    let that_cards = crate::operands::present_fields(&that.filter) == ["cls"]
-        && that.filter.cls == Some(ast::ObjectFilterCls::Card)
-        && that.plural.is_some() == (count > 1);
-    let rest_bottom = matches!(rest.what, ast::ObjectRef::Rest(r)
-            if matches!(r.as_ref(), ast::ObjectRefRest { of: None, exclude: None }))
-        && rest.order == Some(ast::EffectMoveZoneOrder::Random)
-        && rest.tapped.is_none()
-        && rest.controller.is_none()
-        && rest.who.is_none()
-        && library::zone_is(
-            rest.to,
-            ast::Zone::Library,
-            Some(&Owner::Your),
-            Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Bottom),
-        );
-    if !(plain(next) && that_cards && rest_bottom)
-        || found.order.is_some()
-        || found.controller.is_some()
-        || found.who.is_some()
-    {
-        return None;
-    }
-    match found.to {
-        to if own_zone(to, ast::Zone::Hand) && found.tapped.is_none() => Some(None),
-        ast::ZoneRef {
-            zone: ast::Zone::Battlefield,
-            owner: None,
-            depth: None,
-            position: None,
-        } => Some(Some(found.tapped == Some(true))),
-        _ => None,
-    }
+    (plain(next) && rest_bottom(rest))
+        .then(|| found_put(found, count))
+        .flatten()
 }
 
-/// CR 701.20a, 401.4, 608.2c: a reveal "until" ending a sentence and the
-/// next sentence's simultaneous put of the found cards and of the rest on
-/// the bottom of the library in a random order, or `None` when they are not
-/// that pair. The rest moves first: no card it names can be affected by a
-/// found card entering the battlefield.
+/// CR 608.2c-d: whether a decision printed after a reveal "until" is about
+/// the found card, so it is read with the reveal and not peeled off first.
+pub(crate) fn until_asks(effects: &[ast::Sentence]) -> bool {
+    effects.iter().enumerate().any(|(at, sentence)| {
+        let next: Vec<_> = effects[at + 1..].iter().collect();
+        sentence
+            .steps
+            .last()
+            .and_then(reveal_until)
+            .and_then(|reveal| puts(&reveal, &[], &next))
+            .is_some_and(|(puts, _)| {
+                puts.iter()
+                    .any(|put| matches!(put, Put::FoundEnters { may: true, .. }))
+            })
+    })
+}
+
+/// CR 701.20a, 401.4, 608.2c: a reveal "until", the moves the words after it
+/// print ([`puts`]), and how many of the `next` sentences they take; `None`
+/// when the words are no such moves. A library without enough matching cards
+/// is revealed whole and the moves are still performed.
 pub(crate) fn until_put(
     cx: &mut StepCx<'_>,
     step: &ast::Effect,
-    next: &ast::Sentence,
-) -> Option<Result<Instruction, Failure>> {
-    let (count, filter) = reveal_until(step)?;
-    let to = found_and_rest(next, count)?;
+    rest: &[ast::Effect],
+    next: &[&ast::Sentence],
+) -> Option<Result<(Instruction, usize), Failure>> {
+    let reveal = reveal_until(step)?;
+    let (puts, sentences) = puts(&reveal, rest, next)?;
     Some((|| {
-        let filter = lower_card_filter(filter)?;
-        let to = match to {
-            None => Destination::OwnerHand,
-            Some(tapped) => Destination::Battlefield {
-                face_down: false,
-                controller: kir::PlayerExpr::you(cx.context),
-                tapped,
-                counters: vec![],
-                attacking: None,
-            },
-        };
-        let revealed = |var, except| SetExpr::Revealed {
-            var,
-            filter: kir::Pred::default(),
-            except,
-        };
+        let filter = until_filter(cx, reveal.filter)?;
+        let you = kir::PlayerExpr::you(cx.context);
         // CR 701.20a: the found cards are bound inside the revealed prefix.
         let (shown, found) = (cx.vars.bind(), cx.vars.bind());
-        Ok(Instruction::Kernel {
-            node: Node::Inspect {
-                var: shown.id(),
-                viewer: kir::PlayerExpr::you(cx.context),
-                source: kir::InspectSource::LibraryTop {
-                    player: kir::PlayerExpr::you(cx.context),
-                    count,
-                    until: Some(kir::RevealUntil {
-                        filter,
-                        found: found.id(),
-                    }),
+        let put = |var, except, to| {
+            Node::Do(Verb::Move {
+                what: SetExpr::Revealed {
+                    var,
+                    filter: kir::Pred::default(),
+                    except,
                 },
-                visibility: kir::InspectVisibility::Public,
-                body: Box::new(Node::Seq(vec![
-                    Node::Do(Verb::Move {
-                        what: revealed(shown.id(), Some(found.id())),
-                        to: Destination::OwnerLibraryBottomRandom,
-                    }),
-                    Node::Do(Verb::Move {
-                        what: revealed(found.id(), None),
-                        to,
-                    }),
-                ])),
+                to,
+            })
+        };
+        // CR 608.2e: every opponent reveals, then all the cards move at once.
+        let player = if reveal.opponents {
+            kir::PlayerExpr::OpponentsOf {
+                player: Box::new(you.clone()),
+            }
+        } else {
+            you.clone()
+        };
+        let steps = puts.into_iter().map(|part| {
+            Ok(match part {
+                // CR 400.7, 608.2c: after a declined or impossible entry the
+                // found card is still in the library; one that left it isn't.
+                Put::FoundHand => put(found.id(), None, Destination::OwnerHand),
+                Put::FoundEnters { may, tapped } => {
+                    let to = Destination::Battlefield {
+                        face_down: false,
+                        controller: you.clone(),
+                        tapped,
+                        counters: vec![],
+                        attacking: None,
+                    };
+                    let enters = put(found.id(), None, to);
+                    if may {
+                        crate::compose::control::optional(you.clone(), Box::new(enters))?
+                    } else {
+                        enters
+                    }
+                }
+                Put::AllHand => put(shown.id(), None, Destination::OwnerHand),
+                Put::AllGraveyard => put(shown.id(), None, Destination::OwnerGraveyard),
+                Put::Rest => put(
+                    shown.id(),
+                    Some(found.id()),
+                    Destination::OwnerLibraryBottomRandom,
+                ),
+            })
+        });
+        let node = Node::Inspect {
+            var: shown.id(),
+            viewer: you.clone(),
+            source: kir::InspectSource::LibraryTop {
+                player,
+                count: reveal.count,
+                until: Some(kir::RevealUntil {
+                    filter,
+                    found: found.id(),
+                }),
             },
-            source_block: cx.source_block,
-        })
+            visibility: kir::InspectVisibility::Public,
+            body: Box::new(Node::Seq(steps.collect::<Result<_, Failure>>()?)),
+        };
+        // CR 603.5, 608.2d: a declined reveal shows nothing.
+        let node = if reveal.may {
+            crate::compose::control::optional(you, Box::new(node))?
+        } else {
+            node
+        };
+        let source_block = cx.source_block;
+        Ok((Instruction::Kernel { node, source_block }, sentences))
     })())
+}
+
+/// The filter a reveal "until" tests: a library card's printed
+/// characteristics, and one it shares with an object named before the reveal
+/// (CR 205.3m, 608.2h).
+fn until_filter(cx: &StepCx<'_>, printed: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
+    let mut plain = printed.clone();
+    let shared = crate::operands::shared_value(printed, &mut plain, |what| {
+        let object = referent::resolve(cx, what)?;
+        Ok(SetExpr::One { object })
+    })?;
+    if shared.is_none() {
+        return lower_card_filter(printed);
+    }
+    let mut filter = lower_card_filter(&plain)?;
+    filter.0.extend(shared);
+    Ok(filter)
 }
 
 /// CR 701.20a-b, 402.3: a player reveals their hand, or "you" reveal a card

@@ -788,12 +788,17 @@ impl Walker<'_> {
         {
             // CR 701.20a: "reveal cards until you reveal a creature card.
             // Put that card ...": one card named after a reveal "until" is
-            // the card found.
-            if anaphor.it
-                || (anaphor.one
-                    && matches!(self.paths.effect(at), Some(ast::Effect::ScanLibrary(_))))
-            {
+            // the card found, and "those cards" after "until you reveal a
+            // card" are all the cards revealed.
+            let until = match self.paths.effect(at) {
+                Some(ast::Effect::ScanLibrary(scan)) => Some(&*scan.until.count),
+                _ => None,
+            };
+            if anaphor.it || (anaphor.one && until.is_some()) {
                 return Ok(false);
+            }
+            if matches!(until, Some(ast::Amount::Fixed(count)) if count.value == 1) {
+                return Ok(true);
             }
             return Err(no("ref:ambiguous"));
         }
