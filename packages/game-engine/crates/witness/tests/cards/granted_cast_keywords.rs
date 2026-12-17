@@ -28,6 +28,7 @@ const STATUARY: &str = r7!("78b2b68d-6e27-49f3-8373-6e19faf6f679");
 const WAND: &str = r7!("3d175a59-c1b4-43b8-8a1f-f7cbcefe130e");
 const HOUR: &str = r7!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
 const FLING: &str = r7!("24227761-b50e-4b9e-93a2-e82d053b3e3d");
+const BLOOM_TENDER: &str = r7!(witness_only "0c23fefe-9891-4dd8-9bb1-eebdb3274e31");
 const ARCANE_SIGNET: &str = r7!("0bc7f093-bef0-4f1a-852c-4b75ebf54838");
 const EZURI: &str = r7!("6734497c-16f0-4c4b-ba24-337333511fc6");
 const COURSER: &str = r7!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e");
@@ -561,6 +562,7 @@ fn short_casts(g: &mut Game) -> usize {
 fn short_casts_count_every_source_that_could_pay() {
     let cards = [
         ARCANE_SIGNET,
+        BLOOM_TENDER,
         EZURI,
         COURSER,
         ALPHA_MYR,
@@ -589,6 +591,12 @@ fn short_casts_count_every_source_that_could_pay() {
             "0B Cryptolith Rite; 0B Wild Cantor; 0H Grizzly Bears; 0H Centaur Courser",
             false,
             1,
+        ),
+        // Bloom Tender adds {W}{G}: Courser is payable.
+        (
+            "0B Bloom Tender; 0B Leonin Snarecaster; 0B Forest; 0H Centaur Courser",
+            false,
+            0,
         ),
         (&*format!("{ezuri}; 0B Forest*4"), true, 1),
         (&*format!("{ezuri}; 0B Forest*5"), true, 0),

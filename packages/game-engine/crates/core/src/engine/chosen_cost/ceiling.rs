@@ -170,12 +170,14 @@ fn production_bound(
         ManaProduction::Combination { colors, count: n } => each(&any(colors), count(n)?),
         ManaProduction::Choose { colors, amount, .. } => each(&any(colors), count(amount)?),
         ManaProduction::AnyColor | ManaProduction::SourceChosenColor => each(&WUBRG, 1),
-        // CR 903.4f, 106.7: no colours, no mana. CAP-272 resolves a set's
-        // colours from the full state; an unreadable set gives no hint.
-        ManaProduction::CommanderColor
-        | ManaProduction::LandsCouldProduce { .. }
-        | ManaProduction::EachColorAmong { .. } => {
+        // CR 903.4f, 106.7: no colours, no mana.
+        ManaProduction::CommanderColor | ManaProduction::LandsCouldProduce { .. } => {
             each(&txn.mana_colors(player, production, Some(source)).ok()?, 1)
+        }
+        // One mana of each colour in the set (CAP-272 resolves it from the
+        // full state); an unreadable set gives no hint.
+        ManaProduction::EachColorAmong { .. } => {
+            tally(&txn.mana_colors(player, production, Some(source)).ok()?)?
         }
         // CR 700.5: one colour, as many as the devotion to it.
         ManaProduction::ChooseDevotion {} => {
