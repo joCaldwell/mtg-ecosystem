@@ -5,7 +5,8 @@ import styles from './PlayManaOrbit.module.css';
 
 /** Design B "Orbit" (Josh 2026-12-14): a loose arc of round mana symbols over
  * the source, each with its shortcut under it. Only for simple choices, one
- * distinct symbol each; the table's card overlay keeps it on the field. */
+ * distinct symbol each; the table's card overlay keeps it on the field, and
+ * when that puts it under the source the arc turns over to face the card. */
 export function PlayManaOrbit({ options, count }: {
   options: readonly { readonly mana: PlayManaColor; readonly choose: () => void }[];
   count: string | undefined;

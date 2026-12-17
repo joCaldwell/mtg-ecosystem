@@ -15,12 +15,10 @@ export function counterBadge(key: string, label: string, value: PlayAmount, adju
   return { ...base, short: label };
 }
 
-const times = (value: PlayAmount, n: number): PlayAmount => typeof value === 'number' ? value * n : String(BigInt(value) * BigInt(n));
-
-/** CR 903.8: a commander costs {2} more for each previous cast from the
- * command zone. Shown from the first cast on; until then there is no tax. */
-export function commanderTaxMark(casts: PlayAmount): PlayBadge | null {
-  return Number(casts) > 0 ? { key: 'tax', short: 'Tax', label: 'Commander tax', value: times(casts, 2), icon: 'tax', tone: 'accent' } : null;
+/** Commander tax (CR 903.8) as the host states it, such as a stack entry's
+ * locked tax; none while it is zero. */
+export function commanderTaxMark(tax: PlayAmount): PlayBadge | null {
+  return Number(tax) > 0 ? { key: 'tax', short: 'Tax', label: 'Commander tax', value: tax, icon: 'tax', tone: 'accent' } : null;
 }
 
 /** Commander damage one commander dealt a player (CR 903.10a), named by the
