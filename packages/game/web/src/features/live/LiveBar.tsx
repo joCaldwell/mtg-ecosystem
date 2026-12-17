@@ -254,8 +254,10 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   // The notice's wording that fits (an index into its words, longest
   // first), and the notes' width each longer one was cut at: it is tried
   // again only once the notes are wider than that.
+  // The passed chip coming or going tries the longest again.
   const wordings = notice ? [notice.text, ...notice.shorter ?? []] : [];
-  const wordingKey = wordings.join('\u0000');
+  const chipShown = !!passed && (passed.running !== null || !!passed.last);
+  const wordingKey = [chipShown, ...wordings].join('\u0000');
   const [wording, setWording] = useState({ key: wordingKey, at: 0 });
   const cutAt = useRef<number[]>([]);
   if (wording.key !== wordingKey) { setWording({ key: wordingKey, at: 0 }); cutAt.current = []; }

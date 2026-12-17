@@ -311,18 +311,13 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   const trayRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const own = trayRef.current, row = bar.current?.closest<HTMLElement>('[data-play-prompt]');
-    if (!own || !row || typeof ResizeObserver === 'undefined') return;
-    const room = () => {
-      const items = [...own.querySelectorAll<HTMLElement>(':scope > * > *')];
-      const line = items.every((item) => item.offsetTop === items[0]?.offsetTop);
-      // Its own height and its gap above the bar (.tray's inset).
-      if (line) row.style.setProperty('--game-tray-room', `${Math.ceil(own.offsetHeight) + 8}px`);
-      else row.style.removeProperty('--game-tray-room');
-    };
-    room();
-    const watch = new ResizeObserver(room);
-    watch.observe(own);
-    return () => { watch.disconnect(); row.style.removeProperty('--game-tray-room'); };
+    if (!own || !row) return;
+    // Decided once as it opens, so a find filtering it never refits the board:
+    // its own height and its gap above the bar (.tray's inset).
+    const items = [...own.querySelectorAll<HTMLElement>(':scope > * > *')];
+    if (!items.every((item) => item.offsetTop === items[0]?.offsetTop)) return;
+    row.style.setProperty('--game-tray-room', `${Math.ceil(own.offsetHeight) + 8}px`);
+    return () => { row.style.removeProperty('--game-tray-room'); };
   }, [trayOpen]);
   return <section ref={bar} className={`${styles.bar} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined}
     data-play-keep="" data-void={voided || undefined} data-probe={probing || undefined} data-stacked={stacked} style={style}>

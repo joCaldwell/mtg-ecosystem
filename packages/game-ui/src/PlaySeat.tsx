@@ -203,9 +203,13 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
+  // A glowing seat is chosen by a click: its board still shows from here.
+  const showItem: PlayMenuItem[] = candidate && onShow && !showing
+    ? [{ id: 'seat-show', label: self ? 'Show your board' : `Show ${seat.name}'s board`, onSelect: onShow }] : [];
   const menuItems: PlayMenuItem[] = [
+    ...showItem,
     ...seatItems,
-    { id: 'seat-counters', label: 'Counters and designations…', separated: seatItems.length > 0,
+    { id: 'seat-counters', label: 'Counters and designations…', separated: seatItems.length + showItem.length > 0,
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
   // The count leaves once its board shows: focus that board's first
