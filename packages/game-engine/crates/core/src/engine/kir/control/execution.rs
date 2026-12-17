@@ -294,6 +294,16 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         {
             Ok(())
         }
+        (
+            Stage::Order { remaining, done },
+            Node::ForEach {
+                over:
+                    Domain::Objects {
+                        set: SetExpr::TappedFor { .. },
+                    },
+                ..
+            },
+        ) => in_turn::validate_order(txn, remaining, *done),
         // The saved chooser is the one the admitted node names.
         (
             Stage::Ask(AskKind::Optional { chooser }),
@@ -728,6 +738,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         &Stage::Repeat { iteration, more } => {
             return repeat_after(txn, task, &node, iteration, more);
         }
+        Stage::Order { remaining, done } => {
+            let (remaining, done) = (remaining.clone(), *done);
+            return in_turn::advance(txn, task, remaining, done);
+        }
         _ => {}
     }
     if let Stage::Ask(AskKind::ObjectPayment { payer }) = task.stage {
@@ -1076,6 +1090,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             | Stage::AwaitProcedure
             | Stage::Step(_)
             | Stage::Repeat { .. }
+            | Stage::Order { .. }
             | Stage::Complete { .. }
             | Stage::Ask(AskKind::Value { .. })
             | Stage::Ask(AskKind::Vote { .. })
@@ -1235,6 +1250,12 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         } if task.path.is_empty() && mtg_contracts::kir::distributes_object_actions(*var, body) => {
             txn.install_kernel(task.child(0));
         }
+        Node::ForEach {
+            over: Domain::Objects {
+                set: SetExpr::TappedFor { .. },
+            },
+            ..
+        } => return in_turn::start(txn, task),
         Node::ForEach { var, over, .. } => {
             let members = match over {
                 Domain::Players { players } => txn

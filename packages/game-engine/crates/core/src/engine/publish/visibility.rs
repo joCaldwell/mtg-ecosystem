@@ -2785,25 +2785,25 @@ fn project_stack_entry<
             name: item.name.clone(),
         })
     };
-    let paid_costs = instance
-        .paid_costs
-        .as_ref()
-        .map(|costs| -> Result<_, String> {
-            Ok(VisiblePaidCosts {
-                convoked_by: costs
-                    .convoked_by
-                    .iter()
-                    .map(paid)
-                    .collect::<Result<_, _>>()?,
-                returned: costs.returned.iter().map(paid).collect::<Result<_, _>>()?,
-                sacrificed: costs
-                    .sacrificed
-                    .iter()
-                    .map(paid)
-                    .collect::<Result<_, _>>()?,
-            })
+    let rows = |items: &[PaidPermanent]| items.iter().map(paid).collect::<Result<_, String>>();
+    // CR 707.10: a copy keeps the creatures that convoked the original, but
+    // nothing was paid for it.
+    let convoked =
+        !instance.convoked_by.is_empty() && instance.paid.is_some() && !txn.is_spell_copy(instance);
+    let paid_costs = if convoked || instance.paid_costs.is_some() {
+        let costs = instance.paid_costs.as_deref();
+        Some(VisiblePaidCosts {
+            convoked_by: if convoked {
+                rows(&instance.convoked_by)?
+            } else {
+                vec![]
+            },
+            returned: rows(costs.map_or(&[], |costs| &costs.returned))?,
+            sacrificed: rows(costs.map_or(&[], |costs| &costs.sacrificed))?,
         })
-        .transpose()?;
+    } else {
+        None
+    };
     let (tax, cost_changes) = instance
         .cost_lock
         .as_ref()
@@ -3737,6 +3737,10 @@ fn publish_full(
     } else {
         [false; 4]
     };
+    // CR 701.44c, 701.50b: members of an open order question that have left
+    // keep the handles their cost recorded until it closes. Those name the
+    // old permanents, never the cards' new objects.
+    let departed: Vec<_> = _txn.departed_offers()?.into_iter().cloned().collect();
     let fast_visibility_base = !reference
         && !has_visible_tops
         && frame_clean(&_txn.state.rules.frame)
@@ -3864,6 +3868,7 @@ fn publish_full(
                     .binary_search_by_key(&id.card, |object| object.id.card)
                     .is_ok_and(|pos| current[pos].id == id)
             };
+            let kept = |id: ObjectId| in_current(id) || departed.iter().any(|row| row.object == id);
             let previous_handles = &_txn.state.knowledge.visibility[v as usize].handles;
             let has_extra_order = has_tops
                 || looked_prefix.is_some()
@@ -3916,8 +3921,11 @@ fn publish_full(
                 .clone();
             {
                 let k_ro = &_txn.state.knowledge.visibility[v as usize];
-                let need_handle_retain = !k_ro.handles.entries.values().all(|&id| in_current(id));
+                let need_handle_retain = !k_ro.handles.entries.values().all(|&id| kept(id));
                 let need_handle_insert = has_extra_order
+                    || departed
+                        .iter()
+                        .any(|row| k_ro.handles.handle_for(row.object).is_none())
                     || current
                         .iter()
                         .any(|object| k_ro.handles.handle_for(object.id).is_none());
@@ -3938,7 +3946,7 @@ fn publish_full(
                     // still shares it.
                     let k = &mut *_txn.state.knowledge.visibility[v as usize];
                     if need_handle_retain {
-                        k.handles.retain_objects_with(in_current);
+                        k.handles.retain_objects_with(kept);
                     }
                     if need_ability_update {
                         if abilities.is_empty() {
@@ -3966,6 +3974,12 @@ fn publish_full(
                     // consume viewer counters. Equal permitted histories retain equal
                     // counters even when hidden cards/IDs differ.
                     if need_handle_insert {
+                        for row in &departed {
+                            let handle = row.handles[v as usize]
+                                .clone()
+                                .ok_or("missing handle of a departed permanent")?;
+                            k.handles.insert(handle, row.object);
+                        }
                         if !has_extra_order {
                             for object in &current {
                                 let id = object.id;

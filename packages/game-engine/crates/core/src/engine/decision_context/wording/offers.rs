@@ -2,7 +2,10 @@
 use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
-    kir::{ChoiceBy, EntryChoiceSpec, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr},
+    kir::{
+        ChoiceBy, EntryChoiceSpec, KeywordAction, PlayCost, PlayerExpr, Ref, SelectionZone,
+        ZoneExpr,
+    },
 };
 use replacement::ReplacementChoice;
 
@@ -114,6 +117,17 @@ type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
     let effect = match node {
+        // CR 701.44d, 701.50c: several permanents act one at a time.
+        Some(Node::ForEach { body, .. })
+            if let Node::Perform { action, .. } = &**body
+                && let Some(prompt) = match action {
+                    KeywordAction::Connive => Some("Choose the next creature to connive"),
+                    KeywordAction::Explore => Some("Choose the next creature to explore"),
+                    _ => None,
+                } =>
+        {
+            return (prompt, "Choose", "Choose none");
+        }
         Some(split) if split.pile_partition().is_some() => {
             return (
                 "Choose cards for the first pile",

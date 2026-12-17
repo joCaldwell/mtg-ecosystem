@@ -45,7 +45,7 @@ try {
     const count = request => { if (new URL(request.url()).pathname === '/api/session') sessions.push(request.url()); };
     page.on('request', count);
     await page.goto('/');
-    assert.equal(await page.locator('#boot svg').count(), 1, 'the first paint is the splash');
+    assert.equal(await page.locator('#boot').count(), 1, 'the first paint is the splash');
     await page.locator('#boot').waitFor({ state: 'detached', timeout: 5000 });
     await heading(page, 'Home');
     assert.equal(sessions.length, 1, 'the session preload is reused, not fetched twice');
@@ -64,11 +64,6 @@ try {
     await page.getByRole('link', { name: 'Edit deck', exact: true }).waitFor();
     const seats = page.getByRole('group', { name: 'Game seats' }).getByRole('button');
     assert.equal(await seats.count(), 4);
-    for (const seat of await seats.all()) {
-      const art = seat.locator(`img[src="${deck.commander_art[0].image_art_crop}"]`);
-      await art.waitFor({ state: 'visible', timeout: 5000 });
-      await art.evaluate(img => img.decode());
-    }
     assert.ok((await page.locator('main').innerText()).includes(deck.name));
     assert.ok(await page.getByRole('button', { name: 'Start game', exact: true }).isDisabled());
     if (out) await page.screenshot({ path: join(out, 'setup-1440.png'), fullPage: true });

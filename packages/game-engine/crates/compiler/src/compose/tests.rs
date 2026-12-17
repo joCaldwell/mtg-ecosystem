@@ -1298,3 +1298,15 @@ fn spend_triggers_refuse_other_purchases_counts_and_own_draws() {
         assert_eq!(reject_reason(&study_hall), want);
     }
 }
+
+/// CR 702.51c: an effect can act on the creatures that convoked a spell, but
+/// a number of them isn't read.
+#[test]
+fn convoking_creatures_are_not_counted() {
+    let count = r#"{"amount":"count","of":{"types":["creature"],"relation":{"relation":"tapped-for-cost","action":"convoke","of":{"ref":"this","noun":"creature"}}}}"#;
+    let loxodon = patch(
+        fx!("d157a9df-59bc-40ad-b62b-43f973f14be1"),
+        &format!("1|/effects/0/steps/0/count|{count}"),
+    );
+    assert_eq!(reject_reason(&loxodon), "operand:filter:relation");
+}

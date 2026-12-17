@@ -41,7 +41,7 @@ const SUITE = [
     file: "check-header-scroll.mjs",
     seed: "default",
     mode: "shared",
-    args: ({ origin, seedPath }) => ["--regressions-only", "--seed", seedPath, "--origin", origin],
+    args: ({ origin, seedPath }) => ["--seed", seedPath, "--origin", origin],
   },
   { file: "check-playtest-new-game.mjs", seed: "default", mode: "isolated" },
   { file: "check-playtest-log.mjs", seed: "default", mode: "isolated" },

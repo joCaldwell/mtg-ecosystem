@@ -18,6 +18,10 @@ const AGENTS_TOOLKIT: &str = record!("a87abe7a-fee9-45fd-b3d8-896e43ed6b3c");
 const VILLAINOUS_HIDEOUT: &str = record!("cd2888aa-71f3-47ee-ba33-7bb95d5bc836");
 const KANG: &str = record!("b43350a8-fc4d-41ed-becd-f0277512bb5f");
 const WOJEK_INVESTIGATOR: &str = record!("ab41243d-b178-4ebe-a7ac-bea37427be99");
+const LETHAL_SCHEME: &str = record!("c4660b3c-a234-4a3e-83e7-e2fa9d556685");
+const DIREGRAF_GHOUL: &str = record!("6048fc70-0dcc-4b54-977d-16e240225f82");
+const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
+const TURN_AGAINST: &str = record!("634d6357-af76-4e25-8c63-81522bc726f5");
 const EXPANSION_ALGORITHM: &str = record!("afbc348a-7b27-4577-8c24-cd6d5b894dc1");
 
 #[test]
@@ -151,6 +155,93 @@ fn object_keyword_actions() {
         };
         assert_eq!(events, [connived.clone(), connived]);
     }
+}
+
+/// CR 702.51c, 701.50b-c: the creatures that convoked a spell connive one at
+/// a time, in an order their controllers pick.
+#[test]
+fn convoking_creatures_connive_in_turn() {
+    run_cases(&[
+        (
+            "a phased-out creature is skipped, and the destroyed one draws but gets no counter",
+            &[
+                LETHAL_SCHEME,
+                DIREGRAF_GHOUL,
+                record!("504d5c29-7c37-4c31-8549-2a49eeef74c8"),
+            ],
+            "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 0H Reality Ripple; 0B Island*2; 0H Grizzly Bears; libs Grizzly Bears*8",
+            "cast 0; t 1; reserve 1,2,3,4; finish; cast 5; t 4; pay 6,7; pass 4; req; chk phased 4=y; recover; choice; chk reason=0:ResolveObjectChoice; chk offer_count=3; recover; pickc 3; choice; chk reason=0:ResolveDiscard; recover; pick 1; choice; chk offer_count=2; recover; pick 1; choice; recover; pick 1; choice; chk reason=0:ResolveDiscard; pick 1; settle",
+            "zone 1=G0; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=0; gy 0=6; hand 0=1",
+        ),
+        (
+            "an opponent who controls one by then connives with it after the caster",
+            &[LETHAL_SCHEME, DIREGRAF_GHOUL, TURN_AGAINST],
+            "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 1H Turn Against; 1B Mountain*5; 1B Grizzly Bears; libs Grizzly Bears*8",
+            "cast 0; t 11; reserve 1,2,3,4; finish; pass; cast 5; t 1; pay 6..=10; pass 4; req; choice; chk reason=0:ResolveObjectChoice; chk offer_objs=2,3,4; recover; pickc 4; choice; pickc 2; settle",
+            "ctrl 1=1; ctr 1:+1=1; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=1; gy 0=4; gy 1=3",
+        ),
+        (
+            "a player who leaves while asked takes their departed creature along",
+            &[LETHAL_SCHEME, DIREGRAF_GHOUL, TURN_AGAINST],
+            "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 1H Turn Against*2; 1B Mountain*10; libs Grizzly Bears*8",
+            "cast 0; t 1; reserve 1,2,3,4; finish; pass; cast 5; t 1; pay 7..=11; pass 4; req; pass; cast 6; t 2; pay 12..=16; pass 4; req; choice; chk offer_objs=3,4; pickc 4; choice; chk reason=1:ResolveObjectChoice; chk offer_count=2; recover; concede 1; req; recover; settle",
+            "zone 1=G0; ctrl 2=0; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=1; gy 0=5",
+        ),
+        (
+            "a permanent's own entry counts only the convoking creatures still there",
+            &[
+                record!("d157a9df-59bc-40ad-b62b-43f973f14be1"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+                CLOUDSHIFT,
+            ],
+            "any; 0H Venerated Loxodon; 0B Grizzly Bears*4; 0H Unsummon; 0H Cloudshift*2; 0B Island; 0B Plains*3; libs Forest*8",
+            "cast 0; reserve 1,2,3,4; pay 9; req; pass 4; req; chk stack=1; cast 5; t 1; pay 8; pass 4; req; cast 6; t 2; pay 10; pass 4; req; recover; settle; chk ctr 0:+1=0; chk ctr 3:+1=1; cast 7; t 0; pay 11; settle",
+            "zone 1=H0; ctr 2:+1=0; ctr 3:+1=1; ctr 4:+1=1",
+        ),
+    ]);
+
+    // CR 707.10: a copy names the creatures that convoked the original, and
+    // shows no payment of its own.
+    let mut g = setup(
+        &[
+            LETHAL_SCHEME,
+            DIREGRAF_GHOUL,
+            record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb"),
+        ],
+        "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 0H Twincast; 0B Island*2; 1B Grizzly Bears; libs Grizzly Bears*8",
+    );
+    exec(
+        &mut g,
+        "cast 0; t 8; reserve 1,2,3,4; finish; cast 5; t s0; pay 6,7; pass 4; choice; pickc 1; req; recover",
+    );
+    let stack = g.observe_seat(1).view.stack;
+    let convoked = |row: usize| {
+        stack[row]
+            .paid_costs
+            .as_ref()
+            .map(|paid| paid.convoked_by.len())
+    };
+    assert_eq!([convoked(0), convoked(1)], [Some(4), None]);
+    exec(
+        &mut g,
+        "choice; chk offer_count=4; chk prompt 0=Choose the next creature to connive; recover",
+    );
+    // The creature the copy destroyed is offered by the name it had.
+    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    let mut named = labels
+        .iter()
+        .map(|label| (label.text.as_str(), label.ordinal));
+    assert_eq!(named.next_back(), Some(("Diregraf Ghoul", Some(2))));
+    reject_forged(
+        &g,
+        |state| drop(state.as_object_mut().unwrap().remove("departed_facts")),
+        "a convoking creature has no facts",
+    );
+    exec(&mut g, "pickc 2; choice; pickc 3; choice; pickc 4; req");
+    check(
+        &g,
+        "stack=1; zone 1=G0; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=1; gy 0=6",
+    );
 }
 
 #[test]

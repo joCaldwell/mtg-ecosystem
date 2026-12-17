@@ -114,7 +114,10 @@ impl VerbDesc for Counters {
                     {
                         return kind("repeated counter part");
                     }
-                    walk.set(on)?;
+                    match on {
+                        SetExpr::TappedFor { .. } => walk.tapped_for()?,
+                        on => walk.set(on)?,
+                    }
                     if let Amount::Share { var } = amount
                         && (walk.division != Some(*var)
                             || *on
@@ -391,6 +394,24 @@ impl VerbDesc for Counters {
 }
 
 impl Walk<'_, '_> {
+    /// CR 400.7d, 702.51c: only the spell itself, or its permanent's own
+    /// entry, reads what was tapped to pay for that spell.
+    fn tapped_for(&self) -> Result<(), KirError> {
+        let own = match self.env.context {
+            Context::Spell => true,
+            Context::Triggered => self
+                .env
+                .event
+                .is_some_and(|event| *event.pattern() == EventPattern::self_enters()),
+            Context::Activated => false,
+        };
+        if self.scan || own && !self.nested_trigger {
+            Ok(())
+        } else {
+            scope("permanents tapped for another object's cost")
+        }
+    }
+
     /// CR 122.1, 122.6: every recipient gets the same number of counters in
     /// one placement.
     fn audit_evaluated_counters(
@@ -424,6 +445,7 @@ impl Walk<'_, '_> {
                 ..
             } => {}
             SetExpr::EventMembers { role } => self.event_members(*role)?,
+            SetExpr::TappedFor { .. } => {}
             SetExpr::Targets { .. } => self.audit_counter_targets(on)?,
             _ => return unaudited("counter recipient"),
         }

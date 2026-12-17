@@ -554,6 +554,16 @@ pub enum ResultZone {
     MillDestination,
 }
 
+/// A cost paid by tapping permanents whose payers an ability reads.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TapCost {
+    /// CR 702.51c: each creature that convoked the spell.
+    Convoke,
+}
+
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "set", rename_all = "snake_case", deny_unknown_fields)]
@@ -578,6 +588,9 @@ pub enum SetExpr {
     /// exile instruction of this object put there, read by the invocation's
     /// source incarnation; every such card, and none of an earlier object.
     LinkedExile {},
+    /// CR 400.7, 702.51c: the exact permanents tapped to pay this cost of
+    /// the spell, or of the spell that became this permanent.
+    TappedFor { cost: TapCost },
     /// CR 400.7j: live successors that reached this public destination,
     /// and that match `filter` as the verb is performed (CR 608.2h).
     LiveResult {

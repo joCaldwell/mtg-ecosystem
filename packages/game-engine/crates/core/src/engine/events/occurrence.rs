@@ -170,7 +170,7 @@ fn apply_move(
     {
         return Err("token cannot move again after leaving battlefield".into());
     }
-    txn.retain_source_lki(*object)?;
+    txn.retain_source_lki(*object, o.zone == Zone::Battlefield)?;
     if o.zone == Zone::Battlefield && o.phased_out.is_some() {
         txn.strand_indirect_members(*object);
     }
@@ -1304,7 +1304,7 @@ fn apply_occurrence_leaf(
             p.clamp_kept_mana();
             p.mana = p.kept_mana.clone();
             let previous_restricted = std::mem::take(&mut p.restricted_mana);
-            triggers::forget_spent_origins(_txn.rules_mut());
+            last_known::forget_unnamed(_txn.rules_mut());
             EventFacts {
                 player: Some(*player),
                 mana: Some(ManaChange {
@@ -1624,7 +1624,7 @@ fn apply_occurrence_leaf(
         } => {
             let leaving = _txn.current(*object)?;
             let (from, phased) = (leaving.zone, leaving.phased_out.is_some());
-            _txn.retain_source_lki(*object)?;
+            _txn.retain_source_lki(*object, from == Zone::Battlefield)?;
             if _txn.state.rules.cards[&object.card].owner != *departing_owner
                 || _txn.is_live(*departing_owner)
             {
