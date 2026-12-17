@@ -126,7 +126,7 @@
 }
 .groupTitle { display: flex; align-items: baseline; gap: .5em; color: #e6e7e3; font-weight: 650; }
 .groupTitle span { color: #8d908a; font-weight: 500; font-variant-numeric: tabular-nums; }
-.group[data-lower] .groupTitle { color: #f6c789; }
+.group[data-lower]:not([data-whole]) .groupTitle, .group[data-chosen] .groupTitle { color: #f6c789; }
 .groupCards { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: var(--game-stage-gap); }
 .empty {
   display: grid;
@@ -137,9 +137,20 @@
   border-radius: calc(var(--game-stage-card) * .048);
   color: #8d908a;
 }
+/* A pile chosen whole: any of it lifts all its cards, and the chosen one's
+   wear the gold ring. */
+.row:has(> [data-whole]) { outline: none; }
+.group[data-whole] { cursor: pointer; }
+.group[data-whole] .card { cursor: inherit; }
+.group[data-whole]:hover .card { transform: translateY(-4px); }
+.group[data-whole] .empty { transition: transform .18s; }
+.group[data-whole]:hover .empty { transform: translateY(-4px); border-color: rgb(255 255 255 / .4); }
+.group[data-chosen] .card, .group[data-chosen]:hover .card, .group[data-chosen] .empty, .group[data-chosen]:hover .empty { transform: translateY(-6px); }
+.group[data-chosen] .empty { border: 2px solid #e8b34f; color: #e6e7e3; }
+.group > .pick { align-self: center; inline-size: var(--game-stage-card); }
 .said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .card { transition: none; }
-  .card:hover { transform: none; }
+  .card:hover, .group[data-whole]:not([data-chosen]):hover :is(.card, .empty) { transform: none; }
   .chevron { transition: none; }
 }

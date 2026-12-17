@@ -25,12 +25,13 @@ fn simultaneous_token_recipes() {
 
 /// CR 614.1a, 614.6, 616.1: an added row is replaced and doubled like any
 /// other; the creator orders the augment before the others.
+/// Each token names the card whose recipe made it, also once restored.
 #[test]
 fn token_rows_added_and_replaced() {
-    run(
+    let g = run(
         &[
             RAPACIOUS_DRAGON,
-            record!("9070c98b-fd01-4eeb-a4ec-fc464946c7c0"), // Stridehangar Automaton
+            STRIDEHANGAR_AUTOMATON,
             record!("5917216f-5b42-41fa-8976-401bdbeb782e"), // Divine Visitation
             record!("84dc94b2-95fb-4d53-aaa2-191cb645639f"), // Parallel Lives
         ],
@@ -38,8 +39,40 @@ fn token_rows_added_and_replaced() {
         "play 0 pay=1,2,3,4,5 prio; choice; pickc 6; settle",
         "tok 0:Treasure Token=4; tok 0:Angel Token=2; tok 0:Thopter Token=0",
     );
+    assert_creator(&g, "Angel Token", 7);
+    assert_creator(&g, "Treasure Token", 0);
+    let g = run(
+        &[RAPACIOUS_DRAGON, STRIDEHANGAR_AUTOMATON],
+        "any; 0H Rapacious Dragon; 0B Mountain*5; 0B Stridehangar Automaton",
+        "play 0 pay=1,2,3,4,5 prio; settle",
+        "tok 0:Treasure Token=2; tok 0:Thopter Token=1",
+    );
+    assert_creator(&g, "Thopter Token", 6);
 }
 
+fn token_row(g: &Game, seat: u8, obj: ObjectId) -> VisibleToken {
+    let h = g.handle_for(PlayerId(seat), obj).unwrap();
+    g.observe_seat(seat)
+        .view
+        .objects
+        .into_iter()
+        .find(|r| r.handle == h)
+        .unwrap()
+        .token
+        .unwrap()
+}
+
+/// Every token of seat 0 called `name` names card `creator`, also once restored.
+fn assert_creator(g: &Game, name: &str, creator: u32) {
+    let creator = Some(&g.state.rules.cards[&CardId(creator)].oracle_id);
+    for g in [g, &restore_snapshot(g, &g.snapshot().unwrap())] {
+        for token in g.tokens(0, Some(name)) {
+            assert_eq!(token_row(g, 1, token).creator_oracle_id.as_ref(), creator);
+        }
+    }
+}
+
+const STRIDEHANGAR_AUTOMATON: &str = record!("9070c98b-fd01-4eeb-a4ec-fc464946c7c0");
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const GOBLIN_PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
 const KRENKO_MOB_BOSS: &str = record!("68418069-f615-40ef-ae0d-764192acae00");

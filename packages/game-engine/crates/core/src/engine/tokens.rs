@@ -77,6 +77,10 @@ pub struct TokenIdentity {
     /// CR 111.1, 603.7c: the committed instruction whose result includes this token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<TokenOrigin>,
+    /// CR 614.6: the values whose replacement recipe made this token in
+    /// place of, or besides, what its `origin` would have created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<copiable_identity::ValuesKey>,
     // Generated runtime characteristics, not an admitted source card. Keeping
     // this immutable after cessation preserves keyword/damage lookback facts,
     // including every grouped witness member's base power. Token identities
@@ -548,6 +552,15 @@ impl RulesTxn {
         common: Option<&Self>,
     ) -> Result<EventFacts, String> {
         apply_token_creation(self, controller, source, count, spec, entry, common)
+    }
+
+    #[inline]
+    pub(super) fn stamp_token_replacement(
+        &mut self,
+        actual: &EventFacts,
+        key: copiable_identity::ValuesKey,
+    ) -> Result<(), String> {
+        stamp_token_replacement(self, actual, key)
     }
 
     #[inline]
@@ -1106,6 +1119,7 @@ fn apply_token_creation(
                 source,
                 spec,
                 origin: None,
+                replaced_by: None,
                 definition,
             },
             (face, tapped, attacking),
@@ -1154,38 +1168,50 @@ fn apply_token_cessation(
         ..Default::default()
     })
 }
-/// CR 614.1a, 614.6: a token a creation replacement substituted or added
-/// is made by the replacement's recipe, a static of some card of this game.
-fn replacement_made(txn: &RulesTxn, created: &TokenSpec) -> Result<bool, String> {
+/// CR 614.1a, 614.6: whether the face `key` names prints a creation
+/// replacement whose substituted or added recipe made `created`.
+fn replacement_made(
+    txn: &RulesTxn,
+    key: copiable_identity::ValuesKey,
+    created: &TokenRecipe,
+) -> Result<bool, String> {
     use mtg_contracts::kir::{StaticEffect, StaticRule, TokenChange};
-    let TokenSpec::Recipe(created) = created else {
-        return Ok(false);
-    };
-    for card in &txn.prepared.config.cards {
-        let definition = txn.card_definition(card.id)?;
-        let made =
-            [CardFace::Front, CardFace::Back]
-                .into_iter()
-                .filter_map(|face| definition.face(face))
-                .flat_map(|face| &face.static_abilities)
-                .any(|ability| match &ability.effect {
-                    StaticEffect::Rule {
-                        rule:
-                            StaticRule::ModifyTokens {
-                                change:
-                                    TokenChange::Substitute { recipe }
-                                    | TokenChange::Augment { recipe, .. },
-                                ..
-                            },
+    Ok(txn
+        .face_definition(key)?
+        .static_abilities
+        .iter()
+        .any(|ability| match &ability.effect {
+            StaticEffect::Rule {
+                rule:
+                    StaticRule::ModifyTokens {
+                        change:
+                            TokenChange::Substitute { recipe } | TokenChange::Augment { recipe, .. },
                         ..
-                    } => recipe.made(created),
-                    _ => false,
-                });
-        if made {
-            return Ok(true);
-        }
+                    },
+                ..
+            } => recipe.made(created),
+            _ => false,
+        }))
+}
+/// CR 614.6: stamp the tokens one settled creation row made with the values
+/// whose replacement recipe made them.
+fn stamp_token_replacement(
+    txn: &mut RulesTxn,
+    actual: &EventFacts,
+    key: copiable_identity::ValuesKey,
+) -> Result<(), String> {
+    let creation = actual
+        .creation
+        .as_ref()
+        .ok_or("replaced creation without tokens")?;
+    let identities = Arc::make_mut(&mut txn.rules_mut().tokens);
+    for object in &creation.objects {
+        identities
+            .get_mut(&object.card)
+            .ok_or("creation without token identity")?
+            .replaced_by = Some(key);
     }
-    Ok(false)
+    Ok(())
 }
 fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
     if txn.allocated_capacity_count() > txn.token_capacity() as usize
@@ -1205,6 +1231,14 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             })
             // CR 707.12: a card copy always records the verb that made it.
             || t.origin.is_none() && t.form() == IdentityForm::CardCopy
+            // CR 614.6: a creation replacement's recipe makes a token an
+            // instruction was creating, never a copy; a token source is an
+            // earlier one.
+            || t.replaced_by.is_some_and(|key| {
+                t.origin.is_none()
+                    || !matches!(t.spec, TokenTemplate::Recipe(_))
+                    || !txn.earlier_key(key, *id)
+            })
         {
             return Err("snapshot token physical identity invariant".into());
         }
@@ -1246,7 +1280,11 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
         };
         let expected =
             || -> Result<Definition, String> {
-                if let Some(recipe) = &recipe {
+                if let (Some(key), TokenTemplate::Recipe(created)) = (t.replaced_by, &t.spec) {
+                    if !replacement_made(txn, key, created)? {
+                        return Err("snapshot token differs from creating instruction".into());
+                    }
+                } else if let Some(recipe) = &recipe {
                     let creates = |program: &SpellProgram| {
                         origin.is_some_and(|origin| matches_origin_recipe(program, origin, recipe))
                     };
@@ -1255,7 +1293,6 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     if !creator_program_holds(txn, origin, &mut |program| creates(program))?
                         && !txn.resolution_trigger_created_token(t.source, origin, recipe)?
                         && !granted_creates(&creates)?
-                        && !replacement_made(txn, recipe)?
                     {
                         return Err("snapshot token differs from creating instruction".into());
                     }

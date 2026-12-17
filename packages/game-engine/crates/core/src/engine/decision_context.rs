@@ -1302,7 +1302,10 @@ fn candidate_label(
 fn entry_context(txn: &RulesTxn, viewer: PlayerId, entry: &StackInstance) -> DecisionContext {
     let named = publish::visibility::stack_ability_source(txn, entry);
     DecisionContext {
-        name: named.ok().and_then(|(_, name)| name).unwrap_or_default(),
+        name: named
+            .ok()
+            .and_then(|source| source.name)
+            .unwrap_or_default(),
         source: txn.stack_description(viewer, entry),
         ..Default::default()
     }

@@ -4724,7 +4724,8 @@ $.state.visibility[].last_view.stack[].ability.oracle_id: string
 $.state.visibility[].last_view.stack[].ability.source {announced,current}
 $.state.visibility[].last_view.stack[].ability.source.announced: string
 $.state.visibility[].last_view.stack[].ability.source.current: string
-$.state.visibility[].last_view.stack[].bound {amount,objects}
+$.state.visibility[].last_view.stack[].bound {action,amount,objects}
+$.state.visibility[].last_view.stack[].bound.action: string
 $.state.visibility[].last_view.stack[].bound.amount: null
 $.state.visibility[].last_view.stack[].bound.objects[] {announced,current}
 $.state.visibility[].last_view.stack[].bound.objects[].announced: string

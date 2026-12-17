@@ -2517,14 +2517,23 @@ type StackIdentity<H, O, E> = (
     bool,
 );
 
-/// The published oracle id of a stack ability's source and, for a token
-/// source without one, its name; neither for a spell or a sourceless ability.
+/// How a stack item names its ability's source; nothing for a spell or a
+/// sourceless ability.
+#[derive(Default)]
+pub(in crate::engine) struct AbilitySource {
+    pub(in crate::engine) oracle_id: Option<String>,
+    /// A token source's name, when `oracle_id` names no printed card.
+    pub(in crate::engine) name: Option<String>,
+    /// The creator of the token whose values gave `name`.
+    creator_oracle_id: Option<String>,
+}
+
 pub(in crate::engine) fn stack_ability_source(
     txn: &RulesTxn,
     instance: &StackInstance,
-) -> Result<(Option<String>, Option<String>), String> {
+) -> Result<AbilitySource, String> {
     let Some(source) = instance.source.filter(|_| !instance.kind.is_spell()) else {
-        return Ok((None, None));
+        return Ok(AbilitySource::default());
     };
     let oracle_id = match instance.kind {
         // CR 113.7a, 707.9a: a printed ability names the card whose values
@@ -2538,10 +2547,17 @@ pub(in crate::engine) fn stack_ability_source(
             .unwrap_or_default(),
         _ => txn.visible_ability_oracle_id(source)?.into(),
     };
-    let name =
-        txn.visible_ability_source_name(&oracle_id, source, instance.source_facts.as_ref())?;
-    let name = name.map(str::to_owned);
-    Ok((Some(oracle_id), name))
+    let kept = instance.source_facts.as_ref();
+    let name = txn.visible_ability_source_name(&oracle_id, source, kept)?;
+    Ok(AbilitySource {
+        // CR 708.2: only values that name a token name its creator.
+        creator_oracle_id: match name {
+            Some(_) => txn.source_creator_oracle_id(source, kept)?,
+            None => None,
+        },
+        name: name.map(str::to_owned),
+        oracle_id: Some(oracle_id),
+    })
 }
 
 /// CR 602.2a, 603.3: the viewer's stack identity is available before targets and costs are chosen.
@@ -2554,7 +2570,11 @@ pub(super) fn stack_identity<
     viewer: PlayerId,
     instance: &StackInstance,
 ) -> Result<StackIdentity<H, O, E>, String> {
-    let (oracle_id, source_name) = stack_ability_source(txn, instance)?;
+    let AbilitySource {
+        oracle_id,
+        name: source_name,
+        creator_oracle_id,
+    } = stack_ability_source(txn, instance)?;
     let (spell, ability, triggered) = match &instance.kind {
         StackKind::Spell => (
             Some(
@@ -2589,6 +2609,7 @@ pub(super) fn stack_identity<
                     .transpose()?,
                 oracle_id,
                 source_name,
+                creator_oracle_id,
                 ability: txn.visible_trigger_ability(*ability, grantor.as_deref(), viewer)?,
                 text: txn.stack_ability_line(instance).map(Into::into),
             }),
@@ -2615,6 +2636,7 @@ pub(super) fn stack_identity<
                 },
                 oracle_id: oracle_id.ok_or("this ability has no source")?,
                 source_name,
+                creator_oracle_id,
                 // CR 113.7a: the grantor as announced; it may have left.
                 ability: match ability {
                     ActivatedAbilityIdentity::Printed { index } => {
@@ -2787,7 +2809,7 @@ fn project_stack_entry<
         bound: instance
             .bound
             .as_ref()
-            .and_then(|bound| bound.project(txn, viewer)),
+            .and_then(|bound| bound.project(txn, viewer, instance)),
         cost_changes,
         tax,
         paid_costs,
