@@ -35,7 +35,7 @@ export interface LiveLog {
   readonly rolled: number;
   /** Spells still being cast, by object handle: the zone each came from. */
   readonly casting: Readonly<Record<string, ZoneName | null>>;
-  /** Abilities on the stack, by the name their own line gave them. */
+  /** Abilities on the stack, by the name their own line gave them, or the first view that showed them. */
   readonly called: ReadonlyMap<string, LogPart>;
   /** Each turn's owner, as the views showed it. */
   readonly owners: Readonly<Record<number, number>>;
@@ -232,11 +232,14 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
       }
     }
   }
-  const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name: rowName })
+  const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name: (row, at) => lines.called.get(row.handle ?? '') ?? rowName(row, at) })
     : { entries: placed.length ? [...log.entries, ...placed.map((p) => p.entry).reduce(alike, [])] : log.entries, open: missed(log.open, view) };
   const entries = filed.entries.length > MAX_ENTRIES ? filed.entries.slice(-MAX_ENTRIES) : filed.entries;
   const owners = view.setup || log.owners[view.turn.number] === view.turn_owner ? log.owners : { ...log.owners, [view.turn.number]: view.turn_owner };
-  const called = new Map([...lines.called].filter(([handle]) => view.stack.some((row) => row.handle === handle)));
+  const called = new Map(view.stack.flatMap((row) => {
+    const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
+    return name ? [[row.handle!, name] as const] : [];
+  }));
   return { scope: log.scope, cursor, view, since, rolled, casting, called, owners, entries, open: filed.open };
 }
 
