@@ -150,7 +150,7 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
   scrollbar-width: thin;
   outline: none;
 }
-.chooserMana { display: inline-flex; align-items: center; gap: .125rem; flex: none; }
+.chooserMana { align-self: flex-start; display: inline-flex; align-items: center; gap: .125rem; flex: none; }
 .chooser .chooserLabel { --game-mana-size: 1em; white-space: normal; overflow-wrap: anywhere; }
 /* A combination split: rows of symbol, key and count at fixed widths, so
  * counts and what is left change in place. */
