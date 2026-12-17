@@ -192,18 +192,12 @@ fn granted_triggers_independence_stacking_and_kataki_upkeep() {
             vec![(grant, PlayerId(1))]
         )
     );
-    exec(
-        &mut g,
-        "recover; to_choice; chk reason=1:OptionalEffect; chk instr 1=At the beginning of your upkeep, sacrifice this artifact unless you pay {1}.; chk detail 1=At the beginning of your upkeep, sacrifice this artifact unless you pay {1}.",
-    );
-    // CR 113.7: the taxed artifact, not Kataki, is the prompt's source.
-    let source = g
-        .observe_seat(1)
-        .decision_context
-        .unwrap()
-        .source
-        .unwrap()
-        .object;
+    exec(&mut g, "recover; to_choice; chk reason=1:OptionalEffect");
+    let tax = "At the beginning of your upkeep, sacrifice this artifact unless you pay {1}.";
+    mtg_witness::check(&g, &format!("instr 1={tax}; detail 1={tax}"));
+    // CR 113.7: the taxed artifact is the prompt's source.
+    let ctx = g.observe_seat(1).decision_context.unwrap();
+    let source = ctx.source.unwrap().object;
     assert_eq!(source, g.handle_for(PlayerId(1), ring).ok());
     exec(&mut g, "opt n");
     drive_until(&mut g, |g, _| {
