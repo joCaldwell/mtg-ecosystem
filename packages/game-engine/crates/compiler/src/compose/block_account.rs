@@ -3826,6 +3826,18 @@ impl<'a> Walker<'a> {
                     let slot = self.target(&format!("{path}/of"))?;
                     self.player_row(path, Ok(Candidate::Related(relation, target_ref(slot))));
                 }
+                // CR 608.2c-d: "choose an opponent" binds the player that the
+                // following instructions name.
+                P::AnOpponent(_)
+                    if path.strip_suffix("/what").is_some_and(|step| {
+                        self.paths
+                            .effect(step)
+                            .is_some_and(admission::opponent_choice)
+                    }) =>
+                {
+                    self.evaluated(path.to_owned());
+                    self.player_row(path, Ok(Candidate::Named(bound_var(path))));
+                }
                 // CR 608.2c: a player chosen or evaluated as the
                 // instruction resolves needs a bound variable; a trigger's
                 // player other than its event's has no accounted role.

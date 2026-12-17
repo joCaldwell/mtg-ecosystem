@@ -332,13 +332,14 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
     }
 }
 
-/// CR 608.2c: a controller and an announced opponent cannot be the same
-/// player, so the printed occurrences can be lowered as a set.
+/// CR 608.2c: a controller and an opponent cannot be the same player, so
+/// the printed occurrences can be lowered as a set. The block account
+/// proves that "that player" is an opponent (`Walker::player_antecedent`).
 pub(crate) fn listed_player_group(group: &ast::PlayerRefGroup) -> bool {
-    use ast::PlayerRef::{TargetOpponent, You};
+    use ast::PlayerRef::{TargetOpponent, ThatPlayer, You};
     matches!(
         group.members.as_slice(),
-        [You(_), TargetOpponent(_)] | [TargetOpponent(_), You(_)]
+        [You(_), TargetOpponent(_) | ThatPlayer(_)] | [TargetOpponent(_) | ThatPlayer(_), You(_)]
     )
 }
 

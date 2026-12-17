@@ -44,6 +44,7 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
             if !admitted_effect(effect)
                 && !hand_choice(tree, path, effect)
                 && !kept_choice(tree, path, effect)
+                && !opponent_choice(effect)
             {
                 return Err(match effect {
                     // A secret choice is hidden until revealed; the public
@@ -293,6 +294,21 @@ fn hand_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
                 .iter()
                 .any(|node| matches!(node, ast::AbilityNode::Effect(effect) if object_evidence::inspects_hand(effect)))
     })
+}
+
+/// CR 608.2d: "choose an opponent", a public choice of yours that the
+/// following instructions name as "that player"
+/// (`rules::verbs::choose_object::decide`). Every other choice of a player
+/// stays unadmitted.
+pub(super) fn opponent_choice(effect: &ast::Effect) -> bool {
+    matches!(effect, ast::Effect::ChooseObject(choice)
+        if matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
+            && matches!(choice.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(who)
+                if matches!(**who, ast::PlayerRef::AnOpponent(_)))
+            && choice.r#for.is_none()
+            && choice.secret.is_none()
+            && choice.optional.is_none()
+            && choice.per_permanent_type.is_none())
 }
 
 /// CR 101.4, 608.2c: a public choice of a kept set for each player (or by

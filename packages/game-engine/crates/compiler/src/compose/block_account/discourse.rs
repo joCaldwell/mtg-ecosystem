@@ -175,8 +175,52 @@ impl PartialEq for Referent {
 }
 
 impl Walker<'_> {
-    /// CR 608.2c: what a player anaphor names (module docs).
+    /// CR 608.2c: what a player anaphor names (module docs). Beside "you"
+    /// in a listed group it must name a player who is always an opponent,
+    /// so the two are never one player.
     pub(super) fn player_antecedent(&self, anaphor: &PlayerAnaphor) -> Proof<Candidate> {
+        let named = self.named_player(anaphor);
+        let listed = anaphor
+            .path
+            .rsplit_once("/members/")
+            .is_some_and(|(list, _)| {
+                matches!(self.paths.player(list), Some(ast::PlayerRef::Group(_)))
+            });
+        if listed
+            && !named
+                .as_ref()
+                .is_ok_and(|player| self.always_opponent(player))
+        {
+            return Err(no("player:group"));
+        }
+        named
+    }
+
+    /// An opponent you chose (CR 608.2d), or the player the source dealt
+    /// combat damage to: a creature attacks only its controller's opponents
+    /// and leaves combat when its controller changes (CR 506.2a, 506.4).
+    fn always_opponent(&self, player: &Candidate) -> bool {
+        use mtg_contracts::kir::EventPlayerRole::DamagedPlayer;
+        match player {
+            Candidate::Named(ResolvedRef::BoundVar(bound)) => bound
+                .id
+                .strip_suffix("/what")
+                .and_then(|step| self.paths.effect(step))
+                .is_some_and(admission::opponent_choice),
+            Candidate::Named(ResolvedRef::EventPlayer(player)) => {
+                resolution::player_role(&player.role) == Some(DamagedPlayer)
+                    && matches!(self.trigger, Some(ast::Trigger::DealsDamage(damage))
+                    if damage.combat == Some(true)
+                        && matches!(
+                            damage.what.as_ref(),
+                            ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+                        ))
+            }
+            _ => false,
+        }
+    }
+
+    fn named_player(&self, anaphor: &PlayerAnaphor) -> Proof<Candidate> {
         let path = anaphor.path.as_str();
         // CR 118.12, 608.2c: the subject of "if [that player / they / the
         // player] does / doesn't / can't" is the preceding decision's one
