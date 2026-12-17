@@ -76,15 +76,28 @@ function Unmet({ effect, cards }: { effect: PlayEffect; cards: readonly string[]
   return text ? <span className={styles.unmet}>{text}</span> : null;
 }
 
-/** A card's effects, for its preview: art, text, then source and duration. */
+/** Effects that share a source and a duration, in order: each group is told once. */
+function bySource(effects: readonly PlayEffect[]): readonly (readonly [PlayEffect, ...PlayEffect[]])[] {
+  const groups = new Map<string, [PlayEffect, ...PlayEffect[]]>();
+  for (const effect of effects) {
+    const key = `${effect.source.id ?? effect.source.name}\u0000${effect.duration}`, group = groups.get(key);
+    if (group) group.push(effect); else groups.set(key, [effect]);
+  }
+  return [...groups.values()];
+}
+
+/** A card's effects, for its preview: each source's art over its effects'
+ * lines, what the card lacks of them now, then the source and duration. */
 export function PlayEffectLines({ effects, card, className }: { effects: readonly PlayEffect[]; card: string; className?: string | undefined }) {
   return <ul className={className ? `${styles.lines} ${className}` : styles.lines} aria-label="Effects">
-    {effects.map((effect) => <li key={effect.id} className={styles.line}>
-      <PlayEffectArt image={effect.source.image} />
+    {bySource(effects).map((group) => <li key={group[0].id} className={styles.line}>
+      <PlayEffectArt image={group[0].source.image} />
       <span className={styles.body}>
-        <span className={styles.text}><PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
-          <Unmet effect={effect} cards={[card]} /></span>
-        <span className={styles.sub}>{effect.source.name}, {effect.duration}</span>
+        {group.map((effect) => <span key={effect.id} className={styles.text}>
+          <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
+        </span>)}
+        {group.map((effect) => <Unmet key={effect.id} effect={effect} cards={[card]} />)}
+        <span className={styles.sub}>{group[0].source.name}, {group[0].duration}</span>
       </span>
     </li>)}
   </ul>;
@@ -110,19 +123,14 @@ export function PlayEffectMarks({ effects, place, onTip }: { effects: readonly P
 /** The tip for a pointed-at mark: each source's art and name over its
  * effects' lines, then when they end. */
 export function PlayEffectTip({ effects, cards, style }: { effects: readonly PlayEffect[]; cards: readonly string[]; style?: CSSProperties | undefined }) {
-  const groups = new Map<string, PlayEffect[]>();
-  for (const effect of effects) {
-    const key = `${effect.source.id ?? effect.source.name}\u0000${effect.duration}`;
-    groups.set(key, [...groups.get(key) ?? [], effect]);
-  }
   return <div className={styles.tip} role="tooltip" style={style}>
-    {[...groups.entries()].map(([key, [first, ...rest]]) => first && <section key={key} className={styles.tipGroup}>
-      <header className={styles.tipHead}><PlayEffectArt image={first.source.image} />{first.source.name}</header>
-      <ul className={styles.tipLines}>{[first, ...rest].map((effect) => <li key={effect.id}>
+    {bySource(effects).map((group) => <section key={group[0].id} className={styles.tipGroup}>
+      <header className={styles.tipHead}><PlayEffectArt image={group[0].source.image} />{group[0].source.name}</header>
+      <ul className={styles.tipLines}>{group.map((effect) => <li key={effect.id}>
         <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
         <Unmet effect={effect} cards={cards} />
       </li>)}</ul>
-      <p className={styles.tipEnds}>{capital(first.duration)}</p>
+      <p className={styles.tipEnds}>{capital(group[0].duration)}</p>
     </section>)}
   </div>;
 }

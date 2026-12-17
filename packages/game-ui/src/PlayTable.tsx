@@ -490,8 +490,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       if (side !== undefined) { x = side; top = Math.max(top, Math.min(card.top, bottom - height)); }
     }
     // A face grown past the room left above the bar lies over the bar while it shows.
-    const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}) };
-    setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.above === next.above ? prev : next);
+    const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });
+    const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}), card: within(card),
+      bounds: within({ left: inner.left + FIT.pad, right: inner.right - FIT.pad, top: Math.max(outer.top, 0), bottom: Math.min(outer.bottom, document.documentElement.clientHeight) }) };
+    setDock((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
   }, [shown, model, box, cards, alternate, frameHeight]);
 
   // A viewer opens beside its pile, growing to the left and up from its
