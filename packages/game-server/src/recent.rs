@@ -70,13 +70,21 @@ impl Recent {
         }
     }
     /// A worker recovered from a snapshot starts from the stored latest
-    /// publications; its ring and change base start empty, so a reader older
-    /// than the ring reads the latest full view and the next view goes whole.
-    pub(crate) fn seed(&mut self, seat: usize, entries: &[StreamEntry]) -> Result<(), String> {
+    /// publications and the restored state's committed view as each seat's
+    /// change base; its ring starts empty, so a reader older than the ring
+    /// still gets the latest full view and the first entry after recovery may
+    /// be a delta whose digest guards a wrong base.
+    pub(crate) fn seed(
+        &mut self,
+        seat: usize,
+        entries: &[StreamEntry],
+        view: CommittedObservation,
+    ) -> Result<(), String> {
         for entry in entries {
             let encoded = Encoded::of(&entry.publication)?;
             self.latest[seat][kind(encoded.kind)] = Some((entry.cursor.get(), encoded.latest));
         }
+        self.views[seat] = Some(view);
         Ok(())
     }
     fn push(&mut self, seat: usize, cursor: u64, publication: &Encoded) {

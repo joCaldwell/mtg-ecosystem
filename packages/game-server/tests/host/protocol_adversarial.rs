@@ -158,7 +158,7 @@ fn exported_schemas_are_self_contained_draft7_public_contracts() {
 fn page_with_commander_history() -> Value {
     let mut value = serde_json::to_value(page(1, 1)).unwrap();
     value["entries"][0]["publication"]["observation"]["view"]["commanders"] = json!([{
-        "designation":"public-commander-seat-2", "oracle_id":"public-oracle",
+        "designation":"public-commander-seat-2", "oracle_id":"public-oracle", "next_tax":"4",
         "history":{"owner":2,"color_identity":["W"],
             "command_casts":{"0":"0","1":"1","2":"2","3":"3"},
             "combat_damage":{"0":"0","1":"2","2":"20","3":"21"}}

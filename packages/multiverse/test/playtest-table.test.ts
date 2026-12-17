@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../web/src/api/client.ts";
 import { playtestActions, type TableHost } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
-import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
+import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
 import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo } from "../web/src/features/playtest/phaseTrack.ts";
 
@@ -341,15 +341,18 @@ test("seats count attackers and track manual life and commander damage edits", (
     object("bear", "creature", { tapped: true, attacking: 2, power: "3", toughness: "3" }),
     object("cmdr", "creature", { role: "commander", tapped: true, attacking: 2, power: "5", toughness: "5" }),
     object("theirs", "creature", { controller: 1, owner: 1, token: true }),
-  ], { battlefield: ["bear", "cmdr", "theirs"] }, [opponent(1), opponent(2, { life: 33, commander_damage: { cmdr: 16 } })]);
+    object("jace", "walker", { controller: 2, owner: 2 }), object("raider", "creature", { attacking: 2, attacking_permanent: { id: "jace", name: "Test Walker" } }),
+  ], { battlefield: ["bear", "cmdr", "theirs", "jace", "raider"] }, [opponent(1), opponent(2, { life: 33, commander_damage: { cmdr: 16 } })]);
   const model = buildModel(view, options);
-  assert.deepEqual(model.battlefield.flat().flatMap((lane) => lane.cards).map((c) => c.id), ["bear", "cmdr"]);
+  assert.deepEqual(model.battlefield.flat().flatMap((lane) => lane.cards).map((c) => c.id), ["bear", "cmdr", "raider"]);
   const [one, two] = model.opponents!;
   assert.deepEqual(one.cards.map((c) => c.id), ["theirs"]);
-  assert.equal(two.attackers, 2);
+  assert.equal(two.attackers, 3);
   assert.deepEqual(two.damage.map((b) => [b.key, b.value, b.tone]), [["damage:cmdr", 16, "bad"]]);
   // Each attacker wears its seat's number in that seat's colour.
   assert.deepEqual(cardMaker(view, options)("bear").attack, { seat: "opponent:2", short: "→ 2", label: "Attacking Opponent 2", tone: 2 });
+  // One attacking a planeswalker names it there.
+  assert.equal(cardMaker(view, options)("raider").attack!.short, "→ Test");
   assert.deepEqual(model.opponents!.map((seat) => seat.tone), [1, 2]);
   // A face-down commander keeps its tally but shows only its public label.
   view.session.frame.objects.cmdr.face_down = true;
@@ -552,6 +555,9 @@ test("a permanent that entered this turn says so, and a roll reads as the live l
   assert.equal(lineText(describe(view.session, roll)), "Opponent 1 flipped a coin: heads (won)");
   const made = { step: 1, turn: 1, seat: 0, kind: "token", cards: ["creature"], count: 3, to: "battlefield" } as LogEntry;
   assert.equal(lineText(describe(view.session, made)), "Created Test Creature ×3");
+  const milled = { step: 1, turn: 1, seat: 0, kind: "mill", cards: ["aura", "creature", "aura"], count: 3 } as LogEntry, parts = describe(view.session, milled);
+  const { head, cards } = listedCards(view.session, { key: "m", parts, text: lineText(parts), seat: 0, entry: milled })!;
+  assert.deepEqual([lineText(head), cards.map((c) => [lineText([c.card]), c.n])], ["Milled 3", [["Test Aura", 2], ["Test Creature", 1]]]);
 });
 test("a drop on an attacker blocks it, the blocker names it, and marked damage steps on the counter panel", () => {
   const view = table([object("x", "creature", { owner: 1, controller: 1, attacking: 0 }), object("b", "walker"), object("c", "walker", { blocking: ["x"], damage: 2 })],

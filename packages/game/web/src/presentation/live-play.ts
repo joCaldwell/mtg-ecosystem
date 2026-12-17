@@ -1,8 +1,9 @@
 import type { Observation, SeatResume, VisiblePaidObject, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { byOther, liveEffects, type EffectNames } from './live-effects.ts';
+import { counterName } from './counter-name.ts';
+import { byOther, gainedProtection, liveEffects, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
@@ -15,6 +16,7 @@ export function seatHandle(player: number): string {
 export type View = Observation['view'];
 type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
+type CostChoiceAction = NonNullable<NonNullable<View['stack'][number]['bound']>['action']>;
 type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
 
 /** A token printing the deck-builder's `/api/token-printings` returns:
@@ -43,17 +45,36 @@ export function printedCards(metadata: PresentationArtifact | null, tokens: Toke
   return { cards: new Map(metadata?.cards.map((card) => [card.oracle_id, card])), tokens };
 }
 
+/** Printed faces without a current object, using the private-zone image rule. */
+export function printedFaces(printed: Printings, images: CardImages, oracle: string): PlayFace[] {
+  return (printed.cards.get(oracle)?.faces ?? []).map((f): PlayFace => ({
+    name: f.name, image: f.image_url ? images(f.image_url, 'hand') : null,
+    manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: null,
+  }));
+}
+
+/** CR 701.50b, 712.6: the name supplied with the departed card identifies its last face. */
+export function departedCandidate(printed: Printings, images: CardImages, oracle: string, name: string): PlayCard | undefined {
+  const faces = printedFaces(printed, images, oracle);
+  const shown = faces.findIndex((face) => face.name === name);
+  return shown < 0 ? undefined : { id: `left:${oracle}`, ...facePair(faces, shown) };
+}
+
 const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowerCase().replaceAll('_', ' ')).sort().join(',');
 
-/** TokenRecipe::token_name keeps explicit names or joins the subtypes and
- * "Token". A unique exact printing survives changes to live characteristics. */
+const subtypeName = (t: TokenPrinting) => t.type_line.endsWith(` — ${t.name}`);
+/** A creator's token printings by the token's name: TokenRecipe::token_name
+ * keeps explicit names or joins the subtypes and "Token". */
+const namedPrintings = (related: readonly TokenPrinting[], name: string) =>
+  related.filter((t) => t.name === name || (subtypeName(t) && `${t.name} Token` === name));
+
+/** A unique exact printing survives changes to live characteristics. */
 function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): TokenPrinting | undefined {
   const { token, characteristics: c } = object;
   if (!token?.creator_oracle_id) return;
   const related = tokens.get(token.creator_oracle_id);
   if (!related) return;
-  const subtypeName = (t: TokenPrinting) => t.type_line.endsWith(` — ${t.name}`);
-  let candidates = related.filter((t) => t.name === token.name || (subtypeName(t) && `${t.name} Token` === token.name));
+  let candidates = namedPrintings(related, token.name);
   if (candidates.length === 1) return candidates[0];
 
   // Some printings predate a subtype addition ("Wurm" for "Phyrexian
@@ -186,6 +207,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   for (const attack of view.combat) for (const blocker of attack.blockers) blocking.set(blocker, [...blocking.get(blocker) ?? [], attack.attacker]);
   // A planeswalker attacked is named; once it has left, core drops it and
   // the creature attacks nothing (CR 506.4).
+  const attackShort = (attack: View['combat'][number]) => attack.defender_removed ? 'none'
+    : (attack.planeswalker && attackedShort(faceOf(byHandle.get(attack.planeswalker), printed, images).typeLine))
+      || (attack.defender === view.viewer ? 'You' : attack.defender + 1);
   const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
     : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
       : `Attacking ${name(attack.defender)}`;
@@ -195,7 +219,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const attached = (object.attachments ?? []).map((handle) => byHandle.get(handle)).filter((o): o is VisibleObject => !!o && o.zone.zone === 'battlefield');
     const c = object.characteristics;
     const faces = object.faces;
-    const isCommander = commanderOf(object);
+    const commander = commanderOf(object);
+    const tax = commander && object.zone.zone !== 'stack' ? commanderTaxMark(commander.next_tax) : null;
     // A foretold card may be cast from the turn after (CR 702.143a); every seat sees the mark.
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
@@ -203,16 +228,19 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const goaders = object.designations?.goaders.map(name) ?? [];
     const shown = facesOf(object, printed, images);
     // The current types, only where they differ from the face's type line
-    // (less its supertypes, which core does not restate here).
+    // (less its supertypes, of which only a lost Legendary is said). Art prints
+    // the copied card's own line, without what a copy's exceptions changed.
     const types = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
       ? `${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
-    const now = types && types.toLowerCase() !== shown.face.typeLine?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase()
-      ? `Now: ${types}` : null;
+    const line = shown.face.image && object.copy_exceptions?.length ? faceOf({ ...object, copy_exceptions: [] }, printed, images).typeLine : shown.face.typeLine;
+    const unlegendary = !c?.legendary && /\bLegendary\b/.test(line ?? '');
+    const now = types && (unlegendary || types.toLowerCase() !== line?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase())
+      ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${types}` : null;
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
-      isCommander ? 'Commander' : null,
+      commander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
       exiler ? `Exiled by ${faceOf(exiler, printed, images).name}` : null,
@@ -229,7 +257,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
       attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
       object.phased_out ? 'Phased out' : null,
-      ...objectState(object, name),
+      ...objectState(object, name, shown.face.text),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
       object.entered_this_turn ? ENTERED : null,
     ].filter((fact): fact is string => fact !== null);
@@ -263,16 +291,18 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         // Keywords core says it lost (CR 613.1f), struck through over its printed face.
         ...(object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword)),
         ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
+        ...(tax ? [tax] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
-      ...(facts.length ? { facts } : {}),
+      ...(facts.length ? { facts } : {}), ...(object.granted_abilities?.length ? { rules: grantLines(object) ?? [] } : {}),
+      ...(now && shown.face.image && object.copy_exceptions?.length ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
-      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender_removed ? '→ none' : attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
+      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: `→ ${attackShort(attack)}`,
         label: attackLabel(attack), tone } } : {}),
       ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),
         short: object.attached_player === view.viewer ? 'You' : String(object.attached_player + 1),
-        label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0 } } : {}),
+        label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0, ...attachedKind(object.characteristics?.subtypes ?? []) } } : {}),
     };
   };
   const field = view.objects.filter((object) => object.zone.zone === 'battlefield' && !object.attached_to);
@@ -360,7 +390,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
     source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
   });
-  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
+  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry), name)) };
   // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
   const pileCards = new Map<string, readonly PlayCard[]>();
   // A library card is shown only where core says this viewer knows it (a
@@ -402,15 +432,23 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   };
   const aliases = stackAliases(view);
   const names: EffectNames = {
-    viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
+    viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.flatMap((p) => p.status === 'left' ? [] : [p.player]), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
     zone: (handle) => byHandle.get(handle)?.zone.zone ?? null,
+    qualities: (handle) => {
+      const object = byHandle.get(handle);
+      return object?.zone.zone === 'battlefield' && !object.phased_out && !object.face_down ? object.protection_qualities ?? [] : null;
+    },
+    keywords: (handle) => {
+      const object = byHandle.get(handle);
+      return object?.zone.zone === 'battlefield' && !object.phased_out ? object.keywords ?? [] : null;
+    },
     oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {
       const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;
       const print = origin.oracle_id ? printed.cards.get(origin.oracle_id) : undefined;
       const single = print?.faces.length === 1 ? print.faces[0] : undefined;
-      const face = object ? faceOf(object, printed, images) : null;
+      const face = object && !namedApart(object, origin.oracle_id) ? faceOf(object, printed, images) : null;
       // Public zones only: the table or a pile lights it.
       const shown = object && ['battlefield', 'stack', 'graveyard', 'exile', 'command'].includes(object.zone.zone);
       return {
@@ -467,39 +505,32 @@ export const keywordText = (keywords: readonly string[]) => keywords.length ? wo
 const TYPE_ORDER = ['kindred', 'enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
 const cardTypes = (c: NonNullable<VisibleObject['characteristics']>) =>
   [c.kind, ...(c.additional_types ?? [])].sort((a, b) => TYPE_ORDER.indexOf(a) - TYPE_ORDER.indexOf(b));
-type Counter = Extract<VisibleTableEvent, { kind: 'counters_changed' }>['counter'];
-/** A counter kind as the table names it: "+1/+1", "-1/-1", "flying", "oil". */
-export function counterName(counter: Counter): string {
-  switch (counter.counter) {
-    case 'plus_one_plus_one': return '+1/+1';
-    case 'minus_one_minus_one': return '-1/-1';
-    case 'keyword': return counter.keyword.replaceAll('_', ' ');
-    case 'named': return counter.name;
-    default: return counter.counter;
-  }
-}
 export const COLOR_WORDS: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
 const RESTRICTION_WORDS: Record<string, string> = {
   cant_attack: "Can't attack", cant_block: "Can't block", cant_be_blocked: "Can't be blocked", cant_attack_or_block: "Can't attack or block",
 };
 
-/** What core states about a permanent now and its printed card cannot show:
- * gained keywords (CR 613.1f, 707.2; lost ones are struck marks), granted
- * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered. */
-function objectState(object: VisibleObject, name: (player: number) => string): string[] {
-  const gained = keywordText(object.keyword_changes?.gained ?? []);
-  // Core's granting lines (CR 113.10a); a count by kind while any lacks one.
-  const grants = object.granted_abilities ?? [];
-  // Identical lines (two grantors of one name) show once, counted.
+/** Core's lines for the abilities an object was granted (CR 113.10a); null
+ * while any lacks one. Identical lines (two grantors of one name) show once, counted. */
+function grantLines({ granted_abilities: grants = [] }: VisibleObject): string[] | null {
   const said = new Map<string, number>();
-  for (const grant of grants) if (grant.text) said.set(grant.text, (said.get(grant.text) ?? 0) + 1);
-  const lines = [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
-  const granted = new Map<string, number>();
-  if ([...said.values()].reduce((a, n) => a + n, 0) < grants.length) for (const grant of grants) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
+  for (const { text } of grants) { if (!text) return null; said.set(text, (said.get(text) ?? 0) + 1); }
+  return [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
+}
+
+/** What core states about a permanent now and its printed card cannot show:
+ * gained keywords and protections (CR 613.1f, 707.2; lost keywords are struck marks), granted
+ * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered. */
+function objectState(object: VisibleObject, name: (player: number) => string, text: string | null | undefined): string[] {
+  const protection = gainedProtection(object.protection_qualities ?? [], text);
+  const gained = keywordText([...object.keyword_changes?.gained ?? [], ...(protection ? [protection] : [])]);
+  // Core's granting lines; a count by kind while any lacks one.
+  const lines = grantLines(object), granted = new Map<string, number>();
+  if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
     gained ? `Gained: ${gained}` : null,
-    ...(granted.size ? [] : lines),
+    ...(lines ?? []),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
     object.activation_ban === 'all' ? "Its activated abilities can't be activated"
@@ -581,7 +612,8 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const set = object.copy_exceptions?.flatMap((e) => e.exception === 'colors' ? [e.colors] : [])[0];
   const recolored = set ? c?.colors ?? set : [];
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
-    name: own ? object.token?.name ?? f.name : f.name,
+    // The host's token name is not the copied face's once it turns over or copies something else.
+    name: f.name,
     image: f.image_url ? images(f.image_url, object.zone.zone) : null,
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them, mana cost included.
@@ -593,7 +625,7 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
     ...(own && recolored.length ? { colors: recolored } : {}),
   });
   const tokenText = object.token ? keywordText(object.token.keywords) : null;
-  if (!face || !card) return { face: { name: object.token?.name ?? active ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };
+  if (!face || !card) return { face: { name: active ?? object.token?.name ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };
   // Only a card core gives a face pair has another face to turn to; a copy
   // of one half of a split spell has only that half (CR 707.10).
   const at = card.faces.indexOf(face);
@@ -654,7 +686,7 @@ export function printedSources(metadata: PresentationArtifact | null, images: Ca
 /** A decision option's image. An object the table shows keeps its own
  * face's image decision, even none (face-down, token, private zone); the
  * printed card stands in only when no object resolves. */
-export function decisionImage(card: Pick<PlayCard, 'face'> | undefined, printed: PrintedSource | undefined): string | null {
+export function decisionImage(card: Pick<PlayCard, 'face'> | undefined, printed: Pick<PlayFace, 'image'> | null | undefined): string | null {
   return card ? card.face.image ?? null : printed?.image ?? null;
 }
 
@@ -690,14 +722,41 @@ function paidLine(verb: string, objects?: readonly VisiblePaidObject[]): string 
   return `${verb} ${labels.join(', ')}`;
 }
 
+/** How a cost's chosen objects were paid (CR 601.2h), in core's action. */
+function boundLine(action: CostChoiceAction | null | undefined, names: string): string {
+  if (!action) return `Paid with ${names}`;
+  if (typeof action === 'string') {
+    switch (action) {
+      case 'discard': return `Discarded ${names}`;
+      case 'reveal': return `Revealed ${names}`;
+      case 'return_to_hand': return `Returned ${names} to hand`;
+      case 'sacrifice': return `Sacrificed ${names}`;
+      case 'tap': return `Tapped ${names}`;
+      default: return action satisfies never;
+    }
+  }
+  const counters = (amount: string, name: string) => `${amount} ${name}counter${amount === '1' ? '' : 's'}`;
+  if ('exile' in action) return `Exiled ${names} from ${action.exile.from}`;
+  if ('place_counters' in action) return `Put ${counters(action.place_counters.amount, `${counterName(action.place_counters.counter)} `)} on ${names}`;
+  const { amount, counter } = action.remove_counters;
+  return `Removed ${counters(amount, counter ? `${counterName(counter)} ` : '')} from ${names}`;
+}
+
 /** "{1}{G}", as the decision bar writes an offer's mana (decisions/payment.ts
  * `costText`; presentation may not import decisions). */
 function manaText(cost: { readonly generic: string; readonly colored: readonly string[] }): string {
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
 }
 
+const eventRole = {
+  caster: 'Caster', activating_player: 'Activating player', damaged_player: 'Damaged player',
+  drawing_player: 'Drawing player', defending_player: 'Defending player', attacking_player: 'Attacking player',
+  attacking_opponent: 'Attacking player', active_player: 'Active player', targeting_player: 'Targeting player',
+  controller_of_event_object: 'Its controller',
+};
+
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
-  printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>): PlayCard {
+  printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>, name: (seat: number) => string): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // The earlier qualified client schema supplied only distinct-mode masks.
@@ -717,8 +776,11 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
   const grantor = entry.permission_oracle_id ? printed.cards.get(entry.permission_oracle_id)?.faces.map((f) => f.name).join(' // ') : null;
   const bound = entry.bound?.objects.map(({ current }) =>
-    current ? faceOf(byHandle.get(current), printed, images).name : 'a card that left its zone');
+    current ? faceOf(byHandle.get(current), printed, images).name : entry.bound?.action ? 'a card' : 'a card that left its zone').join(', ');
   const amount = entry.bound?.amount;
+  // Who an ability's Curse enchants, unless its event already names that player.
+  const sourceHandle = entry.ability?.source.current ?? entry.triggered?.source?.current;
+  const enchanted = sourceHandle ? byHandle.get(sourceHandle)?.attached_player : undefined;
   // Modes, X and costs, as the stack section shows them.
   const lines = [
     entry.copy ? 'Copy' : null,
@@ -727,8 +789,12 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.x != null ? `X = ${entry.x}` : null,
     paidLine('Convoked by', entry.paid_costs?.convoked_by),
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
-    bound?.length ? `Bound: ${bound.join(', ')}${amount != null ? ` · Amount: ${amount}` : ''}`
+    paidLine('Returned', entry.paid_costs?.returned),
+    // Only a paid object binds here, a copy's being the original's (CR 707.10).
+    bound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
       : amount != null ? `Amount: ${amount}` : null,
+    ...(entry.bound?.players ?? []).map(({ role, player }) => `${eventRole[role]}: ${name(player)}`),
+    enchanted != null && !entry.bound?.players?.some(({ player }) => player === enchanted) ? `Enchanted player: ${name(enchanted)}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,
@@ -751,9 +817,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
       facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
   }
   const source = sourceFace(entry, byHandle, printed, images);
-  const rule = triggerLabel(entry);
+  const rule = triggerLabel(entry), kind = entry.ability ? 'ability' : 'trigger';
   const face: PlayFace = {
-    name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
+    name: rule ?? (source ? `${source.name}: ${kind}` : entry.ability ? 'Ability' : 'Trigger'),
     image: source?.image ?? null,
     art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
@@ -761,14 +827,25 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
   };
   return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
-    onStack: { ...info, ...(source && !rule ? { name: source.name } : {}), lines, run: run(face) } };
+    onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), lines, run: run(face) } };
 }
 
-/** The face of an ability's source, with art as the stack shows it: the
- * object's face while the source is still visible, so a double-faced source
- * names its active face; once it has gone, its printed card by Oracle
- * identity (all names of a several-faced card, with no text, since which
- * face it had is unknown). */
+/** The abilities and triggers a step's stack held or took. */
+export const steppedAbilities = ({ observation, events }: { readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }) =>
+  [...observation.view.stack, ...(events ?? []).filter((e) => e.kind === 'pushed')].flatMap((entry) => entry.ability ?? entry.triggered ?? []);
+
+/** What names an ability's token source: a stack row and the host's passes keep it. */
+export type TokenNamed = Pick<ReturnType<typeof steppedAbilities>[number], 'source_name' | 'creator_oracle_id'>;
+
+/** The face of a token source that may have left: the name its ability kept
+ * (CR 111.4), with the one printing its creator and that name give. */
+export function departedToken(source: TokenNamed, tokens: TokenPrintings, images: CardImages): PlayFace | null {
+  if (!source.source_name) return null;
+  const prints = namedPrintings(tokens.get(source.creator_oracle_id ?? '') ?? [], source.source_name);
+  const print = prints.length === 1 ? prints[0] : undefined;
+  return { name: source.source_name, image: print?.image_normal ? images(print.image_normal, 'stack') : null, text: print?.oracle_text ?? null };
+}
+
 /** An entry core has not finished announcing, in words for its kind: a
  * spell is being cast (CR 601.2), an activated ability activated (CR 602.2),
  * a trigger put on the stack (CR 603.3). A copy is never cast (CR 707.10). */
@@ -776,13 +853,25 @@ function announcing(entry: View['stack'][number]): string | undefined {
   return entry.cast_complete ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
 }
 
+/** Whether core names an ability's or effect's source as a card other than
+ * the one `object` shows: the source has become a copy of something else
+ * since (CR 113.7a, 707.2), or is face down. Otherwise the object's own face
+ * says it better, as a double-faced card's active one does. */
+export const namedApart = (object: VisibleObject, oracleId: string | null | undefined): boolean =>
+  !!oracleId && (object.face_down || (object.copied_oracle_id ?? object.oracle_id) !== oracleId);
+
+/** The face of an ability's source, with art as the stack shows it: the
+ * object's face while the source is still visible, so a double-faced source
+ * names its active face; once it has gone or become a copy of another card
+ * (`namedApart`), its printed card by Oracle identity (all names of a several-faced card, with no text, since which
+ * face it had is unknown), or a token by the name and creator the entry kept. */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;
-  if (object) return faceOf(object, printed, (url) => images(url, 'stack'));
+  if (object && !namedApart(object, source?.oracle_id)) return faceOf(object, printed, (url) => images(url, 'stack'));
   const faces = source?.oracle_id ? printed.cards.get(source.oracle_id)?.faces : undefined;
   const first = faces?.[0];
-  if (!faces || !first) return null;
+  if (!faces || !first) return source ? departedToken(source, printed.tokens, images) : null;
   return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
 }

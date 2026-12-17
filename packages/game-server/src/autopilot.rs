@@ -273,11 +273,16 @@ fn pick_slots(decision: &Decision<Viewer>) -> usize {
 }
 
 /// A log line for an answer at this observation: the top stack object's id
-/// and card as the seat sees them, else the step.
+/// and card, or the token it names, as the seat sees them, else the step.
 fn logged(observation: &Observation, why: PilotWhy) -> PilotPass {
     let view = &observation.view;
     let declare = matches!(why, PilotWhy::Declare { .. });
     let top = view.stack.last().filter(|_| !declare);
+    let (source_name, creator_oracle_id) = match top.map(|e| (&e.ability, &e.triggered)) {
+        Some((Some(a), _)) => (a.source_name.clone(), a.creator_oracle_id.clone()),
+        Some((_, Some(t))) => (t.source_name.clone(), t.creator_oracle_id.clone()),
+        _ => (None, None),
+    };
     PilotPass {
         turn: view.turn.number,
         step: view.turn.step,
@@ -292,6 +297,8 @@ fn logged(observation: &Observation, why: PilotWhy) -> PilotPass {
                     Some(object.oracle_id.clone())
                 })
         }),
+        source_name,
+        creator_oracle_id,
         why,
         times: 0,
     }

@@ -428,25 +428,15 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     for (seat, knowledge) in s.knowledge.visibility.iter().enumerate() {
         if knowledge.history_len == 0 {
-            if knowledge.last_view.is_some() || !knowledge.history_digest.is_empty() {
+            if knowledge.last_view.is_some() {
                 return Err("snapshot empty visibility history invariant".into());
             }
         } else {
             let Some(last) = &knowledge.last_view else {
                 return Err("snapshot missing last published view".into());
             };
-            let valid_hex = knowledge.history_digest.len() == 64
-                && knowledge
-                    .history_digest
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-            if last.viewer != PlayerId(seat as u8) || !valid_hex {
+            if last.viewer != PlayerId(seat as u8) {
                 return Err("snapshot visibility history invariant".into());
-            }
-            if knowledge.history_len == 1
-                && visibility::next_history_digest("", last)? != knowledge.history_digest
-            {
-                return Err("snapshot initial visibility history digest mismatch".into());
             }
         }
     }
@@ -531,14 +521,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_commander_state()?;
     txn.validate_actions_state()?;
 
-    // CR 603.7e: retained producer facts are an earlier incarnation's,
-    // last seen on the battlefield.
-    let ledger = &s.rules.mana_origin_facts;
+    // CR 608.2h: a retained row is an earlier incarnation's, last seen on
+    // the battlefield.
+    let ledger = &s.rules.departed_facts;
     if !ledger
         .windows(2)
         .all(|pair| pair[0].object < pair[1].object)
     {
-        return Err("snapshot mana origin facts invariant".into());
+        return Err("snapshot departed facts invariant".into());
     }
     for fact in ledger {
         let object = fact.object;
@@ -548,10 +538,11 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 .get(&object.card)
                 .is_some_and(|o| o.id == object)
         {
-            return Err("snapshot mana origin facts invariant".into());
+            return Err("snapshot departed facts invariant".into());
         }
         txn.validate_fact_identity(fact)?;
     }
+    last_known::validate_convoked_facts(txn)?;
     for p in &s.rules.players {
         if (p.status == PlayerStatus::Left) != p.last_known.is_some()
             || p.last_known.as_ref().is_some_and(|last| {
@@ -721,7 +712,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             if (!cast.sacrifices.is_empty()
                 && !matches!(
                     txn.underlying_mana_frame(&s.rules.frame)?,
-                    Frame::SacrificeCost { .. } | Frame::Payment { order: Some(_), .. }
+                    Frame::Payment { order: Some(_), .. }
                 ))
                 || cast.origin.is_spell() != top.kind.is_spell()
                 || !valid_graveyard_slot
@@ -820,8 +811,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             {
                 return Err("snapshot payment target invariant".into());
             }
-            if let Frame::ChosenObjectCost { selected, .. } = stage {
-                txn.validate_chosen_cost_frame(top, cast, selected)?;
+            if let Frame::ChosenObjectCost { counter_source, .. } = stage {
+                txn.validate_chosen_cost_frame(top, cast, *counter_source)?;
             }
             if let Frame::Payment {
                 order: Some(order), ..

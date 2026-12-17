@@ -938,7 +938,7 @@ fn spell_proposal_obstacle(
         return Ok(Some("no payable additional cost"));
     }
     // A spell names no battlefield source, so no target excludes one.
-    if !txn.has_target_domain(program, player, source, None, None, None)? {
+    if !txn.has_target_domain(program, player, source, None, None)? {
         return Ok(Some("no legal target for this proposal"));
     }
     Ok(None)
@@ -1416,6 +1416,7 @@ fn begin_spell_announcement(
         chosen_payment: vec![],
         bound: None,
         paid_costs: None,
+        convoked_by: vec![],
         effect_source_handles,
         source_facts: Some(source_facts),
         entity_targets: vec![],
@@ -1451,7 +1452,7 @@ fn begin_spell_announcement(
     }
     txn.rules_mut().stack.push(entry);
     if let Some(events) = &mut txn.table_events {
-        events.pending.push(publish::table_events::Beat::Push(id));
+        events.push(publish::table_events::Beat::Push(id));
     }
     // CR 608.2g: the new spell is topmost, above the resolving owner.
     if let Some(resolution) = &resolution {
@@ -2332,7 +2333,15 @@ fn spend_next_spell_rules(
                     && from.is_none_or(|zone| {
                         history_query::zone_matches(zone, Some(cast_from), player)
                     })
-                    && triggers::cast_facts_hold(txn, spells, id, facts, player, true, &|_| None)
+                    && triggers::cast_facts_hold(
+                        txn,
+                        spells,
+                        id,
+                        facts,
+                        player.into(),
+                        true,
+                        &|_| None,
+                    )
             }
             _ => false,
         })
@@ -2373,7 +2382,7 @@ fn reverse_cast(
     };
     if let Some(events) = &mut txn.table_events {
         use publish::table_events::{Beat, Exit};
-        events.pending.push(Beat::Depart(
+        events.push(Beat::Depart(
             stack.id,
             Exit::Withdrawn,
             cast.origin.is_spell().then_some(stack.cast_from),

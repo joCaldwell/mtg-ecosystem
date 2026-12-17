@@ -57,6 +57,7 @@ const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
 const CRUEL_SADIST: &str = record!("9fceca3c-fc10-4e46-a727-122aafcef349");
 const FUMAROLE: &str = record!("a9e33138-e1c0-4b69-b868-1ce8493c073d");
+const BREATH_OF_DARIGAAZ: &str = record!("1954994f-17bf-4ea5-af72-60f9bfcb6569");
 const FLAMEBLAST_DRAGON: &str = record!("3180ee4f-66d7-4b73-bc10-9ee0c790ec18");
 
 /// Core cost mechanics table: Phyrexian life/mana/reversal, kicker, buyback, sacrifice cost,
@@ -78,6 +79,13 @@ fn core_cost_mechanics_table() {
             "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
             "cast 0; add_cost 0; t 10; pay 1..=9; settle",
             "tok 0=5; zone 10=B",
+        ),
+        (
+            "breath of darigaaz kicked: CR 614.15 only the larger damage is dealt",
+            &[BREATH_OF_DARIGAAZ],
+            "empty; 0H Breath of Darigaaz; 0B Mountain*4; 0B Grizzly Bears; 1B Grizzly Bears; 1B Storm Crow",
+            "cast 0; add_cost 0; pay 1..=4; settle",
+            "life 0=36; life 1=36; zone 5=G0; zone 6=G1; zone 7=B; zone 1=B",
         ),
         (
             "agonizing demise unkicked: CR 608.2h the destroyed target's power",
@@ -181,6 +189,17 @@ fn core_cost_mechanics_table() {
             "cast 0; pay 2..=6; settle; act 0; pay 7; req; chk offer_objs=0; pickc 0; settle; act 1; mode 1; t 8; req; chk offer_objs=0; pickc 0; settle; \
              play 10 t=0 pay=11,12; chk ctr 0:+1=3; chk ctr 0:shield=1; act 9; mode 1; t 8; req; pickc 0; req; chk reason=ChooseValue; chk title 0=Power Conduit; recover; pick 1; settle",
             "ctr 0:+1=3; ctr 0:shield=0; tok 0=1; ctr 8:+1=2",
+        ),
+        (
+            "a departing counter source reopens the permanent choice",
+            &[
+                GHAVE,
+                POWER_CONDUIT,
+                record!("1380f0cc-e875-46ec-a802-c6684bf3965c"),
+            ],
+            "empty; 0H Ghave, Guru of Spores; 0B Power Conduit*2; 0B Plains; 0B Swamp; 0B Forest*3; 2>0B Grizzly Bears; 0H Protection Magic; 0B Plains*2",
+            "cast 0; pay 3..=7; settle; act 1; mode 1; t 8; pickc 0; settle; play 9 t=8 pay=10,11; act 2; mode 1; t 0; pickc 8; req; chk reason=ChooseValue; recover; concede 2; req; restore",
+            "reason=ChosenObjectCost; offer_objs=0",
         ),
         (
             "flameblast dragon: X chosen as its payment starts, saved mid-payment",
@@ -307,15 +326,31 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
         g.expect_decision(0, Reason::SacrificeCost).candidates,
         vec![Candidate::Object { object: g.obj(2) }]
     );
-    let old = g.handle_for(PlayerId(1), g.obj(2)).unwrap();
-    exec(&mut g, "pickc 2; req; restore");
-    let view = g.observe_seat(1).view;
-    let paid = view.stack[0].paid_costs.as_ref().unwrap();
-    assert!(
-        matches!(paid.sacrificed.as_slice(), [bear] if bear.handle == old && bear.name.as_deref() == Some("Grizzly Bears"))
-    );
-    exec(&mut g, "settle");
+    let old = [0, 1, 2, 3].map(|s| [2, 3].map(|c| g.handle_for(PlayerId(s), g.obj(c)).unwrap()));
+    let events = g.capture_table_events(|g| {
+        exec(g, "pickc 2; req; restore");
+        let view = g.observe_seat(1).view;
+        let paid = view.stack[0].paid_costs.as_ref().unwrap();
+        assert!(
+            matches!(paid.sacrificed.as_slice(), [bear] if bear.handle == old[1][0] && bear.name.as_deref() == Some("Grizzly Bears"))
+        );
+        exec(g, "settle");
+    });
     check(&g, "zone 2=G0; zone 3=G1");
+    // CR 601.2h, 608.2: every seat reads the sacrifice as the spell's cost and
+    // the destruction as its resolution.
+    for (seat, old) in events.iter().zip(&old) {
+        use {VisibleBatchCause::*, VisibleTableEvent::*};
+        assert!(
+            matches!(&seat[..], [
+                Batch { cause: Cost { stack: paid } }, Moved { previous: Some(bears), .. },
+                Resolving { handle, .. },
+                Batch { cause: Resolution { stack } }, Moved { previous: Some(dreadmaw), .. },
+                Departed { .. },
+            ] if [paid, stack] == [handle; 2] && [bears, dreadmaw] == old.each_ref()),
+            "{seat:?}"
+        );
+    }
 }
 
 /// Cycling privacy, typecycling filter + always-shuffle, flashback exile/reversal/trigger, and

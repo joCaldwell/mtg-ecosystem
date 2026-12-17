@@ -750,6 +750,23 @@ pub(super) fn entry_x(
     }
 }
 
+/// CR 400.7d, 702.51c: the creatures that convoked the spell whose permanent
+/// entered as `source`; none for any other entry.
+fn entry_convoked(
+    txn: &RulesTxn,
+    source: ObjectId,
+    witness: &TriggerEventWitness,
+) -> Result<Vec<ObjectId>, String> {
+    match witness {
+        TriggerEventWitness::ZoneChange { member, change, .. } if change.successor == source => {
+            let spell = txn.state.rules.history.entry_completion(member, change)?;
+            Ok(spell.map_or_else(Vec::new, |spell| spell.convoked_by.clone()))
+        }
+        TriggerEventWitness::TokenEntered { object } if *object == source => Ok(vec![]),
+        _ => Err("a convoked permanent's own entry is missing".into()),
+    }
+}
+
 /// CR 608.2h: a history amount the resolving invocation reads, for the
 /// member a player filter binds when it names one.
 pub(super) fn frame_history(
@@ -759,6 +776,13 @@ pub(super) fn frame_history(
     bound_player: Option<PlayerId>,
 ) -> Result<Quantity, String> {
     let entry = txn.entry(frame.stack_id)?;
+    let event_spell = match &entry.kind {
+        StackKind::Triggered {
+            witness: TriggerEventWitness::SpellCast { cast },
+            ..
+        } => Some(cast.spell.object),
+        _ => None,
+    };
     let (event, event_player, cast) = match &entry.kind {
         StackKind::Spell => (None, None, Some(entry.id)),
         StackKind::Triggered { witness, .. } => (
@@ -776,6 +800,7 @@ pub(super) fn frame_history(
         HistoryContext {
             source: entry.source,
             event: event.as_ref(),
+            event_spell,
             event_player,
             cast,
             bound_player,

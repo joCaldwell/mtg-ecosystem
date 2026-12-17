@@ -1,4 +1,4 @@
-//! CR 508.3a: the player declaring attackers against the enchanted player.
+//! CR 508.3b: the player declaring attackers against the enchanted player.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -39,30 +39,23 @@ pub(crate) fn attacking_opponent(who: &ast::PlayerRef) -> bool {
 }
 
 pub(crate) fn whole_operands(ability: &ast::Ability) -> Vec<String> {
-    let ast::Ability::Triggered(ability) = ability else {
+    let ast::Ability::Triggered(triggered) = ability else {
         return vec![];
     };
-    if !event(&ability.trigger) {
+    if !event(&triggered.trigger) {
         return vec![];
     }
-    let mut whole = vec!["/trigger/who".to_owned()];
-    for (sentence, body) in ability.effects.iter().enumerate() {
-        for (index, step) in body.steps.iter().enumerate() {
-            let who = match step {
-                ast::Effect::CreateToken(token) => token.who.as_deref(),
-                ast::Effect::Variant105(status)
-                    if status.effect == ast::EffectVariant105Effect::Untap =>
-                {
-                    status.who.as_deref()
-                }
-                _ => None,
-            };
-            if who.is_some_and(attacking_opponent) {
-                whole.push(format!("/effects/{sentence}/steps/{index}/who"));
-                if matches!(step, ast::Effect::Variant105(_)) {
-                    whole.push(format!(
-                        "/effects/{sentence}/steps/{index}/what/filter/controlledBy"
-                    ));
+    let mut whole = vec![];
+    let paths = crate::resolution::AbilityPaths::new(ability);
+    for (i, sentence) in triggered.effects.iter().enumerate() {
+        for j in 0..sentence.steps.len() {
+            let step = format!("/effects/{i}/steps/{j}");
+            let actor = format!("{step}/who");
+            if paths.player(&actor).is_some_and(attacking_opponent) {
+                whole.push(actor);
+                let control = format!("{step}/what/filter/controlledBy");
+                if matches!(paths.player(&control), Some(ast::PlayerRef::They(_))) {
+                    whole.push(control);
                 }
             }
         }

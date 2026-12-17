@@ -21,6 +21,13 @@ fn moved_object_lki_reads_and_copied_sacrifice_fact() {
             "zone 1=G0; life 1=37",
         ),
         (
+            "Fling sacrifices the Bears tapped for convoke (CR 702.51a)",
+            &[FLING, record!("3d175a59-c1b4-43b8-8a1f-f7cbcefe130e")],
+            "any; seed=11; 0H Fling; 0B Grizzly Bears; 0B Wand of the Worldsoul; 0B Mountain; libs Island*10",
+            "act 2; settle; cast 0; t p1; reserve 1; pay 3; pickc 1; req; restore; settle",
+            "zone 1=G0; life 1=38",
+        ),
+        (
             "Aether Mutation creates 6 Saprolings from bounced Dreadmaw's MV",
             &[AETHER_MUTATION],
             "any; seed=11; 0H Aether Mutation; 1B Colossal Dreadmaw; 0B Island; 0B Forest*4; libs Island*10",

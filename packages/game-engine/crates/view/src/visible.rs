@@ -128,6 +128,16 @@ pub struct VisibleAbility<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     pub handle: H,
     pub source: VisibleTarget<O>,
     pub oracle_id: String,
+    /// CR 111.4: a token source's name, only when `oracle_id` names no
+    /// printed card; kept once the token has left. A face-down source has
+    /// none (CR 708.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
+    /// The printed card that names the printing of the token `source_name`
+    /// names, as `VisibleToken::creator_oracle_id` does; kept once the token
+    /// has left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_oracle_id: Option<String>,
     pub ability: ActivatedAbilityIdentity<O, E>,
     /// CR 113.7a: the line the ability was activated from, as it was then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,6 +152,8 @@ impl<H, O, E> VisibleAbility<H, O, E> {
             handle: convert(self.handle),
             source: self.source.convert(),
             oracle_id: self.oracle_id,
+            source_name: self.source_name,
+            creator_oracle_id: self.creator_oracle_id,
             ability: self
                 .ability
                 .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
@@ -228,6 +240,16 @@ pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle, E = EffectHandle>
     pub source: Option<VisibleTarget<O>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oracle_id: Option<String>,
+    /// CR 111.4: a token source's name, only when `oracle_id` names no
+    /// printed card; kept once the token has left. A face-down source has
+    /// none (CR 708.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
+    /// The printed card that names the printing of the token `source_name`
+    /// names, as `VisibleToken::creator_oracle_id` does; kept once the token
+    /// has left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_oracle_id: Option<String>,
     pub ability: VisibleTriggerAbility<O, E>,
     /// CR 113.7a: the line the ability triggered from, as it was then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +264,8 @@ impl<H, O, E> VisibleTriggered<H, O, E> {
             handle: convert(self.handle),
             source: self.source.map(VisibleTarget::convert),
             oracle_id: self.oracle_id,
+            source_name: self.source_name,
+            creator_oracle_id: self.creator_oracle_id,
             ability: self
                 .ability
                 .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
@@ -260,6 +284,11 @@ pub struct VisiblePendingTrigger {
     pub source: Option<VisibleTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oracle_id: Option<String>,
+    /// CR 111.4: a token source's name, only when `oracle_id` names no
+    /// printed card; kept once the token has left. A face-down source has
+    /// none (CR 708.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
     pub ability: VisibleTriggerAbility,
 }
 fn is_zero(value: &u64) -> bool {
@@ -434,6 +463,9 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
+    /// CR 702.16a: non-color protection abilities on face-up battlefield objects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protection_qualities: Vec<mtg_contracts::kir::Pred>,
     /// CR 613.1f, 707.2: net keyword changes on a battlefield permanent.
     /// Absent when unchanged or in another zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -538,6 +570,7 @@ impl<H, E> VisibleObject<H, E> {
             attached_player: self.attached_player,
             attachments: self.attachments.into_iter().map(&mut convert).collect(),
             keywords: self.keywords,
+            protection_qualities: self.protection_qualities,
             keyword_changes: self.keyword_changes,
             granted_abilities: self
                 .granted_abilities
@@ -586,6 +619,7 @@ impl<H, E> VisibleObject<H, E> {
             attached_player: self.attached_player,
             attachments: self.attachments.iter().map(&mut convert).collect(),
             keywords: self.keywords.clone(),
+            protection_qualities: self.protection_qualities.clone(),
             keyword_changes: self.keyword_changes.clone(),
             granted_abilities: self
                 .granted_abilities
@@ -635,6 +669,9 @@ pub struct VisibleEmblem {
 pub struct VisibleCommander {
     pub designation: String,
     pub oracle_id: String,
+    /// CR 903.8. Tax alone for the owner's next cast from the command zone,
+    /// excluding other increases and reductions to the total cost.
+    pub next_tax: Quantity,
     pub history: CommanderHistory,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -721,6 +758,9 @@ pub struct VisiblePaidCosts<O = ObjectHandle> {
     pub convoked_by: Vec<VisiblePaidObject<O>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sacrificed: Vec<VisiblePaidObject<O>>,
+    /// Battlefield identities paid as returns, including redirected moves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub returned: Vec<VisiblePaidObject<O>>,
 }
 
 /// CR 601.2b: one announced choice, with the same label and mana as the offer.
@@ -746,13 +786,28 @@ pub struct VisibleCostChange<O = ObjectHandle> {
     pub change: mtg_contracts::kir::SpellCostChange,
 }
 
+/// A public player read by a triggered ability (CR 603.3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleBoundPlayer {
+    pub role: mtg_contracts::kir::EventPlayerRole,
+    pub player: PlayerId,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleBound")]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleBound<O = ObjectHandle> {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub players: Vec<VisibleBoundPlayer>,
     pub objects: Vec<VisibleTarget<O>>,
     pub amount: Option<Quantity>,
+    /// How the chosen object in `objects` was paid (CR 601.2h): discarded,
+    /// exiled, tapped. Absent for objects an event or a target bound, and
+    /// when this viewer sees none of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<CostChoiceAction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -834,7 +889,9 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
         VisibleStackEntry {
             bound: self.bound.map(|bound| VisibleBound {
                 objects: bound.objects.into_iter().map(|t| t.convert()).collect(),
+                players: bound.players,
                 amount: bound.amount,
+                action: bound.action,
             }),
             cost_changes: self
                 .cost_changes
@@ -849,6 +906,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             paid_costs: self.paid_costs.map(|costs| VisiblePaidCosts {
                 convoked_by: costs.convoked_by.into_iter().map(paid).collect(),
                 sacrificed: costs.sacrificed.into_iter().map(paid).collect(),
+                returned: costs.returned.into_iter().map(paid).collect(),
             }),
             mode_mask: self.mode_mask,
             chosen_modes: self.chosen_modes,
@@ -926,6 +984,12 @@ pub struct VisibleChoosing<O = ObjectHandle> {
     pub member: PlayerId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub picks: Vec<(PlayerId, O)>,
+    /// CR 101.4b: earlier answers to a public optional action, in turn order,
+    /// even if the player has since left. A missing earlier member was not
+    /// asked (could not act or left first) and did not decline. The member
+    /// being asked and those after them have no answer yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<(PlayerId, bool)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fate: Option<PickFate>,
 }
@@ -935,6 +999,7 @@ impl<O> VisibleChoosing<O> {
             chooser: self.chooser,
             member: self.member,
             picks: self.picks.iter().map(|(p, o)| (*p, T::from(o))).collect(),
+            answers: self.answers.clone(),
             fate: self.fate,
         }
     }
@@ -1403,6 +1468,13 @@ pub struct ChoiceGroup {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateLabel {
+    /// Printed card of a departed candidate as it last existed (CR 701.50b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub departed_oracle_id: Option<String>,
+    /// None for no card list or if the decider cannot identify every card.
+    /// An empty pile is Some([]) (CR 700.3d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<Vec<ObjectHandle>>,
     /// Nonmana terms of the graveyard route or permission, excluding the
     /// spell's own additional costs (CR 601.2f, 118.8).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1483,6 +1555,9 @@ pub struct DeclarationProduction {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionContext {
+    /// This seat’s current handle for the object the question concerns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<ObjectHandle>,
     pub name: String,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1507,11 +1582,11 @@ pub struct DecisionContext {
     pub instruction: Option<DecisionInstruction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<CandidateLabel>,
-    /// CR 601.2h: a multi-object cost step, counted for the deciding seat.
+    /// Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<DecisionProgress>,
 }
-/// Objects chosen so far of a cost's fixed total, never their identities.
+/// Objects chosen or passes completed before this decision, out of the fixed total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionProgress {
@@ -1962,11 +2037,81 @@ pub struct VisibleBlock {
     pub attacker: ObjectHandle,
 }
 
+/// The keyword action a [`VisibleTableEvent::KeywordAction`] completed
+/// (CR 701.1).
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "keyword", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TableKeywordAction {
+    /// CR 701.17a-b: `count` cards actually left the library, which is fewer
+    /// than instructed when the library ran out.
+    Mill {
+        count: u32,
+    },
+    Surveil,
+    Explore,
+    Connive,
+    Tempt,
+    ManifestDread,
+}
+
+impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
+    fn from(action: mtg_contracts::kir::KeywordAction) -> Self {
+        use mtg_contracts::kir::KeywordAction as Kir;
+        match action {
+            Kir::Surveil => Self::Surveil,
+            Kir::Explore => Self::Explore,
+            Kir::Connive => Self::Connive,
+            Kir::Tempt => Self::Tempt,
+            Kir::ManifestDread => Self::ManifestDread,
+        }
+    }
+}
+
+/// CR 700.3: each seat sees the size, only seats shown the pool see oracle ids.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisiblePile {
+    pub count: u32,
+    pub cards: Vec<String>,
+}
+
+/// What settled the results after a [`VisibleTableEvent::Batch`]. A cause whose
+/// stack object has no handle for this seat is `other`.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisibleBatchCause {
+    /// CR 608.2: an instruction or the completion of the resolving `stack`
+    /// object, costs paid as it resolves included.
+    Resolution { stack: StackHandle },
+    /// CR 601.2h, 602.2b: a cost of the spell or ability `stack`.
+    Cost { stack: StackHandle },
+    /// CR 508-510: combat damage, or a declaration and its costs.
+    Combat,
+    /// CR 704.3, 903.9a: state-based actions and a commander's return.
+    StateBased,
+    /// CR 502, 504.1, 505.4, 514: a turn-based action or the turn moving on.
+    Turn,
+    /// No cause given; never "caused by what came before". Land plays, mana
+    /// abilities and casting reversals read so.
+    Other,
+}
+
 /// Cosmetic events local to one viewer's delta, in rules order.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleTableEvent {
+    /// The cause of the results after it, until the next `batch` or the end of
+    /// this delivery's events; the same cause may repeat. `pushed`,
+    /// `resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated` and
+    /// `pile_chosen` stand on their own: a `batch` says nothing about them and
+    /// they do not end it. Sent only before a result this seat sees,
+    /// or when a continuous effect begins.
+    Batch {
+        cause: VisibleBatchCause,
+    },
     /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
     /// Targets and costs may still be undecided.
     Pushed {
@@ -1985,6 +2130,19 @@ pub enum VisibleTableEvent {
         handle: StackHandle,
         passed: Vec<PlayerId>,
     },
+    /// CR 608.2d: a player answered an optional effect during resolution.
+    /// A draw count above zero is a yes. Skipped players raise no event.
+    /// Neither answer to a question conditional on privately looked-at
+    /// cards is published (CR 402.3, 701.20e).
+    OptionalAnswered {
+        /// Public words of the chosen instruction, when safe to name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
+        player: PlayerId,
+        accepted: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<StackHandle>,
+    },
     Departed {
         handle: StackHandle,
         outcome: VisibleStackOutcome,
@@ -1993,8 +2151,10 @@ pub enum VisibleTableEvent {
         successor: Option<ObjectHandle>,
     },
     /// `oracle_id` names the card only when it was shown to this viewer as it
-    /// moved (CR 701.20a, 701.20e, 708.9), never into a library (CR 401.4);
-    /// the move may then have neither handle.
+    /// moved (CR 701.20a, 701.20e, 708.9). Into a library it names only a
+    /// permanent that was face down, to every seat (CR 708.9), and several at
+    /// once come in no library order (CR 401.4). The move may then have
+    /// neither handle.
     Moved {
         from: Zone,
         to: Zone,
@@ -2042,6 +2202,15 @@ pub enum VisibleTableEvent {
     PhasedIn {
         objects: Vec<ObjectHandle>,
     },
+    /// CR 707.2: a resolved effect made `object` a copy of the printed card
+    /// `copied_oracle_id` names. None for face-down or recipe-token values, or
+    /// when `object` is face down to this seat. Entering as a copy (CR 707.5)
+    /// is the move's own and sends none.
+    BecameCopy {
+        object: ObjectHandle,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copied_oracle_id: Option<String>,
+    },
     Drawn {
         player: PlayerId,
         count: Quantity,
@@ -2078,6 +2247,28 @@ pub enum VisibleTableEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<ObjectHandle>,
         looked: bool,
+    },
+    /// CR 701.17a, 701.50a: `player` completed `action`, after the moves it
+    /// made. `objects` are this seat's handles, in its handle order: the
+    /// milled cards in whatever public zone they reached (701.17c), the
+    /// permanent that explored or connived (possibly only its convoke
+    /// receipt handle after departure), or the chosen Ring-bearer. One
+    /// without a handle for this seat is dropped, so a mill's `count` can
+    /// exceed them. A mill that moved no card is not sent.
+    KeywordAction {
+        player: PlayerId,
+        action: TableKeywordAction,
+        objects: Vec<ObjectHandle>,
+    },
+    /// CR 700.3a,d: selected pile first, then the remainder, each in look order.
+    PilesSeparated {
+        player: PlayerId,
+        piles: Vec<VisiblePile>,
+    },
+    /// Zero-based index into the separated piles.
+    PileChosen {
+        player: PlayerId,
+        pile: u8,
     },
     /// CR 800.4a, 104.5: `player` left the game, and the objects they owned
     /// outside the stack left with it. One per departing player, after the

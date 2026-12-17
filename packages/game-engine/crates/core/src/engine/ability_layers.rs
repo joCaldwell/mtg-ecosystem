@@ -244,6 +244,7 @@ pub(in crate::engine) struct Removal<'a> {
 /// One layer-6 change to an object's abilities (CR 613.1f).
 pub(in crate::engine) enum AbilityRow<'a> {
     Grant(&'a [KeywordAbility]),
+    Qualities(&'a [mtg_contracts::kir::Pred]),
     Remove(&'a [KeywordAbility]),
     RemoveAll,
     /// A quoted ability and its grant (CR 113.10a).
@@ -548,6 +549,9 @@ fn player_expr_reads_board(expr: &mtg_contracts::kir::PlayerExpr) -> bool {
     match expr {
         PlayerExpr::EachPlayer
         | PlayerExpr::Is {
+            who: Ref::AttachedPlayer,
+        }
+        | PlayerExpr::Is {
             who:
                 Ref::Controller {
                     role: ControllerRole::StaticController,
@@ -577,7 +581,7 @@ pub(in crate::engine) fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bo
         }
         Atom::Attacking {
             defender: Some(test),
-        } => !test.filter_readable(),
+        } => test.filter_reads_board(),
         Atom::Is { object } | Atom::IsNot { object } => {
             !matches!(object, Ref::Source | Ref::AttachedTo)
         }
@@ -593,7 +597,9 @@ pub(in crate::engine) fn is_self_pt_only_continuous(affects: &Scope, changes: &[
         && changes.iter().all(|change| {
             matches!(
                 change,
-                Change::PowerToughness { .. } | Change::SetPowerToughness { .. }
+                Change::PowerToughness { .. }
+                    | Change::SetPowerToughness { .. }
+                    | Change::SwitchPowerToughness
             )
         })
 }
@@ -1146,7 +1152,7 @@ fn spell_granted_triggers(
                 &grant.spells,
                 entry.id,
                 &facts,
-                source.controller,
+                source.controller.into(),
                 txn.is_live(caster),
                 &|_| None,
             )
@@ -1389,8 +1395,35 @@ fn ability_rows<'a>(
                     rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
                 }
                 // CR 702.16a: a static names its colours (`kir::statics`).
+                Change::QualityProtection { qualities } => {
+                    rows.push(((timestamp, 0, rank | 1), AbilityRow::Qualities(qualities)))
+                }
                 Change::ColorProtection { colors } => {
-                    for color in colors.listed().ok_or("static chosen colour protection")? {
+                    let outside;
+                    let colors = if matches!(
+                        colors,
+                        mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {}
+                    ) {
+                        // CR 109.4c, 109.5: "your" follows the static source.
+                        let controller = match key.source {
+                            StaticSource::Object(id) => txn.current(id)?.controller,
+                            StaticSource::Emblem(timestamp) => txn.emblem(timestamp)?.owner,
+                        };
+                        let Some(identity) = crate::query::commander_colors(
+                            txn.state.rules.commanders.records.values(),
+                            controller,
+                        ) else {
+                            continue;
+                        };
+                        outside = [Color::W, Color::U, Color::B, Color::R, Color::G]
+                            .into_iter()
+                            .filter(|c| !identity.contains(c))
+                            .collect::<Vec<_>>();
+                        outside.as_slice()
+                    } else {
+                        colors.listed().ok_or("static chosen colour protection")?
+                    };
+                    for color in colors {
                         let keyword =
                             mtg_contracts::fixed_color_protection::keyword_for_color(*color)
                                 .ok_or("protection colour")?;
@@ -1445,6 +1478,9 @@ fn ability_rows<'a>(
     for (effect, index, change) in txn.resolved_effect_changes(object) {
         let order = (effect.timestamp, 1, 0);
         match change {
+            ResolvedChange::QualityProtection { qualities } => {
+                rows.push((order, AbilityRow::Qualities(qualities)))
+            }
             ResolvedChange::AddKeywords { keywords } => {
                 rows.push((order, AbilityRow::Grant(keywords)))
             }

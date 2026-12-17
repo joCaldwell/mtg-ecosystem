@@ -860,6 +860,7 @@ pub(super) fn perform_card_copies(
                         instruction: cursor,
                         path: task.path.clone(),
                     }),
+                    replaced_by: None,
                     spec: tokens::TokenTemplate::CardCopy {
                         original,
                         card_oracle_id: card_oracle_id.clone(),

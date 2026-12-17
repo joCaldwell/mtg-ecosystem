@@ -53,6 +53,7 @@ impl<'a> Source<'a> {
 #[derive(Default)]
 struct GameStats {
     completed: bool,
+    faulted: bool,
     winner: Option<PlayerId>,
     turns: u64,
     decisions: usize,
@@ -69,6 +70,7 @@ struct GameStats {
     priority_enum_ns: u128,
     state_sha256: Option<String>,
     journal_sha256: Option<String>,
+    views_sha256: Option<[String; 4]>,
 }
 
 fn timed<T>(acc: &mut u128, f: impl FnOnce() -> T) -> T {
@@ -82,8 +84,8 @@ fn run_game(
     source: Source<'_>,
     seed_index: u32,
     probe_enum: bool,
-    digest: bool,
-) -> Result<GameStats, String> {
+    keep_game: bool,
+) -> Result<(GameStats, Option<Game>), String> {
     let mut stats = GameStats::default();
     let prepared = timed(&mut stats.admit_ns, || source.prepare(seed_index))?;
     let mut game = Game::with_trace(prepared, TraceMode::Off);
@@ -107,7 +109,10 @@ fn run_game(
                 stats.completed = true;
                 break;
             }
-            Advance::Fault(_) => break,
+            Advance::Fault(_) => {
+                stats.faulted = true;
+                break;
+            }
             Advance::AwaitingDecision(req) => req,
         };
         if stats.decisions >= DECISION_LIMIT || game.turn().number > TURN_LIMIT {
@@ -158,11 +163,7 @@ fn run_game(
     }
     stats.turns = game.turn().number;
     stats.rule_steps = game.rule_boundary();
-    if digest {
-        stats.state_sha256 = Some(game.state_digest()?);
-        stats.journal_sha256 = Some(mtg_contracts::digest(&game.replay_journal())?);
-    }
-    Ok(stats)
+    Ok((stats, keep_game.then_some(game)))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -236,7 +237,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let workers = threads.min(games).max(1);
     let next = AtomicUsize::new(0);
     let wall_start = Instant::now();
-    let mut rows: Vec<(usize, GameStats)> = std::thread::scope(|scope| {
+    let mut rows: Vec<(usize, GameStats, Option<Game>)> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(workers);
         for _ in 0..workers {
             let next = &next;
@@ -247,8 +248,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if idx >= games {
                         break;
                     }
-                    let stats = run_game(source, seed_start + idx as u32, false, idx == 0)?;
-                    local.push((idx, stats));
+                    let (stats, kept) = run_game(source, seed_start + idx as u32, false, idx == 0)?;
+                    local.push((idx, stats, kept));
                 }
                 Ok::<_, String>(local)
             }));
@@ -260,18 +261,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok::<_, String>(all)
     })?;
     let wall_ns = wall_start.elapsed().as_nanos();
-    rows.sort_unstable_by_key(|(idx, _)| *idx);
+    rows.sort_unstable_by_key(|(idx, _, _)| *idx);
+    if let Some((_, stats, Some(game))) = rows.first_mut() {
+        stats.state_sha256 = Some(game.state_digest()?);
+        stats.journal_sha256 = Some(mtg_contracts::digest(&game.replay_journal())?);
+        if !stats.faulted {
+            stats.views_sha256 = Some(game.view_history_sha256()?);
+        }
+    }
 
-    let completed = rows.iter().filter(|(_, r)| r.completed).count();
-    let decisions: usize = rows.iter().map(|(_, r)| r.decisions).sum();
-    let rule_steps: u64 = rows.iter().map(|(_, r)| r.rule_steps).sum();
-    let turns: u64 = rows.iter().map(|(_, r)| r.turns).sum();
-    let admit_ns: u128 = rows.iter().map(|(_, r)| r.admit_ns).sum();
-    let rules_ns: u128 = rows.iter().map(|(_, r)| r.rules_ns).sum();
-    let observe_ns: u128 = rows.iter().map(|(_, r)| r.observe_ns).sum();
-    let policy_ns: u128 = rows.iter().map(|(_, r)| r.policy_ns).sum();
-    let validate_ns: u128 = rows.iter().map(|(_, r)| r.validate_ns).sum();
-    let submit_ns: u128 = rows.iter().map(|(_, r)| r.submit_ns).sum();
+    let completed = rows.iter().filter(|(_, r, _)| r.completed).count();
+    let decisions: usize = rows.iter().map(|(_, r, _)| r.decisions).sum();
+    let rule_steps: u64 = rows.iter().map(|(_, r, _)| r.rule_steps).sum();
+    let turns: u64 = rows.iter().map(|(_, r, _)| r.turns).sum();
+    let admit_ns: u128 = rows.iter().map(|(_, r, _)| r.admit_ns).sum();
+    let rules_ns: u128 = rows.iter().map(|(_, r, _)| r.rules_ns).sum();
+    let observe_ns: u128 = rows.iter().map(|(_, r, _)| r.observe_ns).sum();
+    let policy_ns: u128 = rows.iter().map(|(_, r, _)| r.policy_ns).sum();
+    let validate_ns: u128 = rows.iter().map(|(_, r, _)| r.validate_ns).sum();
+    let submit_ns: u128 = rows.iter().map(|(_, r, _)| r.submit_ns).sum();
     let wall_s = wall_ns as f64 / 1e9;
 
     let mut report = serde_json::json!({
@@ -306,6 +314,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "rule_steps": rows[0].1.rule_steps,
             "state_sha256": rows[0].1.state_sha256,
             "journal_sha256": rows[0].1.journal_sha256,
+            "views_sha256": rows[0].1.views_sha256,
         }
     });
 
@@ -318,7 +327,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut probe_rules_ns = 0u128;
         let mut probe_steps = 0u64;
         for idx in 0..probe_games {
-            let s = run_game(source, seed_start + idx as u32, true, false)?;
+            let (s, _) = run_game(source, seed_start + idx as u32, true, false)?;
             enum_calls += s.enum_calls;
             enum_ns += s.enum_ns;
             prio_calls += s.priority_enum_calls;

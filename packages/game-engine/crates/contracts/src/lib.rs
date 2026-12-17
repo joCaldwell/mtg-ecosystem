@@ -386,6 +386,7 @@ pub enum Capability {
     BasicLandwalkV1,
     EvasionKeywordsV1,
     FixedColorProtectionV1,
+    QualityProtectionV1,
 
     CastHistoryV1,
     CastManaValueSweepV1,
@@ -616,6 +617,8 @@ pub enum Capability {
     StunCountersV1,
     /// CR 122.1c: shield counters replace a destroy and prevent damage.
     ShieldCountersV1,
+    /// CR 701.19b, 702.89a: a static ability replaces a destruction.
+    StaticDestructionReplacementV1,
     /// CR 122.1h: finality counters exile instead of a graveyard.
     FinalityCountersV1,
     SagaV1,
@@ -1668,6 +1671,10 @@ pub const MAX_MANA_BUNDLES: usize = 128;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "mana", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaProduction {
+    /// CR 106.1a, 605.3b, 608.2h: one simultaneous bundle of the colors present.
+    EachColorAmong {
+        set: kir::SetExpr,
+    },
     Fixed {
         symbols: Vec<Color>,
     },
@@ -2744,6 +2751,9 @@ pub struct Definition {
     pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
+    /// CR 702.16a,g: one predicate per non-color protection ability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protection_qualities: Vec<kir::Pred>,
     pub capabilities: BTreeSet<Capability>,
     pub provenance: SourceProvenance,
 }
@@ -3305,11 +3315,19 @@ impl Definition {
                 add_program_requirements(&mut set, program);
             }
         }
+        if !self.protection_qualities.is_empty() {
+            set.insert(Capability::QualityProtectionV1);
+        }
         for keyword in &self.keywords {
             set.extend(intrinsic_keyword_capability(*keyword));
         }
         for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
             set.insert(ability.effect.capability(self.characteristics.kind));
+            if matches!(&ability.effect, StaticEffect::Continuous { changes, .. }
+                if changes.iter().any(|c| matches!(c, kir::Change::QualityProtection { .. })))
+            {
+                set.insert(Capability::QualityProtectionV1);
+            }
         }
         for ability in self.granted_activated() {
             set.insert(Capability::ActivatedAbilityV1);

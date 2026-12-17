@@ -35,7 +35,7 @@ fn heroic_modal_graveyard_and_ambiguous_antecedents() {
         };
         trigger(
             &c,
-            &t.trigger,
+            (&t.trigger, None),
             &mods,
             &t.effects,
             None,

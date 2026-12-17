@@ -1561,6 +1561,9 @@ fn member_lineage(
             resolved_effect: None,
         }));
     }
+    // Only a resolved effect is named. A static regeneration or an Aura's
+    // static rule replaces the destruction with no lineage: the receipt says
+    // what happened to the permanent, and nothing reads which static did it.
     if let EventFacts {
         replacement: Some(effect),
         prevented: true,
@@ -1880,6 +1883,7 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
                     &chars.power,
                     &chars.toughness,
                     &definition.keywords,
+                    &definition.protection_qualities,
                 )
             });
             let key = (
@@ -2013,7 +2017,7 @@ fn publish_actuals(
             .filter(|o| o.zone == Zone::Battlefield)
         {
             if txn.current(o.id).is_err() {
-                txn.retain_source_facts(&before.object_before(o.id)?);
+                txn.retain_source_facts(&before.object_before(o.id)?, true);
             }
         }
     }

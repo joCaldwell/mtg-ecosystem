@@ -6,6 +6,7 @@ use mtg_contracts::kir::{
 };
 mod events;
 mod offers;
+pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
     activation, anchor_word, cast_route, cost_name, mode, payment_order, term_words,
 };
@@ -53,7 +54,7 @@ fn pick_route<'a, S: Space>(node: Option<&'a Node>, reason: &Reason<S>) -> Optio
             return split.then_some(PickRoute::TappedRestHand);
         }
         (
-            Reason::ChooseInspected,
+            Reason::ChooseInspected | Reason::SeparatePiles,
             Node::Choose {
                 chooser: ChoiceBy::Decision { player },
                 ..
@@ -408,10 +409,14 @@ pub fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) ->
     format!("{}.", groups.join("; "))
 }
 
-/// CR 113.7a: a source that has left (it keeps no handle) is named by the
-/// printed card its published oracle id already shows this viewer; a plain
-/// token publishes none and names nothing.
+/// CR 111.4: a token source keeps the name its stack row shows, which
+/// `entry_context` read. CR 113.7a: any other source that has left (it keeps
+/// no handle) is named by the printed card its published oracle id already
+/// shows this viewer.
 fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> Option<String> {
+    if !context.name.is_empty() {
+        return Some(context.name.clone());
+    }
     let source = context.source.as_ref()?;
     let Some(handle) = source.object.as_ref() else {
         let card = txn
@@ -525,6 +530,12 @@ pub(super) fn describe(
         .and_then(|_| subject.map(|i| ctx.candidates[i as usize].text.clone()))
         .or_else(|| source_name(txn, viewer, ctx));
     let optional_yes;
+    let pile_choice = matches!(
+        d.reason,
+        ChooseValue {
+            kind: ValueKind::Instruction
+        }
+    ) && node.is_some_and(|n| n.pile_pair().is_some());
     let mut commit = None;
     let mut empty = None;
     let mut verb = None;
@@ -678,6 +689,18 @@ pub(super) fn describe(
                     "Hand {hand} · Discard to {}",
                     hand.saturating_sub(n as usize)
                 ));
+            } else if let Frame::Kernel { task } = frame
+                // A player action (e.g. Tempt) has no object binding.
+                && let Some(binding) = task.action_parent(txn).ok().flatten()
+                && binding.action == mtg_contracts::kir::KeywordAction::Connive
+            {
+                let id = binding.participant.object;
+                if txn.current(id).is_err() {
+                    name = Some(departed_label(txn, &binding.participant).text);
+                } else if let Ok(handle) = txn.handle_for(viewer, id) {
+                    name = Some(object_candidate_text(txn, viewer, &handle, false));
+                    ctx.about = Some(handle);
+                }
             }
             ("Discard", counted("Discard", n, "card"))
         }
@@ -717,20 +740,28 @@ pub(super) fn describe(
             commit = Some("Find");
             empty = Some("Find nothing");
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
-                ctx.detail = match (offers::reveal_types(&search.filter), caption) {
+                let detail = (n != 1
+                    && !search
+                        .filter
+                        .0
+                        .iter()
+                        .any(|a| matches!(a, Atom::Type { .. })))
+                .then(|| offers::reveal_types(&search.filter))
+                .flatten();
+                ctx.detail = match (detail, caption) {
                     (Some(types), Some(to)) => Some(format!("{types} · {to}")),
                     (types, to) => types.or(to.map(Into::into)),
                 };
-                offers::noun(&search.filter, "card")
+                offers::noun(&search.filter, "card", n == 1)
             } else {
-                "card"
+                "card".into()
             };
             (
                 "Library",
                 if n == 0 {
                     "No matching cards".into()
                 } else {
-                    counted(if min == n { "Find" } else { "Find up to" }, n, noun)
+                    counted(if min == n { "Find" } else { "Find up to" }, n, &noun)
                 },
             )
         }
@@ -799,32 +830,33 @@ pub(super) fn describe(
             ("Choice", prompt)
         }
         Sacrifice | ForcedSacrifice | SacrificeCost => {
-            let filter = match node {
-                Some(Node::Do(Verb::Sacrifice {
-                    what: SetExpr::Matching { filter, .. },
-                    ..
-                })) => Some(filter.clone()),
-                Some(Node::IfPays { payment, .. }) => {
-                    payment.chosen_object().map(|c| c.filter.clone())
+            let invocation = if matches!(frame, Frame::SacrificeCost { .. }) {
+                txn.top().ok().and_then(|e| txn.invocation_sacrifice(e))
+            } else {
+                None
+            };
+            let cost = match (frame, node) {
+                (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
+                (_, Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. })) => {
+                    payment.chosen_object()
                 }
-                _ if matches!(frame, Frame::SacrificeCost { .. }) => txn
-                    .top()
-                    .ok()
-                    .and_then(|e| txn.invocation_sacrifice(e))
-                    .map(|t| t.0),
                 _ => None,
             };
+            let (filter, another) = if let Some((filter, _, excluded)) = &invocation {
+                (Some(filter), excluded.is_some())
+            } else if let Some(cost) = cost {
+                (Some(&cost.filter), cost.another)
+            } else if let Some(Node::Do(Verb::Sacrifice {
+                what: SetExpr::Matching { filter, .. },
+                ..
+            })) = node
+            {
+                (Some(filter), false)
+            } else {
+                (None, false)
+            };
             commit = Some("Sacrifice");
-            (
-                "Sacrifice",
-                counted(
-                    "Sacrifice",
-                    n,
-                    filter
-                        .as_ref()
-                        .map_or("permanent", |p| offers::noun(p, "permanent")),
-                ),
-            )
+            ("Sacrifice", offers::sacrifice(n, filter, another))
         }
         ResolveEntityChoice if matches!(frame, Frame::ResolutionChoice { .. }) => {
             commit = Some("Set targets");
@@ -872,9 +904,10 @@ pub(super) fn describe(
             };
             ("Selection", format!("Keep {what} for {who}"))
         }
-        ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected => {
+        ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected
+        | SeparatePiles => {
             let (prompt, action, none) =
-                offers::selection(node, matches!(d.reason, ChooseInspected), n);
+                offers::selection(node, matches!(d.reason, ChooseInspected | SeparatePiles), n);
             if let Some(to) = caption {
                 ctx.detail = Some(to.into());
             }
@@ -897,8 +930,10 @@ pub(super) fn describe(
                     "Choose colours"
                 }
                 ValueKind::Colors => "Choose a colour",
-                ValueKind::Instruction if node.is_some_and(|n| n.pile_pair().is_some()) => {
-                    "Choose a pile"
+                ValueKind::Instruction if pile_choice => {
+                    commit = Some("Put in hand");
+                    ctx.detail = Some("The other pile goes to the graveyard.".into());
+                    "Choose the pile that goes to hand"
                 }
                 ValueKind::Instruction => "Choose an outcome",
                 ValueKind::Vote => "Vote for an outcome",
@@ -992,7 +1027,7 @@ pub(super) fn describe(
             };
             let (prompt, action, none) = offers::chosen(txn, action);
             commit = Some(action);
-            empty = Some(none);
+            empty = none;
             ("Cost", prompt)
         }
         ManaCostChoices => {
@@ -1066,7 +1101,7 @@ pub(super) fn describe(
             CombatDamage { .. } => "Assign combat damage",
             UntapStep { .. } => "Choose the next untap",
             ChosenObjectCost { .. } => "Choose what pays the cost",
-            OptionalEffect => "Choose whether to pay",
+            OptionalEffect => "Use this effect?",
             _ => "Choose cards",
         }
         .into()
@@ -1131,7 +1166,8 @@ pub(super) fn describe(
     // A pick among cards off the viewer's table (a library, another player's
     // hand, or cards looked at, CR 701.20e) is staged in a panel, so its
     // commit word is published.
-    let library = matches!(d.reason, ChooseInspected)
+    let library = pile_choice
+        || matches!(d.reason, ChooseInspected | SeparatePiles)
         || (!d.candidates.is_empty()
             && d.candidates.iter().all(|c| {
                 matches!(c, Candidate::Object { object } if txn

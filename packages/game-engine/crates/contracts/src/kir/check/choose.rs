@@ -4,10 +4,24 @@
 use super::*;
 
 impl Walk<'_, '_> {
-    fn pile_actor(&self, player: &PlayerExpr) -> bool {
+    /// CR 608.2d, 608.2h: one measured controller or the very set
+    /// proved by chosen_opponent_action, never an arbitrary player set.
+    pub(super) fn at_most_one_member(&self, over: &Domain) -> bool {
+        match over {
+            Domain::Players {
+                players:
+                    PlayerExpr::Is {
+                        who: Ref::BoundVar { id },
+                    },
+            } => self.chosen_opponent.is_some_and(|(set, _)| set == *id),
+            _ => over.event_controller(),
+        }
+    }
+
+    pub(super) fn you_or_chosen_opponent(&self, player: &PlayerExpr) -> bool {
         player.is_you()
             || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
-            if Some(*id) == self.chosen_opponent)
+            if self.chosen_opponent.is_some_and(|(_, member)| member == *id))
     }
 
     /// One `Node::Choose`, as [`Walk::node`] checks it.
@@ -342,7 +356,7 @@ impl Walk<'_, '_> {
                 // exactly the same set of cards, in complementary groups.
                 if let Some(pair) = node.pile_pair()
                     && self.partition == Some(pair)
-                    && self.pile_actor(chooser)
+                    && self.you_or_chosen_opponent(chooser)
                 {
                     return Ok(());
                 }
@@ -450,7 +464,7 @@ impl Walk<'_, '_> {
                 let partition = node.pile_partition();
                 if !self.scan {
                     if let Some((pool, _)) = partition {
-                        if !self.pile_actor(chooser)
+                        if !self.you_or_chosen_opponent(chooser)
                             || !self.public_prefix.is_some_and(|(prefix, count)| {
                                 prefix == pool && *maximum == Amount::fixed(i64::from(count))
                             })
@@ -557,12 +571,12 @@ impl Walk<'_, '_> {
                 self.bind(*var, RefKind::Players)?;
                 let outer = self.chosen_opponent;
                 if let Some((member, _)) = node.chosen_opponent_action() {
-                    self.chosen_opponent = Some(member);
+                    self.chosen_opponent = Some((*var, member));
                 }
                 let result = if !in_control && node.distributes_selection() {
                     self.node(body, false)
                 } else {
-                    self.nested(body, true)
+                    self.nested_with(body, true, !node.creates_for_chosen_opponent())
                 };
                 self.chosen_opponent = outer;
                 self.bound.pop();
@@ -631,7 +645,26 @@ impl Walk<'_, '_> {
     }
 }
 
+impl Domain {
+    // CR 109.4, 608.2h: use the event appearance, never the successor
+    // card, which can be in a graveyard or exile and have no controller.
+    pub(super) fn event_controller(&self) -> bool {
+        matches!(self, Self::Players {
+            players: PlayerExpr::ControllerOf { object: Ref::EventObject { role } }
+        } if *role != EventObjectRole::ZoneChangeSuccessor)
+    }
+}
+
 impl Node {
+    /// CR 118.12a, 608.2h: the single payer decides whether the fixed
+    /// recipes are created. No recipe needs the binding after resolution.
+    pub(in crate::kir) fn creates_after_controller_declines(&self) -> bool {
+        matches!(self, Self::ForEach { var, over, body } if over.event_controller()
+            && matches!(body.as_ref(), Self::UnlessPays {
+                payer: PlayerExpr::Is { who: Ref::BoundVar { id } }, node, ..
+            } if id == var && node.creates_chosen_recipes()))
+    }
+
     /// CR 608.2d: the bound member and its action, for exactly one opponent.
     fn chosen_opponent_action(&self) -> Option<(u32, &Node)> {
         let Node::Choose {
@@ -667,6 +700,60 @@ impl Node {
             && *minimum == Amount::fixed(1)
             && minimum == maximum)
             .then_some((*member, body))
+    }
+
+    /// CR 608.2d, 104.2a: a choice of exactly one opponent performs its body
+    /// once, and that body only creates tokens from recipes the choice
+    /// doesn't change ([`Self::creates_chosen_recipes`]), so each creation
+    /// has one durable address ([`Self::performed_once_at`]).
+    pub(in crate::kir) fn creates_for_chosen_opponent(&self) -> bool {
+        self.chosen_opponent_action()
+            .is_some_and(|(_, action)| action.creates_chosen_recipes())
+    }
+
+    /// CR 111.1, 608.2h: one token creation, or a sequence of only those,
+    /// whose counts and characteristics read nothing but printed numbers and
+    /// the announced X (CR 107.3). A player bound around it is read only as
+    /// who creates the tokens. The fields are listed in full, so a new one
+    /// that could read that player must be considered here.
+    pub(super) fn creates_chosen_recipes(&self) -> bool {
+        let unbound = |amount: &Amount| amount.as_fixed().is_some() || amount.is_announced_x();
+        let recipe = |part: &TokenPart| {
+            let TokenPart { count, token } = part;
+            let TokenSpec::Recipe(TokenRecipe {
+                name: _,
+                legendary: _,
+                snow: _,
+                kind: _,
+                additional_types: _,
+                subtypes: _,
+                all_creature_types: _,
+                colors: _,
+                power,
+                toughness,
+                abilities: _,
+                labels: _,
+            }) = token
+            else {
+                return false;
+            };
+            unbound(count) && [power, toughness].into_iter().flatten().all(unbound)
+        };
+        match self {
+            Node::Do(Verb::CreateTokens {
+                controller: _,
+                parts,
+                tapped: _,
+                attacking: None,
+            }) => parts.iter().all(recipe),
+            Node::Seq(steps) => {
+                !steps.is_empty()
+                    && steps
+                        .iter()
+                        .all(|step| matches!(step, Node::Do(_)) && step.creates_chosen_recipes())
+            }
+            _ => false,
+        }
     }
 
     /// The pool to be divided, including when its separator is a chosen opponent.

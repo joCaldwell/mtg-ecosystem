@@ -1,10 +1,12 @@
 /* The Float panel (FloatPanel) holds the rows; only the parts that differ here. */
 .panel { inline-size: 15rem; min-inline-size: 0; }
+/* Finger-sized steppers leave the names the room they have with a mouse. */
+@media (pointer: coarse) { .panel { inline-size: 17rem; } }
 .keywords { padding: 0 .625rem .375rem; color: var(--game-muted, #b0b0b0); }
-.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: .125rem; }
+.rows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .125rem; }
 .rows > li:hover { background: rgb(255 255 255 / .035); border-radius: var(--game-float-row-radius); }
 .panel[data-read-only] .rows > li:hover { background: none; }
-.name { display: inline-flex; flex: 1; align-items: center; gap: .375rem; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.name { display: inline-flex; flex: 1; align-items: center; gap: .375rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .icon { flex: none; color: var(--game-muted, #b0b0b0); }
 .rows > li[data-zero] [aria-label*=': '] { color: var(--game-muted, #b0b0b0); font-weight: 500; }
 .toggles > button { display: inline-flex; align-items: center; justify-content: center; gap: .25rem; }

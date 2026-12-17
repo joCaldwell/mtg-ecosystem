@@ -232,15 +232,14 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
         .unwrap();
 
     let mut draw = g.fork();
-    exec(&mut draw, "act 0.0");
-    pick_taps(&mut draw, &toks[..3]);
-    exec(&mut draw, "settle");
+    exec(&mut draw, "act 0.0; req; restore; pickc T0,T1,T2; settle");
     check(&draw, "lib 0=3; can_mana 0=n");
 
     let mut ctrs = g.fork();
-    exec(&mut ctrs, "act 0.1");
-    pick_taps(&mut ctrs, &toks);
-    exec(&mut ctrs, "settle");
+    exec(
+        &mut ctrs,
+        "act 0.1; req; restore; pickc T0,T1,T2,T3; settle",
+    );
     check(&ctrs, "ctr 0:+1=3; has_kw 0=trample");
 
     let mut adv = g.fork();

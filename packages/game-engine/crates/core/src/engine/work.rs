@@ -72,8 +72,8 @@ pub struct WorkCache {
     history_replay: Option<Box<HistoryReplay>>,
 }
 /// Replays `Prepared` and `audit.journal` from boundary zero to reconstruct a
-/// viewer's complete `PermittedHistory`, verified against `(history_len,
-/// history_digest, last_view)`. Each Search history unit steps until the next
+/// viewer's complete `PermittedHistory`, verified against the seat's whole
+/// `Knowledge`. Each Search history unit steps until the next
 /// distinct view appears, so a full Search query is O(game length).
 struct HistoryReplay {
     viewer: PlayerId,
@@ -220,15 +220,35 @@ impl HistoryReplay {
         }
         let expected = &txn.state.knowledge.visibility[self.viewer.0 as usize];
         let actual = &self.replay.state.knowledge.visibility[self.viewer.0 as usize];
-        if actual.history_len != expected.history_len
-            || actual.history_digest != expected.history_digest
-            || actual.last_view != expected.last_view
-        {
+        if actual != expected {
             return Err(QueryRejection::Invariant);
         }
         self.verified = true;
         Ok(())
     }
+}
+/// Computes each seat's domain-separated rolling SHA-256 view-history digest on
+/// demand by replaying from `Prepared` and `audit.journal`, verifying each
+/// seat's whole `Knowledge` at the current boundary.
+pub(in crate::engine) fn view_history_sha256(txn: &RulesTxn) -> Result<[String; 4], String> {
+    let mut digests: [String; 4] = Default::default();
+    for (seat, slot) in digests.iter_mut().enumerate() {
+        let viewer = PlayerId(seat as u8);
+        let expected_len = txn.state.knowledge.visibility[seat].history_len;
+        let mut replay = HistoryReplay::new(txn, viewer);
+        let mut digest = String::new();
+        for _ in 0..expected_len {
+            let view = replay
+                .next_view()
+                .map_err(|e| format!("view history replay failed for seat {seat}: {e:?}"))?;
+            digest = visibility::next_history_digest(&digest, &view)?;
+        }
+        replay
+            .finish_and_verify(txn)
+            .map_err(|e| format!("view history verify failed for seat {seat}: {e:?}"))?;
+        *slot = digest;
+    }
+    Ok(digests)
 }
 impl WorkCache {
     fn history_replay(&mut self, game: &RulesTxn, viewer: PlayerId) -> &mut HistoryReplay {

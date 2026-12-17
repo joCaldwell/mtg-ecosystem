@@ -71,6 +71,7 @@ pub(crate) fn attached_host(
 pub(crate) fn lower_damage_subject(
     card: &crate::compose::Card<'_>,
     what: &Subject<'_>,
+    combat_to_opponent: bool,
 ) -> Result<Pred, Failure> {
     match *what {
         Subject::Source => Ok(Pred::source()),
@@ -79,6 +80,13 @@ pub(crate) fn lower_damage_subject(
             if strings(&filter.types).iter().any(|t| t == "creature")
                 && filter.properties.is_none() =>
         {
+            // CR 603.2: the opponent restriction is on the recipient.
+            if combat_to_opponent
+                && present_fields(filter) == ["types"]
+                && strings(&filter.types) == ["creature"]
+            {
+                return lower_type_predicate(filter);
+            }
             // CR 109.5: a creature "you control" deals the damage.
             if filter.control != Some(ast::ObjectFilterControl::You) {
                 return Err(unsupported(
@@ -1118,7 +1126,11 @@ pub(crate) fn lower_filter_for(
     if let Some(all_of) = &filter.all_of {
         match type_alternatives(all_of, "filter") {
             Ok(kinds) => atoms.push(Atom::AnyType { kinds }),
-            Err(error) => atoms.push(color_alternatives(all_of).ok_or(error)?),
+            Err(error) => atoms.push(
+                color_alternatives(all_of)
+                    .or_else(|| type_or_subtype_alternatives(all_of))
+                    .ok_or(error)?,
+            ),
         }
     }
     for kind in listed(&filter.non_types, "non_types")? {
@@ -1172,6 +1184,16 @@ pub(crate) fn lower_filter_for(
         atoms.push(Atom::NotColor { color: color(c) });
     }
     lower_color_cardinality(filter, &mut atoms)?;
+    if let Some(player) = filter.controlled_by.as_deref() {
+        if !matches!(player, ast::PlayerRef::EnchantedPlayer(_)) {
+            return Err(operand("filter", "controlled_by"));
+        }
+        atoms.push(Atom::ControlledBy {
+            player: PlayerExpr::Is {
+                who: kir::Ref::AttachedPlayer,
+            },
+        });
+    }
     if let Some(control) = &filter.control {
         atoms.push(lower_control(control, you)?);
     }
@@ -1198,9 +1220,7 @@ pub(crate) fn lower_filter_for(
         });
     }
     if let Some(defenders) = &filter.attacking {
-        atoms.push(Atom::Attacking {
-            defender: Some(attacked_player(defenders, you)?),
-        });
+        atoms.push(attacked_player(defenders, you)?);
     }
     match filter.non_token {
         None => {}
@@ -1248,28 +1268,84 @@ pub(crate) fn lower_filter_for(
     Ok(Pred(atoms))
 }
 
-/// CR 506.2, 508.1b: "attacking you" or "attacking one of your opponents":
-/// the one attacked player a filter names, from this binding's "you".
-fn attacked_player(
-    defenders: &[ast::CombatDefender],
+/// "a [filter]": exactly one object, with no quantity qualifier.
+pub(crate) fn one_filter(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
+    let ast::ObjectRef::Filter(what) = what else {
+        return None;
+    };
+    match what.as_ref() {
+        ast::ObjectRefFilter {
+            filter,
+            count,
+            up_to: None,
+            group_constraints: None,
+            random: None,
+        } if matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) => Some(filter),
+        _ => None,
+    }
+}
+
+/// CR 508.1b: a single planeswalker with only a controller qualifier.
+pub(crate) fn attacked_planeswalker(
+    what: &ast::ObjectRef,
     you: &PlayerExpr,
-) -> Result<kir::AttackDefenderTest, Failure> {
+    error: impl Fn(&str) -> Failure,
+) -> Result<PlayerExpr, Failure> {
+    let reject = || error("");
+    let filter = one_filter(what).ok_or_else(reject)?;
+    let types = filter.types.as_deref().ok_or_else(reject)?;
+    if types.iter().any(|kind| kind == "battle") {
+        return Err(error(":battle"));
+    }
+    if types != ["planeswalker"]
+        || !matches!(
+            present_fields(filter).as_slice(),
+            ["types"] | ["types", "control"]
+        )
+    {
+        return Err(reject());
+    }
+    match filter.control {
+        None => Ok(PlayerExpr::EachPlayer),
+        Some(ast::ObjectFilterControl::You) => Ok(you.clone()),
+        Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
+            Ok(PlayerExpr::opponents_of(you.clone()))
+        }
+        _ => Err(reject()),
+    }
+}
+
+/// CR 506.2, 508.1b: board and target filters read the same alternatives
+/// relative to the controller of the spell or ability.
+fn attacked_player(defenders: &[ast::CombatDefender], you: &PlayerExpr) -> Result<Atom, Failure> {
+    use ast::CombatDefender::{Object, Player};
     let reject = |detail: &str| operand("filter", format!("attacking:{detail}"));
-    let [ast::CombatDefender::Player(defender)] = defenders else {
-        return Err(reject("defenders"));
+    let (defender, planeswalker_controller) = match defenders {
+        [Player(player)] => (player, None),
+        [Player(player), Object(object)] | [Object(object), Player(player)] => {
+            let controller = attacked_planeswalker(&object.what, you, |suffix| {
+                reject(&format!("object{suffix}"))
+            })?;
+            (player, Some(controller))
+        }
+        _ => return Err(reject("defenders")),
     };
     let who = match &*defender.who {
         ast::PlayerRef::You(_) => you.clone(),
         ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents_of(you.clone()),
+        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
         _ => return Err(reject("player")),
     };
     let test = kir::AttackDefenderTest {
         player: Some(kir::AttackPlayerTest::Player { who }),
-        planeswalker_controller: None,
+        planeswalker_controller,
     };
-    test.filter_readable()
-        .then_some(test)
-        .ok_or_else(|| reject("binding"))
+    if !test.filter_readable() {
+        return Err(reject("binding"));
+    }
+    Ok(Atom::Attacking {
+        defender: Some(test),
+    })
 }
 
 /// CR 201.2, 201.6: "named <name>" and "not named <name>" compare the
@@ -1317,28 +1393,12 @@ fn lower_color_cardinality(
     }
     match filter.monocolored {
         None => {}
-        Some(true) => atoms.push(Atom::AnyOf {
-            alternatives: COLORS
-                .map(|only| {
-                    Pred(
-                        COLORS
-                            .map(|color| {
-                                if color == only {
-                                    Atom::Color { color }
-                                } else {
-                                    Atom::NotColor { color }
-                                }
-                            })
-                            .into(),
-                    )
-                })
-                .into(),
-        }),
+        Some(true) => atoms.push(Atom::monocolored()),
         Some(false) => return Err(operand("filter", "monocolored:false")),
     }
     match filter.multicolored {
         None => {}
-        Some(true) => atoms.push(multicolored()),
+        Some(true) => atoms.push(Atom::multicolored()),
         Some(false) => return Err(operand("filter", "multicolored:false")),
     }
     Ok(())
@@ -1346,30 +1406,51 @@ fn lower_color_cardinality(
 
 const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
-fn multicolored() -> Atom {
-    let alternatives = COLORS
+/// One conjunct containing only a disjunction of at least two alternatives.
+fn single_group(all_of: &[ast::ObjectFilter]) -> Option<&[ast::ObjectFilter]> {
+    let [group] = all_of else { return None };
+    match (only_field(group), group.any_of.as_deref()) {
+        (Some("any_of"), Some(terms @ [_, _, ..])) => Some(terms),
+        _ => None,
+    }
+}
+
+/// CR 205.2b, 205.3: each alternative tests one card type or subtype.
+/// The group's surrounding qualifiers still apply to every alternative.
+fn type_or_subtype_alternatives(all_of: &[ast::ObjectFilter]) -> Option<Atom> {
+    let alternatives = single_group(all_of)?
         .iter()
-        .enumerate()
-        .flat_map(|(index, &first)| {
-            COLORS[index + 1..].iter().map(move |&second| {
-                Pred(vec![
-                    Atom::Color { color: first },
-                    Atom::Color { color: second },
-                ])
-            })
+        .map(|term| {
+            let atom = match only_field(term)? {
+                "types" => {
+                    let [name] = term.types.as_deref()? else {
+                        return None;
+                    };
+                    Atom::Type {
+                        kind: card_kind(name, "filter").ok()?,
+                    }
+                }
+                "subtypes" => {
+                    let [name] = term.subtypes.as_deref()? else {
+                        return None;
+                    };
+                    if name.is_empty() {
+                        return None;
+                    }
+                    Atom::Subtype {
+                        subtype: name.clone(),
+                    }
+                }
+                _ => return None,
+            };
+            Some(Pred(vec![atom]))
         })
-        .collect();
-    Atom::AnyOf { alternatives }
+        .collect::<Option<_>>()?;
+    Some(Atom::AnyOf { alternatives })
 }
 
 fn color_alternatives(all_of: &[ast::ObjectFilter]) -> Option<Atom> {
-    let [group] = all_of else { return None };
-    let (Some("any_of"), Some(alternatives @ [_, _, ..])) =
-        (only_field(group), group.any_of.as_deref())
-    else {
-        return None;
-    };
-    let alternatives = alternatives
+    let alternatives = single_group(all_of)?
         .iter()
         .map(
             |alternative| match (only_field(alternative), alternative.colors.as_deref()) {
@@ -1929,6 +2010,18 @@ pub(crate) fn lower_cost_permanent_filter(filter: &ast::ObjectFilter) -> Result<
     Ok(pred)
 }
 
+/// CR 109.1, 201.5: "other than this" in an ability's own filter is the
+/// same exclusion of its source as "other".
+fn excludes_this(filter: &ast::ObjectFilter) -> bool {
+    matches!(
+        filter.other_than.as_deref(),
+        Some(ast::ObjectFilterOtherThan::ObjectRef(object))
+            if matches!(**object, ast::ObjectRef::This(_))
+                || (matches!(**object, ast::ObjectRef::SelfObject(_))
+                    && !crate::references::in_quoted())
+    )
+}
+
 /// CR 109.5, 201.5: bind a live static predicate, including "other".
 pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
@@ -1939,15 +2032,7 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
     if other == Some(false) {
         return Err(operand("filter", "other:false"));
     }
-    // CR 109.1, 201.5: "other than this" in a static's own filter is the
-    // same exclusion of its source as "other".
-    if matches!(
-        plain.other_than.as_deref(),
-        Some(ast::ObjectFilterOtherThan::ObjectRef(object))
-            if matches!(**object, ast::ObjectRef::This(_))
-                || (matches!(**object, ast::ObjectRef::SelfObject(_))
-                    && !crate::references::in_quoted())
-    ) {
+    if excludes_this(&plain) {
         plain.other_than = None;
         other = Some(true);
     }
@@ -2095,7 +2180,8 @@ fn lower_filter_at(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 28] = [
+const BOARD_FILTER_TERMS: [&str; 29] = [
+    "controlled_by",
     "ring_bearer",
     "cls",
     "name",
@@ -2396,11 +2482,14 @@ pub(crate) fn lower_token_recipe(
                 return crate::compose::keywords::landwalk(kind, k).map(|w| vec![w]);
             }
             if k.keyword == "protection" && crate::compose::keywords::parameters(k) == ["from"] {
-                return crate::compose::keywords::fixed_color_protection(
-                    CardKind::Creature,
-                    k.from.as_deref().unwrap_or_default(),
-                    None,
-                );
+                let p = crate::compose::keywords::protection(k.from.as_deref().unwrap_or_default())
+                    .map_err(|why| {
+                        unsupported("effects.token.keywords", format!("protection:{why}"))
+                    })?;
+                if !p.qualities.is_empty() || p.dynamic.is_some() {
+                    return Err(unsupported("effects.token.keywords", "protection:quality"));
+                }
+                return Ok(p.keywords);
             }
             if !crate::compose::keywords::bare(k) {
                 return Err(unsupported(
@@ -2464,6 +2553,7 @@ pub(crate) fn lower_token_recipe(
         colors,
         power,
         toughness,
+        labels: crate::compose::token_labels(abilities.as_deref().unwrap_or_default()),
         abilities: printed,
     };
     recipe
@@ -2485,7 +2575,7 @@ pub(crate) fn target_occurrence(
     Ok((filter, selection, optional))
 }
 
-fn object_target_occurrence(
+pub(crate) fn object_target_occurrence(
     what: &ast::ObjectRef,
 ) -> Result<(&ast::ObjectFilter, &str, u32, bool), Failure> {
     let ast::ObjectRef::Target(target) = what else {
@@ -2527,7 +2617,7 @@ pub(crate) fn bind_optional_target_group(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     what: &ast::ObjectRef,
-    announced: bool,
+    reads: &TargetReads<'_>,
 ) -> Result<Option<u32>, Failure> {
     let Ok((filter, selection, count, true)) = object_target_occurrence(what) else {
         return Ok(None);
@@ -2538,7 +2628,7 @@ pub(crate) fn bind_optional_target_group(
     if !(2..=7).contains(&count) || !program.targets.is_empty() {
         return Err(operand("target", "up_to"));
     }
-    let (domain, filter) = lower_target_filter(filter, None, announced)?;
+    let (domain, filter) = lower_target_filter(filter, reads)?;
     optional_targets(program, slots, selection, count, domain, filter)?;
     Ok(Some(count))
 }
@@ -2575,16 +2665,25 @@ pub(crate) fn optional_targets(
 /// predicate conjunct, rechecked with the rest at resolution (CR 608.2b).
 /// "Another" (CR 109.2, 201.5) excludes the targeting source; admission
 /// limits it to a permanent's ability with one target occurrence.
-/// `controller` is the player a printed "that player" or "defending
-/// player" resolved to, when the caller has the block account.
 pub(crate) fn lower_target_filter(
     filter: &ast::ObjectFilter,
-    controller: Option<&PlayerExpr>,
-    announced: bool,
+    reads: &TargetReads<'_>,
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
+    let &TargetReads {
+        controller,
+        context,
+        announced,
+        ..
+    } = reads;
     // Check a shared qualifier before projecting any field onto the permanent arm.
     cross_zone_arms(filter)?;
-    const TERMS: [&str; 27] = [
+    const TERMS: [&str; 33] = [
+        "attacking",
+        "chosen_type",
+        "commander",
+        "other_than",
+        "own",
+        "zone",
         "cls",
         "name",
         "not_name",
@@ -2618,6 +2717,13 @@ pub(crate) fn lower_target_filter(
         .find(|field| !TERMS.contains(field))
     {
         return Err(operand("target_filter", field));
+    }
+    if filter
+        .zone
+        .as_deref()
+        .is_some_and(|zone| !battlefield(zone))
+    {
+        return Err(operand("target_filter", "zone"));
     }
     let mut atoms = vec![];
     let mut types = vec![];
@@ -2714,7 +2820,10 @@ pub(crate) fn lower_target_filter(
             atom => atoms.push(atom),
         }
     }
-    let mut properties = target_properties(filter, announced)?;
+    if let Some(defenders) = &filter.attacking {
+        atoms.push(attacked_player(defenders, &PlayerExpr::you(context))?);
+    }
+    let mut properties = target_properties(filter, announced, &reads.measured)?;
     // Stat bounds keep their place at the front of the predicate.
     properties.append(&mut atoms);
     let mut atoms = properties;
@@ -2731,16 +2840,43 @@ pub(crate) fn lower_target_filter(
     if token {
         atoms.push(Atom::Token);
     }
-    atoms.extend(bound);
-    match filter.other {
+    if let Some(chosen) = &filter.chosen_type {
+        let linked = !crate::references::in_quoted();
+        atoms.push(chosen_type_atom(chosen.kind.is_some(), false, linked)?);
+    }
+    // CR 108.3, 903.3d: ownership and the commander designation are each
+    // independent of control. "Target commander" is any player's.
+    match filter.own {
         None => {}
-        Some(true) => atoms.push(Atom::IsNot {
+        Some(ast::ObjectFilterOwn::You) => atoms.push(Atom::OwnedBy {
+            player: PlayerExpr::you(context),
+        }),
+        Some(owner) => {
+            return Err(operand("target_filter", format!("own:{}", owner.as_str())));
+        }
+    }
+    if filter.commander.is_some() {
+        atoms.push(Atom::CommanderOf {
+            player: PlayerExpr::EachPlayer,
+        });
+    }
+    atoms.extend(bound);
+    let other_than_source = match &filter.other_than {
+        None => false,
+        Some(_) if excludes_this(filter) => true,
+        Some(_) => return Err(operand("target_filter", "other_than")),
+    };
+    match filter.other {
+        None if !other_than_source => {}
+        None | Some(true) => atoms.push(Atom::IsNot {
             object: kir::Ref::Source,
         }),
         Some(false) => return Err(operand("target_filter", "other:false")),
     }
     // CR 115.4: an untyped "another target" is a damage recipient.
+    // CR 109.2, 903.3d: an untyped "commander" is a permanent.
     if types.is_empty()
+        && filter.commander.is_none()
         && filter.cls.is_none()
         && filter.subtypes.is_none()
         && filter.all_of.is_none()
@@ -2839,12 +2975,19 @@ fn lower_target_alternatives(
 
 /// CR 601.2c, 608.2b: the same comparison applies at choice and
 /// resolution, including inside an alternative.
-fn target_properties(filter: &ast::ObjectFilter, announced: bool) -> Result<Vec<Atom>, Failure> {
+/// `measured` holds the caller's reading of each comparison, by position.
+fn target_properties(
+    filter: &ast::ObjectFilter,
+    announced: bool,
+    measured: &[Option<Amount>],
+) -> Result<Vec<Atom>, Failure> {
     listed(&filter.properties, "properties")?
         .iter()
-        .map(|property| {
+        .enumerate()
+        .map(|(index, property)| {
             filter_property(property, announced).or_else(|_| {
                 source_stat(&property.comparison.value)
+                    .or_else(|| measured.get(index).cloned().flatten())
                     .ok_or_else(|| operand("target_filter", "properties"))
                     .and_then(|value| measured_property(property, value))
             })
@@ -2859,10 +3002,13 @@ fn target_alternative(filter: &ast::ObjectFilter, announced: bool) -> Result<Pre
         !matches!(
             *field,
             "types"
+                | "non_types"
                 | "status"
                 | "colors"
                 | "subtypes"
                 | "supertypes"
+                | "with_ability"
+                | "without_ability"
                 | "combat_history"
                 | "properties"
         )
@@ -2875,10 +3021,15 @@ fn target_alternative(filter: &ast::ObjectFilter, announced: bool) -> Result<Pre
             kind: card_kind(kind, "target_filter")?,
         });
     }
+    for kind in listed(&filter.non_types, "non_types")? {
+        atoms.push(Atom::NotType {
+            kind: card_kind(kind, "target_filter")?,
+        });
+    }
     for status in listed(&filter.status, "status")? {
         atoms.push(status_atom(status)?);
     }
-    atoms.extend(target_properties(filter, announced)?);
+    atoms.extend(target_properties(filter, announced, &[])?);
     target_characteristic_atoms(filter, &mut atoms)?;
     if let Some(history) = &filter.combat_history {
         atoms.push(combat_history(history, "target_filter")?);
@@ -3140,7 +3291,7 @@ pub(crate) enum TargetRequirement {
     /// A permanent, a spell, or "spell or permanent" (CR 109.2-b): a verb
     /// that reaches the stack as well as the battlefield. The context names
     /// `you` for a "spell you control" arm (CR 109.5).
-    SpellOrPermanent(Context),
+    SpellOrPermanent,
     /// A rule needs a creature. The caller cites that rule.
     Creature,
     /// The compiler currently admits only a creature in this operand.
@@ -3152,12 +3303,63 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent | Self::SpellOrPermanent(_) => None,
+            Self::Permanent | Self::SpellOrPermanent => None,
             Self::Creature => Some("requires_creature"),
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::DamageRecipient => Some("damage_recipient_type"),
         }
     }
+}
+
+/// What a target's description reads outside its own printed terms.
+pub(crate) struct TargetReads<'a> {
+    /// The player a printed "that player" or "defending player" resolved
+    /// to, when the caller has the block account.
+    pub controller: Option<&'a PlayerExpr>,
+    pub context: Context,
+    /// CR 107.3: a printed X is the announced X; no sentence binds it.
+    pub announced: bool,
+    /// The event object's stat each printed comparison names ("that spell's
+    /// mana value"), by the comparison's position.
+    pub measured: Vec<Option<Amount>>,
+}
+
+impl TargetReads<'_> {
+    pub(crate) fn new(context: Context, announced: bool) -> Self {
+        Self {
+            controller: None,
+            context,
+            announced,
+            measured: vec![],
+        }
+    }
+}
+
+/// A printed battlefield, with nothing else said about the zone.
+pub(crate) fn battlefield(zone: &ast::ZoneRef) -> bool {
+    matches!(
+        zone,
+        ast::ZoneRef {
+            zone: ast::Zone::Battlefield,
+            position: None,
+            depth: None,
+            owner: None,
+        }
+    )
+}
+
+/// The zone a target's description prints, once for all of it or the same
+/// way on every alternative ("target Dragon creature card or Ugin
+/// planeswalker card from your graveyard").
+pub(crate) fn target_zone(filter: &ast::ObjectFilter) -> Option<&ast::ZoneRef> {
+    if let Some(zone) = filter.zone.as_deref() {
+        return Some(zone);
+    }
+    let (first, rest) = filter.any_of.as_deref()?.split_first()?;
+    let zone = first.zone.as_deref()?;
+    rest.iter()
+        .all(|other| other.zone.as_deref() == Some(zone))
+        .then_some(zone)
 }
 
 /// CR 601.2c, 608.2b: announce one occurrence with its printed filter and
@@ -3168,12 +3370,11 @@ pub(crate) fn bind_printed_target(
     slots: &mut BTreeMap<String, u32>,
     what: &ast::ObjectRef,
     requirement: TargetRequirement,
-    controller: Option<&PlayerExpr>,
-    announced: bool,
+    reads: &TargetReads<'_>,
 ) -> Result<u32, Failure> {
     let (printed, selection, optional) = target_occurrence(what)?;
-    if let TargetRequirement::SpellOrPermanent(context) = requirement
-        && let Some((domain, filter)) = spell_or_permanent_target(printed, context, controller)?
+    if let TargetRequirement::SpellOrPermanent = requirement
+        && let Some((domain, filter)) = spell_or_permanent_target(printed, reads)?
     {
         if optional {
             return Err(operand("target", "cross_zone:optional"));
@@ -3209,7 +3410,7 @@ pub(crate) fn bind_printed_target(
     // CR 120.3c,e: keep the full printed filter for a damage target that
     // admits planeswalkers. The creature path also reads distinct occurrences.
     let (domain, filter, distinct_from) = if requirement == TargetRequirement::DamageRecipient
-        && let Ok((domain, filter)) = lower_target_filter(printed, controller, announced)
+        && let Ok((domain, filter)) = lower_target_filter(printed, reads)
         && filter.types.contains(&CardKind::Planeswalker)
         && filter
             .types
@@ -3219,7 +3420,7 @@ pub(crate) fn bind_printed_target(
         (domain, filter, None)
     } else {
         let (printed, distinct_from) = other_target_filter(what, slots, printed)?;
-        let (domain, filter) = lower_target_filter(&printed, controller, announced)?;
+        let (domain, filter) = lower_target_filter(&printed, reads)?;
         if !filter.requires_creature()
             && let Some(detail) = requirement.noncreature_rejection()
         {
@@ -3254,13 +3455,12 @@ fn names_battle(filter: &ast::ObjectFilter) -> bool {
 /// cannot silently narrow only that arm.
 fn spell_or_permanent_target(
     printed: &ast::ObjectFilter,
-    context: Context,
-    controller: Option<&PlayerExpr>,
+    reads: &TargetReads<'_>,
 ) -> Result<Option<(TargetDomain, Option<PermanentFilter>)>, Failure> {
     use ast::ObjectFilterCls::Spell;
 
     if printed.cls == Some(Spell) && printed.single_target.is_none() {
-        let atoms = lower_stack_spell_filter(printed, &PlayerExpr::you(context))?.0;
+        let atoms = lower_stack_spell_filter(printed, &PlayerExpr::you(reads.context))?.0;
         return Ok(Some((
             TargetDomain::Stack {
                 classes: vec![StackTargetClass::Spell],
@@ -3273,7 +3473,13 @@ fn spell_or_permanent_target(
     let Some(permanent) = cross_zone_arms(printed)? else {
         return Ok(None);
     };
-    let (domain, filter) = lower_target_filter(permanent, controller, false)?;
+    let (domain, filter) = lower_target_filter(
+        permanent,
+        &TargetReads {
+            controller: reads.controller,
+            ..TargetReads::new(reads.context, false)
+        },
+    )?;
     if domain != TargetDomain::BattlefieldPermanent {
         return Err(operand("target_filter", "cross_zone:permanent_controller"));
     }
@@ -3443,24 +3649,32 @@ pub(crate) fn chosen_cards(
 }
 
 /// CR 601.2c, 608.2b. Bind a graveyard card with the printed ownership
-/// and characteristic restrictions. A printed X is the announced X only
-/// when `announced` holds (no sentence binds X).
+/// and characteristic restrictions.
 pub(crate) fn bind_graveyard_target(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     what: &ast::ObjectRef,
     own_only: bool,
-    announced: bool,
+    reads: &TargetReads<'_>,
 ) -> Result<u32, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let (filter, selection, optional) = target_occurrence(what)?;
     let invalid_filter = || operand("target", "own_graveyard_filter");
-    let zone = filter
-        .zone
-        .as_deref()
+    let zone = target_zone(filter)
         .filter(|z| z.zone == ast::Zone::Graveyard && z.position.is_none() && z.depth.is_none())
         .ok_or_else(invalid_filter)?;
-    if filter.cls != Some(ast::ObjectFilterCls::Card) {
+    let mut printed = filter.clone();
+    // Alternatives that each print "card" and the one zone share both.
+    if printed.zone.take().is_none() {
+        for alternative in printed.any_of.iter_mut().flatten() {
+            if alternative.cls.take() != Some(ast::ObjectFilterCls::Card) {
+                return Err(invalid_filter());
+            }
+            alternative.zone = None;
+        }
+        printed.cls.get_or_insert(ast::ObjectFilterCls::Card);
+    }
+    if printed.cls != Some(ast::ObjectFilterCls::Card) {
         return Err(invalid_filter());
     }
     let foreign = match zone.owner.as_deref() {
@@ -3473,8 +3687,6 @@ pub(crate) fn bind_graveyard_target(
         }),
         _ => return Err(invalid_filter()),
     };
-    let mut printed = filter.clone();
-    printed.zone = None;
     // CR 400.7e: only the account's proved successor can be excluded
     // here. A grant has a separate source scope (CR 113.10).
     let successor = kir::EventObjectRole::ZoneChangeSuccessor;
@@ -3486,39 +3698,34 @@ pub(crate) fn bind_graveyard_target(
     }
     let permanent = printed.permanent.take();
     let requires_multicolored = printed.multicolored.take();
-    // CR 107.3, 202.3, 601.2b-c: the only dynamic property admitted here
-    // is a card's printed mana value at most the spell's announced X.
-    let at_most_x = foreign.is_none() && printed.properties.as_deref().is_some_and(|properties| {
-        matches!(properties, [property] if property.property == ast::PropertyConstraintProperty::ManaValue
-            && property.comparison.op == ast::ComparisonOp::Le
-            && matches!(&*property.comparison.value, ast::Amount::X(_)))
-    });
-    if at_most_x && !announced {
-        return Err(unsupported(
-            "bindings",
-            "bound X in a card mana-value bound",
-        ));
+    // CR 601.2c, 608.2b: the comparisons a permanent target takes. A fixed
+    // one keeps its place among the card's own terms.
+    let compared = target_properties(&printed, reads.announced, &reads.measured)?;
+    let mut measured = compared.into_iter();
+    let mut dynamic = vec![];
+    if let Some(properties) = &mut printed.properties {
+        properties.retain(|property| {
+            let atom = measured.next();
+            let fixed = lower_fixed_property(property).is_ok();
+            dynamic.extend(atom.filter(|_| !fixed));
+            fixed
+        });
+        if properties.is_empty() {
+            printed.properties = None;
+        }
     }
-    if at_most_x {
-        printed.properties = None;
-    }
-    let mut predicate = lower_card_filter(&printed).map_err(|_| invalid_filter())?;
+    let mut predicate = lower_linked_card_filter(&printed)?;
     if exclude_successor {
         predicate.0.push(Atom::IsNot {
             object: Ref::EventObject { role: successor },
         });
     }
-    if at_most_x {
-        predicate.0.push(Atom::ManaValue {
-            cmp: Cmp::AtMost,
-            value: Amount::announced_x(),
-        });
-    }
+    predicate.0.extend(dynamic);
     if let Some(required) = requires_multicolored {
         if !required {
             return Err(invalid_filter());
         }
-        predicate.0.push(multicolored());
+        predicate.0.push(Atom::multicolored());
     }
     if permanent.is_some() {
         predicate.0.push(Atom::permanent_card());
@@ -3839,26 +4046,28 @@ pub(crate) fn lower_x_binding(
 /// CR 208.3, 202.3: "this creature's power", toughness or mana value: the
 /// source's own stat, current or last known.
 fn source_stat(amount: &ast::Amount) -> Option<Amount> {
+    match measured_attribute(amount)? {
+        (ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_), stat) => Some(Amount::StatOf {
+            object: Ref::Source,
+            stat,
+        }),
+        _ => None,
+    }
+}
+
+/// CR 208.3, 202.3: an object's power, toughness or mana value.
+pub(crate) fn measured_attribute(amount: &ast::Amount) -> Option<(&ast::ObjectRef, kir::Stat)> {
     use ast::PropertyConstraintProperty as Property;
     let ast::Amount::Attribute(attribute) = amount else {
         return None;
     };
-    if !matches!(
-        *attribute.of,
-        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
-    ) {
-        return None;
-    }
     let stat = match attribute.attribute {
         Property::Power => kir::Stat::Power,
         Property::Toughness => kir::Stat::Toughness,
         Property::ManaValue => kir::Stat::ManaValue,
         _ => return None,
     };
-    Some(Amount::StatOf {
-        object: Ref::Source,
-        stat,
-    })
+    Some((&attribute.of, stat))
 }
 
 /// CR 119.3, 601.2h, 903.8: a number read from committed history

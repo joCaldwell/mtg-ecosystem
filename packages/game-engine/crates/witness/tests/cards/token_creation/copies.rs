@@ -32,12 +32,43 @@ fn token_copy_exceptions_and_referenced_originals() {
         "use 0 t=1 pay=2,3,4,5,6,7; settle; restore",
         "tok 0:Sol Ring=1; subtypes T0=Soldier; has_type T0=Artifact; pt T0=3/3; no_pt 1=y",
     );
+    // CR 707.8a: the copy enters with its modified back face up.
     run(
+        &[URZA, record!("9b5cf592-8385-4115-b27a-98f42bdf6329")],
+        "0B Urza, Prince of Kroog; 0B Thraben Gargoyle; 0B Island*12",
+        "use 1 pay=2..=7; settle; use 0 t=1 pay=8..=13; settle; restore",
+        "tok 0:Stonewing Antagonizer=1; mv T0=1; pt T0=3/3; subtypes T0=Gargoyle,Horror,Soldier; pt 1=6/4",
+    );
+    // CR 707.8a: a token copy of Clone has only the copied face and cannot transform.
+    let gargoyle = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
+    let cards = [URZA, crate::permanent_copies::CLONE, gargoyle];
+    let board = "0B Urza, Prince of Kroog; 0B Thraben Gargoyle; 0H Clone; 0B Island*16";
+    // CR 202.3b: Clone copied only the back face.
+    run(
+        &cards,
+        board,
+        "use 1 pay=3..=8; settle; play 2 pay=9..=12 prio; choice; pickc 1; settle; restore; use 0 t=2 pay=13..=18; settle; restore",
+        "tok 0:Stonewing Antagonizer=1; mv T0=0",
+    );
+    let g = run(
+        &cards,
+        board,
+        "play 2 pay=3..=6 prio; choice; pickc 1; settle; use 0 t=2 pay=7..=12; settle; use T0 pay=13..=18; settle; restore",
+        "tok 0:Thraben Gargoyle=1; pt T0=3/3",
+    );
+    let view = g.observe_seat(0).view;
+    let token = view.objects.iter().find(|o| o.token.is_some()).unwrap();
+    assert!(token.faces.is_none());
+    let g = run(
         &[URZA, JUGGERNAUT],
         "0B Urza, Prince of Kroog; 0B Darksteel Juggernaut; 0B Island*6",
         "use 0 t=1 pay=2,3,4,5,6,7; settle",
         "tok 0:Darksteel Juggernaut=1; subtypes T0=Juggernaut,Soldier; pt T0=3/3; pt 1=4/4",
     );
+    let view = g.observe_seat(0).view;
+    let copy = view.objects.iter().find(|o| o.token.is_some()).unwrap();
+    let attack = "This creature attacks each combat if able.";
+    assert_eq!(copy.statics[0].text, attack);
     run(
         &[NECRODUALITY, GRAVECRAWLER],
         "0B Necroduality; 0H Gravecrawler; 0B Swamp",

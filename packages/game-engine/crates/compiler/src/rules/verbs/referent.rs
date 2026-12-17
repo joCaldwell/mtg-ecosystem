@@ -81,6 +81,41 @@ pub(super) fn event_members(object: &ast::ObjectRef) -> Result<Option<SetExpr>, 
     Ok(Some(SetExpr::EventMembers { role }))
 }
 
+/// CR 400.7d, 702.51c: "each creature that convoked this spell" or, as the
+/// spell's own permanent enters, "that convoked it". Any other term leaves
+/// the operand to the plain filters.
+pub(super) fn tapped_for(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    let ast::ObjectRef::Each(each) = object else {
+        return None;
+    };
+    let filter = &each.filter;
+    let Some(ast::ObjectRelation::TappedForCost(relation)) = filter.relation.as_deref() else {
+        return None;
+    };
+    let ast::ObjectRelationTappedForCost {
+        period: None,
+        who: None,
+        action: ast::ObjectRelationTappedForCostAction::Convoke,
+        of,
+    } = relation.as_ref()
+    else {
+        return None;
+    };
+    let entered = cx.event_is_source
+        && references::object(of).and_then(|of| of.event_object_role())
+            == Some(kir::EventObjectRole::Entered);
+    let creatures = crate::operands::present_fields(filter).len() == 2
+        && filter
+            .types
+            .as_deref()
+            .is_some_and(|types| types == ["creature"]);
+    (creatures && !references::in_quoted() && (entered || references::names_source(of))).then_some(
+        SetExpr::TappedFor {
+            cost: kir::TapCost::Convoke,
+        },
+    )
+}
+
 /// CR 301.5, 303.4, 608.2c: a battlefield "all"/"each" set whose printed
 /// "attached to it" names the permanent the account resolved the pronoun
 /// to, read as the set is. Any other set lowers unchanged.
@@ -94,7 +129,7 @@ pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Se
         if filter.characteristic_relations.is_some() {
             return super::pilot_board_set(cx, what, None);
         }
-        if filter.controlled_by.is_some() {
+        if super::names_controller(filter) {
             return Ok(SetExpr::battlefield(super::named_board_filter(cx, filter)?));
         }
     }
@@ -497,6 +532,21 @@ pub(super) fn zone_owner(
     references::zone_owner(filter)
         .map(|owner| answer(cx, &owner))
         .transpose()
+}
+
+/// CR 101.4, 608.2c: "each player exiles/returns all ... from their
+/// graveyard": whether the account proves that "their" names each acting
+/// player, so together the players move the matching cards of every
+/// graveyard.
+pub(super) fn each_graveyard(who: &ast::PlayerRef, what: &ast::ObjectRef) -> bool {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    matches!(who, ast::PlayerRef::EachPlayer(_))
+        && matches!(what, ast::ObjectRef::All(set)
+            if set.filter.zone.as_deref().is_some_and(|zone| {
+                zone.zone == ast::Zone::Graveyard && zone.owner.as_deref() == Some(&Owner::Their)
+            }) && references::zone_owner(&set.filter)
+                .zip(references::player_path(who))
+                .is_some_and(|(owner, who)| owner.names_member(&who)))
 }
 
 /// CR 608.2c: prove that the printed zone owner or permanent controller

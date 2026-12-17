@@ -65,9 +65,9 @@ export function commanderDevelopmentPolicy(
       if (card === undefined) return pass();
       const history = view.commanders.find(row => row.oracle_id === commanderId && row.history.owner === viewer);
       if (history === undefined) return fail();
-      const casts = quantity(history.history.command_casts[String(viewer)] ?? '0');
-      if (casts < 0n) return fail();
-      const required = whiteCost(commander.characteristics.mana_cost) + 2n * casts;
+      const tax = quantity(history.next_tax);
+      if (tax < 0n) return fail();
+      const required = whiteCost(commander.characteristics.mana_cost) + tax;
       return white() + BigInt(untappedPlains().length) >= required
         ? pick(c=>c.candidate==='action' && c.action.action==='cast' && c.action.card===card.handle) : pass();
     }

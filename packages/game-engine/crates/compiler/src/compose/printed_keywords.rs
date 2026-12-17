@@ -9,7 +9,7 @@
 //! | no parameter | its name | "Flying", "Prowess", "Myriad" |
 //! | a printed number | name and number | "Bushido 1", "Crew 2" |
 //! | landwalk for one land subtype (CR 702.14a) | "[subtype]walk" | "Mountainwalk" |
-//! | protection from one or two colors (CR 702.16a) | "protection from [color]" | "Protection from black and from red" |
+//! | protection from fixed qualities (CR 702.16a) | "protection from [quality]" | "Protection from black and from red" |
 //! | protection from each color (CR 702.16a, 105.1) | "protection from each color" | "Flying, protection from each color" |
 //! | a mana cost (CR 702.29a, 702.30a, 702.84a, 702.141a) | name and cost | "Cycling {2}", "Echo {1}{G}" |
 //! | ward with one life or discard cost (CR 702.21a, 118.1) | "Ward—[cost]." | "Ward—Pay 3 life.", "Ward—Discard a card." |
@@ -96,6 +96,12 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
         spells(text, &phrases)
     };
     if !spelled {
+        if keywords.iter().any(|k| k.keyword == "protection") {
+            return Err(unsupported(
+                "compose.printed_keywords",
+                "keyword:protection:printed_quality",
+            ));
+        }
         return Err(unsupported(
             "compose.printed_keywords",
             "printed keyword line differs from its keywords",
@@ -214,24 +220,8 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
             }
             format!("affinity for {kind}s")
         }
-        // CR 702.16a, 105.1: protection from each of the five colors.
-        (None, Some(from), None, None)
-            if name == "protection"
-                && matches!(from.as_slice(), [ast::ProtectionScope::AllColors(_)]) =>
-        {
-            "protection from each color".to_owned()
-        }
-        // CR 702.16a: protection from one color, or from two printed as
-        // "from [color] and from [color]".
-        (None, Some(from), None, None) if name == "protection" && matches!(from.len(), 1 | 2) => {
-            let colors = from
-                .iter()
-                .map(|scope| match scope {
-                    ast::ProtectionScope::Color(scope) => Some(scope.color.as_str()),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()?;
-            format!("protection from {}", colors.join(" and from "))
+        (None, Some(from), None, None) if name == "protection" => {
+            keywords::protection(from).ok()?.phrase()
         }
         _ => return None,
     };
@@ -346,7 +336,7 @@ mod tests {
             r#"{"keyword":"enchant","filter":{"cls":"card","types":["creature"]}}|"#,
             r#"{"keyword":"reinforce","amount":1,"cost":[{"cost":"mana","symbols":["W"]}]}|"#,
             r#"{"keyword":"landwalk","filter":{"types":["land"],"supertypes":["legendary"]}}|"#,
-            r#"{"keyword":"protection","from":[{"scope":"color","color":"white"},{"scope":"color","color":"blue"},{"scope":"color","color":"black"}]}|"#,
+            r#"{"keyword":"protection","from":[{"scope":"color","color":"white"},{"scope":"color","color":"blue"},{"scope":"color","color":"black"}]}|protection from white, from blue, and from black"#,
             r#"{"keyword":"protection","from":[{"scope":"everything"}]}|"#,
             r#"{"keyword":"ward","cost":[{"cost":"mana","symbols":["1"]},{"cost":"pay-life","amount":{"amount":"fixed","value":1}}]}|"#,
             r#"{"keyword":"ward","cost":[{"cost":"discard","what":{"ref":"filter","count":{"amount":"fixed","value":2},"filter":{"cls":"card"}}}]}|"#,

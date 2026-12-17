@@ -67,19 +67,24 @@ impl From<bool> for Tri {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attacked {
     Player(PlayerId),
-    Planeswalker,
+    Planeswalker(PlayerId),
     /// CR 506.4c: its planeswalker left combat; it attacks no one.
     Nothing,
 }
 
 impl Attacked {
-    /// CR 506.4c, 508.1b: whether this destination passes `test`, which
-    /// names only an attacked player
-    /// ([`AttackDefenderTest::filter_readable`]). A creature attacking a
-    /// planeswalker is not attacking its controller.
+    /// CR 506.4c, 508.1b: attacking a planeswalker does not attack its
+    /// controller. Only the branch for the actual destination can match.
     pub fn passes(self, test: &AttackDefenderTest, you: PlayerId) -> bool {
-        matches!((self, &test.player), (Self::Player(player), Some(AttackPlayerTest::Player { who }))
-            if player_in(who, Some(player), you))
+        match self {
+            Self::Player(player) => matches!(&test.player, Some(AttackPlayerTest::Player { who })
+                if player_in(who, Some(player), you.into())),
+            Self::Planeswalker(controller) => test
+                .planeswalker_controller
+                .as_ref()
+                .is_some_and(|who| player_in(who, Some(controller), you.into())),
+            Self::Nothing => false,
+        }
     }
 }
 
@@ -97,12 +102,32 @@ pub fn attacking_matches(
     })
 }
 
+/// CR 109.5, 303.4m: player facts available to an object or event test.
+#[derive(Clone, Copy)]
+pub struct PlayerView {
+    pub(crate) you: PlayerId,
+    pub(crate) enchanted_player: Option<PlayerId>,
+}
+
+impl From<PlayerId> for PlayerView {
+    fn from(you: PlayerId) -> Self {
+        Self {
+            you,
+            enchanted_player: None,
+        }
+    }
+}
+
 /// CR 109.5, 102.3, 800.4j: whether `player` is in a player expression
 /// read without an invocation. Each player also matches a turn without an
 /// active player; "you" and "an opponent" need that player.
 /// [`AttackDefenderTest::filter_readable`] admits exactly these forms.
-pub(crate) fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, you: PlayerId) -> bool {
+pub(crate) fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, view: PlayerView) -> bool {
+    let you = view.you;
     match expr {
+        PlayerExpr::Is {
+            who: Ref::AttachedPlayer,
+        } => player.is_some() && player == view.enchanted_player,
         PlayerExpr::EachPlayer => true,
         expr if expr.is_opponents_of_you() => player.is_some_and(|p| p != you),
         PlayerExpr::Is {
@@ -258,7 +283,7 @@ pub(crate) fn matches_permanent_filter_with_source<E>(
                     Some(is_source),
                 ) => (!is_source).into(),
                 (Atom::History { .. }, _) => Tri::Unknown,
-                _ => matches_atom(object, you, atom),
+                _ => matches_atom(object, you.into(), atom),
             })
         })?);
     }
@@ -279,8 +304,14 @@ pub(crate) fn matches_permanent_filter_with_source<E>(
 }
 
 /// The players a kernel predicate may name without reading an invocation.
-fn controlled_by(object: &impl ObjectFacts, you: PlayerId, player: &PlayerExpr) -> Tri {
+fn controlled_by(object: &impl ObjectFacts, view: PlayerView, player: &PlayerExpr) -> Tri {
+    let you = view.you;
     match player {
+        PlayerExpr::Is {
+            who: Ref::AttachedPlayer,
+        } => view
+            .enchanted_player
+            .map_or(Tri::Unknown, |p| (object.controller() == p).into()),
         PlayerExpr::Is {
             who: Ref::Controller { .. },
         } => (object.controller() == you).into(),
@@ -312,7 +343,8 @@ fn compare_quantities(actual: &Quantity, cmp: Cmp, value: &Quantity) -> bool {
 /// object's current structural ones (CR 205, 613.1d), colors its current
 /// colors (CR 613.1e), power, toughness and keywords fully derived
 /// (CR 613.1f, 613.4). An operand this reader cannot evaluate is `Unknown`.
-pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tri {
+pub fn matches_atom(object: &impl ObjectFacts, view: PlayerView, atom: &Atom) -> Tri {
+    let you = view.you;
     match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -341,7 +373,7 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         Atom::NotNamed { name } => object.names().map_or(Tri::Unknown, |names| {
             (!names.contains(&name.as_str())).into()
         }),
-        Atom::ControlledBy { player } => controlled_by(object, you, player),
+        Atom::ControlledBy { player } => controlled_by(object, view, player),
         Atom::CommanderOf { player } if player.is_you() => object.commander_for(Some(you)),
         Atom::CommanderOf {
             player: PlayerExpr::EachPlayer,
@@ -402,7 +434,7 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         | Atom::ChosenValue { .. }
         | Atom::History { .. } => Tri::Unknown,
         Atom::AnyOf { alternatives } => match_alternatives(alternatives, &|atom| {
-            Ok::<_, Infallible>(matches_atom(object, you, atom))
+            Ok::<_, Infallible>(matches_atom(object, view, atom))
         })
         .unwrap_or_else(|never| match never {}),
     }
@@ -412,7 +444,7 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
 /// predicate, relative to `you`. Zone membership is the caller's question.
 pub fn matches_pred(object: &impl ObjectFacts, you: PlayerId, pred: &Pred) -> Tri {
     match_pred(pred, &|atom| {
-        Ok::<_, Infallible>(matches_atom(object, you, atom))
+        Ok::<_, Infallible>(matches_atom(object, you.into(), atom))
     })
     .unwrap_or_else(|never| match never {})
 }
@@ -450,6 +482,49 @@ pub fn matches_battlefield_pred(object: &impl ObjectFacts, you: PlayerId, pred: 
         return Tri::Unknown;
     }
     matches_pred(object, you, pred)
+}
+
+/// CR 903.4f, 702.124c: no commander has undefined identity. Partners
+/// contribute the union, which can itself be empty.
+pub(crate) fn commander_colors<'a>(
+    histories: impl Iterator<Item = &'a crate::CommanderHistory>,
+    player: PlayerId,
+) -> Option<std::collections::BTreeSet<mtg_contracts::Color>> {
+    let mut owned = histories.filter(|c| c.owner == player).peekable();
+    owned.peek()?;
+    Some(
+        owned
+            .flat_map(|c| c.color_identity.iter().copied())
+            .collect(),
+    )
+}
+
+/// CR 106.1a, 608.2h: all colors present after layer 5, once each.
+/// The player's current set remains readable after sacrificing the source.
+pub(crate) fn mana_among(
+    objects: impl Iterator<Item = impl ObjectFacts>,
+    player: PlayerId,
+    set: &mtg_contracts::kir::SetExpr,
+) -> Option<mtg_contracts::ManaProduction> {
+    let mtg_contracts::kir::SetExpr::Matching {
+        zone: ZoneExpr::Battlefield,
+        filter,
+    } = set
+    else {
+        return None;
+    };
+    let mut colors = std::collections::BTreeSet::new();
+    for object in objects {
+        match matches_battlefield_pred(&object, player, filter) {
+            Tri::Yes => colors.extend(object.current()?.colors.iter().copied()),
+            Tri::No => (),
+            Tri::Unknown => return None,
+        }
+    }
+    colors.remove(&mtg_contracts::Color::C);
+    Some(mtg_contracts::ManaProduction::Fixed {
+        symbols: colors.into_iter().collect(),
+    })
 }
 
 /// CR 608.2h: whether an object belongs to a kernel zone set.
@@ -765,7 +840,9 @@ impl ObjectFacts for InView<'_> {
                 .find(|attack| attack.attacker == self.object.handle)
                 .map(|attack| match attack {
                     attack if attack.defender_removed => Attacked::Nothing,
-                    attack if attack.planeswalker.is_some() => Attacked::Planeswalker,
+                    attack if attack.planeswalker.is_some() => {
+                        Attacked::Planeswalker(attack.defender)
+                    }
                     attack => Attacked::Player(attack.defender),
                 }),
         )

@@ -72,6 +72,27 @@ fn commit_rule_effects(
 /// first players (CR 611.2c), so the compiler admits only sets no game
 /// event can grow (`compiler/src/rules/verbs/install.rs`), where reading
 /// them once equals reading them live.
+fn installed_players(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    task: Option<&Task>,
+    player: &mtg_contracts::kir::PlayerExpr,
+) -> Result<Option<Vec<PlayerId>>, String> {
+    let denoted = match control::denoted_players_in_frame(txn, frame, task, player)? {
+        mtg_contracts::kir::Resolved::Present(players) => players,
+        mtg_contracts::kir::Resolved::Absent(_) => vec![],
+    };
+    let players: Vec<PlayerId> = txn
+        .state
+        .rules
+        .original_seating
+        .iter()
+        .copied()
+        .filter(|player| denoted.contains(player) && txn.is_live(*player))
+        .collect();
+    Ok((!players.is_empty()).then_some(players))
+}
+
 fn installed_rule_kinds(
     txn: &RulesTxn,
     frame: &Resolving,
@@ -80,21 +101,27 @@ fn installed_rule_kinds(
 ) -> Result<Vec<ResolvedEffectKind>, String> {
     let kind = match rule {
         InstallableRule::Player(PlayerRestriction { player, action }) => {
-            let denoted = match control::denoted_players_in_frame(txn, frame, task, player)? {
-                mtg_contracts::kir::Resolved::Present(players) => players,
-                mtg_contracts::kir::Resolved::Absent(_) => vec![],
-            };
-            let players: Vec<PlayerId> = txn
-                .state
-                .rules
-                .original_seating
-                .iter()
-                .copied()
-                .filter(|player| denoted.contains(player) && txn.is_live(*player))
-                .collect();
-            (!players.is_empty()).then_some(ResolvedEffectKind::PlayerRestriction {
-                players,
-                action: action.clone(),
+            installed_players(txn, frame, task, player)?.map(|players| {
+                ResolvedEffectKind::PlayerRestriction {
+                    players,
+                    action: action.clone(),
+                }
+            })
+        }
+        InstallableRule::PlayerKeywords { player, keywords } => {
+            installed_players(txn, frame, task, player)?.map(|players| {
+                ResolvedEffectKind::PlayerKeywords {
+                    players,
+                    keywords: keywords.clone(),
+                }
+            })
+        }
+        InstallableRule::MaximumHandSize { player, change } => {
+            installed_players(txn, frame, task, player)?.map(|players| {
+                ResolvedEffectKind::MaximumHandSize {
+                    players,
+                    change: change.clone(),
+                }
             })
         }
         InstallableRule::DamageCantBePrevented { event } => {

@@ -358,13 +358,19 @@ fn intrinsic_protection_keys(
     {
         return Ok(vec![]);
     }
-    let mut keys: Vec<_> = txn
-        .effective_protection_colors(object)?
+    let held = attachments::current_abilities(txn, object, None)?;
+    let mut keys: Vec<_> = held
+        .keywords
+        .into_iter()
+        .filter_map(KeywordAbility::fixed_protection_color)
         .map(|color| EffectKey::IntrinsicProtectionFromColor {
             source: object,
             color,
         })
         .collect();
+    if !held.qualities.is_empty() {
+        keys.push(EffectKey::IntrinsicProtectionFromQuality { source: object });
+    }
     if txn.printed_protection_from_everything(object)? {
         keys.push(EffectKey::IntrinsicProtectionFromEverything { source: object });
     }
@@ -406,8 +412,31 @@ fn damage_application(
             // CR 615, 702.16e: the protector as it prevented the damage is
             // kept, so a later read never asks the recipient as it is now.
             qualification = Some(Box::new(DamageReplacementQualification {
+                quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source: txn.damage_source_appearance(d)?,
+            }));
+            (Quantity::zero(), d.amount.clone())
+        }
+        EffectKey::IntrinsicProtectionFromQuality { source } => {
+            if d.recipient != (DamageRecipient::Permanent { object: *source })
+                || !txn
+                    .current(*source)
+                    .is_ok_and(|o| o.present_on_battlefield())
+            {
+                return Err("wrong quality protection recipient".into());
+            }
+            // CR 702.16e,g: multiple matching qualities prevent the same damage.
+            let damage_source = txn.damage_source_appearance(d)?;
+            let quality = attachments::current_abilities(txn, *source, None)?
+                .qualities
+                .into_iter()
+                .find(|q| q.matches_characteristics(&damage_source.characteristics) == Some(true))
+                .ok_or("damage source outside protection qualities")?;
+            qualification = Some(Box::new(DamageReplacementQualification {
+                quality: Some(quality),
+                effect_source: txn.object_before(*source)?,
+                damage_source,
             }));
             (Quantity::zero(), d.amount.clone())
         }
@@ -427,6 +456,7 @@ fn damage_application(
                 return Err("damage source outside fixed-color protection".into());
             }
             qualification = Some(Box::new(DamageReplacementQualification {
+                quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source,
             }));
@@ -445,6 +475,7 @@ fn damage_application(
                     txn.resolved_prevention_application(tx, d, effect)?
                 }
 
+                kind if kind.protects_player(&d.recipient) => (Quantity::zero(), d.amount.clone()),
                 _ => return Err("resolved effect not applicable".into()),
             }
         }
@@ -458,6 +489,7 @@ fn damage_application(
                 return Err("wrong shield counter recipient".into());
             }
             qualification = Some(Box::new(DamageReplacementQualification {
+                quality: None,
                 effect_source: txn.object_before(*object)?,
                 damage_source: txn.damage_source_appearance(d)?,
             }));
@@ -471,6 +503,7 @@ fn damage_application(
         }
         EffectKey::StaticAbility { source, ability } => {
             qualification = Some(Box::new(DamageReplacementQualification {
+                quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source: txn.damage_source_appearance(d)?,
             }));
@@ -760,6 +793,8 @@ fn apply_effect_event(
                 (
                     kernel!(InstallRule { rule, until } @ source_block),
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
+                    | ResolvedEffectKind::PlayerKeywords { .. }
+                    | ResolvedEffectKind::MaximumHandSize { .. }
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
                     | ResolvedEffectKind::ActivationProhibition { .. }
                     | ResolvedEffectKind::UntapSkip { .. }

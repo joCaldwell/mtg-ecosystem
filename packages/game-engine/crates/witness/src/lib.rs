@@ -10,7 +10,9 @@ use mtg_contracts::{
     kir::{Tiers, definition_tiers},
 };
 use mtg_contracts::{HybridOutcome, HybridPayment};
-use mtg_core::testkit::{Board, Candidate, Decision, FixtureCatalog, Rules, Space};
+use mtg_core::testkit::{
+    Board, Candidate, Decision, FixtureCatalog, PreparedCatalog, Rules, Space,
+};
 pub use scenario::{check, exec, reject_forged, run, run_cases, setup};
 use std::{
     collections::HashMap,
@@ -80,9 +82,7 @@ pub fn lower_tiers(raw: &str, expected: Tiers) -> Definition {
     definition
 }
 
-/// Merge `definitions` into the frozen witness catalog, replacing duplicate oracle IDs.
-#[track_caller]
-pub fn catalog_defs(definitions: impl IntoIterator<Item = Definition>) -> Catalog {
+fn merge_witness_defs(definitions: impl IntoIterator<Item = Definition>) -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for definition in definitions {
         catalog
@@ -93,20 +93,52 @@ pub fn catalog_defs(definitions: impl IntoIterator<Item = Definition>) -> Catalo
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    catalog
+}
+
+/// Merge `definitions` into the frozen witness catalog, replacing duplicate oracle IDs.
+#[track_caller]
+pub fn catalog_defs(definitions: impl IntoIterator<Item = Definition>) -> Catalog {
+    let catalog = merge_witness_defs(definitions);
     catalog.validate().unwrap();
     catalog
+}
+
+/// Build a validated, digested witness catalog adding frozen `raws`, memoized per process.
+#[track_caller]
+pub(crate) fn prepared_catalog(raws: &[&str], executes_only: bool) -> PreparedCatalog {
+    type Cache = Mutex<HashMap<(bool, Vec<String>), PreparedCatalog>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let key = (
+        executes_only,
+        raws.iter().map(|s| (*s).to_owned()).collect(),
+    );
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().unwrap().get(&key) {
+        return hit.clone();
+    }
+    let defs = raws.iter().map(|raw| {
+        if executes_only {
+            lower_tiers(raw, Tiers::EXECUTES)
+        } else {
+            lower(raw)
+        }
+    });
+    let built = PreparedCatalog::new(merge_witness_defs(defs));
+    cache.lock().unwrap().insert(key, built.clone());
+    built
 }
 
 /// Build a witness catalog adding lowered frozen `raws`.
 #[track_caller]
 pub fn catalog(raws: &[&str]) -> Catalog {
-    catalog_defs(raws.iter().map(|raw| lower(raw)))
+    prepared_catalog(raws, false).catalog().clone()
 }
 
 /// Build a witness catalog adding frozen `raws`, each verified at `Tiers::EXECUTES`.
 #[track_caller]
 pub fn catalog_executes(raws: &[&str]) -> Catalog {
-    catalog_defs(raws.iter().map(|raw| lower_tiers(raw, Tiers::EXECUTES)))
+    prepared_catalog(raws, true).catalog().clone()
 }
 
 /// Start a precombat-main witness `Board` whose catalog merges `definitions`.

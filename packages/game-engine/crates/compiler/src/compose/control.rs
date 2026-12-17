@@ -237,7 +237,7 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
 /// sentences are read where the static's account certified them.
 pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Peeled<'e>, Failure> {
     let (effects, repeat) = repeat_tail(effects, root)?;
-    if crate::rules::reveal::top_card_pair(effects) {
+    if crate::rules::reveal::top_card_pair(effects) || crate::rules::reveal::until_asks(effects) {
         direct_sentences(effects)?;
         return Ok(Peeled {
             sentences: crate::references::copied_sentences(effects, effects.to_vec()),
@@ -1027,28 +1027,47 @@ fn instead(replacement: &ast::EffectSelfReplacement) -> Result<Instead<'_>, Fail
     })
 }
 
+/// The referent an account row answers with.
+fn referent(entry: &RefEntry) -> Option<&ResolvedRef> {
+    match entry {
+        RefEntry::Ref(row) => Some(&row.r#ref),
+        RefEntry::Derived(row) => Some(&row.derived.of),
+        RefEntry::Evaluated(_) => None,
+    }
+}
+
+/// CR 608.2c, 614.15: whether a row whose path `from` accepts names the
+/// result of a step inside `half`.
+fn names_result_of(refs: &[RefEntry], half: &str, from: impl Fn(&str) -> bool) -> bool {
+    refs.iter().any(|entry| {
+        from(resolution::entry_path(entry))
+            && matches!(referent(entry), Some(ResolvedRef::StepResult(result))
+                if result.step.starts_with(half))
+    })
+}
+
 /// CR 601.2c, 608.2c, 614.15: whether every referent the account answers
 /// for the alternatives of the self-replacement at `base` is one the
 /// original names too, so the alternative announces and binds nothing new.
 /// The source, a controller, an attached host and the trigger event's
 /// object or player are fixed by the block. A target, step result, bound
-/// value, linked result or announced X must be the original's own, and no
-/// alternative names a result of either branch: only one of them happens,
-/// and a branch of several steps numbers its own (`wrap_renumbers_reads`).
-/// An evaluated selection is chosen as the alternative resolves.
-fn names_only_the_originals(refs: &[RefEntry], base: &str) -> bool {
+/// value, linked result or announced X must be the original's own, except a
+/// value the alternative itself binds ("each opponent and each creature they
+/// control"). No alternative names a result of the original or the
+/// condition: only one branch happens. It may name its own ("search ..., put
+/// them onto the battlefield") when `reads_no_step`: none of its lowered
+/// instructions still reads a step by index, which a branch numbers for
+/// itself (`wrap_renumbers_reads`). An evaluated selection is chosen as the
+/// alternative resolves.
+fn names_only_the_originals(refs: &[RefEntry], base: &str, reads_no_step: bool) -> bool {
     let named = |prefix: String| {
         refs.iter()
             .filter(move |entry| resolution::entry_path(entry).starts_with(&prefix))
-            .filter_map(|entry| match entry {
-                RefEntry::Ref(row) => Some(row.r#ref.as_ref()),
-                RefEntry::Derived(row) => Some(row.derived.of.as_ref()),
-                RefEntry::Evaluated(_) => None,
-            })
+            .filter_map(referent)
     };
     let original: Vec<&ResolvedRef> = named(format!("{base}/original/")).collect();
-    let inside = format!("{base}/");
-    named(format!("{base}/instead/")).all(|referent| match referent {
+    let (inside, own) = (format!("{base}/"), format!("{base}/instead/"));
+    named(own.clone()).all(|referent| match referent {
         ResolvedRef::Source(_)
         | ResolvedRef::Controller(_)
         | ResolvedRef::AttachedTo(_)
@@ -1056,7 +1075,10 @@ fn names_only_the_originals(refs: &[RefEntry], base: &str) -> bool {
         | ResolvedRef::EventMembers(_)
         | ResolvedRef::SourceSuccessor(_)
         | ResolvedRef::EventPlayer(_) => true,
-        ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => false,
+        ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => {
+            reads_no_step && result.step.starts_with(&own)
+        }
+        ResolvedRef::BoundVar(var) if var.id.starts_with(&own) => true,
         ResolvedRef::Target(_)
         | ResolvedRef::SpellTarget(_)
         | ResolvedRef::StepResult(_)
@@ -1131,8 +1153,22 @@ impl Site<'_> {
             let base = path
                 .strip_suffix("/condition")
                 .ok_or_else(|| invalid("compose.control", "self-replacement path"))?;
-            if !names_only_the_originals(self.resolution.block_refs(self.index)?, base) {
+            // Unknown reads are not proof of none.
+            let reads_no_step =
+                |half: &Node| kir::step_reads(half).is_some_and(|reads| reads.is_empty());
+            let refs = self.resolution.block_refs(self.index)?;
+            let first = format!("{base}/original/");
+            if !names_only_the_originals(refs, base, reads_no_step(&replacement))
+                || names_result_of(refs, &first, |at| at.starts_with(&first))
+                    && !reads_no_step(&original)
+            {
                 return reject("self_replacement_binding");
+            }
+            // Only one half happens, so nothing after it can name either's
+            // result.
+            let whole = format!("{base}/");
+            if names_result_of(refs, &whole, |at| !at.starts_with(&whole)) {
+                return reject("self_replacement_read");
             }
             let own = OwnRead {
                 moved_before,
@@ -1182,25 +1218,13 @@ impl Site<'_> {
             // and `self_replacement_read` keeps any later step from reading
             // either.
             // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-            let chosen = optional(PlayerExpr::you(self.context), Box::new(replacement))?;
-            // A hidden-card selection folds its may into the selection
-            // (CR 402.3), which records no decision to fall back on.
-            if !kir::records_decision(&chosen) {
-                return reject("instead_choice_selection");
-            }
-            let declined = Node::If {
-                condition: Cond::Not {
-                    condition: Box::new(Cond::Decision {
-                        step: 0,
-                        is: kir::StepDecision::Accepted,
-                    }),
-                },
-                then: Box::new(original.clone()),
-                otherwise: None,
-            };
             return Ok(Node::If {
                 condition,
-                then: Box::new(Node::Seq(vec![chosen, declined])),
+                then: Box::new(optional_or(
+                    PlayerExpr::you(self.context),
+                    replacement,
+                    original.clone(),
+                )?),
                 otherwise: Some(Box::new(original)),
             });
         }
@@ -1300,15 +1324,19 @@ impl Site<'_> {
                 }
             }
             // CR 118.12a: the named player's refusal applies the body.
-            Kind::UnlessPays { path, condition } => Node::UnlessPays {
-                payer: self.payer(path, &condition.who, &node, targets)?,
-                payment: self.condition_payment(
+            Kind::UnlessPays { path, condition } => {
+                let payer = self.payer(path, &condition.who, &node, targets)?;
+                let payment = self.condition_payment(
                     condition,
                     path.strip_suffix("/condition")
                         .and_then(crate::references::payment_x),
-                )?,
-                node,
-            },
+                )?;
+                with_decider(self.vars, payer, |payer| Node::UnlessPays {
+                    payer,
+                    payment,
+                    node,
+                })
+            }
             Kind::Condition {
                 path,
                 condition,
@@ -1426,26 +1454,27 @@ impl Site<'_> {
     ) -> Result<PlayerExpr, Failure> {
         let who = format!("{path}/who");
         let implicit = format!("{path}/cost/0/payer");
-        // The printed payer is an evaluated selection of the
-        // controller of a separately bound target. Keep both references
-        // tied to the counter's own target (CR 118.12a, 608.2h): the
-        // account's slot announcing the program target's selection, which
-        // a mode's occurrence numbers past earlier ones (CR 700.2d).
-        if let Node::Do(Verb::Counter {
-            what: object @ Ref::Target { slot },
-        }) = node
-            && matches!(player, ast::PlayerRef::Controller(_))
-            && let Some(account) = targets
-                .get(*slot as usize)
-                .and_then(|target| crate::references::slot_of_selection(&target.selection_id))
-            && self
-                .resolution
-                .binds_target_player_selection(self.index, &who, &implicit, account)?
-        {
-            return Ok(PlayerExpr::ControllerOf { object: *object });
-        }
         let payer = self.player(&who)?;
         self.implicit_payer(&who, &implicit, &payer)?;
+        // CR 700.2d: the account numbers a mode's target past earlier
+        // occurrences. Translate only the counter's own target.
+        if let PlayerExpr::ControllerOf {
+            object: Ref::Target { slot: account },
+        } = payer
+            && matches!(player, ast::PlayerRef::Controller(_))
+            && let Node::Do(Verb::Counter {
+                what: object @ Ref::Target { slot },
+            }) = node
+        {
+            if targets
+                .get(*slot as usize)
+                .and_then(|target| crate::references::slot_of_selection(&target.selection_id))
+                != Some(i64::from(account))
+            {
+                return reject("payer_disagrees");
+            }
+            return Ok(PlayerExpr::ControllerOf { object: *object });
+        }
         Ok(payer)
     }
 
@@ -3017,6 +3046,56 @@ fn conditional_step(node: &Node) -> bool {
     }
 }
 
+/// CR 118.12: the fallback runs on either a decline or an impossible choice.
+pub(super) fn optional_or(
+    chooser: PlayerExpr,
+    action: Node,
+    fallback: Node,
+) -> Result<Node, Failure> {
+    let chosen = optional(chooser, Box::new(action))?;
+    // A hidden-card selection can fold its may into the selection (CR 402.3).
+    if !kir::records_decision(&chosen) {
+        return reject("instead_choice_selection");
+    }
+    let declined = Node::If {
+        condition: Cond::Not {
+            condition: Box::new(Cond::Decision {
+                step: 0,
+                is: kir::StepDecision::Accepted,
+            }),
+        },
+        then: Box::new(fallback),
+        otherwise: None,
+    };
+    Ok(Node::Seq(vec![chosen, declined]))
+}
+
+/// CR 608.2h, 605.3a: measure the event object's controller once,
+/// before asking or activating mana abilities. The task saves the member.
+pub(crate) fn with_decider(
+    vars: &VarIds,
+    player: PlayerExpr,
+    body: impl FnOnce(PlayerExpr) -> Node,
+) -> Node {
+    if !matches!(
+        player,
+        PlayerExpr::ControllerOf {
+            object: Ref::EventObject { .. }
+        }
+    ) {
+        return body(player);
+    }
+    let member = vars.bind();
+    let var = member.id();
+    Node::ForEach {
+        var,
+        over: kir::Domain::Players { players: player },
+        body: Box::new(body(PlayerExpr::Is {
+            who: Ref::BoundVar { id: var },
+        })),
+    }
+}
+
 /// CR 608.2d: `chooser`'s optional `node`, or the one choice of hidden
 /// cards that folds the may into its selection. The one rule for a printed
 /// "may": peeled sentence control and the card moves it doesn't reach.
@@ -3237,6 +3316,7 @@ mod tests {
             r#"1|{"path":"$B/instead/0/what","ref":{"ref":"target","slot":0}}"#,
             r#"1|{"path":"$B/instead/0/what","ref":{"ref":"source"}},{"path":"$B/instead/1/what","evaluated":"selection"},{"path":"$B/instead/1/to","ref":{"ref":"step-result","step":"/effects/0/steps/0","role":"objects"}}"#,
             r#"1|{"path":"$B/condition/what","ref":{"ref":"target","slot":1}}"#,
+            r#"1|{"path":"$B/instead/0/to/refs/1/controlledBy","ref":{"ref":"bound-var","id":"$B/instead/0/to/refs/0"}}"#,
             r#"0|{"path":"$B/instead/0/what","ref":{"ref":"target","slot":1}}"#,
             r#"0|{"path":"$B/instead/0/to","derived":{"relation":"owner","of":{"ref":"target","slot":1}}}"#,
             r#"0|{"path":"$B/instead/0/what","ref":{"ref":"step-result","step":"/effects/0/steps/2","role":"objects"}}"#,
@@ -3245,7 +3325,10 @@ mod tests {
             let (ok, ex) = row.split_once('|').unwrap();
             let rs: Vec<RefEntry> =
                 serde_json::from_str(&format!("[{orig},{ex}]").replace("$B", base)).unwrap();
-            assert!(names_only_the_originals(&rs, base) == (ok == "1"), "{ex}");
+            assert!(
+                names_only_the_originals(&rs, base, true) == (ok == "1"),
+                "{ex}"
+            );
         }
 
         let mut s = json!({"conditionKind":"unless","condition":{"condition":"pays","who":{"player":"you"},"cost":[{"cost":"mana","symbols":["1"]}]},"steps":[{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1}}]});

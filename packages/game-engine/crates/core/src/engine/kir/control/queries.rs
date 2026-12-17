@@ -325,6 +325,14 @@ fn kernel_root(txn: &RulesTxn) -> Result<&Resolving, String> {
 }
 
 fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), String> {
+    node_at_path(txn, task.path())
+}
+
+/// Read an instruction or one of its ancestors without cloning task bindings.
+pub(super) fn node_at_path<'txn>(
+    txn: &'txn RulesTxn,
+    path: &[u32],
+) -> Result<(&'txn Node, u32), String> {
     let frame = txn.kernel_root()?;
     let Some(Instruction::Kernel { node, source_block }) = txn
         .program_for(txn.entry(frame.stack_id)?)?
@@ -333,9 +341,7 @@ fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), 
     else {
         return Err("missing kernel instruction".into());
     };
-    let node = node
-        .at(&task.path)
-        .ok_or("invalid kernel continuation address")?;
+    let node = node.at(path).ok_or("invalid kernel continuation address")?;
     Ok((node, *source_block))
 }
 
@@ -571,8 +577,7 @@ fn revealed_objects(
     // CR 608.2c-d: an enclosing choice's value, and CR 607.2d, 113.7a: the
     // source's linked choice, as last known once the source has left.
     let bound = bound_values(task, filter)?;
-    let linked = bound.with_source_choice(None);
-    let filter = if linked == bound {
+    let filter = if !bound.reads_source_type() {
         bound
     } else {
         let chosen = txn
@@ -707,17 +712,22 @@ fn saved_member_tasks(
 
 /// CR 120.3, 608.2h: the task for an object-distributed action has the
 /// leaf's address and no member; its members each deal their own damage
-/// in the one event.
+/// in the one event. A direct sequence's step may be the owner return
+/// (CR 608.2c, 110.2a); every other such action is the whole instruction.
 fn object_action_scope<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
 ) -> Result<Option<(u32, &'txn SetExpr)>, String> {
-    if task.path.first() != Some(&0) {
-        return Ok(None);
-    }
     let mut root = task.clone();
     root.path.clear();
     Ok(match txn.node_at(&root)?.0 {
+        Node::Seq(steps) => match task.path.as_slice() {
+            [index, 0] => steps
+                .get(*index as usize)
+                .and_then(Node::returned_to_owners),
+            _ => None,
+        },
+        _ if task.path.first() != Some(&0) => None,
         Node::ForEach {
             var,
             over: Domain::Objects { set },
@@ -944,6 +954,9 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         })
     ) {
         return txn.move_request(task);
+    }
+    if let Stage::Order { remaining, .. } = &task.stage {
+        return in_turn::request(txn, remaining);
     }
     let Some(player) = task.chooser().filter(|p| txn.is_live(*p)) else {
         return Ok(None);
@@ -1177,7 +1190,11 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         return Ok(Some(
             txn.pick(
                 player,
-                Reason::ChooseInspected,
+                if txn.node_at(task)?.0.pile_partition().is_some() {
+                    Reason::SeparatePiles
+                } else {
+                    Reason::ChooseInspected
+                },
                 offered
                     .into_iter()
                     .map(|object| Candidate::Object { object })
@@ -1187,14 +1204,13 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             ),
         ));
     }
-    if let Some((_, remaining, minimum, maximum)) = task.object_pick(txn.node_at(task)?.0) {
-        let candidates: Vec<_> = remaining
-            .iter()
-            .copied()
-            .filter(|object| txn.current(*object).is_ok())
+    if let Some((_, remaining, minimum, maximum)) = task.object_pick() {
+        let (objects, minimum, maximum) =
+            offered_pick(txn, task, txn.node_at(task)?.0, remaining, minimum, maximum)?;
+        let candidates: Vec<_> = objects
+            .into_iter()
             .map(|object| Candidate::Object { object })
             .collect();
-        let maximum = maximum.min(candidates.len());
         let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
         return Ok(if candidates.is_empty() {
             None
@@ -1207,7 +1223,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                     Reason::ResolveEntityChoice
                 },
                 candidates,
-                bound(minimum.min(maximum))?,
+                bound(minimum)?,
                 bound(maximum)?,
             ))
         });
@@ -1217,6 +1233,33 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         Reason::OptionalEffect,
         &[Flag::Accept, Flag::Decline],
     )))
+}
+
+/// CR 608.2d, 609.3, 800.4a: keep the original order and exclude
+/// newly eligible objects. Only surviving legal choices count toward bounds.
+pub(super) fn offered_pick(
+    txn: &RulesTxn,
+    task: &Task,
+    node: &Node,
+    remaining: &[ObjectId],
+    minimum: usize,
+    maximum: usize,
+) -> Result<(Vec<ObjectId>, usize, usize), String> {
+    let Node::Choose {
+        domain: ChoiceDomain::Objects { set, .. },
+        ..
+    } = node
+    else {
+        return Err("missing object choice".into());
+    };
+    let permitted: BTreeSet<_> = txn.control_objects(task, set)?.into_iter().collect();
+    let objects: Vec<_> = remaining
+        .iter()
+        .copied()
+        .filter(|id| txn.current(*id).is_ok() && permitted.contains(id))
+        .collect();
+    let size = objects.len();
+    Ok((objects, minimum.min(size), maximum.min(size)))
 }
 
 fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
@@ -1243,15 +1286,8 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         ) => Ok(!txn
             .revealed_objects(task, *var, &Pred::default(), *except)?
             .is_empty()),
-        // CR 608.2d, 800.4a: successive choices pass over a departed
-        // candidate. A public pick offers the current candidates together.
         (Stage::Ask(AskKind::Pick { .. }), node) if node.attachment_operands().is_some() => {
             execution::current_pick(txn, task, node)
-        }
-        (Stage::Ask(AskKind::Pick { remaining, .. }), node) if task.object_pick(node).is_none() => {
-            Ok(remaining
-                .last()
-                .is_some_and(|object| txn.current(*object).is_ok()))
         }
         (Stage::Ask(AskKind::ObjectPayment { payer }), node)
             if RulesTxn::is_sacrifice_payment(node) =>

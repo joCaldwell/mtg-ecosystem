@@ -83,6 +83,16 @@ export function useBarFlow(box: RefObject<HTMLElement | null>) {
   });
 }
 
+/** The box the bar has, or is resizing to: its frame already has that size,
+ * centred in it, and its bottom stands still. */
+export function settledBox(box: HTMLElement): { left: number; right: number; top: number; bottom: number } {
+  const now = box.getBoundingClientRect(), frame = box.querySelector(':scope > [data-flow]')?.getBoundingClientRect();
+  if (!frame?.height) return now;
+  const css = getComputedStyle(box), px = (v: string) => parseFloat(v) || 0;
+  return { left: frame.left - px(css.paddingLeft), right: frame.right + px(css.paddingRight), bottom: now.bottom,
+    top: now.bottom - Math.max(px(css.minHeight), frame.height + px(css.paddingTop) + px(css.paddingBottom)) };
+}
+
 /** Where each control sits in the frame, its size and its words: the same
  * mid-motion as at its end, as the frame keeps its new size meanwhile. */
 const shapeOf = (box: HTMLElement, frame: HTMLElement) => `${frame.offsetWidth}x${frame.offsetHeight}|${itemsOf(box).map((item) =>

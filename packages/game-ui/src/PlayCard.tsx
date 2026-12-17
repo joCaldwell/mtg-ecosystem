@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { usePlay } from './play-context.ts';
 import { dragQuiet, LONG_PRESS_MS, useDrop } from './play-drag.tsx';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
@@ -17,15 +17,28 @@ export const ART_GRACE_MS = 250;
 
 type ArtPriority = 'high' | 'auto' | 'low';
 
+/** Whether a face shows as text: text cards are on, it has no image, or its
+ * image failed, which the PlayFaceView given `onFail` reports. A failed image
+ * is asked for again once text cards are switched or a lone card's `image` changes. */
+export function useTextFace(image?: string | null) {
+  const { settings } = usePlay();
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  useEffect(() => setFailed((was) => was.length ? [] : was), [settings.textCards, image]);
+  return {
+    textFace: (face: PlayFace) => settings.textCards || !face.image || failed.includes(face.image),
+    onFail: useCallback((src: string) => setFailed((was) => was.includes(src) ? was : [...was, src]), []),
+  };
+}
+
 /** Prioritise the hand and preview over the board and defer offscreen grid cards. */
-export function PlayFaceView({ face, textOnly = false, className, priority = 'auto' }: {
-  face: PlayFace; textOnly?: boolean; className?: string | undefined; priority?: ArtPriority;
+export function PlayFaceView({ face, textOnly = false, className, priority = 'auto', onFail }: {
+  face: PlayFace; textOnly?: boolean; className?: string | undefined; priority?: ArtPriority; onFail?: ((src: string) => void) | undefined;
 }) {
   const { renderText } = usePlay();
   const text = <span className={styles.text} data-face-text="">{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
   const cls = `${styles.face} ${className ?? ''}`;
   // Over art, the indicator sits where the print has one, at the type line.
-  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority}>{text}
+  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority} onFail={onFail}>{text}
     {face.colors?.length ? <PlayColorIndicator colors={face.colors} className={styles.artIndicator} hidden /> : null}</ArtFace>
     : <span className={cls}>{text}</span>;
 }
@@ -40,7 +53,7 @@ type ArtPhase = 'wait' | 'text' | 'art' | 'failed';
  * answers "busy" in bursts. */
 export const ART_RETRY_MS = [1000, 3000, 8000];
 
-function ArtFace({ src, className, children, priority }: { src: string; className: string; children: ReactNode; priority: ArtPriority }) {
+function ArtFace({ src, className, children, priority, onFail }: { src: string; className: string; children: ReactNode; priority: ArtPriority; onFail?: ((src: string) => void) | undefined }) {
   const [phase, setPhase] = useState<ArtPhase>('wait');
   const [attempt, setAttempt] = useState(0);
   const [refused, setRefused] = useState(false);
@@ -61,6 +74,7 @@ function ArtFace({ src, className, children, priority }: { src: string; classNam
     const timer = setTimeout(() => { setRefused(false); setAttempt((n) => n + 1); }, delay * (0.5 + Math.random()));
     return () => clearTimeout(timer);
   }, [refused, attempt]);
+  useEffect(() => { if (phase === 'failed') onFail?.(src); }, [phase, src, onFail]);
   function loaded() {
     // Decoded before shown, so the art never paints as a blank frame; art
     // that cannot decode falls back to the text.
@@ -103,6 +117,17 @@ function DefaultText({ face }: { face: PlayFace }) {
   </>;
 }
 
+/** The card a mark names: whole, or not shown where a mark of so many letters is wider than its card. */
+function Named({ name, letters }: { name: string; letters: number }) {
+  return <span className={styles.badgeNamed} style={{ '--game-mark-letters': letters } as CSSProperties}>{`\u00a0${name}`}</span>;
+}
+
+/** An attack's few words: the arrow with its seat, or with the planeswalker's name where it fits. */
+function Aim({ short }: { short: string }) {
+  const name = /^→ (\D.*)$/u.exec(short)?.[1];
+  return name ? <>→<Named name={name} letters={short.length} /></> : <>{short}</>;
+}
+
 /** A counter or mark. `focusable` keeps its +/- steps visible and in the tab
  * order, for badges outside a card such as player counters; `hover` shows
  * them only under the pointer, out of the tab order (a panel steps them by
@@ -115,14 +140,14 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
   className?: string | undefined;
 }) {
   const adjust = badge.adjustable && onAdjust;
-  return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat}
+  return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat} data-choice={badge.choice ? '' : undefined}
     style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined} data-struck={badge.struck || undefined}
     data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
     <span className={styles.badgeBody} title={badge.label}>
       {badge.icon && <PlayIcon name={badge.icon} className={styles.badgeIcon} />}
-      {badge.short && <span className={styles.badgeShort}>{badge.short}</span>}
+      {badge.short && <span className={styles.badgeShort}>{badge.short}{badge.named && <Named name={badge.named} letters={`${badge.short}${badge.named}${badge.value ?? ''}`.length} />}</span>}
       {badge.value !== undefined && <span className={styles.badgeValue}>{badge.value}</span>}
       {badge.short !== badge.label && <span className={styles.hidden}>{badge.label}</span>}
     </span>
@@ -212,7 +237,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // A battlefield card takes drops where the host asks for them, such as a
   // blocker dropped on the attacker it blocks.
   const drop = useDrop({ zone, card: card.id }, false, false, size === 'field' && zone === 'battlefield' && !!play.adapter.cardDrops);
-  const showText = play.settings.textCards || !card.face.image;
+  const { textFace, onFail } = useTextFace(card.face.image), showText = textFace(card.face);
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
   // The host's own menu on a stack object replaces the card menu there.
   const stackMenu = zone === play.stackZone && (play.adapter.stackMenu?.has(card.id) ?? false);
@@ -304,14 +329,14 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         {a.short.replace(/\s+/g, '')} ×{count}
       </span>)}
     </span>
-    : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true">{attack.short}</span></span>
+    : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true"><Aim short={attack.short} /></span></span>
       : enchanting ? <span className={styles.attack} data-aim="" data-attached="" title={enchanting.label}>
         <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
       </span> : null;
   // A text-only face holds its badges in one row in its foot, an art face in
   // a column under its top, and a split's tapped part in a column on its edge:
   // the ones that do not fit, from the end, fold into a "⋯N" chip that opens
-  // the preview, so marks (such as tax) give way before counters, and those before the decision's own. The seat it attacks (or the player it is attached to) folds only as a split aim too wide for the badges.
+  // the preview, so marks (such as tax) give way before counters, and those before the decision's own, which an art face's column keeps. The seat it attacks (or the player it is attached to) folds only as a split aim too wide for the badges.
   const badgesRef = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(0);
   // The sizes whose badges sit beside the card (not in it, not hidden).
@@ -333,12 +358,12 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       const wide = (column ? parseFloat(style.maxInlineSize) : row.clientWidth) + .5, chip = parseFloat(style.fontSize) * 2.6 + gap;
       // The aim stays out; only a split aim too wide for the badges beside the chip folds like the rest.
       const aim = (item: HTMLElement) => item.hasAttribute('data-aim') && (!item.hasAttribute('data-split') || item.offsetWidth <= (column ? wide : wide - chip));
-      const kept = items.filter((item) => aim(item) || (column && item.hasAttribute('data-identity')));
+      const kept = items.filter((item) => aim(item) || (column && (item.hasAttribute('data-identity') || (!edge && item.hasAttribute('data-choice')))));
       const rest = items.filter((item) => !kept.includes(item));
       let over: HTMLElement[];
       if (column) {
-        // A column (an art face's, or the edge's): its count and aim
-        // show; another badge (on the edge the power/toughness too) wider than
+        // A column (an art face's, or the edge's): its count and aim (and on
+        // an art face the decision's marks) show; another badge (on the edge the power/toughness too) wider than
         // the column folds, and from the first that passes its height (less the
         // chip's, a badge high), the rest.
         const high = parseFloat(style.maxBlockSize) + .5;
@@ -367,7 +392,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       resize.disconnect();
       for (const item of row.querySelectorAll('[data-over]')) item.removeAttribute('data-over');
     };
-  }, [folds, column, badgeKey, stats]);
+  }, [folds, column, edge, badgeKey, stats]);
   // On a split's edge the power/toughness is the column's first badge, folding like the rest.
   const statsPill = stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>;
   // A hand card carries its badges inside it, so they turn and rise with
@@ -440,7 +465,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       }}
       onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()}
       onPointerMove={(e) => { cancelPress(); if (missed.current) enter(e.currentTarget); }}>
-      {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} />}
+      {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} onFail={onFail} />}
       {card.faceDown && (peek ? <FaceDownMark /> : <span className={styles.back} aria-hidden="true" />)}
       {size === 'hand' && overlays}
     </div>

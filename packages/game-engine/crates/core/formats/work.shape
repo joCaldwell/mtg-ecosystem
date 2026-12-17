@@ -93,13 +93,14 @@ $.data.task.builder.view.choosing.chooser: number
 $.data.task.builder.view.choosing.member: number
 $.data.task.builder.view.combat: []
 $.data.task.builder.view.commanders: []
-$.data.task.builder.view.commanders[] {designation,history,oracle_id}
+$.data.task.builder.view.commanders[] {designation,history,next_tax,oracle_id}
 $.data.task.builder.view.commanders[].designation: string
 $.data.task.builder.view.commanders[].history {color_identity,combat_damage,command_casts,owner}
 $.data.task.builder.view.commanders[].history.color_identity[]: string
 $.data.task.builder.view.commanders[].history.combat_damage {}
 $.data.task.builder.view.commanders[].history.command_casts {}
 $.data.task.builder.view.commanders[].history.owner: number
+$.data.task.builder.view.commanders[].next_tax: string
 $.data.task.builder.view.commanders[].oracle_id: string
 $.data.task.builder.view.effects[] {duration,effect,handle,origin,target}
 $.data.task.builder.view.effects[].duration {duration,turn}

@@ -37,12 +37,27 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
+    pub(in crate::engine) fn effect_origin_view<
+        O: for<'a> From<&'a publish::StoredObjectHandle>,
+    >(
         &self,
         viewer: PlayerId,
         key: &EffectKey,
     ) -> Result<VisibleEffectSource<O>, String> {
         effect_origin_view::<O>(self, viewer, key)
+    }
+
+    /// CR 707.2, 708.2a, 708.5: the printed card a copy effect's `values`
+    /// name to `viewer`; none from face-down values, nor while `target` is
+    /// face down to them.
+    #[inline]
+    pub(in crate::engine) fn copied_name(
+        &self,
+        viewer: PlayerId,
+        target: ObjectId,
+        values: &CopiedValues,
+    ) -> Result<Option<String>, String> {
+        copied_name(self, viewer, target, values)
     }
 
     #[inline]
@@ -147,8 +162,9 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
             }
         }
     }
-    // CR 122.1c: a pending destruction choice names the shield counter's
-    // effect, which has no resolved row, to the affected controller.
+    // CR 122.1c, 701.19b, 702.89a: a pending destruction choice names the
+    // shield counter's effect and static rules, which have no resolved row,
+    // to the affected controller.
     if let Frame::ReplacementOrder { order } = &txn.state.rules.frame
         && let Some(request) = &order.request
         && let replacement::ReplacementChoice::Destroy { offered } = &request.choice
@@ -157,7 +173,11 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
             .get_mut(request.chooser.0 as usize)
             .ok_or("invalid destruction chooser")?;
         for key in offered {
-            if matches!(key, EffectKey::ShieldCounter { .. }) && !handles.contains(key) {
+            if matches!(
+                key,
+                EffectKey::ShieldCounter { .. } | EffectKey::StaticAbility { .. }
+            ) && !handles.contains(key)
+            {
                 handles.push(*key);
             }
         }
@@ -249,14 +269,16 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
     viewer: PlayerId,
     key: &EffectKey,
 ) -> Result<VisibleEffectSource<O>, String> {
-    let (source, controller, announced) = match key {
+    let (source, controller, announced, printed) = match key {
         EffectKey::IntrinsicProtectionFromEverything { source }
         | EffectKey::IntrinsicProtectionFromColor { source, .. }
+        | EffectKey::IntrinsicProtectionFromQuality { source }
         | EffectKey::ShieldCounter { object: source }
         | EffectKey::StaticAbility { source, .. } => (
             *source,
             txn.current(*source)?.controller,
             txn.object_handle_id(viewer, *source).map(O::from)?,
+            None,
         ),
         EffectKey::Resolved { id } => {
             let (e, _) = txn.effect_row(*id).ok_or("missing visible effect")?;
@@ -268,6 +290,19 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                     .get(viewer.0 as usize)
                     .ok_or("missing effect source reference")?
                     .into(),
+                // CR 113.7a, 707.2: the card whose printed ability made the
+                // effect, whatever the source has become a copy of since; a
+                // printed activated ability's stack row names the same card. A
+                // granted ability's program is another card's, so its source
+                // keeps its own name.
+                if e.origin.granted.is_none()
+                    && e.origin.face.is_none()
+                    && !txn.is_face_down(e.origin.source)
+                {
+                    txn.key_oracle_id(e.origin.source_key)?
+                } else {
+                    None
+                },
             )
         }
         EffectKey::Delayed { .. } => return Err("a delayed trigger has no effect origin".into()),
@@ -278,12 +313,27 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
             announced,
             current: txn.object_handle_id(viewer, source).map(O::from).ok(),
         },
-        // CR 708.2a, 708.5, 708.9: the stack view's answer for the source,
-        // for every effect key. A face-down source names no card until it is
-        // turned face up or leaves the battlefield.
-        oracle_id: txn.visible_ability_oracle_id(source)?.into(),
+        // CR 708.2a, 708.5, 708.9: otherwise the stack view's answer for the
+        // source. A face-down source names no card until it is turned face up
+        // or leaves the battlefield.
+        oracle_id: match printed {
+            Some(printed) => printed,
+            None => txn.visible_ability_oracle_id(source)?.into(),
+        },
         controller,
     })
+}
+
+fn copied_name(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    target: ObjectId,
+    values: &CopiedValues,
+) -> Result<Option<String>, String> {
+    match txn.current(target) {
+        Ok(object) if !txn.object_identity_visible(viewer, object) => Ok(None),
+        _ => values.oracle_id(txn),
+    }
 }
 
 fn visible_effect(
@@ -539,7 +589,7 @@ fn project_effect<
             handle,
             origin,
             target: target_view(*target)?,
-            copied_oracle_id: values.oracle_id(txn)?,
+            copied_oracle_id: txn.copied_name(viewer, *target, values)?,
             duration,
         },
 
@@ -548,8 +598,9 @@ fn project_effect<
             to,
             by,
             remaining,
-            after: _,
+            after,
         } => VisibleEffect::PreventDamage {
+            after: after.clone(),
             handle,
             origin,
             kind: *kind,
@@ -588,6 +639,20 @@ fn project_effect<
             handle,
             origin,
             count: count.clone(),
+            duration,
+        },
+        ResolvedEffectKind::PlayerKeywords { players, keywords } => VisibleEffect::PlayerKeywords {
+            handle,
+            origin,
+            players: players.clone(),
+            keywords: keywords.clone(),
+            duration,
+        },
+        ResolvedEffectKind::MaximumHandSize { players, change } => VisibleEffect::MaximumHandSize {
+            handle,
+            origin,
+            players: players.clone(),
+            change: change.clone(),
             duration,
         },
         ResolvedEffectKind::PlayerRestriction { players, action } => {
@@ -691,6 +756,7 @@ fn visible_damage_effect_candidate(
             DamageEffectKind::ProtectionFromEverything
         }
         EffectKey::IntrinsicProtectionFromColor { .. } => DamageEffectKind::ProtectionFromColor,
+        EffectKey::IntrinsicProtectionFromQuality { .. } => DamageEffectKind::ProtectionFromQuality,
         EffectKey::ShieldCounter { .. } => DamageEffectKind::ShieldCounter,
         EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
         EffectKey::StaticAbility { source, ability } => match txn
@@ -715,12 +781,18 @@ fn visible_damage_effect_candidate(
         {
             ResolvedEffectKind::PreventDamage { .. } => DamageEffectKind::PreventDamage,
 
+            ResolvedEffectKind::PlayerKeywords { .. } => DamageEffectKind::ProtectionFromEverything,
             _ => return Err("non-damage effect in choice".into()),
         },
     };
     let origin = txn.effect_origin_view(viewer, &pair.effect)?;
 
     let label = match pair.effect {
+        EffectKey::IntrinsicProtectionFromQuality { .. } => a
+            .qualification
+            .as_deref()
+            .and_then(|q| q.quality.as_ref()?.protection_name())
+            .map(|name| format!("Protection from {name}")),
         EffectKey::IntrinsicProtectionFromColor { color, .. } => {
             fixed_color_protection::color_name(color).map(|name| format!("Protection from {name}"))
         }

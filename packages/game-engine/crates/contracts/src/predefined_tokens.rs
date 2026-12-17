@@ -50,6 +50,7 @@ impl PrintedAbilities {
             && self.triggered == definition.triggered
             && self.static_abilities == definition.static_abilities
             && self.keywords == definition.keywords
+            && definition.protection_qualities.is_empty()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -87,6 +88,10 @@ pub struct TokenRecipe {
     pub toughness: Option<Amount>,
     #[serde(default, skip_serializing_if = "PrintedAbilities::is_empty")]
     pub abilities: PrintedAbilities,
+    /// The printed text of the quoted abilities, for display only: absent
+    /// when the compiler could not tell which quote an ability came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<SourceLabels>,
 }
 
 impl TokenRecipe {
@@ -104,6 +109,7 @@ impl TokenRecipe {
             power: None,
             toughness: None,
             abilities: PrintedAbilities::default(),
+            labels: None,
         }
     }
 
@@ -149,6 +155,11 @@ impl TokenRecipe {
     /// recipe computes is the non-negative number the creation determined;
     /// a fixed one stays equal.
     pub fn made(&self, created: &Self) -> bool {
+        self.labels == created.labels && self.made_unlabelled(created)
+    }
+
+    /// [`Self::made`], whatever text either recipe displays.
+    fn made_unlabelled(&self, created: &Self) -> bool {
         let Self {
             name,
             legendary,
@@ -161,6 +172,7 @@ impl TokenRecipe {
             power,
             toughness,
             abilities,
+            labels: _,
         } = self;
         let stat = |printed: &Option<Amount>, saved: &Option<Amount>| match (printed, saved) {
             (Some(printed), Some(saved)) if printed.as_fixed().is_none() => {
@@ -230,6 +242,12 @@ impl TokenRecipe {
         definition.triggered = abilities.triggered;
         definition.static_abilities = abilities.static_abilities;
         definition.keywords = abilities.keywords;
+        // CR 111.10: a predefined token's text is its rule's.
+        definition.source_labels = self
+            .labels
+            .as_ref()
+            .or_else(|| PredefinedToken::row(self)?.labels.as_ref())
+            .cloned();
         definition
     }
 
@@ -262,6 +280,9 @@ impl TokenRecipe {
                 .any(|stat| stat.as_fixed().is_some_and(Quantity::is_negative))
             || self.name.as_deref().is_some_and(|name| name.trim().is_empty())
             || !self.statics_reviewed()
+            || self.labels.as_ref().is_some_and(|labels| {
+                !kir::tiers::labels_fit(&self.definition(String::new()), labels)
+            })
             || ((!creature || !self.additional_types.is_empty())
                 && self.subtypes.iter().any(|s| {
                     unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
@@ -313,6 +334,8 @@ impl TokenRecipe {
 struct Row {
     kind: PredefinedToken,
     recipe: TokenRecipe,
+    /// The rule's own words for the abilities, one block per line.
+    labels: Option<SourceLabels>,
 }
 
 impl Row {
@@ -334,9 +357,25 @@ impl Row {
 static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
     use CardKind::{Artifact, Creature, Enchantment};
     use PredefinedToken as P;
-    let row = |kind, recipe| Row { kind, recipe };
+    // Each row's one ability is its last line; a line before it is a keyword.
+    let row = |kind, recipe: TokenRecipe, lines: &[&str]| {
+        let abilities = &recipe.abilities;
+        let last = lines.len().saturating_sub(1) as u32;
+        let labels = (!lines.is_empty()).then(|| SourceLabels {
+            text: lines.join("\n"),
+            blocks: lines.iter().map(|line| (*line).into()).collect(),
+            activated: vec![last; abilities.activated.len()],
+            mana: vec![last; abilities.mana_abilities.len()],
+            ..SourceLabels::default()
+        });
+        Row {
+            kind,
+            recipe,
+            labels,
+        }
+    };
     vec![
-        // 111.10a: "{T}, Sacrifice this token: Add one mana of any color."
+        // CR 111.10a.
         row(
             P::Treasure,
             TokenRecipe::of(Artifact, &["Treasure"]).with(mana(
@@ -344,8 +383,9 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 ManaProduction::AnyColor,
                 None,
             )),
+            &["{T}, Sacrifice this token: Add one mana of any color."],
         ),
-        // 111.10b: "{2}, {T}, Sacrifice this token: You gain 3 life."
+        // CR 111.10b.
         row(
             P::Food,
             TokenRecipe::of(Artifact, &["Food"]).with(activated(
@@ -357,8 +397,9 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     amount: Amount::fixed(3),
                 }],
             )),
+            &["{2}, {T}, Sacrifice this token: You gain 3 life."],
         ),
-        // 111.10c: "Sacrifice this token: Add one mana of any color."
+        // CR 111.10c.
         row(
             P::Gold,
             TokenRecipe::of(Artifact, &["Gold"]).with(mana(
@@ -366,8 +407,9 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 ManaProduction::AnyColor,
                 None,
             )),
+            &["Sacrifice this token: Add one mana of any color."],
         ),
-        // 111.10d: a 2/2 black Zombie creature token named Walker.
+        // CR 111.10d: a 2/2 black Zombie creature token named Walker.
         row(
             P::Walker,
             TokenRecipe {
@@ -377,8 +419,9 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 toughness: Some(Amount::fixed(2)),
                 ..TokenRecipe::of(Creature, &["Zombie"])
             },
+            &[],
         ),
-        // 111.10e: "{2}, Sacrifice this token: Scry 1, then draw a card."
+        // CR 111.10e.
         // CR 701.22a: scry 1 is the library-top partition to the bottom.
         row(
             P::Shard,
@@ -395,8 +438,9 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     draw_one(),
                 ],
             )),
+            &["{2}, Sacrifice this token: Scry 1, then draw a card."],
         ),
-        // 111.10f: "{2}, Sacrifice this token: Draw a card."
+        // CR 111.10f.
         row(
             P::Clue,
             TokenRecipe::of(Artifact, &["Clue"]).with(activated(
@@ -405,8 +449,9 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 vec![],
                 [draw_one()],
             )),
+            &["{2}, Sacrifice this token: Draw a card."],
         ),
-        // 111.10g: "{1}, {T}, Discard a card, Sacrifice this token: Draw a card."
+        // CR 111.10g.
         row(
             P::Blood,
             TokenRecipe::of(Artifact, &["Blood"]).with(activated(
@@ -428,16 +473,15 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 vec![],
                 [draw_one()],
             )),
+            &["{1}, {T}, Discard a card, Sacrifice this token: Draw a card."],
         ),
-        // 111.10h: "{T}: Add {C}. This mana can't be spent to cast a
-        // nonartifact spell."
+        // CR 111.10h.
         row(
             P::Powerstone,
             TokenRecipe::of(Artifact, &["Powerstone"]).with(powerstone_mana()),
+            &["{T}: Add {C}. This mana can’t be spent to cast a nonartifact spell."],
         ),
-        // 111.10t: "{T}, Sacrifice this token: Exile the top card of your
-        // library. You may play that card this turn. Activate only as a
-        // sorcery."
+        // CR 111.10t.
         row(
             P::Junk,
             TokenRecipe::of(Artifact, &["Junk"]).with(PrintedAbilities {
@@ -467,10 +511,11 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 )],
                 ..PrintedAbilities::default()
             }),
+            &[
+                "{T}, Sacrifice this token: Exile the top card of your library. You may play that card this turn. Activate only as a sorcery.",
+            ],
         ),
-        // 111.10u: "{2}, {T}, Sacrifice this token: Search your library for
-        // a basic land card, put it onto the battlefield tapped, then
-        // shuffle."
+        // CR 111.10u.
         row(
             P::Lander,
             TokenRecipe::of(Artifact, &["Lander"]).with(activated(
@@ -504,9 +549,11 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     Verb::Shuffle { player: you() },
                 ],
             )),
+            &[
+                "{2}, {T}, Sacrifice this token: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.",
+            ],
         ),
-        // 111.10v: "{1}, {T}, Sacrifice this token: Put a +1/+1 counter on
-        // target creature. Activate only as a sorcery."
+        // CR 111.10v.
         row(
             P::Mutagen,
             TokenRecipe::of(Artifact, &["Mutagen"]).with(activated(
@@ -535,18 +582,23 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     }],
                 }],
             )),
+            &[
+                "{1}, {T}, Sacrifice this token: Put a +1/+1 counter on target creature. Activate only as a sorcery.",
+            ],
         ),
-        // 111.10w: indestructible and "{T}: Add {C}. This mana can't be
-        // spent to cast a nonartifact spell."
+        // CR 111.10w.
         row(
             P::Vibranium,
             TokenRecipe::of(Artifact, &["Vibranium"]).with(PrintedAbilities {
                 keywords: vec![KeywordAbility::Indestructible],
                 ..powerstone_mana()
             }),
+            &[
+                "Indestructible",
+                "{T}: Add {C}. This mana can’t be spent to cast a nonartifact spell.",
+            ],
         ),
-        // 111.10x: a red and green Heartwood artifact token with "{T}: Add
-        // {R} or {G}."
+        // CR 111.10x: red and green.
         row(
             P::Heartwood,
             TokenRecipe {
@@ -561,6 +613,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     None,
                 ))
             },
+            &["{T}: Add {R} or {G}."],
         ),
     ]
 });
@@ -587,12 +640,14 @@ impl PredefinedToken {
     }
 
     /// CR 111.10: the predefined token a whole recipe is: name, types,
-    /// subtypes, colors, P/T and every ability equal a row. A recipe its
-    /// effect modified or added to is none.
+    /// subtypes, colors, P/T and every ability equal a row, whatever text it
+    /// displays. A recipe its effect modified or added to is none.
     pub fn of(recipe: &TokenRecipe) -> Option<Self> {
-        ROWS.iter()
-            .find(|row| row.recipe == *recipe)
-            .map(|row| row.kind)
+        Self::row(recipe).map(|row| row.kind)
+    }
+
+    fn row(recipe: &TokenRecipe) -> Option<&'static Row> {
+        ROWS.iter().find(|row| row.recipe.made_unlabelled(recipe))
     }
 }
 
@@ -632,6 +687,7 @@ fn token_definition(
         triggered: vec![],
         static_abilities: vec![],
         keywords: vec![],
+        protection_qualities: vec![],
         capabilities: BTreeSet::new(),
         provenance: SourceProvenance {
             printing_id: String::new(),

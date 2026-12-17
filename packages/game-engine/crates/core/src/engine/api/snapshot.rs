@@ -108,6 +108,8 @@ impl Game {
             replacement_answers: Arc::new([]),
             replacement_request: None,
             quantity_log: vec![],
+            #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+            skip_projection_check: false,
         };
         game.validate_stack_links()?;
         game.validate_state()?;

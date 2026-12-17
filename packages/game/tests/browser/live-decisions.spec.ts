@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; watching?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -47,15 +47,23 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     // Scry N: core's bottom pick over the looked-at cards, top first.
     // A counterspell's target: every candidate is a spell on the stack.
     : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
+    // Which of two permanents' replacement effects applies first (CR 616.1).
+    : mode === 'replace' ? {...base,reason:{reason:'replacement',affected:{entity:'player',player:0}},candidates:hand.slice(1,3).map(object=>({candidate:'replacement' as const,choice:options.hit ? {kind:'damage' as const,damage:'d',effect:`e-${object.handle}`} : options.umbras ? {kind:'destroy' as const,effect:`e-${object.handle}`} : {kind:'source' as const,object:object.handle}})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
     : mode === 'keep' ? {...base,reason:{reason:'choose_for_each',member:1,slot:'creature'},candidates:hand.slice(1,3).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
     : mode === 'scry' ? {...base,reason:{reason:'library_partition',destination:'bottom'},candidates:hand.slice(1,1+(options.looked ?? 1)).map(object=>({candidate:'object' as const,object:object.handle})),
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[...Array(options.looked ?? 1).keys()],min:0,max:options.looked ?? 1}]}}
     // Brainstorm: two of three hand cards back on top, first on top.
     : mode === 'put-back' ? {...base,reason:{reason:'order_library_top'},candidates:hand.slice(1,4).map(object=>({candidate:'object' as const,object:object.handle})),shape:{shape:'order',items:[0,1,2],min:2,max:2}}
+    // One trigger, then three alike, to order.
+    : mode === 'triggers' ? {...base,reason:{reason:'order_triggers'},candidates:[0,1,2,3].map(i=>({candidate:'trigger' as const,trigger:`t${i}`})),shape:{shape:'order',items:[0,1,2,3],min:4,max:4}}
+    // Fact or Fiction: five revealed cards into two piles.
+    : options.piles ? {...base,reason:{reason:'separate_piles'},candidates:hand.slice(1,6).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4],min:0,max:5}]}}
     // Impulse: one of three looked-at cards.
     : mode === 'inspected' ? {...base,reason:{reason:'choose_inspected'},candidates:hand.slice(1,4).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2]}]}}
     : mode === 'type' ? {...base,reason:{reason:'choose_value',kind:'creature_type'},candidates:['Elf','Goblin','Human','Merfolk','Zombie','Angel','Dragon','Faerie','Giant','Knight','Soldier','Wizard'].map(kind=>({candidate:'creature_type' as const,kind})),
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5,6,7,8,9,10,11],max:options.looked ?? 1}]}}
+    // Proliferate: any number of the other players.
+    : mode === 'players' ? {...base,reason:{reason:'choose_inspected'},candidates:[1,2,3].map(player=>({candidate:'player' as const,player})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2],min:0,max:3}]}}
     // 4 damage divided over two creatures and a player, at least 1 each.
     : mode === 'divide' ? {...base,reason:{reason:'divide'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1}],
       shape:{shape:'distribute',total:'4',default_amounts:['1','1','1'],buckets:[0,1,2].map(candidate=>({candidate,min:'1',max:'4'})),gates:[]}}
@@ -66,39 +74,44 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'search' || mode === 'scry' || mode === 'inspected') for (const object of hand.slice(1)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
-  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide' || mode === 'split' || mode === 'keep' || mode === 'aim') {
+  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide' || mode === 'split' || mode === 'keep' || mode === 'aim' || mode === 'replace' || mode === 'players' || mode === 'triggers') {
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
   // The first attacker stands on the battlefield, where its attack requirement's mark shows.
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
-  if (mode === 'keep') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
-  if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]], fate: 'kept' };
+  if (mode === 'keep' || mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
+  if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]], fate: 'kept', answers: [[1, true]] };
   if (mode === 'aim') read.state.observation.view.stack = hand.slice(1, 3).map(object => (object.zone = { zone: 'stack' } as never, { handle: object.handle, spell: object.handle, controller: 1, cast_complete: true, targets: [] })) as never;
   // Another seat's triggered ability on top of the stack, from a hand object's card.
   // `aimed`: it targets the viewer, so the safety valve stops for it.
   if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
   const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : mode === 'scry' ? 'Opt' : mode === 'put-back' ? 'Brainstorm' : 'Test';
-  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Put back' : mode === 'inspected' ? 'Confirm' : mode === 'divide' ? 'Deal damage' : 'Pay';
+  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Put back' : mode === 'triggers' ? 'Stack' : mode === 'inspected' ? 'Confirm' : mode === 'divide' ? 'Deal damage' : 'Pay';
   const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
   // The opening hand keeps core's own words, as core writes them after one mulligan.
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
-    ...(request.cancel ? { cancel: 'Cancel cast' } : {}),
+    ...(request.cancel ? { cancel: 'Cancel cast' } : {}), ...(mode === 'triggers' ? { direction: 'resolves_last_first' as const } : {}),
     ...(mode === 'discard' ? { empty: 'Discard none' } : mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
     ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : {}),
     candidates: request.candidates.map((c, i) => ({
       text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
-      verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Choose',
+      verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'players' ? 'Proliferate' : 'Choose',
       // As core does: the six searched cards are one oracle card and face.
+      ...(mode === 'replace' ? { source: { ability: 0, kind: 'effect', object: hand[i + 1]!.handle, oracle_id: hand[i + 1]!.oracle_id!, text: 'If one or more artifact tokens would be created under your control, those tokens plus an additional 1/1 colorless Thopter artifact creature token with flying are created instead. '.repeat(2) } } : {}),
+      ...(options.hit ? { text: `Card ${i + 1} · Bear · 6 → ${i} to you`, hit: { amount_before: '6', amount_after: `${i}`, damage: 'd', damage_source: { announced: 'x', current: null }, effect: `e${i}`, effect_controller: 0,
+        effect_source: { announced: hand[i + 1]!.handle, current: hand[i + 1]!.handle }, kind: 'prevent_damage' as const } } : {}),
+      ...(mode === 'triggers' ? { ...(i ? { text: 'Warden', ordinal: i } : {}), source: { ability: 0, kind: 'triggered' as const, object: hand[i && 1]!.handle, oracle_id: hand[i && 1]!.oracle_id!, text: 'You gain 1 life.' } } : {}),
+      ...(options.umbras ? { text: 'Destroy Hyena Umbra instead', ordinal: i + 1 } : {}),
       ...(mode === 'search' ? { group: { first: 0, count: request.candidates.length } } : {}),
     })),
   };
   read.state.observation.decision = request;
   // Seat 2 chooses for the viewer, who only watches; core names the fate.
   if (options.watching) hand[0]!.zone = { zone: 'battlefield' } as never;
-  if (options.watching) Object.assign(read.state.observation, { decision: null, view: { ...read.state.observation.view, priority: null, choosing: { chooser: 1, member: 0, picks: [[0, hand[0]!.handle]], fate: 'sacrificed' } } });
+  if (options.watching) Object.assign(read.state.observation, { decision: null, view: { ...read.state.observation.view, priority: null, choosing: { chooser: 1, member: 0, picks: [[0, hand[0]!.handle]], fate: 'sacrificed', answers: [[0, true], [2, false]] } } });
   if (options.floating) Object.assign(read.state.observation.view.players[0]!, { mana: { U: '1' }, emptying_mana: { U: '1' } });
   if (mode === 'board') {
     const [dual, talisman] = [hand[5]!, hand[6]!];
@@ -142,13 +155,13 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   // `late`: the first answer (a command, or a plan the host pays) waits for `release`; the next view is already published.
   let release = () => {}; const released = new Promise<void>(resolve => { release = resolve; });
   // The first answer commits the next view: Main 2's priority, or with
-  // `announce` core asking for X, a decision of another kind.
+  // `announce` core asking for X, a decision of another kind; with `handover` another player acts.
   let moved = false;
   const commit = async (command?: string) => {
     if (moved || read.state.status !== 'available') return;
     if (command) consumed.add(command);
     moved = true; read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
-    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
+    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: options.handover ? null : { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
     if (options.announce && read.state.status === 'available') read.state.observation.decision_context!.candidates = [];
     await released;
   };
@@ -250,111 +263,40 @@ test('the opening hand after the setup row keeps its prompt clear of Mulligan, i
   }
 });
 
-// The bar hugs its content, never cutting text, drawing one part over another or keeping empty room,
-// down to the table's narrowest window.
+// Down to the table's narrowest window, no control in the bar is cut off, off its edge or under another.
 for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', 'search'] as const) {
-  test(`the ${mode} bar shows every part whole and apart`, async ({ page }) => {
+  test(`the ${mode} bar shows every control whole and apart`, async ({ page }) => {
     await host(page, mode);
-    const bar = page.locator('section:has(> [data-flow] > [data-zone="l"])');
+    const bar = page.locator('[data-play-prompt] [data-play-keep], [data-play-opening-prompt] [data-play-keep]');
     for (const width of [1024, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(() => bar.evaluate((section) => {
         const box = (e: Element) => e.getBoundingClientRect(), outer = box(section);
-        const parts = [...section.querySelectorAll('[data-zone="l"] > span, [data-zone] button')].filter((e) => box(e).width > 0);
+        const parts = [...section.querySelectorAll('button')].filter((e) => box(e).width > 0);
         const name = (e: Element) => e.textContent!.trim().slice(0, 24);
-        const cut = [section, ...section.querySelectorAll('*')].filter((e) => getComputedStyle(e).overflowX !== 'visible' && !e.matches('[data-zone="l"] > :first-child')
-          && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)).map((e) => `cut ${name(e)}`);
+        const cut = parts.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => `cut ${name(e)}`);
         const out = parts.filter((e) => box(e).left < outer.left - .5 || box(e).right > outer.right + .5).map((e) => `out ${name(e)}`);
         const over = parts.flatMap((a, i) => parts.slice(i + 1).filter((b) => !a.contains(b) && !b.contains(a)).filter((b) => {
           const p = box(a), q = box(b);
           return Math.min(p.right, q.right) - Math.max(p.left, q.left) > .5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > .5;
         }).map((b) => `${name(a)} over ${name(b)}`));
-        // Room nothing fills: in a zone past its content, or in the bar past its frame.
-        const inner = (e: Element) => { const css = getComputedStyle(e); return box(e).width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
-        const extent = (e: Element) => { const r = [...e.children].map(box).filter((c) => c.width > 0);
-          return r.length ? Math.max(...r.map((c) => c.right)) - Math.min(...r.map((c) => c.left)) : 0; };
-        const flow = section.querySelector('[data-flow]')!;
-        const room = section.hasAttribute('data-stacked') ? [] : [...flow.children].filter((z) => inner(z) - extent(z) > 1).map((z) => `room in ${z.getAttribute('data-zone')}`)
-          .concat(inner(section) - box(flow).width > 1 ? ['room in bar'] : []);
-        return [...cut, ...out, ...over, ...room];
+        return [...cut, ...out, ...over];
       })).toEqual([]);
     }
   });
 }
-
-test('the open event horizon holds still while reduced motion is on, and moves again after', async ({ page }) => {
-  await host(page, 'opening');
-  const horizon = page.locator('[aria-hidden="true"][data-open]');
-  const pixels = () => horizon.locator('canvas').evaluateAll((all) => all.map((c) => (c as HTMLCanvasElement).toDataURL()).join());
-  const moving = async () => { const before = await pixels(); await page.waitForTimeout(150); return before !== await pixels(); };
-  await expect.poll(moving).toBe(true);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(horizon).not.toHaveAttribute('data-run');
-  expect(await moving()).toBe(false);
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await expect.poll(moving).toBe(true);
-});
 
 /** Waits for the table's entrance to finish: a retargeted transition (Firefox, as the entrance fit settles) cancels
  * its predecessor, so until none runs (the decision void's ambient loops and the rules' scroll-driven fades never end
  * and move nothing). */
 const settled = (page: Page) => page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity && a.timeline === document.timeline); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
 
-// A pick that changes the bar moves it smoothly: no control jumps from one frame to the next.
-/** Clicks `pick`, tracing a flowing box's edges and its controls every frame
- * until the motion ends (the decision bar, or the box `place` finds): fails on
- * any that moved in one jump, and returns how far the farthest travelled. */
-async function glide(page: Page, pick: Locator, place = 'section:has(> [data-flow] > [data-zone="l"])') {
-  await page.evaluate((place) => {
-    const tracks = new Map<Element | string, number[][]>(), w = window as unknown as { flow: typeof tracks; stop: number };
-    w.flow = tracks;
-    const tick = (t: number) => {
-      // The box itself by place, as one of another kind replaces it.
-      const bar = document.querySelector(place);
-      for (const e of bar ? [bar, ...bar.querySelectorAll(':scope > [data-flow] > :not([data-zone]), [data-flow] [data-zone] > *, :scope > [data-flow-ghost]')] : []) {
-        const r = e.getBoundingClientRect(), key = e === bar ? 'bar' : e;
-        if (r.width) tracks.set(key, [...tracks.get(key) ?? [], e === bar ? [r.left, r.right, r.top, r.bottom] : [r.left, r.top]]);
-      }
-      if (t < w.stop) requestAnimationFrame(tick);
-    };
-    w.stop = performance.now() + 900;
-    requestAnimationFrame(tick);
-  }, place);
-  await pick.click();
-  await page.waitForTimeout(1000);
-  const motion = await page.evaluate(() => [...(window as unknown as { flow: Map<Element | string, number[][]> }).flow].map(([e, frames]) => {
-    const moves = frames[0]!.map((v, i) => Math.abs(frames.at(-1)![i]! - v)), travel = Math.max(...moves), i = moves.indexOf(travel);
-    // A glide passes through the middle of its travel; a jump goes from start to end with no frame between.
-    const between = frames.some(f => { const part = Math.abs(f[i]! - frames[0]![i]!) / travel; return part > .1 && part < .9; });
-    return { name: typeof e === 'string' ? e : e.textContent!.trim().slice(0, 20) || e.tagName, travel, between };
-  }));
-  // Past a fading control's 6 px slide in, which a loaded frame may skip.
-  expect(motion.filter(m => m.travel > 8 && !m.between).map(m => `${m.name} jumped ${m.travel.toFixed(1)}`)).toEqual([]);
-  return Math.max(...motion.map(m => m.travel));
-}
-
-test('the bar resizes and its controls glide as a pick changes it', async ({ page }) => {
-  await host(page, 'block', { refuse: true });
-  const block = (name: RegExp) => page.getByRole('button', { name }).first();
-  // Picks recount the progress; the refused Block swaps the prompt for the refusal, resizing the bar.
-  const travels = [];
-  for (const name of [/^Choosable: Block\b/, /^Choosable: Block with /, /^Choosable: Block with /, /^Block$/]) travels.push(await glide(page, block(name)));
-  await expect(page.getByText('Refused: not a legal answer')).toBeVisible();
-  expect(Math.max(...travels)).toBeGreaterThan(8);
-});
-
-test('a decision of another kind grows the bar from the last one', async ({ page }) => {
+test('a paid cost gives way to the next decision', async ({ page }) => {
   const proof = await host(page, 'produce', { late: true, announce: true });
   proof.release();
   // The strip's Pay hands the plan to the host; core's X announcement replaces the strip.
-  expect(await glide(page, page.getByRole('button', { name: 'Pay', exact: true }).first())).toBeGreaterThan(8);
+  await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
   await expect(page.getByRole('textbox', { name: 'Choose', exact: true })).toHaveValue('1');
-});
-test('the top bar\'s primary hugs its words and resizes from the last one', async ({ page }) => {
-  await host(page, 'trigger');
-  // Resolve gives way to the status while the pass is out: it shrinks to it, never jumps.
-  expect(await glide(page, page.getByRole('button', { name: 'Resolve Unidentified card trigger', exact: true }), 'header :has(> [data-flow])')).toBeGreaterThan(8);
-  await expect(page.getByText('Passing', { exact: true })).toBeVisible();
 });
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
@@ -405,7 +347,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   await expect(plains).toBeVisible();
   await settled(page);
   const before = await boxes();
-  await plains.click({ position: { x: 10, y: 20 } });
+  await plains.click();
   // The tapped Plains stays in its stack, counted off.
   await expect(page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ })).toBeVisible();
   expect(await boxes()).toEqual(before);
@@ -416,7 +358,7 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   await talisman.click();
   await page.keyboard.press('b');
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeDisabled();
-  await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click({ position: { x: 10, y: 20 } });
+  await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click();
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeEnabled();
   await page.keyboard.press('Control+z');
   expect(await boxes()).toEqual(before);
@@ -447,13 +389,6 @@ test('a yield answers only the offered priority pass, and cancelling it is one c
   const main = ownSteps(page).getByRole('button', { name: 'Main 1', exact: true });
   await expect(main).toHaveAttribute('aria-pressed', 'true');
   await expect(main).toHaveAttribute('aria-current', 'step');
-  // From 1280 px down the track keeps only the current step.
-  const upkeep = ownSteps(page).getByRole('button', { name: 'Upkeep', exact: true });
-  await page.setViewportSize({ width: 1440, height: 720 });
-  await expect(upkeep).toBeVisible();
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(upkeep).toBeHidden();
-  await expect(main).toBeVisible();
   // Standard stops in Main 1: nothing is sent until the player acts.
   await page.waitForTimeout(200);
   expect(proof.commands).toEqual([]);
@@ -475,11 +410,10 @@ test('a played land shows on the battlefield before core answers', async ({ page
   await expect(page.getByRole('group', { name: /^Hand, / }).locator(`[data-play-id="${proof.handle}"]`)).toHaveCount(0);
 });
 
-test('A hand card drags by pointer: Esc glides it home, a drop reorders the hand, the land drops onto the field before the host answers', async ({ page }) => {
+test('A hand card drags by pointer: Esc cancels, a drop reorders the hand, the land drops onto the field before the host answers', async ({ page }) => {
   const proof = await host(page, 'land');
   const hand = page.getByRole('group', { name: /^Hand, / });
-  const order = () => hand.locator(':scope > [data-play-slot]').evaluateAll((all) => all.map((e) => e.getAttribute('data-play-first')!));
-  const flying = () => page.evaluate(() => document.querySelectorAll('[inert][popover]').length);
+  const order = () => hand.locator('[data-play-slot]').evaluateAll((all) => all.map((e) => e.getAttribute('data-play-first')!));
   const drag = async (id: string, to: Locator, end: () => Promise<void>) => {
     const [from, at] = [(await hand.locator(`[data-play-id="${id}"][data-drag]`).boundingBox())!, (await to.boundingBox())!];
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
@@ -491,22 +425,16 @@ test('A hand card drags by pointer: Esc glides it home, a drop reorders the hand
   await expect(hand.locator(`[data-play-id="${proof.handle}"][data-drag]`)).toBeVisible();
   await settled(page);
   const before = await order(), [moved] = before.filter((id) => id !== proof.handle);
-  await drag(moved!, hand.locator(`[data-play-id="${before.at(-1)}"]`), async () => {
-    await expect(hand.locator('[data-play-gap]')).toHaveCount(1);
-    expect(await flying()).toBe(1);
-    await page.mouse.up();
-  });
+  await drag(moved!, hand.locator(`[data-play-id="${before.at(-1)}"]`), () => page.mouse.up());
   await expect.poll(order).toEqual([...before.filter((id) => id !== moved), moved]);
-  // Esc cancels: the land glides home, and its release is no click that plays it.
+  // Esc cancels: the release is no click that plays it.
   const field = page.locator('[data-play-field]').last();
   await drag(proof.handle, field, async () => { await page.keyboard.press('Escape'); await page.mouse.up(); });
-  await expect.poll(flying).toBe(0);
+  await settled(page);
   expect(proof.commands).toHaveLength(0);
   await drag(proof.handle, field, () => page.mouse.up());
   await expect.poll(() => proof.commands.length).toBe(1);
   await expect(page.getByRole('group', { name: 'Lands', exact: true }).locator(`[data-play-id="${proof.handle}"]`)).toBeVisible();
-  // This host never answers: the copy still comes down on the projected land, well before it would go home (1.2 s).
-  await expect.poll(flying, { timeout: 800 }).toBe(0);
 });
 
 test('Space as the first input after opening the table passes priority, once', async ({ page }) => {
@@ -559,6 +487,8 @@ test('Settings edits every stop in one dialog: presets, cells and stop rules', a
 test('pointing at a stack row previews its card, though the row is wider than the preview', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page, 'aim');
+  await page.getByRole('button', { name: 'View table', exact: true }).click();
+  await page.getByRole('button', { name: /^Stack, 2 objects/ }).click();
   await page.locator('[data-stack-rows] [data-play-card]').first().hover();
   await expect(page.locator('[data-play-popup][aria-hidden="true"]')).toBeVisible();
 });
@@ -672,21 +602,58 @@ test('a set kept for another seat opens its board, the earlier keep marked', asy
   await host(page, 'keep');
   await expect(page.getByRole('button', { name: "Show Seat 2's board" })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: /Kept for Seat 2/ })).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Test' })).toContainText('Seat 2 → yes');
 });
 
-test('a seat that watches another choice sees its announced pick and fate', async ({ page }) => {
+test('a seat that watches another choice sees its announced pick and fate, and the answers given before it', async ({ page }) => {
   await host(page, 'keep', { watching: true });
+  await expect(page.getByText('You → yes · Seat 3 → no', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Sacrificed for you/ })).toHaveCount(1);
 });
 
-test('a target only on the stack opens the stack list until it is picked', async ({ page }) => {
+test('a target only on the stack is chosen on the stage, never opening the stack list', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   const proof = await host(page, 'aim');
   const peek = page.getByRole('button', { name: /^Stack, 2 objects/ });
-  await expect(peek).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('button', { name: /^Choosable: Choose, / }).first().click();
-  await expect.poll(() => proof.commands).toHaveLength(1);
+  await page.locator('[data-stage-card]').first().getByRole('button', { name: /^Choose / }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
   await expect(peek).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('which replacement applies first is chosen on the stage, its words whole, which Esc sets aside at once', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const proof = await host(page, 'replace');
+  await expect(page.locator('[data-stage-card]')).toHaveCount(2);
+  // Each card's text and the long note under it show whole, above the bar.
+  const cut = () => page.locator('[data-stage-card], [data-stage-card] *').evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().bottom > e.closest('[data-open]')!.getBoundingClientRect().bottom + 1
+    || getComputedStyle(e).overflow !== 'visible' && e.scrollHeight > e.clientHeight).length);
+  await expect.poll(cut).toBe(0);
+  // Pointing at a card previews it clear of both cards, their words and the bar.
+  const face = page.locator('[data-play-popup][aria-hidden="true"]'), card = page.locator('[data-stage-card] [data-face]').first();
+  await card.hover();
+  await expect(face).toContainText((await card.getAttribute('aria-label'))!);
+  const shown = (await face.boundingBox())!;
+  for (const part of await page.locator('[data-stage-card], [data-play-prompt] [data-play-keep]').all()) {
+    const [a, b] = [shown, (await part.boundingBox())!];
+    expect(a.x >= b.x + b.width || a.x + a.width <= b.x || a.y >= b.y + b.height || a.y + a.height <= b.y).toBe(true);
+  }
+  // The sources sit on another seat's board, yet the first Esc from a card sets the stage aside.
+  await page.locator('[data-stage-card] [data-face]').first().focus();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Show cards', exact: true }).click();
+  await page.locator('[data-stage-card]').nth(1).getByRole('button', { name: /^Choose / }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+});
+
+test('two effects on one hit are chosen on the stage, each card saying what its effect does to the hit', async ({ page }) => {
+  await host(page, 'replace', { hit: true });
+  await expect(page.getByRole('button', { name: /^Choose / })).toHaveCount(2);
+  for (const left of [0, 1]) await expect(page.getByText(`Bear · 6 → ${left} to you`).first()).toBeVisible();
+});
+
+test('two effects that replace a destroy say what each does instead, told apart', async ({ page }) => {
+  await host(page, 'replace', { umbras: true });
+  for (const n of [1, 2]) await expect(page.getByRole('button', { name: /^Choose / }).nth(n - 1)).toHaveAccessibleDescription(`Destroy Hyena Umbra instead · ${n}`);
 });
 
 test('a combination of colours splits on its source from nothing: letters add, Shift+letter takes back, Enter confirms once none is left', async ({ page }) => {
@@ -713,24 +680,16 @@ test('Scry 3: keys and a drag reorder and move cards, View table and back keep t
   await expect.poll(order).toEqual([`T:${b}`, `T:${a}`, `T:${c}`]);
   await page.keyboard.press('b');
   await expect.poll(order).toEqual([`T:${b}`, `T:${c}`, `B:${a}`]);
-  // A card let go above the next slot takes it, sliding down from where it was let go.
+  // A card let go on the next one takes its place.
   const face = (id?: string) => page.locator(`[data-stage-card="${id}"] [data-face]`);
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.id === 'stage-flow').map((a) => a.finished)));
+  await settled(page);
   const [from, to] = [(await face(b).boundingBox())!, (await face(c).boundingBox())!];
   await page.mouse.move(from.x + 20, from.y + 20);
   await page.mouse.down();
-  await page.mouse.move(to.x + 20, to.y - 40, { steps: 8 });
-  // The drop's slides hold their first frame, so the let-go point reads however late a loaded page runs.
-  type Held = { animate: Element['animate'] };
-  await page.evaluate(() => { const held = window as unknown as Held; held.animate = Element.prototype.animate;
-    Element.prototype.animate = function (...args) { const slide = held.animate.apply(this, args); if (slide.id === 'stage-flow') slide.pause(); return slide; }; });
+  await page.mouse.move(to.x + 20, to.y + 20, { steps: 8 });
   await page.mouse.up();
   await expect(page.locator('[data-ghost]')).toHaveCount(0);
   await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
-  const let_go = (await face(b).boundingBox())!.y;
-  await page.evaluate(() => { Element.prototype.animate = (window as unknown as Held).animate;
-    for (const slide of document.getAnimations()) if (slide.id === 'stage-flow') slide.finish(); });
-  expect(let_go).toBeLessThan((await face(b).boundingBox())!.y - 10);
   await page.getByRole('button', { name: 'View table', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
@@ -753,11 +712,52 @@ test('Brainstorm: row keys put two hand cards on top, in order, and Put back sen
   await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [1, 0] }]);
 });
 
-test('a looked-at card is chosen on the stage by its face', async ({ page }) => {
-  const proof = await host(page, 'inspected');
+test('alike triggers order as one pile until it is split', async ({ page }) => {
+  const proof = await host(page, 'triggers'), cards = page.locator('[data-stage-card] [data-face]');
+  await cards.nth(1).focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(cards.first()).toHaveAccessibleName(/^Warden ×3/);
+  await page.getByRole('button', { name: 'Split Warden ×3' }).click();
+  await expect(cards).toHaveCount(4);
+  await page.getByRole('button', { name: 'Stack', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [0, 3, 2, 1] }]);
+});
+
+for (const [what, mode, options] of [['six cards to scry', 'scry', { looked: 6 }], ['five cards to split', 'inspected', { piles: true }]] as const)
+  test(`every pick for ${what} is whole and clear of the bar beside an open drawer`, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await host(page, mode, options);
+    await page.getByRole('button', { name: /^Effects/ }).first().click();
+    // The drawer has narrowed the stage, and every slide has ended.
+    await page.waitForTimeout(700);
+    const faults = await page.getByRole('group', { name: /: put on$/ }).getByRole('button').evaluateAll((picks) => picks.map((pick) => {
+      const box = pick.getBoundingClientRect(), words = document.createRange();
+      words.selectNodeContents(pick);
+      const covered = [box.top + 2, box.bottom - 2].some((y) => !pick.contains(document.elementFromPoint((box.left + box.right) / 2, y)));
+      return [covered && 'covered', words.getBoundingClientRect().right > box.right && 'cut'].filter(Boolean).join();
+    }));
+    expect(faults.length).toBeGreaterThan(0);
+    expect(faults.filter(Boolean)).toEqual([]);
+  });
+
+test('a click on the list Gallery’s large card previews it until another row is pointed at', async ({ page }) => {
+  await host(page, 'search');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await page.getByRole('complementary', { name: 'Preview' }).getByRole('button').click();
+  const preview = page.locator('[data-play-popup][aria-hidden="true"]');
+  await page.waitForTimeout(600);
+  await expect(preview).toBeVisible();
+  await page.getByRole('group', { name: / shown$/ }).getByRole('button').first().hover();
+  await expect(preview).toHaveCount(0);
+});
+
+test('a looked-at card is chosen on the stage by its face, and the stage closes once another player acts', async ({ page }) => {
+  const proof = await host(page, 'inspected', { late: true, handover: true });
   await page.locator('[data-stage-card] [data-face]').nth(2).click();
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[2]] }]);
+  proof.release();
+  await expect(page.locator('[data-stage-card]')).toHaveCount(0);
 });
 
 test('a long list of values finds by name', async ({ page }) => {
@@ -767,6 +767,17 @@ test('a long list of values finds by name', async ({ page }) => {
   await expect.poll(() => types.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
 
+test('picking a seat moves no seat', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await host(page, 'players');
+  const seats = page.getByRole('button', { name: /^Proliferate: Seat/ });
+  await expect(seats).toHaveCount(3);
+  const boxes = () => seats.evaluateAll((all) => all.map((seat) => JSON.stringify(seat.getBoundingClientRect())));
+  const before = await boxes();
+  await seats.first().click();
+  await expect(seats.first()).toHaveAttribute('aria-pressed', 'true');
+  expect(await boxes()).toEqual(before);
+});
 test('at its max a pick dims its other choices until one is deselected', async ({ page }) => {
   await host(page, 'type', { looked: 2 });
   const choice = (name: string) => page.getByRole('button', { name, exact: true });

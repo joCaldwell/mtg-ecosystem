@@ -652,6 +652,7 @@ fn announce_ability(
         chosen_payment: vec![],
         bound: None,
         paid_costs: None,
+        convoked_by: vec![],
         effect_source_handles: vec![],
         source_facts: Some(source_facts),
         entity_targets: vec![],
@@ -686,7 +687,7 @@ fn announce_ability(
     };
     txn.rules_mut().stack.push(entry);
     if let Some(events) = &mut txn.table_events {
-        events.pending.push(publish::table_events::Beat::Push(id));
+        events.push(publish::table_events::Beat::Push(id));
     }
     let cast = Casting {
         look_tops: txn.look_tops(None)?,
@@ -1146,19 +1147,42 @@ pub(super) fn validate_payment_receipt(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<(), String> {
-    let Some(costs) = &entry.paid_costs else {
-        return Ok(());
-    };
+    // CR 702.51c, 707.10: only a spell is convoked, and its copy keeps the
+    // creatures. Its convoke may be gone by now (a grantor left); the 601.2h
+    // payment checked it.
+    if !entry.convoked_by.is_empty() && !entry.kind.is_spell() {
+        return Err("only a spell is convoked".into());
+    }
+    last_known::validate_paid(txn, &entry.convoked_by)?;
     // CR 707.10. Copies can retain announced choices, but paid nothing.
     if entry.paid.is_none()
         || entry.copy_of.is_some()
         || txn.is_spell_copy(entry)
         || matches!(entry.kind, StackKind::Triggered { .. })
-        || (costs.convoked_by.is_empty() && costs.sacrificed.is_empty())
-        // CR 702.51c: only a spell is convoked. Its convoke may be gone by
-        // now (a grantor left); the 601.2h payment checked it.
-        || (!costs.convoked_by.is_empty() && !entry.kind.is_spell())
     {
+        return if entry.paid_costs.is_none() {
+            Ok(())
+        } else {
+            Err("unexpected stack payment receipt".into())
+        };
+    }
+    let returned = chosen_cost::returned_permanents(txn, entry)?;
+    let Some(costs) = &entry.paid_costs else {
+        return if returned.is_empty() {
+            Ok(())
+        } else {
+            Err("missing returned payment subjects".into())
+        };
+    };
+    if costs.returned.len() != returned.len()
+        || costs
+            .returned
+            .iter()
+            .any(|row| !returned.contains(&row.object))
+    {
+        return Err("invalid returned payment subjects".into());
+    }
+    if costs.is_empty() {
         return Err("invalid stack payment receipt".into());
     }
     let source_sacrifice = txn
@@ -1176,17 +1200,8 @@ pub(super) fn validate_payment_receipt(
     {
         return Err("invalid sacrificed payment subjects".into());
     }
-    for rows in [&costs.convoked_by, &costs.sacrificed] {
-        let mut seen = BTreeSet::new();
-        for row in rows {
-            if !seen.insert(row.object) || row.handles.iter().any(Option::is_none) {
-                return Err("invalid paid permanent".into());
-            }
-            txn.check_issued_object_handles(row.object, &row.handles)
-                .map_err(|_| "invalid paid permanent handle")?;
-        }
-    }
-    Ok(())
+    last_known::validate_paid(txn, &costs.sacrificed)?;
+    last_known::validate_paid(txn, &costs.returned)
 }
 
 fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {

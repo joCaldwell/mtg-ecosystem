@@ -14,6 +14,7 @@ mod attach;
 mod divide;
 mod each;
 mod execution;
+mod in_turn;
 mod inspect;
 mod queries;
 mod transfer;
@@ -29,6 +30,68 @@ use evaluated::{StepDecisions, StepProgress, StepResults};
 
 /// One announced pick of an APNAP choice: the player it is for and the object.
 type Pick = (PlayerId, ObjectId);
+
+fn draw_accepted(count: &Quantity) -> bool {
+    *count > Quantity::zero()
+}
+
+/// The host collects beats while advancing, after the answer was submitted.
+fn optional_answered(
+    txn: &mut RulesTxn,
+    task: &Task,
+    node: &Node,
+    player: PlayerId,
+    accepted: bool,
+) -> Result<(), String> {
+    if txn.table_events.is_some() {
+        let source = txn.kernel_root()?.stack_id;
+        // CR 402.3: the event itself is unchanged, but identifying a branch
+        // under a private look could disclose which card the player saw.
+        let mut ancestor = queries::node_at_path(txn, &[])?.0;
+        let mut private = false;
+        let mut branch = false;
+        for &index in task.path() {
+            match ancestor {
+                Node::Inspect { visibility, .. } => {
+                    private |= !matches!(visibility, mtg_contracts::kir::InspectVisibility::Public)
+                }
+                Node::If { .. } if private => {
+                    branch = true;
+                    break;
+                }
+                _ => {}
+            }
+            ancestor = ancestor
+                .child(index)
+                .ok_or("invalid kernel continuation address")?;
+        }
+        let answer = if branch {
+            None
+        } else {
+            let (words, no) = decision_context::answer_words(node, task.on_decline(txn));
+            if accepted {
+                words.map(|(_, yes)| yes.into())
+            } else {
+                no
+            }
+        };
+        if let Some(events) = &mut txn.table_events {
+            events.push(publish::table_events::Beat::OptionalAnswered(
+                player, accepted, source, answer,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// CR 101.4b: picks or answers already announced in an open APNAP choice.
+pub(in crate::engine) struct PublicChoice<'a> {
+    pub chooser: PlayerId,
+    pub member: PlayerId,
+    pub picks: &'a [Pick],
+    pub fate: mtg_contracts::PickFate,
+    pub answers: Vec<(PlayerId, bool)>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -265,6 +328,12 @@ enum Stage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         more: Option<u32>,
     },
+    /// CR 701.44d, 701.50c: permanents acting one at a time. `done` have
+    /// acted or begun to, and the rest wait.
+    Order {
+        remaining: Vec<ObjectId>,
+        done: u32,
+    },
     #[serde(untagged)]
     Ask(AskKind),
 }
@@ -299,8 +368,7 @@ enum AskKind {
     /// CR 101.4, 101.4c: the members still to choose, in APNAP order, the
     /// current member's slot, and every object kept so far, once (CR 101.4b).
     /// A `decider` answers for every member. For a yes or no of each member
-    /// (CR 608.2d), `accepted` is the earlier members who said yes, in
-    /// APNAP order.
+    /// (CR 608.2d), `answers` holds earlier answers in APNAP order instead of picks.
     #[serde(rename = "choose_for_each")]
     Each {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -309,7 +377,7 @@ enum AskKind {
         slot: usize,
         picks: Vec<(PlayerId, ObjectId)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        accepted: Vec<PlayerId>,
+        answers: Vec<(PlayerId, bool)>,
     },
     #[serde(rename = "scalar_payment")]
     ScalarPayment {
@@ -338,7 +406,6 @@ enum AskKind {
     Pick {
         chooser: PlayerId,
         remaining: Vec<ObjectId>,
-        selected: Vec<ObjectId>,
         minimum: usize,
         maximum: usize,
     },
@@ -432,6 +499,13 @@ impl Task {
                         .clone()
                 }
             }
+            // CR 701.44c, 701.50b: one of several acting in turn.
+            Ref::BoundVar { id } => match self.bindings.get(id) {
+                Some(Binding::Objects(bound)) if let [member] = bound[..] => {
+                    in_turn::member_facts(txn, member)?
+                }
+                _ => return Err("missing action participant".into()),
+            },
             _ => return Err("unsupported action participant".into()),
         };
         if participant.zone != Zone::Battlefield {
@@ -551,7 +625,10 @@ impl Task {
     }
 
     /// The suspended parent proves the exact action and actor of this child.
-    fn action_parent<'a>(&self, txn: &'a RulesTxn) -> Result<Option<&'a ActionBinding>, String> {
+    pub(in crate::engine) fn action_parent<'a>(
+        &self,
+        txn: &'a RulesTxn,
+    ) -> Result<Option<&'a ActionBinding>, String> {
         let mut parent = self.clone();
         parent.path.clear();
         for &index in &self.path {
@@ -618,51 +695,92 @@ impl Task {
         Ok(task)
     }
 
-    // CR 608.2d, 701.56a: a bounded battlefield choice, a required
-    // singleton and a cross-zone selection each use one public pick.
-    fn object_pick(&self, node: &Node) -> Option<(PlayerId, &[ObjectId], usize, usize)> {
+    fn object_pick(&self) -> Option<(PlayerId, &[ObjectId], usize, usize)> {
         match &self.stage {
             Stage::Ask(AskKind::Pick {
                 chooser,
                 remaining,
-                selected,
                 minimum,
                 maximum,
-            }) if selected.is_empty()
-                && (node.fixed_battlefield_choice().is_some()
-                    || (*minimum == 1 && *maximum == 1)
-                    // CR 608.2d, 701.17c: up to N of the cards a mill
-                    // moved, in one answer.
-                    || matches!(
-                        node,
-                        Node::Choose {
-                            domain: ChoiceDomain::Objects {
-                                set: SetExpr::LiveResult {
-                                    zone: mtg_contracts::kir::ResultZone::MillDestination,
-                                    ..
-                                },
-                                ..
-                            },
-                            ..
-                        }
-                    )
-                    || (*minimum == 0
-                        && *maximum == remaining.len()
-                        && matches!(
-                            node,
-                            Node::Choose {
-                                domain: ChoiceDomain::Objects {
-                                    set: SetExpr::Union { .. },
-                                    ..
-                                },
-                                ..
-                            }
-                        ))) =>
-            {
-                Some((*chooser, remaining, *minimum, *maximum))
-            }
+            }) => Some((*chooser, remaining, *minimum, *maximum)),
             _ => None,
         }
+    }
+
+    /// CR 118.12: the next instruction, only if it follows this step not being accepted.
+    pub(in crate::engine) fn on_decline<'a>(&self, txn: &'a RulesTxn) -> Option<&'a Node> {
+        let (&index, parent) = self.path().split_last()?;
+        let Node::Seq(steps) = queries::node_at_path(txn, parent).ok()?.0 else {
+            return None;
+        };
+        let Node::If {
+            condition: Cond::Not { condition },
+            then,
+            otherwise: None,
+        } = steps.get(index as usize + 1)?
+        else {
+            return None;
+        };
+        matches!(condition.as_ref(), Cond::Decision { step, is: StepDecision::Accepted } if *step == index)
+            .then_some(then.as_ref())
+    }
+
+    /// CR 608.2c: the nearest enclosing pass, only when its total is known.
+    pub(in crate::engine) fn repeat_progress(&self, txn: &RulesTxn) -> Option<DecisionProgress> {
+        if matches!(
+            self.stage,
+            Stage::Ask(AskKind::ScalarPayment { .. } | AskKind::ObjectPayment { .. })
+        ) {
+            return None;
+        }
+        // A fixed repetition is a run of complete, identical instructions.
+        // Walk outwards so an inner run wins over a surrounding Repeat and
+        // an inner Repeat (even one with unknown total) hides an outer run.
+        let mut path = self.path();
+        while let Some((&index, parent)) = path.split_last() {
+            path = parent;
+            match queries::node_at_path(txn, parent).ok()?.0 {
+                Node::Seq(children) => {
+                    let (before, rest) = children.split_at_checked(index as usize)?;
+                    let (current, after) = rest.split_first()?;
+                    let chosen = before.iter().rev().take_while(|n| *n == current).count();
+                    let remaining = after.iter().take_while(|n| *n == current).count();
+                    if chosen + remaining > 0 {
+                        return Some(DecisionProgress {
+                            chosen: chosen.try_into().ok()?,
+                            total: (chosen + 1 + remaining).try_into().ok()?,
+                        });
+                    }
+                }
+                Node::Repeat { .. } => break,
+                _ => {}
+            }
+        }
+        if self.iterations.is_empty() {
+            return None;
+        }
+        let mut resume = self.resume;
+        for _ in 0..txn.state.rules.frames.len() {
+            let Frame::Kernel { task } = txn.saved_frame(resume).ok()? else {
+                return None;
+            };
+            if let Stage::Repeat { iteration, more } = task.stage {
+                let Node::Repeat {
+                    again: Cond::All { conditions },
+                    ..
+                } = txn.node_at(task).ok()?.0
+                else {
+                    return None;
+                };
+                let total = iteration.checked_add(1)?.checked_add(more?)?;
+                return (conditions.is_empty() && total > 1).then_some(DecisionProgress {
+                    chosen: iteration,
+                    total,
+                });
+            }
+            resume = task.resume;
+        }
+        None
     }
     pub(in crate::engine) fn private_library_prefix(&self) -> Option<(PlayerId, &[ObjectId])> {
         match &self.stage {
@@ -678,10 +796,8 @@ impl Task {
             _ => None,
         }
     }
-    /// CR 608.2d: a choice of objects, whose
-    /// public offer is the remaining candidates still present.
-    pub(in crate::engine) fn has_public_object_choice(&self, node: &Node) -> bool {
-        self.object_pick(node).is_some()
+    pub(in crate::engine) fn has_public_object_choice(&self) -> bool {
+        self.object_pick().is_some()
     }
     pub(in crate::engine) fn has_library_choice(&self) -> bool {
         self.private_library_prefix().is_some() || self.search_progress().is_some()
@@ -722,31 +838,47 @@ impl Task {
                 if *shown_to == Shown::All || *shown_to == Shown::Only(viewer))
         })
     }
-    /// CR 101.4, 101.4b, 608.2d: an open APNAP choice among public objects:
-    /// the chooser, the player it is made for, the announced picks and what
-    /// the effect that follows does to them. A keep's picks are kept.
-    pub(in crate::engine) fn public_choice(
-        &self,
-    ) -> Option<(PlayerId, PlayerId, &[Pick], mtg_contracts::PickFate)> {
-        match &self.stage {
+    pub(in crate::engine) fn public_choice(&self) -> Option<PublicChoice<'_>> {
+        let (decider, remaining, picks, fate, answers) = match &self.stage {
             Stage::Step(StepProgress::Collect {
                 remaining,
                 chosen,
                 shown: Some(fate),
                 ..
-            }) => remaining.first().map(|&p| (p, p, chosen.as_slice(), *fate)),
+            }) => (None, remaining, chosen.as_slice(), *fate, vec![]),
             Stage::Ask(AskKind::Each {
                 decider,
                 remaining,
                 picks,
+                answers,
                 ..
-            }) => {
-                let member = *remaining.first()?;
-                let fate = mtg_contracts::PickFate::Kept;
-                Some((decider.unwrap_or(member), member, picks.as_slice(), fate))
-            }
-            _ => None,
-        }
+            }) => (
+                *decider,
+                remaining,
+                picks.as_slice(),
+                mtg_contracts::PickFate::Kept,
+                answers.clone(),
+            ),
+            Stage::Ask(AskKind::OptionalDraws { remaining, choices }) => (
+                None,
+                remaining,
+                &[][..],
+                mtg_contracts::PickFate::Kept,
+                choices
+                    .iter()
+                    .map(|(p, n)| (*p, draw_accepted(n)))
+                    .collect(),
+            ),
+            _ => return None,
+        };
+        let member = *remaining.first()?;
+        Some(PublicChoice {
+            chooser: decider.unwrap_or(member),
+            member,
+            picks,
+            fate,
+            answers,
+        })
     }
 
     pub(in crate::engine) fn random_stream(&self) -> Option<u64> {
@@ -811,14 +943,7 @@ impl Task {
                 .all(|option| recipient(option) == Some(object))
                 .then_some(*current);
         }
-        if self.object_pick(node).is_some() {
-            return None;
-        }
-        if let Stage::Ask(AskKind::Pick { remaining, .. }) = &self.stage {
-            remaining.last().copied()
-        } else {
-            None
-        }
+        None
     }
 
     fn chooser(&self) -> Option<PlayerId> {
@@ -836,7 +961,9 @@ impl Task {
             | Stage::AwaitProcedure
             | Stage::Complete { .. }
             | Stage::Step(_)
-            | Stage::Repeat { .. } => None,
+            | Stage::Repeat { .. }
+            // Worked out each time, from the members left (`in_turn`).
+            | Stage::Order { .. } => None,
             Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Value { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })
@@ -865,6 +992,12 @@ impl RulesTxn {
         possible_options(self, task, options)
     }
 
+    /// CR 700.3d: the cards this option puts in hand, even for an empty pile.
+    #[inline]
+    pub(in crate::engine) fn instruction_option_objects(&self, index: u8) -> Option<Vec<ObjectId>> {
+        instruction_option_objects(self, index)
+    }
+
     /// The pending instruction choice's option, named by its verb; options
     /// sharing a verb also name the operands that tell them apart ("Move:
     /// owner library top").
@@ -883,11 +1016,33 @@ fn possible_options(txn: &RulesTxn, task: &Task, options: &[Node]) -> Result<Vec
     }
     Ok(possible)
 }
+fn instruction_option_objects(txn: &RulesTxn, index: u8) -> Option<Vec<ObjectId>> {
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return None;
+    };
+    let (node, _) = txn.node_at(task).ok()?;
+    node.pile_pair()?;
+    let Node::Choose {
+        domain: ChoiceDomain::Instructions { options },
+        ..
+    } = node
+    else {
+        return None;
+    };
+    let Node::Seq(steps) = options.get(usize::from(index))? else {
+        return None;
+    };
+    let Verb::Move { what, .. } = steps.first()?.verb()? else {
+        return None;
+    };
+    txn.control_objects(task, what).ok()
+}
+
 fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
-    let (node @ Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
+    let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
     };
     let options = match domain {
@@ -896,23 +1051,6 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
         _ => return None,
     };
-    // CR 700.3d: label even an empty pile. Read only the already
-    // revealed cards in the group this option would put in hand.
-    if node.pile_pair().is_some()
-        && let Node::Seq(steps) = options.get(usize::from(index))?
-        && let Verb::Move { what, .. } = steps.first()?.verb()?
-    {
-        let cards = txn.control_objects(task, what).ok()?;
-        let names = cards
-            .iter()
-            .map(|id| Some(txn.card_definition(id.card).ok()?.name.as_str()))
-            .collect::<Option<Vec<_>>>()?;
-        return Some(if names.is_empty() {
-            "Hand: empty pile".into()
-        } else {
-            format!("Hand: {}", names.join(", "))
-        });
-    }
     if let Some(Verb::Move { to, .. }) = options.get(usize::from(index))?.verb() {
         match to {
             mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),

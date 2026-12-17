@@ -4,7 +4,7 @@ import type { LibraryAction } from "./LibraryPanel.tsx";
 import { damageBadge } from "@multiverse/game-ui/badges";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
-  COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, opponentsOf,
+  COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, commanderTax, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, opponentsOf,
   playerState, publicNames, seatId, seatName, seatOf,
   type CounterKind, type PlayerCounterKey,
 } from "./playModel.ts";
@@ -451,7 +451,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (single.attached_to || single.attached_player !== undefined)
         items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
     }
-    if (single?.role === "commander") items.push({ id: "tax", label: "Commander tax", detail: `+${single.cast_count * 2}`, items: [
+    if (single?.role === "commander") items.push({ id: "tax", label: "Commander tax", detail: `+${commanderTax(single)}`, items: [
       { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(single.id, 1) },
       { id: "tax-remove", label: "Remove a cast", keepOpen: true, disabled: single.cast_count === 0, onSelect: () => taxStep(single.id, -1) },
     ] });
@@ -460,7 +460,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     items.push({ id: "move", label: "Move to", separated: true, items: DESTINATIONS
       .filter(({ to }) => reachable(to) && (to === "library" || to === "library-bottom" || zones.size !== 1 || !zones.has(to)))
       .map(({ to, label, hint }): PlayMenuItem => ({ id: `move-${to}`, label, hint, onSelect: () => moveTo(ids, to) }))
-      .concat({ id: "move-library-nth", label: "Library, from the top…", input: {
+      .concat({ id: "move-library-nth", label: "Library, from the top", input: {
         placeholder: "Position from the top, such as 3", submitLabel: "Move",
         onSubmit: (value) => {
           const n = Number(value);
@@ -481,7 +481,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         separated: kind === "activated", items: [
           ...printed[kind].map((text, i) => ({ id: `${kind}-${i}`, label: text,
             onSelect: () => act({ type: "ability", source: single.id, kind, text }) })),
-          { id: `${kind}-other`, label: printed[kind].length ? "Other…" : "Ability…", separated: printed[kind].length > 0,
+          { id: `${kind}-other`, label: printed[kind].length ? "Other" : "Ability", separated: printed[kind].length > 0,
             input: { placeholder: "Its text", submitLabel: "Put on stack", onSubmit: (value) => {
               if (value.trim()) act({ type: "ability", source: single.id, kind, text: value.trim().slice(0, 500) });
             } } },

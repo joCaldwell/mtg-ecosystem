@@ -148,6 +148,14 @@ const SAW: Partial<Record<ObjectRole, (name: string) => string>> = {
   left_battlefield: (n) => `saw ${n} leave the battlefield`,
   mana_producer: (n) => `saw ${n} tapped for mana`,
 };
+/** What a choice of X pays: a spell's printed mana cost with X in it, or an activated
+ * ability's own cost, the host's ability text up to its colon (CR 602.1a)
+ * less an ability word; null when that text shows none, as with a keyword. */
+export function xCost(source: DecisionSource | null | undefined, manaCost: string | null | undefined): string | null {
+  if (source?.kind === 'activated' || source?.kind === 'mana_ability') return /^(?:[A-Z][^{}:"(—]* — )?([^:"(]+): /.exec(source.text)?.[1] ?? null;
+  return source?.kind === 'spell' && manaCost?.includes('{X}') ? manaCost : null;
+}
+
 /** What a pending trigger saw, from the event objects core permits its
  * chooser (CR 603.3b): "saw Forest enter". Player and amount reads are not
  * said; an object the table cannot name is "a card". */
@@ -193,13 +201,15 @@ export function candidateOption(
   const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
   const mana = label?.mana ? ` ${costText(label.mana)}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
+  const oracle = label?.departed_oracle_id ?? (label?.hit ? null : source?.oracle_id);
   const permission = label?.permission_oracle_id;
   const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
-  const detail = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf), label?.hit?.label ?? source?.text].filter(Boolean).join(' ');
+  const saw = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(' ');
+  const detail = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   return {
     id: String(index), label: name + ordinal + (grantor ? ` (${grantor})` : '') + mana + terms, detail: detail || (c?.candidate === 'object' ? c.object : ''),
-    ...(object ? { object } : {}), ...(source && !label?.hit ? { oracle: source.oracle_id } : {}),
+    ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : {}),
   };
 }
@@ -524,6 +534,17 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
     }
   }
 }
+/** Sum the signed decimal weights in every slot. A missing entry invalidates the pick. */
+export function pickedWeight(weights: readonly string[], picks: readonly (readonly number[])[]): bigint | null {
+  let sum = 0n;
+  for (const slot of picks) for (const id of slot) {
+    const weight = weights[id];
+    if (weight === undefined) return null;
+    sum += BigInt(weight);
+  }
+  return sum;
+}
+
 /** Whether picks fit the supplied slots and joint rules: shape only, never
  * legality, which core decides. */
 export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, picks: readonly (readonly number[])[]): string | null {
@@ -551,6 +572,9 @@ export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, 
         })
       )
         return `Choose each marked candidate at least ${rule.count} times or leave it unused.`;
+    } else if (rule.rule === 'weight_at_least') {
+      const sum = pickedWeight(rule.weights, picks);
+      if (sum === null || sum < BigInt(rule.min)) return 'Selection is outside the supplied total.';
     } else if (rule.rule === 'total') {
       const n = picks.flat().length;
       if (n < rule.min || n > rule.max) return 'Selection is outside the supplied total.';

@@ -860,23 +860,27 @@ impl Node {
     /// CR 110.2a, 400.7j, 603.7c: the body moves each captured object
     /// under its own owner's control. The producer proves cardinality and zone.
     pub(crate) fn returns_captured_members(&self) -> bool {
-        let Self::ForEach {
-            var,
-            over: Domain::Objects {
-                set: SetExpr::Captured {},
-            },
-            body,
-        } = self
-        else {
-            return false;
-        };
-        matches!(body.as_ref(), Self::Do(Verb::Move {
-            what: SetExpr::One { object: Ref::BoundVar { id: subject } },
-            to: crate::kir::Destination::Battlefield {
-                controller: PlayerExpr::OwnerOf { object: Ref::BoundVar { id: owner_of } },
-                ..
-            },
-        }) if subject == var && owner_of == var)
+        self.returned_to_owners()
+            .is_some_and(|(_, set)| *set == SetExpr::Captured {})
+    }
+
+    /// CR 110.2a, 608.2f: the owner return, which moves every member of its
+    /// set onto the battlefield in one event, each under its owner's
+    /// control: its member variable and set. The one object-distributed
+    /// action that may also be a step of a direct sequence (CR 608.2c).
+    pub fn returned_to_owners(&self) -> Option<(u32, &SetExpr)> {
+        match self {
+            Self::ForEach {
+                var,
+                over: Domain::Objects { set },
+                body,
+            } if matches!(body.as_ref(), Self::Do(Verb::Move { .. }))
+                && distributes_object_actions(*var, body) =>
+            {
+                Some((*var, set))
+            }
+            _ => None,
+        }
     }
 
     /// The final action may create one independent resolution trigger.
@@ -1031,7 +1035,9 @@ impl Node {
     /// also be a player- or object-distributing `ForEach`, which the kernel
     /// performs as one action across its members (CR 608.2e, 608.2h), or a coin flip's,
     /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
-    /// 608.2d). Other iterating
+    /// 608.2d), or the token creations a choice of exactly one opponent binds
+    /// that player for, through the choice and its `ForEach` together
+    /// (CR 608.2d, 104.2a). Other iterating
     /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
     /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
@@ -1050,9 +1056,14 @@ impl Node {
 
     fn performed_at(&self, path: &[u32], through_repeat: bool) -> Option<&Self> {
         let mut node = self;
+        let mut chosen = false;
         for (depth, &index) in path.iter().enumerate() {
+            let choice = std::mem::replace(&mut chosen, node.creates_for_chosen_opponent());
             let once = match node {
                 Self::Repeat { .. } => through_repeat,
+                // CR 608.2d: one chosen opponent; the next node is its `ForEach`.
+                Self::Choose { .. } if chosen => true,
+                Self::ForEach { .. } if choice || node.creates_after_controller_declines() => true,
                 Self::Choose { .. } if depth == 0 && self.distributes_selection() => true,
                 Self::Seq(_)
                 | Self::BindObjects { .. }
@@ -1087,7 +1098,12 @@ impl Node {
                     var,
                     over: Domain::Objects { .. },
                     body,
-                } => depth == 0 && distributes_object_actions(*var, body),
+                } => {
+                    depth == 0 && distributes_object_actions(*var, body)
+                        || depth == 1
+                            && matches!(self, Self::Seq(_))
+                            && node.returned_to_owners().is_some()
+                }
                 _ => false,
             };
             if !once {
@@ -1121,6 +1137,13 @@ impl Node {
                 if verb.uniform_continuous().is_some() && verb.batches_targets(count)),
             _ => false,
         }
+    }
+
+    /// CR 608.2b-c: the one step of a sequence that reads an announced
+    /// target, whose siblings act without one. `None` when several do.
+    pub fn sole_target_reader(steps: &[Self]) -> Option<&Self> {
+        let mut readers = steps.iter().filter(|step| !target_slots(step).is_empty());
+        readers.next().filter(|_| readers.next().is_none())
     }
 
     /// CR 608.2b-c: a counter placement whose every part naming `slot` puts

@@ -3,6 +3,7 @@
 use super::*;
 use mtg_contracts::ClauseAt;
 mod wording;
+pub(in crate::engine) use wording::answer_words;
 pub use wording::{PickRoute, requirement_reason};
 
 impl RulesTxn {
@@ -474,30 +475,20 @@ fn permitted_decision_context(
         .map(|c| txn.candidate_label(viewer, c))
         .collect();
     wording::describe(txn, decision, &mut context)?;
-    context.progress = cost_step_progress(txn, &decision.reason);
+    context.progress = cost_step_progress(txn).or_else(|| match &txn.state.rules.frame {
+        Frame::Kernel { task } => task.repeat_progress(txn),
+        _ => None,
+    });
     Ok(Some(context))
 }
 
 /// CR 601.2h: counts for the pending step of a fixed multi-object cost.
 /// Any failure reads as no progress; a context never fails on it.
-fn cost_step_progress<S: Space>(txn: &RulesTxn, reason: &Reason<S>) -> Option<DecisionProgress> {
-    let (chosen, total) = match (&txn.state.rules.frame, reason) {
-        (Frame::SacrificeCost { cast }, Reason::SacrificeCost) => {
-            let (_, count, _) = txn.invocation_sacrifice(txn.top().ok()?)?;
-            (cast.sacrifices.len(), count)
-        }
-        (Frame::ChosenObjectCost { selected, .. }, Reason::ChosenObjectCost { .. }) => {
-            let entry = txn.top().ok()?;
-            let cost = match txn.invocation_counter_term(entry).ok()? {
-                None => txn.invocation_chosen_cost(entry).ok()??,
-                Some(_) => return None,
-            };
-            cost.minimum_power.is_none().then_some(())?;
-            (selected.len(), cost.locked_count().ok()?)
-        }
-        (Frame::ManaAbility { activation }, _) => activation.tap_progress()?,
-        _ => return None,
+fn cost_step_progress(txn: &RulesTxn) -> Option<DecisionProgress> {
+    let Frame::ManaAbility { activation } = &txn.state.rules.frame else {
+        return None;
     };
+    let (chosen, total) = activation.tap_progress()?;
     (total > 1).then_some(DecisionProgress {
         chosen: u32::try_from(chosen).ok()?,
         total,
@@ -539,6 +530,18 @@ fn zone_words(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle) -> &'stat
         Some(Zone::Exile) => " from exile",
         Some(Zone::Command { .. }) => " from the command zone",
         _ => "",
+    }
+}
+
+/// CR 701.50b, 707.2, 708.2: both fields use the same last known face.
+fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
+    let key = txn.fact_key(facts).ok().flatten();
+    CandidateLabel {
+        text: key
+            .and_then(|key| txn.face_definition(key).ok())
+            .map_or_else(|| "Face-down permanent".into(), |d| d.name.clone()),
+        departed_oracle_id: key.and_then(|key| txn.key_oracle_id(key).ok().flatten()),
+        ..Default::default()
     }
 }
 
@@ -639,6 +642,7 @@ fn effect_candidate_source(
         }
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::IntrinsicProtectionFromQuality { .. }
         | EffectKey::ShieldCounter { .. }
         | EffectKey::Delayed { .. } => return None,
     };
@@ -923,6 +927,7 @@ fn candidate_label(
     let mut mana = None;
     let mut terms = Vec::new();
     let mut permission_oracle_id = None;
+    let mut objects = None;
     let mut text = match candidate {
         Candidate::CostTerm { order } => wording::payment_order(txn, viewer, order)
             .unwrap_or_else(|| "Choose payment order".into()),
@@ -1054,7 +1059,19 @@ fn candidate_label(
                 "Add mana".into()
             }
         },
-        Candidate::Object { object } => object_candidate_text(txn, viewer, object, false),
+        Candidate::Object { object } => {
+            if txn.resolve_handle(viewer, object).is_err()
+                && let Some(facts) = txn
+                    .departed_offers()
+                    .unwrap_or_default()
+                    .iter()
+                    .find(|row| txn.handle_for(viewer, row.object).as_ref() == Ok(object))
+                    .and_then(|row| last_known::departed(txn, row.object))
+            {
+                return departed_label(txn, facts);
+            }
+            object_candidate_text(txn, viewer, object, false)
+        }
         Candidate::Replacement {
             choice: ReplacementOption::Source { object },
         } => {
@@ -1087,12 +1104,21 @@ fn candidate_label(
                 })
             {
                 let mut label = txn.trigger_option_label(viewer, row);
-                if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref())
-                    // CR 603.7d, 603.10: a trigger whose source has departed
-                    // keeps its block line.
-                    && txn.resolve_handle(viewer, handle).is_ok()
-                {
-                    label.text = object_candidate_text(txn, viewer, handle, false);
+                // Name the source only for display, after ordering fixed the indexes.
+                if let Some(source) = &label.source {
+                    if let Some(handle) = &source.object
+                        && txn.resolve_handle(viewer, handle).is_ok()
+                    {
+                        label.text = object_candidate_text(txn, viewer, handle, false);
+                    } else if let Some(object) = row.source
+                        && let Ok(Some(name)) = txn.visible_ability_source_name(
+                            &source.oracle_id,
+                            object,
+                            row.source_facts.as_ref(),
+                        )
+                    {
+                        label.text = name.to_owned();
+                    }
                 }
                 return label;
             }
@@ -1116,6 +1142,7 @@ fn candidate_label(
                     DamageEffectKind::ModifyDamage => "Modify damage",
                     DamageEffectKind::RedirectDamage => "Redirect damage",
                     DamageEffectKind::ProtectionFromEverything => "Protection from everything",
+                    DamageEffectKind::ProtectionFromQuality => "Protection from a quality",
                     DamageEffectKind::ProtectionFromColor => "Protection from a color",
                     DamageEffectKind::ShieldCounter => "Shield counter",
                 };
@@ -1131,6 +1158,18 @@ fn candidate_label(
             Ok(effect @ EffectKey::ShieldCounter { .. }) => {
                 source = effect_candidate_source(txn, viewer, &effect);
                 "Remove a shield counter".into()
+            }
+            Ok(effect @ EffectKey::StaticAbility { source: holder, .. }) => {
+                source = effect_candidate_source(txn, viewer, &effect);
+                match destruction::static_result(txn, &effect) {
+                    Some(mtg_contracts::kir::DestroyedInstead::DestroySource) => {
+                        let aura = identified_candidate_object(txn, viewer, holder)
+                            .and_then(|o| txn.copiable_definition(o.id).ok())
+                            .map_or("this Aura", |d| d.name.as_str());
+                        format!("Destroy {aura} instead")
+                    }
+                    _ => "Regenerate".into(),
+                }
             }
             Ok(effect) => {
                 source = effect_candidate_source(txn, viewer, &effect);
@@ -1167,6 +1206,26 @@ fn candidate_label(
         }
         Candidate::CardType { kind } => kind.name().into(),
         Candidate::Instruction { index } => wording::anchor_word(&txn.state.rules.frame, *index)
+            .or_else(|| {
+                let cards = txn.instruction_option_objects(*index)?;
+                let handles = cards
+                    .iter()
+                    .map(|&id| {
+                        identified_candidate_object(txn, viewer, id)?;
+                        txn.handle_for(viewer, id).ok()
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let names = cards
+                    .iter()
+                    .map(|id| Some(txn.card_definition(id.card).ok()?.name.as_str()))
+                    .collect::<Option<Vec<_>>>()?;
+                objects = Some(handles);
+                Some(if names.is_empty() {
+                    "Hand: empty pile".into()
+                } else {
+                    format!("Hand: {}", names.join(", "))
+                })
+            })
             .or_else(|| txn.instruction_option_label(*index))
             .unwrap_or_else(|| format!("Option {}", u32::from(*index) + 1)),
         Candidate::Color { color } => wording::colour(color).into(),
@@ -1262,12 +1321,27 @@ fn candidate_label(
     }
     CandidateLabel {
         text,
+        objects,
         source,
         hit,
         mana,
         terms,
         permission_oracle_id,
         ..CandidateLabel::default()
+    }
+}
+/// The context of a decision `entry` asks for, named at first by its token
+/// source (CR 111.4) as its stack row names it; `wording::describe` keeps
+/// that name only when the decision has no subject of its own.
+fn entry_context(txn: &RulesTxn, viewer: PlayerId, entry: &StackInstance) -> DecisionContext {
+    let named = publish::visibility::stack_ability_source(txn, entry);
+    DecisionContext {
+        name: named
+            .ok()
+            .and_then(|source| source.name)
+            .unwrap_or_default(),
+        source: txn.stack_description(viewer, entry),
+        ..Default::default()
     }
 }
 fn provenance(
@@ -1283,23 +1357,16 @@ fn provenance(
         let (source_block, candidate) = txn.kernel_choice_context(task).ok()?;
         let labels = txn.program_labels(entry);
         if task.has_library_choice() && labels.is_none() {
-            return None;
+            return Some(DecisionContext {
+                source: None,
+                ..entry_context(txn, viewer, entry)
+            });
         }
         let instruction = if let (Reason::ChooseValue { .. }, Some(object)) = (reason, candidate) {
             let handle = txn.handle_for(viewer, object).ok()?;
             Some(DecisionInstruction {
                 source_block,
                 text: format!("Choose an option for {}.", handle.0),
-            })
-        } else if let Some(object) = candidate {
-            let name = if task.publicly_reveals(object) {
-                txn.card_definition(object.card).ok()?.name.clone()
-            } else {
-                txn.handle_for(viewer, object).ok()?.0
-            };
-            Some(DecisionInstruction {
-                source_block,
-                text: format!("Include {name} among the chosen objects?"),
             })
         } else {
             labels
@@ -1312,9 +1379,8 @@ fn provenance(
                 })
         };
         return Some(DecisionContext {
-            source: txn.stack_description(viewer, entry),
             instruction,
-            ..Default::default()
+            ..entry_context(txn, viewer, entry)
         });
     }
 
@@ -1413,10 +1479,7 @@ fn provenance(
         ) => txn.top().ok()?,
         _ => return None,
     };
-    let mut context = DecisionContext {
-        source: txn.stack_description(viewer, entry),
-        ..Default::default()
-    };
+    let mut context = entry_context(txn, viewer, entry);
     let Some(labels) = txn.program_labels(entry) else {
         return Some(context);
     };
@@ -1463,6 +1526,7 @@ fn effect_decision_context(
         // mapping for intrinsic keywords. The candidate names its source.
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::IntrinsicProtectionFromQuality { .. }
         | EffectKey::ShieldCounter { .. }
         | EffectKey::StaticAbility { .. }
         | EffectKey::Delayed { .. } => return None,
@@ -1486,7 +1550,10 @@ fn effect_decision_context(
     Some(DecisionContext {
         source: Some(DecisionSource {
             kind: DecisionSourceKind::Effect,
-            oracle_id: txn.visible_ability_oracle_id(object).ok()?.into(),
+            oracle_id: txn
+                .effect_origin_view::<ObjectHandle>(viewer, effect)
+                .ok()?
+                .oracle_id,
             object: txn.handle_for(viewer, object).ok(),
             ability: None,
             text: text.clone(),

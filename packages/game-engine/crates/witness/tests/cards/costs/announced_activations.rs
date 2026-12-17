@@ -54,7 +54,10 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
         &[AZORIUS_LOCKET],
         "profile=r4-cost-witness; unstarted; 0B Azorius Locket; 0B Plains*2; 0B Island*2; libs Island*4",
     );
-    exec(&mut g, "act 0; req; chk cost=0");
+    exec(
+        &mut g,
+        "chk can_act 0={W/U}{W/U}{W/U}{W/U}, {T}, sacrifice this: Draw=-; act 0; req; chk cost=0",
+    );
     let locket = [
         Mana(Color::W),
         Mana(Color::W),

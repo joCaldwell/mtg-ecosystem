@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
 import { FLOW_EASE, FLOW_MS } from './bar-flow.ts';
-import { PlayFaceView } from './PlayCard.tsx';
+import { PlayFaceView, useTextFace } from './PlayCard.tsx';
+import { PlayManaText } from './PlayMana.tsx';
+import { stackLine } from './PlayStack.tsx';
 import { usePlay } from './play-context.ts';
 import type { PlayCard } from './play-model.ts';
 import { TableBarIcon } from './TableBar.tsx';
@@ -32,6 +34,68 @@ const CARRY_EASE = 'cubic-bezier(.3,.6,0,1)';
 /** Cards slide unless the reader asked for less motion. */
 const moves = (el: HTMLElement) => typeof el.animate === 'function' && !el.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+/** A text face's rules shrink to this size, in px, before the stage widens its
+ * text faces (`data-wide`), and then to the least. */
+const TEXT_READABLE = 10, TEXT_LEAST = 7;
+/** Sizes the stage to its words, so none is cut: the cards take the height
+ * the tallest note leaves, and each text face shrinks until its rules fit. */
+function fitWords(stage: HTMLElement, squeeze: { current: Squeeze | null }, menus: boolean) {
+  const notes = [...stage.querySelectorAll<HTMLElement>('[data-stage-note]')].map((note) => note.offsetHeight);
+  stage.style.setProperty('--game-stage-note', `${Math.max(0, ...notes)}px`);
+  squeeze.current = fitHeight(stage, squeeze.current, menus);
+  const faces = [...stage.querySelectorAll<HTMLElement>('[data-stage-card] [data-face]')];
+  const fit = (least: number) => faces.map((face) => {
+    const rules = face.querySelector('[data-play-rules]'), over = () => !!rules && rules.scrollHeight > rules.clientHeight;
+    face.style.fontSize = '';
+    for (let size = parseFloat(getComputedStyle(face).fontSize); over() && size > least;) face.style.fontSize = `${size = Math.max(least, size - .5)}px`;
+    return !over();
+  }).every(Boolean);
+  delete stage.dataset.wide;
+  if (!fit(TEXT_READABLE)) { stage.dataset.wide = ''; fit(TEXT_LEAST); }
+}
+
+/** The narrowest a card shrinks to, in px, so the rows fit over the bar. */
+const CARD_LEAST = 56;
+/** How far the stage has closed up to fit its box: kept while the box, the
+ * count of cards and their kind of pick are, so no card resizes as they change rows. */
+interface Squeeze { readonly box: string; tight: boolean; cap: number | null; scroll: boolean }
+/** Keeps rows of cards over the bar and under the table's top: what the box
+ * cannot hold rises over the seats, then closes up, shrinks and scrolls. */
+function fitHeight(stage: HTMLElement, was: Squeeze | null, menus: boolean): Squeeze {
+  const head = parseFloat(getComputedStyle(stage).getPropertyValue('--game-stage-head')) || 0;
+  const key = [stage.clientWidth, stage.clientHeight - (was?.scroll ? head : 0), head, stage.style.getPropertyValue('--game-stage-n'), menus].join();
+  const now: Squeeze = was?.box === key ? was : { box: key, tight: false, cap: null, scroll: false };
+  const show = () => {
+    stage.toggleAttribute('data-tight', now.tight);
+    stage.toggleAttribute('data-scroll', now.scroll);
+    if (now.cap === null) stage.style.removeProperty('--game-stage-cap'); else stage.style.setProperty('--game-stage-cap', `${now.cap}px`);
+  };
+  show();
+  const first = stage.querySelector<HTMLElement>(':scope > h2'), row = stage.querySelector<HTMLElement>(':scope > [role="group"]'), card = stage.querySelector<HTMLElement>('[data-face]');
+  const over = () => !!first && !!row && row.offsetTop + row.offsetHeight - first.offsetTop > stage.clientHeight + head + 1;
+  if (now.scroll || !over()) return now;
+  now.tight = true;
+  show();
+  for (let size = now.cap ?? card?.offsetWidth ?? 0; size > CARD_LEAST && over();) { now.cap = size = Math.max(CARD_LEAST, size - 2); show(); }
+  now.scroll = over();
+  show();
+  return now;
+}
+
+/** Whether three buttons of words under each card would take more lines of
+ * cards than the cards alone do: a menu picks then. `em` is the buttons'
+ * width by the type's size, last measured as they showed. */
+function crowded(stage: HTMLElement, em: { current: number }): boolean {
+  const row = stage.querySelector<HTMLElement>(':scope > [role="group"]'), cards = row ? [...row.children] as HTMLElement[] : [];
+  const font = parseFloat(getComputedStyle(stage).fontSize), pick = cards[0]?.querySelector<HTMLElement>('[role="group"]'), face = cards[0]?.querySelector<HTMLElement>('[data-face]');
+  if (!row || !face) return false;
+  if (pick) em.current = pick.offsetWidth / font;
+  const css = getComputedStyle(row), gap = parseFloat(css.columnGap) || 0, room = parseFloat(css.maxInlineSize) || stage.clientWidth;
+  // Less the half px a rounded width may be over.
+  const card = face.offsetWidth - .5, lines = (width: number) => Math.ceil(cards.length / Math.max(1, Math.floor((room + gap) / (width + gap))));
+  return lines(Math.max(card, em.current * font - .6 * gap)) > lines(card);
+}
+
 /** Px a press travels before it drags rather than inspects. */
 const DRAG_FROM = 5;
 
@@ -48,7 +112,8 @@ interface Drag {
   readonly moved?: { readonly slots: readonly number[]; readonly dx: number; readonly dy: number };
 }
 
-/** Cards to choose among, up to `max`; at most one swaps the choice. */
+/** Cards to choose among, up to `max`; at most one swaps the choice. With
+ * `rows`, whole groups: `ids` are theirs. */
 export interface StageChoose {
   readonly ids: readonly string[];
   readonly max: number;
@@ -71,29 +136,41 @@ const PICK_BUTTONS = 3;
  * move is announced. A click inspects the card in the table's preview;
  * with `choose` it chooses the card, as its Choose button does.
  * With `grouped`, each row shows as its own labelled group, an empty one
- * as an empty slot; its pick buttons move a card between them.
+ * as an empty slot; its pick buttons move a card between them. With `choose`
+ * and `rows`, the groups are the choice: a click anywhere in one, or its key,
+ * chooses it whole, an empty one too.
  * It holds no rules and sends nothing: the host answers from the
  * placement or the chosen cards. */
-export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, grouped = false }: {
+export function CenterStage({ title, source, detail, card, copies = () => 1, onSplit, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, stacked, grouped: moved = false }: {
   readonly title: string;
   /** What is asking, such as the trigger's card. */
   readonly source?: string | null | undefined;
+  /** What the choice does beyond its title ("The other pile goes to the graveyard."). */
+  readonly detail?: string | null | undefined;
   readonly card: (id: string) => PlayCard;
+  /** How many alike cards `id` stands for in an ordered row (1), each taking a place; `onSplit` parts them. */
+  readonly copies?: ((id: string) => number) | undefined;
+  readonly onSplit?: ((id: string) => void) | undefined;
   readonly busy?: boolean | undefined;
+  /** The cards are stack objects (triggers to order, spells to target):
+   * each shows its kind (a text face has it) and its whole stack line under it. */
+  readonly stacked?: boolean | undefined;
 } & ({
   readonly rows: readonly LibraryRow[];
   readonly placement: LibraryPlacement;
   readonly onChange: (next: LibraryPlacement) => void;
   readonly choose?: undefined;
   readonly grouped?: boolean | undefined;
-} | { readonly choose: StageChoose; readonly rows?: undefined; readonly placement?: undefined; readonly onChange?: undefined; readonly grouped?: undefined })) {
-  const play = usePlay();
+} | { readonly choose: StageChoose; readonly rows?: readonly LibraryRow[]; readonly placement?: LibraryPlacement; readonly onChange?: undefined; readonly grouped?: undefined })) {
+  const play = usePlay(), notes = useId();
   const listed = rows.map((row) => [row, placement[row.id] ?? []] as const);
-  const count = choose ? choose.ids.length : listed.reduce((n, [, ids]) => n + ids.length, 0);
+  // Groups chosen whole, or ones cards move between.
+  const whole = !!choose && rows.length > 0, grouped = whole || moved;
+  const count = choose && !whole ? choose.ids.length : listed.reduce((n, [, ids]) => n + ids.length, 0);
   // An empty group keeps a card's room, so it reads as a pile; the room
   // stays when it fills, so no card resizes as piles change.
-  const slots = grouped ? count + 1 : count;
-  const single = count === 1;
+  const slots = whole ? listed.reduce((n, [, ids]) => n + Math.max(1, ids.length), 0) : grouped ? count + 1 : count;
+  const single = slots === 1;
   // One card whose every row is a move on the bar: the stage only shows it.
   const fixed = single && rows.every((row) => !!row.put);
   const box = useRef<HTMLDivElement>(null);
@@ -105,6 +182,22 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
 
   // Opening puts focus on the first card, so the keys work at once.
   useEffect(() => { box.current?.querySelector<HTMLElement>('[data-face]')?.focus({ preventScroll: true }); }, []);
+  // Before paint, and before the slides below read where cards stand. A drag
+  // changes no words.
+  const squeeze = useRef<Squeeze | null>(null), pickEm = useRef(0);
+  const [menus, setMenus] = useState(false);
+  const trio = rows.length === PICK_BUTTONS && !grouped && !choose;
+  const fit = (el: HTMLElement) => { if (trio) setMenus(crowded(el, pickEm)); fitWords(el, squeeze, menus); };
+  const refit = useRef(fit);
+  refit.current = fit;
+  useLayoutEffect(() => { if (box.current && !drag?.moved) fit(box.current); });
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver !== 'function') return;
+    const sizes = new ResizeObserver(() => refit.current(el));
+    sizes.observe(el);
+    return () => sizes.disconnect();
+  }, []);
   // Each card slides from where it was painted (FLIP), a slide under way
   // included, so a second move never restarts from the first's end; a card
   // let go slides from where its drag left it. Read during render, as the
@@ -152,10 +245,16 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
 
   const rowOf = (id: string) => rows.find((row) => placement[row.id]?.includes(id))!;
   const room = (row: LibraryRow, id: string) => row.max === undefined || rowOf(id) === row || (placement[row.id]?.length ?? 0) < row.max;
-  const place = (row: LibraryRow, index: number) => !row.ordered ? row.short : index === 0 && row.first ? row.first : `${row.short} ${index + 1}`;
+  const named = (id: string) => `${card(id).face.name}${copies(id) > 1 ? ` ×${copies(id)}` : ''}`;
+  /** A card's places in its row, counted from 1: a pile's are several ("Resolves 5–26"). */
+  const places = (list: readonly string[], index: number) => {
+    const from = list.slice(0, index).reduce((n, id) => n + copies(id), 1), to = from + copies(list[index]!) - 1;
+    return to > from ? `${from}–${to}` : `${from}`;
+  };
+  const place = (row: LibraryRow, index: number) => !row.ordered ? row.short : index === 0 && row.first ? row.first : `${row.short} ${places(placement[row.id]!, index)}`;
   function announce(next: LibraryPlacement, id: string) {
     const row = rows.find((r) => next[r.id]?.includes(id))!, list = next[row.id]!;
-    setSaid(`${card(id).face.name}, ${row.ordered ? `${row.short} ${list.indexOf(id) + 1} of ${list.length}` : row.short}`);
+    setSaid(`${named(id)}, ${row.ordered ? `${row.short} ${places(list, list.indexOf(id))} of ${list.reduce((n, x) => n + copies(x), 0)}` : row.short}`);
   }
   function put(id: string, row: LibraryRow, at?: number) {
     if (busy || !room(row, id)) return;
@@ -173,7 +272,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     const next = on ? choose.chosen.filter((x) => x !== id) : choose.max === 1 ? [id] : choose.chosen.length < choose.max ? [...choose.chosen, id] : null;
     if (!next) return;
     choose.onChoose(next);
-    setSaid(`${card(id).face.name}, ${on ? 'not chosen' : 'chosen'}`);
+    setSaid(`${whole ? rows.find((row) => row.id === id)!.label : card(id).face.name}, ${on ? 'not chosen' : 'chosen'}`);
   }
 
   function key(e: KeyEvent<HTMLElement>, id: string) {
@@ -184,6 +283,17 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     if (step && row.ordered) { if (at + step >= 0 && at + step < list.length) put(id, row, at + step); }
     else if (to && !step) { if (to !== row) put(id, to); }
     else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  /** A group's key chooses it. Like a click, it leaves focus on the row, so
+   * the next Space is the bar's and the next key still the stage's. */
+  function groupKey(e: KeyEvent<HTMLElement>) {
+    const to = e.ctrlKey || e.metaKey || e.altKey ? undefined : rows.find((r) => r.key === e.key.toLowerCase());
+    if (!to) return;
+    if (!choose!.chosen.includes(to.id)) toggle(to.id);
+    e.currentTarget.focus({ preventScroll: true });
     e.preventDefault();
     e.stopPropagation();
   }
@@ -240,75 +350,105 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     return () => removeEventListener('keydown', esc, true);
   }, [moving]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const { textFace, onFail } = useTextFace(), textOnly = (shown: PlayCard) => textFace(shown.face);
+  // Notes that only repeat what every text face already says are left out.
+  const told = (shown: PlayCard) => textOnly(shown) && !shown.onStack?.targets?.length && shown.onStack?.lines?.join(' · ') === shown.face.text;
+  const noted = stacked && !(choose ? choose.ids : listed.flatMap(([, ids]) => ids)).every((id) => told(card(id)));
+
+  const asMenu = rows.length > PICK_BUTTONS || (trio && menus);
   const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
-    const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && rows.length > 1;
-    const chosen = !!choose?.chosen.includes(id);
+    const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && !whole && rows.length > 1;
+    const chosen = !!choose?.chosen.includes(whole ? row!.id : id), line = noted ? stackLine(shown) : null, describedBy = choose && noted ? `${notes}${id}` : undefined;
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined}>
-      {row && !fixed && !grouped && <span className={styles.place}>{place(row, index)}</span>}
-      <button type="button" className={styles.card} data-face="" data-chosen={chosen || undefined}
-        aria-label={!row || fixed ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
+      {row && !fixed && !grouped && <span className={styles.place} data-stage-words="">{place(row, index)}</span>}
+      <button type="button" className={styles.card} data-face="" data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
+        aria-label={!row || fixed ? shown.face.name : `${named(id)}, ${place(row, index)}`}
+        aria-describedby={describedBy}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
         aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
         onPointerEnter={(e) => { if (!drag) play.hover(shown, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
         onPointerDown={(e) => down(e, id)} onPointerMove={travel} onPointerUp={up} onPointerCancel={cancel}
         onClick={(e) => {
           if (!dragged.current && !drag?.moved) {
-            if (choose) toggle(id); else play.inspect(shown, e.currentTarget);
+            // With groups chosen whole, the click is the group's.
+            if (!choose) play.inspect(shown, e.currentTarget); else if (!whole) toggle(id);
           }
           dragged.current = false;
         }} onKeyDown={(e) => key(e, id)}>
-        <PlayFaceView face={shown.face} textOnly={play.settings.textCards || !shown.face.image} priority="high" />
+        <PlayFaceView face={shown.face} textOnly={textOnly(shown)} priority="high" onFail={onFail} />
+        {copies(id) > 1 && <span className={styles.count} aria-hidden="true">×{copies(id)}</span>}
       </button>
-      {picks && rows.length > PICK_BUTTONS && <RowMenu name={shown.face.name} row={row} rows={rows.filter((to) => room(to, id))} busy={busy}
-        onPick={(to) => { if (to !== row) put(id, to); }} />}
-      {picks && rows.length <= PICK_BUTTONS && <span className={styles.pick} role="group" aria-label={`${shown.face.name}: put on`}>
-        {rows.map((to) => <button key={to.id} type="button" aria-pressed={to === row} disabled={busy || !room(to, id)}
-          onClick={() => { if (to !== row) put(id, to); }}>{to.short}</button>)}
+      {noted && <span id={`${notes}${id}`} className={styles.note} data-stage-note="" data-stage-words="">
+        {!textOnly(shown) && <span>{shown.face.typeLine}</span>}
+        {line && <span className={styles.line}>{line}</span>}
       </span>}
-      {choose && <span className={styles.pick}>
-        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`}
-          disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}>Choose</button>
+      {picks && asMenu && <RowMenu name={shown.face.name} row={row} words={rows.map((to) => to.short)} rows={rows.filter((to) => room(to, id))} busy={busy}
+        onPick={(to) => { if (to !== row) put(id, to); }} />}
+      {picks && !asMenu && <span className={styles.pick} data-stage-words="" role="group" aria-label={`${shown.face.name}: put on`}>
+        {rows.map((to) => <button key={to.id} type="button" aria-pressed={to === row} disabled={busy || !room(to, id)}
+          onClick={() => { if (to !== row) put(id, to); }}><Word word={to.short} /></button>)}
+      </span>}
+      {copies(id) > 1 && onSplit && <span className={styles.pick} data-stage-words="">
+        <button type="button" aria-label={`Split ${named(id)}`} disabled={busy} onClick={() => { refocus.current = id; onSplit(id); }}><Word word="Split" /></button>
+      </span>}
+      {choose && !whole && <span className={styles.pick} data-stage-words="">
+        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`} aria-describedby={describedBy}
+          disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}><Word word="Choose" /></button>
       </span>}
     </div>;
   };
 
-  const ghost = drag?.moved ? { face: card(drag.id).face, at: drag.moved } : null;
-  return <div ref={box} className={styles.stage} data-single={single || undefined} data-grouped={grouped || undefined} aria-busy={busy || undefined}
+  const ghost = drag?.moved ? { card: card(drag.id), at: drag.moved,
+    font: box.current?.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(drag.id)}"] [data-face]`)?.style.fontSize } : null;
+  return <div ref={box} className={styles.stage} data-single={single || undefined} data-stacked={stacked || undefined} data-grouped={grouped || undefined} aria-busy={busy || undefined}
     style={{ '--game-stage-n': slots } as CSSProperties}>
-    <h2 className={styles.title}><b>{title}</b>{source && <span>{source}</span>}</h2>
-    {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="">
-      {listed.map(([row, ids], r) => <div key={row.id} className={styles.group} role="group" aria-label={`${row.label}, ${ids.length} card${ids.length === 1 ? '' : 's'}`}
-        data-lower={r > 0 || undefined} data-split={r > 0 || undefined}>
-        <span className={styles.groupTitle} aria-hidden="true">{row.label}<span>{ids.length}</span></span>
+    <h2 className={styles.title} data-stage-words=""><b>{title}</b>{source && <span>{source}</span>}</h2>
+    {detail && <p className={styles.detail} data-stage-words=""><PlayManaText text={detail} /></p>}
+    {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="" {...(whole ? { tabIndex: -1, onKeyDown: groupKey } : {})}>
+      {listed.map(([row, ids], r) => <div key={row.id} className={styles.group} data-stage-group="" role="group" aria-label={`${row.label}, ${ids.length} card${ids.length === 1 ? '' : 's'}`}
+        data-lower={r > 0 || undefined} data-split={r > 0 || undefined} data-whole={whole || undefined} data-chosen={choose?.chosen.includes(row.id) || undefined}
+        onClick={whole ? (e) => { toggle(row.id); e.currentTarget.parentElement!.focus({ preventScroll: true }); } : undefined}>
+        <span className={styles.groupTitle} data-stage-words="" aria-hidden="true">{row.label}<span>{ids.length}</span></span>
         <div className={styles.groupCards}>
           {ids.length ? ids.map((id, i) => item(id, row, i, r > 0, false)) : <span className={styles.empty}>Empty</span>}
         </div>
+        {whole && <span className={styles.pick} data-stage-words="">
+          <button type="button" aria-pressed={choose!.chosen.includes(row.id)} aria-label={`Choose ${row.label}`} aria-keyshortcuts={row.key.toUpperCase()} disabled={busy}><Word word="Choose" /></button>
+        </span>}
       </div>)}
     </div> : <div className={styles.row} role="group" aria-label={title}>
       {choose ? choose.ids.map((id) => item(id, null, 0, false, false)) : listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0, r > 0 && i === 0 && listed.slice(0, r).some(([, before]) => before.length > 0))))}
     </div>}
     <span className={styles.said} role="status" aria-live="polite">{said}</span>
     {ghost && drag && <span className={`${styles.card} ${styles.ghost}`} aria-hidden="true" data-ghost={drag.id}
-      style={{ left: drag.box.left + ghost.at.dx, top: drag.box.top + ghost.at.dy, inlineSize: drag.box.width } as CSSProperties}>
-      <PlayFaceView face={ghost.face} textOnly={play.settings.textCards || !ghost.face.image} />
+      style={{ left: drag.box.left + ghost.at.dx, top: drag.box.top + ghost.at.dy, inlineSize: drag.box.width, blockSize: drag.box.height, fontSize: ghost.font } as CSSProperties}>
+      <PlayFaceView face={ghost.card.face} textOnly={textOnly(ghost.card)} />
     </span>}
   </div>;
 }
 
+/** A button's word, in room for any of `words` (its own) in bold, so a pick
+ * never moves the cards. */
+function Word({ word, words = [word] }: { readonly word: string; readonly words?: readonly string[] }) {
+  return <span className={styles.word}><span>{word}</span>{words.map((w) => <span key={w} data-word={w} aria-hidden="true" />)}</span>;
+}
+
 /** A card's pick of row as one button showing its row, opening a menu of
  * the rows, for stages with more rows than fit under a card. */
-function RowMenu({ name, row, rows, busy, onPick }: {
+function RowMenu({ name, row, rows, words, busy, onPick }: {
   readonly name: string;
+  /** Every row's word. */
+  readonly words: readonly string[];
   readonly row: LibraryRow;
   readonly rows: readonly LibraryRow[];
   readonly busy?: boolean | undefined;
   readonly onPick: (to: LibraryRow) => void;
 }) {
   const { trigger, menu } = useTableMenu();
-  return <span className={styles.pick}>
+  return <span className={styles.pick} data-stage-words="">
     <button type="button" className={styles.menu} {...trigger} disabled={busy} aria-label={`${name}: put on, ${row.short}`}>
-      {row.short}<TableBarIcon name="down" className={styles.chevron} />
+      <Word word={row.short} words={words} /><TableBarIcon name="down" className={styles.chevron} />
     </button>
     <TableMenu label={`${name}: put on`} narrow align="start" {...menu}
       items={rows.map((to) => ({ kind: 'choice' as const, id: to.id, label: to.short, checked: to === row, onSelect: () => onPick(to) }))} />

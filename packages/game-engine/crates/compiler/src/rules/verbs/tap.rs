@@ -90,7 +90,7 @@ pub(super) fn attacking_opponent_untap(
     let role = kir::EventPlayerRole::AttackingOpponent;
     let reject = || operand("untap_player", "attacking_opponent_nonland_set");
     let who = step.who.as_deref().ok_or_else(reject)?;
-    let player = super::referent::player(cx, who)?.ok_or_else(reject)?;
+    let player = pilot_player(cx, who)?;
     if player != PlayerExpr::event(role) {
         return Err(reject());
     }

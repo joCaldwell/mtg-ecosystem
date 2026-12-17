@@ -155,6 +155,14 @@ fn require(ok: bool, what: &str) -> Result<(), KirError> {
     if ok { Ok(()) } else { Err(unread(what)) }
 }
 
+/// CR 601.2a, 113.7a: the source of an own-cast trigger is a spell, and the
+/// trigger may outlive it. The trigger's condition reader has no facts of a
+/// spell, so a condition about that source is refused. One about the cast
+/// itself ("if it was kicked") reads the turn's history instead.
+fn trigger_source(pattern: &EventPattern) -> Result<(), KirError> {
+    require(!pattern.casts_source(), "own_cast_source")
+}
+
 struct Checker<'a> {
     site: CondSite<'a>,
     vars: Vec<u32>,
@@ -208,8 +216,8 @@ impl Checker<'_> {
                 set: SetExpr::One {
                     object: Ref::Source,
                 },
-            } if matches!(self.site, CondSite::Trigger { .. }) => Ok(()),
-            Cond::Exists { set } => match (self.site, attached_to_source(set)) {
+            } if let CondSite::Trigger { pattern } = self.site => trigger_source(pattern),
+            Cond::Exists { set } => match (self.site, attachment_condition(set, self.site)) {
                 (CondSite::Static | CondSite::Rule { source: true }, Some(rest)) => self.set(&rest),
                 _ => self.set(set),
             },
@@ -235,6 +243,24 @@ impl Checker<'_> {
                 _ => self.player(players),
             },
             Cond::Among { player, players } => match self.site {
+                // CR 508.5, 603.4: one recorded defender per attacker.
+                // A grouped declaration need not name that player.
+                CondSite::Trigger { pattern }
+                    if *player == PlayerExpr::event(EventPlayerRole::DefendingPlayer)
+                        && *players == PlayerExpr::you(Context::Triggered) =>
+                {
+                    require(
+                        pattern.alternatives().all(|event| {
+                            matches!(
+                                event,
+                                EventPattern::Attacks { .. }
+                                    | EventPattern::AttacksUnblocked { .. }
+                                    | EventPattern::BecomesBlocked { .. }
+                            )
+                        }),
+                        "player",
+                    )
+                }
                 CondSite::Resolution { scope } => scope.membership(player, players, negated),
                 _ => Err(unread("player_membership")),
             },
@@ -289,6 +315,9 @@ impl Checker<'_> {
     /// an event participant the core records for this pattern.
     fn player(&self, player: &PlayerExpr) -> Result<(), KirError> {
         let bound = match player {
+            PlayerExpr::Is {
+                who: Ref::AttachedPlayer,
+            } => return require(false, "enchanted player in condition"),
             _ if player.is_you() => true,
             PlayerExpr::Is {
                 who: Ref::BoundVar { id },
@@ -453,7 +482,8 @@ impl Checker<'_> {
                 Amount::UpkeepsInControl {
                     object: Ref::Source,
                     player,
-                } if matches!(self.site, CondSite::Trigger { .. }) => {
+                } if let CondSite::Trigger { pattern } = self.site => {
+                    trigger_source(pattern)?;
                     self.player(player)?;
                     return Ok(true);
                 }
@@ -611,7 +641,8 @@ impl Checker<'_> {
             // match the source may have left the battlefield.
             // CR 702.62b: and its own counters of one kind, read live in
             // the zone it functions in ("if this card is suspended").
-            (CondSite::Trigger { .. }, Ref::Source) => {
+            (CondSite::Trigger { pattern }, Ref::Source) => {
+                trigger_source(pattern)?;
                 let rest = Pred(
                     filter
                         .0
@@ -902,9 +933,9 @@ fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
     }
 }
 
-/// A battlefield set whose filter names the source as its one top-level
-/// attachment host, without that atom; `None` for any other set.
-fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
+/// CR 301.5a, 303.4b: strip the one top-level attachment relation
+/// answered by the static source. Only battlefield rules read its host.
+fn attachment_condition(set: &SetExpr, site: CondSite<'_>) -> Option<SetExpr> {
     let SetExpr::Matching {
         zone: ZoneExpr::Battlefield,
         filter,
@@ -912,7 +943,18 @@ fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
     else {
         return None;
     };
-    let host = |atom: &Atom| matches!(atom, Atom::AttachedTo { host: Ref::Source });
+    let host = |atom: &Atom| {
+        matches!(atom, Atom::AttachedTo { host: Ref::Source })
+            || matches!(
+                (site, atom),
+                (
+                    CondSite::Rule { source: true },
+                    Atom::Is {
+                        object: Ref::AttachedTo
+                    }
+                )
+            )
+    };
     (filter.0.iter().filter(|atom| host(atom)).count() == 1).then(|| {
         SetExpr::battlefield(Pred(
             filter
@@ -942,7 +984,7 @@ enum Subject {
 /// CR 301.5, 303.4b, 611.2c: an attachment atom names a host only at the
 /// top level of a duration's battlefield set, where that host is the
 /// effect's captured recipient, or of a static's battlefield Exists, where
-/// it is the source ([`attached_to_source`] strips that one before this).
+/// it is the source ([`attachment_condition`] strips that one before this).
 fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
     fn nested(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {

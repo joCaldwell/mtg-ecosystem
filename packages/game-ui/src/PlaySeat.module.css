@@ -103,12 +103,14 @@
 .more { inline-size: 1.5rem; block-size: 1.5rem; margin-inline-start: .25rem; }
 .seat:is(:hover, :focus-within) .more, .more[aria-expanded='true'] { color: var(--game-text); }
 .more:hover, .more[aria-expanded='true'] { background: rgb(255 255 255 / .1); }
-/* The seat drops its steps below the fit for its name beside the peek (FIT.seatNamed) or its choice or keyword row. */
+/* The seat drops its steps below the fit for its name beside the peek (FIT.seatNamed) or its choice. */
 .seat[data-tight] .step { display: none; }
 /* Without a + step after it (read-only life, or a tight seat) the total keeps
    the same gap before the name. */
 .life:not(:has(+ .step)), .seat[data-tight] .life { margin-inline-end: .75rem; }
-.add { display: none; inline-size: 1.25rem; block-size: 1.25rem; border-radius: .3125rem; }
+/* It comes as the seat is pointed at, so it takes no more height than the name: a taller
+   one would move the tags out from under the press. */
+.add { display: none; inline-size: 1.25rem; min-block-size: 0; block-size: 1.25rem; margin-block: -.0625rem; border-radius: .3125rem; }
 .seat:is(:hover, :has(:focus-visible)) .add, .add[aria-expanded="true"] { display: grid; }
 .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
 
@@ -183,17 +185,10 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   background: radial-gradient(circle, #ffc26e 0 3px, rgb(255 165 0 / .28) 3.6px, transparent 6px);
   pointer-events: none;
 }
-/* A mark that does not fit wraps whole onto a hidden second line rather
-   than showing a sliver. */
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 1.25rem .25rem;
-  block-size: 1.25rem;
-  min-inline-size: 0;
-  overflow: hidden;
-}
+.line { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; min-block-size: 1.25rem; }
+.seat .line > .choices { min-block-size: 0; margin-inline-start: auto; }
+/* The panel's heading over the cards attached to the player. */
+.attached { padding: .25rem .625rem; color: var(--game-muted); font-size: .75rem; }
 .seat .counter {
   flex: none;
   display: inline-flex;
@@ -211,13 +206,28 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 }
 .seat .counter > span { padding-block: 0; padding-inline: .375rem .4375rem; }
 .seat .counter[data-tone] svg { color: var(--game-muted); font-size: .75rem; }
-/* Keep keywords visible even when counters fill their own line. */
-.id[data-keywords] { gap: .0625rem; }
-.id[data-keywords] .add { min-block-size: 0; }
-.id[data-keywords] .name { min-block-size: 0; line-height: 1rem; }
-.keywords { display: flex; gap: .1875rem; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
-.keywords .counter { block-size: 1rem; font-size: .6875rem; background: var(--game-control-hover); }
-.keywords .counter > span { padding-inline: .25rem; }
+/* The player's keywords: a mark over the total's upper left corner, clear of
+   its numerals; a stacked cell's mirrors the menu in the other corner. */
+.seat .keywords {
+  position: absolute;
+  inset: -.25rem auto auto -.375rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .0625rem;
+  min-inline-size: 1.25rem;
+  min-block-size: 0;
+  block-size: 1.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--game-soft);
+  font: 650 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.seat .keywords svg { inline-size: .875rem; block-size: .875rem; }
+.seat .keywords:is(:hover, :focus-visible, [aria-expanded='true']) { background: rgb(255 255 255 / .13); color: var(--game-text); }
 .designation {
   flex: none;
   display: inline-grid;
@@ -231,7 +241,7 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   color: #f5d77a;
   font-size: .75rem;
 }
-button.designation { cursor: pointer; }
+.seat button.designation { min-block-size: 0; cursor: pointer; }
 button.designation:hover:not(:disabled) { background: rgb(184 149 58 / .3); }
 button.designation:disabled { cursor: default; }
 .choose, .choices {
@@ -279,18 +289,17 @@ button.designation:disabled { cursor: default; }
 }
 .lifeMarks > :nth-child(2) { --game-ring-at: -45deg; }
 .lifeMarks > :nth-child(3) { --game-ring-at: 135deg; }
-.lifeMarks > :nth-child(4) { --game-ring-at: -135deg; }
-.lifeMarks > :nth-child(5) { --game-ring-at: 0deg; }
-.lifeMarks > :nth-child(6) { --game-ring-at: 180deg; }
-.lifeMarks > :nth-child(7) { --game-ring-at: 90deg; }
-.lifeMarks > :nth-child(8) { --game-ring-at: -90deg; }
+.lifeMarks > :nth-child(4) { --game-ring-at: 0deg; }
+.lifeMarks > :nth-child(5) { --game-ring-at: 180deg; }
+.lifeMarks > :nth-child(6) { --game-ring-at: 90deg; }
+.lifeMarks > :nth-child(7) { --game-ring-at: -90deg; }
+.lifeMarks > :nth-child(8) { --game-ring-at: -135deg; }
 
 /* Compact cells (play-fit's seatForm), for a band too narrow for full
    seats: no life steps (the total still edits on click). From
    FIT.seatSide the total, name and menu stay side by side; narrower, the
    cell stacks three fixed 1.25rem lines (total, name, chips) that fill
-   FIT.seatStrip exactly, the menu in its corner, so tags and chips coming
-   and going move nothing. Keywords stay in the panel. */
+   FIT.seatStrip exactly, the menu in one corner and keywords in the other. */
 .seat[data-form] .step { display: none; }
 .seat[data-form] .life { margin-inline-end: .75rem; }
 .seat[data-form='stack'] { flex-direction: column; justify-content: flex-start; padding: 0 .25rem; }
@@ -305,8 +314,10 @@ button.designation:disabled { cursor: default; }
 .seat[data-form='stack'] .id { flex: none; inline-size: 100%; grid-template-rows: 1.25rem 1.25rem; gap: 0; align-content: start; justify-items: center; }
 .seat[data-form='stack'] .top { max-inline-size: 100%; block-size: 1.25rem; gap: .125rem; }
 .seat[data-form='stack'] .name { min-inline-size: 0; font-size: .75rem; line-height: 1rem; }
-.seat[data-form='stack'] .commander, .seat[data-form='stack'] .keywords { display: none; }
-.seat[data-form='stack'] .chips { justify-content: center; }
+.seat[data-form='stack'] .commander { display: none; }
+.seat[data-form='stack'] .keywords { inset: 0 auto auto -.125rem; }
+.seat[data-form='stack'] .line { justify-self: stretch; }
+.seat[data-form='stack'] .line > .choices { align-self: start; block-size: 1.125rem; margin-inline-start: 0; }
 .seat[data-form='stack'] .more { position: absolute; inset-block-start: 0; inset-inline-end: .125rem; inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }
 /* Effect marks sit either side of the shorter total. */
 .seat[data-form='stack'] .lifeMarks > * {
@@ -340,3 +351,5 @@ button.designation:disabled { cursor: default; }
 .seat .revealed svg { inline-size: .75rem; block-size: .75rem; }
 .seat .revealed:is(:hover, :focus-visible) { background: rgb(255 255 255 / .13); }
 .revealedOf { color: var(--game-muted); }
+/* A hand shown as a glyph has no room for the total: the mark's name says it. */
+.revealing[data-glyph] .revealedOf { display: none; }

@@ -569,6 +569,9 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toughness: Option<Amount>,
     },
+    /// Layer 7d (CR 613.4d): the recipient's power and toughness trade
+    /// values, after every 7a-7c effect and counter.
+    SwitchPowerToughness,
     /// Layer 6. Never a fixed-colour protection keyword: those are
     /// [`Change::ColorProtection`].
     AddKeywords { keywords: Vec<KeywordAbility> },
@@ -576,6 +579,8 @@ pub enum Change {
     /// separate quality per colour. A chosen colour is named as the effect
     /// is applied and saved with it (CR 608.2d, 105.4).
     ColorProtection { colors: ColorsValue },
+    /// CR 702.16a,g: protection from fixed characteristic predicates.
+    QualityProtection { qualities: Vec<Pred> },
     /// Layer 6 (CR 113.10b): every instance of each listed keyword the
     /// recipient has when the change applies.
     RemoveKeywords { keywords: Vec<KeywordAbility> },
@@ -742,6 +747,8 @@ pub enum Supertype {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColorsValue {
+    /// CR 903.4f, 702.124c: colors outside the controller's combined commander identity.
+    OutsideCommanderIdentity {},
     /// The printed colors.
     Listed { colors: Vec<Color> },
     /// CR 608.2d, 608.2h: the colors an enclosing decided
@@ -754,11 +761,11 @@ pub enum ColorsValue {
 }
 
 impl ColorsValue {
-    /// The printed colors; `None` for a value read from a choice.
+    /// The printed colors; `None` for a dynamic value.
     pub fn listed(&self) -> Option<&[Color]> {
         match self {
             Self::Listed { colors } => Some(colors),
-            Self::Chosen { .. } | Self::SourceChosen {} => None,
+            Self::Chosen { .. } | Self::SourceChosen {} | Self::OutsideCommanderIdentity {} => None,
         }
     }
 }
@@ -779,8 +786,12 @@ impl Change {
         }
     }
 
-    /// CR 613.1f: a keyword grant, fixed or a colour's protection. Every
-    /// site that reads grant semantics asks this, never a variant.
+    /// CR 613.1f: unquoted grants precede any quoted abilities.
+    pub fn grants_unquoted(&self) -> bool {
+        self.grants_keywords() || matches!(self, Self::QualityProtection { .. })
+    }
+
+    /// Grants representable by KeywordAbility only.
     pub fn grants_keywords(&self) -> bool {
         matches!(
             self,
@@ -806,13 +817,15 @@ impl Change {
         }
     }
 
-    /// The one layer this change belongs to (CR 613.1, 613.4).
+    /// The one layer this change belongs to (CR 613.1, 613.4). A switch is
+    /// in layer 7d, which applies straight after 7c's changes.
     pub fn layer(&self) -> Layer {
         match self {
-            Self::PowerToughness { .. } => Layer::PowerToughnessModify,
+            Self::PowerToughness { .. } | Self::SwitchPowerToughness => Layer::PowerToughnessModify,
             Self::SetPowerToughness { .. } => Layer::PowerToughnessSet,
             Self::AddKeywords { .. }
             | Self::ColorProtection { .. }
+            | Self::QualityProtection { .. }
             | Self::RemoveKeywords { .. }
             | Self::RemoveAllAbilities { .. }
             | Self::ForbidKeywords { .. }
@@ -889,14 +902,18 @@ impl Verb {
         }
     }
 
-    /// A signed P/T change or a keyword grant, alone, for a duration its
-    /// [`ContinuousKind`] admits (CR 611.2a-c, 613.1f, 613.4c, 514.2).
+    /// A signed P/T change, a P/T switch or a keyword grant, alone, for a
+    /// duration its [`ContinuousKind`] admits (CR 611.2a-c, 613.1f,
+    /// 613.4c-d, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
             Self::Continuous { what, changes, .. } => match changes.as_slice() {
                 [change]
-                    if change.grants_keywords()
-                        || matches!(change, Change::PowerToughness { .. }) =>
+                    if change.grants_unquoted()
+                        || matches!(
+                            change,
+                            Change::PowerToughness { .. } | Change::SwitchPowerToughness
+                        ) =>
                 {
                     Some((what, change))
                 }
@@ -1079,7 +1096,7 @@ pub enum Until {
     AsLongAs {
         cond: Cond,
     },
-    /// No stated duration (CR 611.2a).
+    /// No stated duration or the rest of the game (CR 611.2a).
     Indefinite,
 }
 
@@ -1089,7 +1106,7 @@ pub enum Until {
 pub enum ContinuousKind {
     /// CR 613.1b: control alone.
     Control,
-    /// CR 613.4c: one signed power/toughness change alone.
+    /// CR 613.4c-d: one signed power/toughness change or switch alone.
     Pump,
     /// CR 613.1f: one keyword grant, quoted ability grants, or both.
     Grant,
@@ -1115,14 +1132,14 @@ impl ContinuousKind {
         }
         match changes {
             [Change::Controller { .. }] => Self::Control,
-            [Change::PowerToughness { .. }] => Self::Pump,
+            [Change::PowerToughness { .. } | Change::SwitchPowerToughness] => Self::Pump,
             _ => Self::Setter,
         }
     }
 
     /// CR 113.10a, 613.1f: keywords first, if any, then quoted abilities.
     pub fn grants(changes: &[Change]) -> bool {
-        let keywords = changes.iter().take_while(|c| c.grants_keywords()).count();
+        let keywords = changes.iter().take_while(|c| c.grants_unquoted()).count();
         let quotes = &changes[keywords..];
         !changes.is_empty()
             && quotes
@@ -1196,9 +1213,13 @@ impl ContinuousKind {
                     }
                 }
             )
-            && matches!(changes, [change] if change.grants_keywords())
+            && matches!(changes, [change] if change.grants_unquoted())
         {
             return None;
+        }
+        // CR 613.4d, 514.2: a switch is printed only "until end of turn".
+        if changes.contains(&Change::SwitchPowerToughness) && *until != Until::EndOfTurn {
+            return Some("power and toughness switch duration");
         }
         if !kind.admits_until(until) {
             return Some(match kind {
@@ -1409,6 +1430,40 @@ pub enum ReplacementRule {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<MoveCause>,
     },
+    /// CR 614.1a, 701.8a: "If [a permanent] would be destroyed, [this]
+    /// instead". Only a printed static ability states it.
+    Destroyed {
+        affects: Scope,
+        instead: DestroyedInstead,
+    },
+}
+
+/// What a static ability does instead of a destruction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DestroyedInstead {
+    /// CR 701.19b: "regenerate it".
+    Regenerate,
+    /// CR 702.89a: "instead remove all damage marked on it and destroy this
+    /// Aura".
+    DestroySource,
+}
+
+impl ReplacementRule {
+    /// CR 701.19b, 702.89a: a permanent regenerates itself, and an Aura is
+    /// destroyed in place of the permanent it enchants.
+    pub(crate) fn static_destruction(&self, subtypes: &[String]) -> bool {
+        match self {
+            Self::Destroyed { affects, instead } => match instead {
+                DestroyedInstead::Regenerate => *affects == Scope::Source,
+                DestroyedInstead::DestroySource => {
+                    affects.attachment().is_some_and(<[Atom]>::is_empty)
+                        && subtypes.iter().any(|subtype| subtype == "Aura")
+                }
+            },
+            _ => false,
+        }
+    }
 }
 
 /// The event that must cause a replaced move.
@@ -1499,6 +1554,16 @@ pub enum InstallableRule {
     /// CR 101.2: the players `player` names as the rule is installed can't
     /// take `action`.
     Player(PlayerRestriction),
+    /// CR 611.2c, 702.11c, 702.16j, 702.18a.
+    PlayerKeywords {
+        player: PlayerExpr,
+        keywords: Vec<KeywordAbility>,
+    },
+    /// CR 402.2, 514.1.
+    MaximumHandSize {
+        player: PlayerExpr,
+        change: HandSizeChange,
+    },
     /// CR 615.12: matching damage can't be prevented.
     DamageCantBePrevented { event: DamageEvent },
     /// CR 602.5, 701.35a: the named permanent's activated abilities can't be
@@ -1519,16 +1584,21 @@ pub enum InstallableRule {
 
 impl InstallableRule {
     /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
-    /// admitted with. A player or damage rule lasts until cleanup; an
+    /// admitted with. Player rules last until cleanup, the controller's next
+    /// turn or game end. Damage and spell rules last until cleanup; an
     /// activation ban lasts until its controller's next turn begins (detain,
     /// CR 701.35a); an untap skip has its `next` step or an "as long as"
     /// bound (CR 611.2b). The checker, the stored-effect invariant and restore read
     /// this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
-            Self::Player(_) | Self::DamageCantBePrevented { .. } | Self::SpellRule(_) => {
-                *until == Until::EndOfTurn
+            Self::Player(_) | Self::PlayerKeywords { .. } | Self::MaximumHandSize { .. } => {
+                matches!(
+                    until,
+                    Until::EndOfTurn | Until::ControllerNextTurn | Until::Indefinite
+                )
             }
+            Self::DamageCantBePrevented { .. } | Self::SpellRule(_) => *until == Until::EndOfTurn,
             Self::Activation(_) => *until == Until::ControllerNextTurn,
             // A `next` rule ends at its step or as its permanent leaves.
             Self::UntapSkip { next: true, .. } => *until == Until::Indefinite,

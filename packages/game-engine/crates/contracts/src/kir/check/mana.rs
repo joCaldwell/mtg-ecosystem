@@ -135,15 +135,7 @@ pub(crate) fn immediate_trigger_mana_output(
 impl Walk<'_, '_> {
     /// CR 608.2h: read a public count or source counter balance once.
     /// An immediate departure supplies last-known facts from its settlement.
-    fn mana_count(
-        &self,
-        symbols: &[Color],
-        count: &Amount,
-        immediate: Option<&ManaAbility>,
-    ) -> Result<(), KirError> {
-        if symbols.is_empty() {
-            return unaudited("empty repeated mana bundle");
-        }
+    fn mana_count(&self, count: &Amount, immediate: Option<&ManaAbility>) -> Result<(), KirError> {
         if count.as_fixed().is_some() {
             return Ok(());
         }
@@ -228,7 +220,9 @@ impl Walk<'_, '_> {
         }
         match production {
             ManaProduction::Fixed { symbols } if !symbols.is_empty() => Ok(()),
-            ManaProduction::Repeated { symbols, count } => self.mana_count(symbols, count, None),
+            ManaProduction::Repeated { symbols, count } if !symbols.is_empty() => {
+                self.mana_count(count, None)
+            }
             _ => unaudited("unbound mana production choice"),
         }
     }
@@ -292,6 +286,13 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
             .all(|(i, c)| !colors[..i].contains(c))
     };
     match production {
+        ManaProduction::EachColorAmong { set } => matches!(
+            set,
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                ..
+            }
+        ),
         ManaProduction::Fixed { symbols } => !symbols.is_empty(),
         ManaProduction::Repeated { symbols, .. } => !symbols.is_empty(),
         ManaProduction::Bundles { options } => {
@@ -489,6 +490,33 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
         return unaudited("chosen counter removal mana activation");
     }
     let reviewed_production = match &a.production {
+        ManaProduction::EachColorAmong { set } => {
+            let SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } = set
+            else {
+                return unaudited("mana colors outside battlefield");
+            };
+            if a.costs.chosen().is_some()
+                || super::super::events::any_atom(filter, &|atom| {
+                    matches!(
+                        atom,
+                        Atom::Tapped
+                            | Atom::Untapped
+                            | Atom::IsNot { .. }
+                            | Atom::History { .. }
+                            | Atom::ChosenValue { .. }
+                    )
+                })
+            {
+                return unaudited("mana colors require a source-independent set");
+            }
+            // CR 608.2h: audit membership as an immediate count, then
+            // read the members' colors instead of their number.
+            counted_mana(a, &Amount::Count { set: set.clone() }, false)?;
+            false
+        }
         ManaProduction::Fixed { .. }
         | ManaProduction::AnyColor
         | ManaProduction::CommanderColor
@@ -500,7 +528,10 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
             colors: symbols,
             count,
         } => {
-            counted_mana(a, symbols, count, chosen_counter_removal)?;
+            if symbols.is_empty() {
+                return unaudited("empty repeated mana bundle");
+            }
+            counted_mana(a, count, chosen_counter_removal)?;
             false
         }
         ManaProduction::Choose {
@@ -508,7 +539,10 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
             amount,
             source_chosen: false,
         } if amount.as_fixed().is_none() && !chosen_counter_removal => {
-            counted_mana(a, colors, amount, false)?;
+            if colors.is_empty() {
+                return unaudited("empty counted mana choice");
+            }
+            counted_mana(a, amount, false)?;
             false
         }
         ManaProduction::Instead { original, .. } => {
@@ -551,7 +585,6 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
 /// Audit an activation's counted amount, read once as it resolves.
 fn counted_mana(
     a: &ManaAbility,
-    symbols: &[Color],
     count: &Amount,
     chosen_counter_removal: bool,
 ) -> Result<(), KirError> {
@@ -574,7 +607,7 @@ fn counted_mana(
     let mut walk = Walk::new(&env);
     Walk::amount(&mut walk, count)?;
     if !chosen_counter_removal {
-        walk.mana_count(symbols, count, Some(a))?;
+        walk.mana_count(count, Some(a))?;
     }
     Ok(())
 }

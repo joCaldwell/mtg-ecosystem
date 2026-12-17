@@ -199,7 +199,10 @@ fn mana_outputs(
         let n = amount.to_usize()?;
         (symbols.len() * n <= MAX_OUTPUT_MANA).then(|| symbols.repeat(n))
     };
-    let outputs = match txn.active_mana_production(player, Some(source), &ability.production)? {
+    let outputs = match txn
+        .active_mana_production(player, Some(source), &ability.production)?
+        .as_ref()
+    {
         ManaProduction::Fixed { symbols } => vec![symbols.clone()],
         production @ ManaProduction::Repeated { symbols, count } => {
             if production.counter_removal_colors().is_some() {

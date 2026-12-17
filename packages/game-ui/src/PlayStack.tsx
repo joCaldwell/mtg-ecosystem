@@ -60,12 +60,21 @@ function targetText(targets: readonly PlayStackTarget[] | undefined): string | n
   return targets?.length ? `→ ${targets.map((t) => t.share ? `${t.label} (${t.share})` : t.label).join(', ')}` : null;
 }
 
-/** A row's second line: targets, then modes, X and costs (their mana as
- * symbols; a target may be a player's own name, so stays text); else its type. */
-function subline(card: PlayCard): ReactNode {
+/** A stack object's targets, then its modes, X and costs (their mana as
+ * symbols; a target may be a player's own name, so stays text); null when
+ * it has none. */
+export function stackLine(card: PlayCard): ReactNode {
   const info = card.onStack, targets = targetText(info?.targets), lines = info?.lines ?? [];
-  if (!targets && !lines.length) return card.face.typeLine ?? '';
+  if (!targets && !lines.length) return null;
   return <>{targets}{targets && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
+}
+
+/** A row's second line: its stack line, an ability's led by its kind, as it
+ * shares its source's name; else its type. */
+function subline(card: PlayCard): ReactNode {
+  const line = stackLine(card), kind = card.onStack?.kind;
+  if (!line) return card.face.typeLine ?? '';
+  return kind === 'trigger' || kind === 'ability' ? <>{kind === 'trigger' ? 'Trigger' : 'Ability'}{card.onStack?.targets?.length ? ' ' : ' · '}{line}</> : line;
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top
@@ -330,7 +339,8 @@ function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: 
 }
 
 /** Where a card shows on the board: its own card, or the grouped slot it
- * is one of (a slot shows only its first card). Null when not in view. */
+ * is one of (a slot shows only its first card), never its name in an open
+ * list. Null when not in view. */
 function boardBox(layout: ParentNode, id: string): DOMRect | null {
   // An open zone panel's card, while scrolled into its grid's view, before
   // a pile's top card that names it too.
@@ -338,7 +348,7 @@ function boardBox(layout: ParentNode, id: string): DOMRect | null {
   const inPanel = layout.querySelector<HTMLElement>(`[data-play-overlay] ${handle}`);
   const panel = inPanel?.getBoundingClientRect(), view = inPanel?.closest('ol')?.getBoundingClientRect();
   if (panel && panel.width > 0 && (!view || (panel.bottom > view.top + 8 && panel.top < view.bottom - 8))) return panel;
-  let element = layout.querySelector<HTMLElement>(`${handle}:not([data-play-overlay] *)`);
+  let element = layout.querySelector<HTMLElement>(`${handle}:not([data-play-overlay] *, [data-play-popup] *)`);
   if (!element) {
     const slot = [...layout.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]')].find((s) => decodeHandles(s.dataset.playIds).includes(id));
     element = slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;
@@ -524,7 +534,8 @@ export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle 
   const drop = useDrop({ zone: zone.id }, false);
   const play = usePlay();
   const top = zone.cards.at(-1) ?? order?.cards[0];
-  const name = top ? `${stackName(top)}${top.onStack?.copy ? ' · copy' : ''}` : null;
+  const what = [top?.onStack?.kind, top?.onStack?.copy && 'copy'].filter(Boolean);
+  const name = top ? `${stackName(top)}${what.length ? ` · ${what.join(' ')}` : ''}` : null;
   const count = zone.cards.length + (order?.cards.length ?? 0);
   const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
   return <div ref={drop.ref} className={styles.peek} {...drop.state} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>

@@ -524,7 +524,8 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .go .keys, .goMinor:not([data-fit]) { display: none; }
   .go:not(.goMore) { padding-inline-end: 12px; }
   /* Words that may go take no height: on the name's line they show, and
-     wrapped under it they fall outside the box and are clipped. */
-  .goText { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; overflow: clip; line-height: 1.3; }
+     wrapped under it they fall outside the box and are clipped. Only down:
+     one word wider than the room keeps its ends, over the padding. */
+  .goText { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; overflow: visible clip; line-height: 1.3; }
   .goMinor[data-fit] { block-size: 0; white-space: pre; }
 }

@@ -144,14 +144,12 @@ pub(super) fn funding(
                         _ => def.characteristics.mana_cost.clone(),
                     };
                     if matches!(obj.zone, Zone::Command { .. })
-                        && let Some(n) = v
+                        && let Some(commander) = v
                             .commanders
                             .iter()
                             .find(|r| r.history.owner == v.viewer && r.oracle_id == obj.oracle_id)
-                            .and_then(|r| r.history.command_casts.get(&v.viewer))
                     {
-                        cost.generic.add(n);
-                        cost.generic.add(n);
+                        cost.generic.add(&commander.next_tax);
                     }
                     if let Some(printed) = &def.alternative_cost
                         && matches!(obj.zone, Zone::Hand { .. } | Zone::Command { .. })

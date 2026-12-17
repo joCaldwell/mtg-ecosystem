@@ -139,6 +139,12 @@
         "additionalProperties": false,
         "description": "One host answer this turn: the stack object on top (its id and card, as\nthe seat saw them) or the step, and how many times.",
         "properties": {
+          "creator_oracle_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "object": {
             "type": [
               "string",
@@ -153,6 +159,13 @@
           },
           "own": {
             "type": "boolean"
+          },
+          "source_name": {
+            "description": "The ability's `source_name` and `creator_oracle_id`: what names a\ntoken source that may have left since (CR 111.4).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "step": {
             "$ref": "#/definitions/TurnStep"
@@ -2960,19 +2973,6 @@
           },
           {
             "additionalProperties": false,
-            "properties": {
-              "test": {
-                "const": "attached_player",
-                "type": "string"
-              }
-            },
-            "required": [
-              "test"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "CR 702.105a: most life among all players still in the game, including ties.",
             "properties": {
               "test": {
@@ -4951,6 +4951,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 303.4m: the player the source enchants at the event or static read.",
+            "properties": {
+              "ref": {
+                "const": "attached_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
             "properties": {
               "ref": {
@@ -5351,6 +5365,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 702.51c: the exact permanents tapped to pay this cost of\nthe spell, or of the spell that became this permanent.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/TapCost"
+              },
+              "set": {
+                "const": "tapped_for",
+                "type": "string"
+              }
+            },
+            "required": [
+              "set",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7j: live successors that reached this public destination,\nand that match `filter` as the verb is performed (CR 608.2h).",
             "properties": {
               "filter": {
@@ -5519,6 +5551,16 @@
           {
             "const": "amount",
             "description": "The number the step actually produced (cards drawn, damage dealt).",
+            "type": "string"
+          }
+        ]
+      },
+      "TapCost": {
+        "description": "A cost paid by tapping permanents whose payers an ability reads.",
+        "oneOf": [
+          {
+            "const": "convoke",
+            "description": "CR 702.51c: each creature that convoked the spell.",
             "type": "string"
           }
         ]
@@ -7731,19 +7773,6 @@
           },
           {
             "additionalProperties": false,
-            "properties": {
-              "test": {
-                "const": "attached_player",
-                "type": "string"
-              }
-            },
-            "required": [
-              "test"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "CR 702.105a: most life among all players still in the game, including ties.",
             "properties": {
               "test": {
@@ -7878,6 +7907,7 @@
               "basic_landwalk_v1",
               "evasion_keywords_v1",
               "fixed_color_protection_v1",
+              "quality_protection_v1",
               "cast_history_v1",
               "cast_mana_value_sweep_v1",
               "cast_trigger_v1",
@@ -8208,6 +8238,11 @@
             "type": "string"
           },
           {
+            "const": "static_destruction_replacement_v1",
+            "description": "CR 701.19b, 702.89a: a static ability replaces a destruction.",
+            "type": "string"
+          },
+          {
             "const": "finality_counters_v1",
             "description": "CR 122.1h: finality counters exile instead of a graveyard.",
             "type": "string"
@@ -8373,6 +8408,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 7d (CR 613.4d): the recipient's power and toughness trade\nvalues, after every 7a-7c effect and counter.",
+            "properties": {
+              "change": {
+                "const": "switch_power_toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
@@ -8407,6 +8456,27 @@
             "required": [
               "change",
               "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.16a,g: protection from fixed characteristic predicates.",
+            "properties": {
+              "change": {
+                "const": "quality_protection",
+                "type": "string"
+              },
+              "qualities": {
+                "items": {
+                  "$ref": "#/definitions/Pred"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "qualities"
             ],
             "type": "object"
           },
@@ -9222,6 +9292,20 @@
       "ColorsValue": {
         "description": "CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: colors outside the controller's combined commander identity.",
+            "properties": {
+              "value": {
+                "const": "outside_commander_identity",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "description": "The printed colors.",
@@ -11246,6 +11330,13 @@
           "oracle_id": {
             "type": "string"
           },
+          "protection_qualities": {
+            "description": "CR 702.16a,g: one predicate per non-color protection ability.",
+            "items": {
+              "$ref": "#/definitions/Pred"
+            },
+            "type": "array"
+          },
           "provenance": {
             "$ref": "#/definitions/SourceProvenance"
           },
@@ -11547,6 +11638,21 @@
               "exile_on_leave"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "DestroyedInstead": {
+        "description": "What a static ability does instead of a destruction.",
+        "oneOf": [
+          {
+            "const": "regenerate",
+            "description": "CR 701.19b: \"regenerate it\".",
+            "type": "string"
+          },
+          {
+            "const": "destroy_source",
+            "description": "CR 702.89a: \"instead remove all damage marked on it and destroy this\nAura\".",
+            "type": "string"
           }
         ]
       },
@@ -13861,6 +13967,53 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 611.2c, 702.11c, 702.16j, 702.18a.",
+            "properties": {
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "player_keywords",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 402.2, 514.1.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented.",
             "properties": {
               "event": {
@@ -14203,6 +14356,24 @@
       "ManaProduction": {
         "description": "CR 106.1, 106.4: the mana added by one resolving instruction.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: one simultaneous bundle of the colors present.",
+            "properties": {
+              "mana": {
+                "const": "each_color_among",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              }
+            },
+            "required": [
+              "mana",
+              "set"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -16428,6 +16599,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 303.4m: the player the source enchants at the event or static read.",
+            "properties": {
+              "ref": {
+                "const": "attached_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
             "properties": {
               "ref": {
@@ -16800,6 +16985,28 @@
               "event",
               "affects",
               "to",
+              "instead"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1a, 701.8a: \"If [a permanent] would be destroyed, [this]\ninstead\". Only a printed static ability states it.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "event": {
+                "const": "destroyed",
+                "type": "string"
+              },
+              "instead": {
+                "$ref": "#/definitions/DestroyedInstead"
+              }
+            },
+            "required": [
+              "event",
+              "affects",
               "instead"
             ],
             "type": "object"
@@ -17186,6 +17393,24 @@
             },
             "required": [
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7, 702.51c: the exact permanents tapped to pay this cost of\nthe spell, or of the spell that became this permanent.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/TapCost"
+              },
+              "set": {
+                "const": "tapped_for",
+                "type": "string"
+              }
+            },
+            "required": [
+              "set",
+              "cost"
             ],
             "type": "object"
           },
@@ -18751,6 +18976,28 @@
               "step"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.10, 500.11: each of these players' turns proceeds past `step`\nas though it didn't exist. Read only as a turn would proceed into the\nstep, so a step that has begun is never skipped.",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "skip_step",
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/definitions/BeginningStep"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "step"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -18810,6 +19057,16 @@
           "snow"
         ],
         "type": "string"
+      },
+      "TapCost": {
+        "description": "A cost paid by tapping permanents whose payers an ability reads.",
+        "oneOf": [
+          {
+            "const": "convoke",
+            "description": "CR 702.51c: each creature that convoked the spell.",
+            "type": "string"
+          }
+        ]
       },
       "TapKeyword": {
         "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
@@ -19172,6 +19429,17 @@
           "kind": {
             "$ref": "#/definitions/CardKind"
           },
+          "labels": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/SourceLabels"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
+          },
           "legendary": {
             "type": "boolean"
           },
@@ -19247,6 +19515,17 @@
               },
               "kind": {
                 "$ref": "#/definitions/CardKind"
+              },
+              "labels": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/SourceLabels"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
               },
               "legendary": {
                 "type": "boolean"
@@ -19591,7 +19870,7 @@
           },
           {
             "const": "indefinite",
-            "description": "No stated duration (CR 611.2a).",
+            "description": "No stated duration or the rest of the game (CR 611.2a).",
             "type": "string"
           }
         ]
@@ -22554,19 +22833,6 @@
           },
           {
             "additionalProperties": false,
-            "properties": {
-              "test": {
-                "const": "attached_player",
-                "type": "string"
-              }
-            },
-            "required": [
-              "test"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "CR 702.105a: most life among all players still in the game, including ties.",
             "properties": {
               "test": {
@@ -24739,6 +25005,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 303.4m: the player the source enchants at the event or static read.",
+            "properties": {
+              "ref": {
+                "const": "attached_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
             "properties": {
               "ref": {
@@ -25143,6 +25423,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 702.51c: the exact permanents tapped to pay this cost of\nthe spell, or of the spell that became this permanent.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/TapCost"
+              },
+              "set": {
+                "const": "tapped_for",
+                "type": "string"
+              }
+            },
+            "required": [
+              "set",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7j: live successors that reached this public destination,\nand that match `filter` as the verb is performed (CR 608.2h).",
             "properties": {
               "filter": {
@@ -25367,6 +25665,16 @@
           {
             "const": "amount",
             "description": "The number the step actually produced (cards drawn, damage dealt).",
+            "type": "string"
+          }
+        ]
+      },
+      "TapCost": {
+        "description": "A cost paid by tapping permanents whose payers an ability reads.",
+        "oneOf": [
+          {
+            "const": "convoke",
+            "description": "CR 702.51c: each creature that convoked the spell.",
             "type": "string"
           }
         ]
@@ -27745,19 +28053,6 @@
           },
           {
             "additionalProperties": false,
-            "properties": {
-              "test": {
-                "const": "attached_player",
-                "type": "string"
-              }
-            },
-            "required": [
-              "test"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "CR 702.105a: most life among all players still in the game, including ties.",
             "properties": {
               "test": {
@@ -28276,6 +28571,13 @@
       "CandidateLabel": {
         "additionalProperties": false,
         "properties": {
+          "departed_oracle_id": {
+            "description": "Printed card of a departed candidate as it last existed (CR 701.50b).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "event_reads": {
             "items": {
               "$ref": "#/definitions/TriggerEventRead"
@@ -28311,6 +28613,16 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "objects": {
+            "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
             ]
           },
           "ordinal": {
@@ -28460,6 +28772,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 7d (CR 613.4d): the recipient's power and toughness trade\nvalues, after every 7a-7c effect and counter.",
+            "properties": {
+              "change": {
+                "const": "switch_power_toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
@@ -28494,6 +28820,27 @@
             "required": [
               "change",
               "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.16a,g: protection from fixed characteristic predicates.",
+            "properties": {
+              "change": {
+                "const": "quality_protection",
+                "type": "string"
+              },
+              "qualities": {
+                "items": {
+                  "$ref": "#/definitions/Pred"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "qualities"
             ],
             "type": "object"
           },
@@ -29220,6 +29567,85 @@
           }
         ]
       },
+      "ClauseAt": {
+        "description": "Where a clause belongs on its face: a block's delayed or reflexive\ntrigger, or one grant change of a static ability or of a grant step\n(`Definition::grant_steps`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "block": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "followup",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "block"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "static",
+                "type": "string"
+              },
+              "static_ability": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "static_ability",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "step",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "step",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Cmp": {
         "enum": [
           "at_least",
@@ -29267,6 +29693,20 @@
       "ColorsValue": {
         "description": "CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: colors outside the controller's combined commander identity.",
+            "properties": {
+              "value": {
+                "const": "outside_commander_identity",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "description": "The printed colors.",
@@ -31225,7 +31665,8 @@
               "modify_damage",
               "redirect_damage",
               "protection_from_everything",
-              "protection_from_color"
+              "protection_from_color",
+              "protection_from_quality"
             ],
             "type": "string"
           },
@@ -31492,6 +31933,13 @@
       "DecisionContext": {
         "additionalProperties": false,
         "properties": {
+          "about": {
+            "description": "This seat’s current handle for the object the question concerns.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cancel": {
             "type": [
               "string",
@@ -31560,7 +32008,7 @@
                 "type": "null"
               }
             ],
-            "description": "CR 601.2h: a multi-object cost step, counted for the deciding seat."
+            "description": "Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c)."
           },
           "prompt": {
             "type": "string"
@@ -31615,7 +32063,7 @@
       },
       "DecisionProgress": {
         "additionalProperties": false,
-        "description": "Objects chosen so far of a cost's fixed total, never their identities.",
+        "description": "Objects chosen or passes completed before this decision, out of the fixed total.",
         "properties": {
           "chosen": {
             "format": "uint32",
@@ -31948,6 +32396,21 @@
               "exile_on_leave"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "DestroyedInstead": {
+        "description": "What a static ability does instead of a destruction.",
+        "oneOf": [
+          {
+            "const": "regenerate",
+            "description": "CR 701.19b: \"regenerate it\".",
+            "type": "string"
+          },
+          {
+            "const": "destroy_source",
+            "description": "CR 702.89a: \"instead remove all damage marked on it and destroy this\nAura\".",
+            "type": "string"
           }
         ]
       },
@@ -34507,6 +34970,53 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 611.2c, 702.11c, 702.16j, 702.18a.",
+            "properties": {
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "player_keywords",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 402.2, 514.1.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented.",
             "properties": {
               "event": {
@@ -34756,6 +35266,31 @@
               "rule",
               "candidates",
               "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2h: across all slots, the sum of the picked weights must\nreach min. One signed weight per candidate in table order.",
+            "properties": {
+              "min": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "rule": {
+                "const": "weight_at_least",
+                "type": "string"
+              },
+              "weights": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rule",
+              "weights",
+              "min"
             ],
             "type": "object"
           },
@@ -35403,6 +35938,24 @@
       "ManaProduction": {
         "description": "CR 106.1, 106.4: the mana added by one resolving instruction.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: one simultaneous bundle of the colors present.",
+            "properties": {
+              "mana": {
+                "const": "each_color_among",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              }
+            },
+            "required": [
+              "mana",
+              "set"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -39147,6 +39700,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.3a,d: pick the first pile, leaving the rest in the second.",
+            "properties": {
+              "reason": {
+                "const": "separate_piles",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 608.2c-d: choose cards of the decider's own hand or graveyard while\napplying an instruction. The shape's bounds say how many must be chosen.",
             "properties": {
               "reason": {
@@ -39260,6 +39827,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 303.4m: the player the source enchants at the event or static read.",
+            "properties": {
+              "ref": {
+                "const": "attached_player",
                 "type": "string"
               }
             },
@@ -39728,6 +40309,28 @@
               "event",
               "affects",
               "to",
+              "instead"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1a, 701.8a: \"If [a permanent] would be destroyed, [this]\ninstead\". Only a printed static ability states it.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "event": {
+                "const": "destroyed",
+                "type": "string"
+              },
+              "instead": {
+                "$ref": "#/definitions/DestroyedInstead"
+              }
+            },
+            "required": [
+              "event",
+              "affects",
               "instead"
             ],
             "type": "object"
@@ -40264,6 +40867,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 702.51c: the exact permanents tapped to pay this cost of\nthe spell, or of the spell that became this permanent.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/TapCost"
+              },
+              "set": {
+                "const": "tapped_for",
+                "type": "string"
+              }
+            },
+            "required": [
+              "set",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7j: live successors that reached this public destination,\nand that match `filter` as the verb is performed (CR 608.2h).",
             "properties": {
               "filter": {
@@ -40732,6 +41353,91 @@
             "type": "object"
           }
         ]
+      },
+      "SourceClause": {
+        "additionalProperties": false,
+        "description": "The printed text of one ability within its block.",
+        "properties": {
+          "at": {
+            "$ref": "#/definitions/ClauseAt"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
+      "SourceLabels": {
+        "additionalProperties": false,
+        "description": "Exact printed source blocks and compiler index bindings, never executable text.",
+        "properties": {
+          "activated": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "clauses": {
+            "description": "CR 603.7, 603.12, 113.10: a block's own printed clause for a\nfollow-up trigger or a quoted grant, sorted by `at`; a block with\nnone shows its line.",
+            "items": {
+              "$ref": "#/definitions/SourceClause"
+            },
+            "type": "array"
+          },
+          "mana": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "statics": {
+            "default": [],
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "triggered": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "text",
+          "blocks",
+          "activated",
+          "triggered",
+          "mana",
+          "statics"
+        ],
+        "type": "object"
       },
       "SpellCostChange": {
         "oneOf": [
@@ -42048,6 +42754,28 @@
               "step"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.10, 500.11: each of these players' turns proceeds past `step`\nas though it didn't exist. Read only as a turn would proceed into the\nstep, so a step that has begun is never skipped.",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "skip_step",
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/definitions/BeginningStep"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "step"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -42107,6 +42835,16 @@
           "snow"
         ],
         "type": "string"
+      },
+      "TapCost": {
+        "description": "A cost paid by tapping permanents whose payers an ability reads.",
+        "oneOf": [
+          {
+            "const": "convoke",
+            "description": "CR 702.51c: each creature that convoked the spell.",
+            "type": "string"
+          }
+        ]
       },
       "TapKeyword": {
         "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
@@ -42562,6 +43300,17 @@
           "kind": {
             "$ref": "#/definitions/CardKind"
           },
+          "labels": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/SourceLabels"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
+          },
           "legendary": {
             "type": "boolean"
           },
@@ -42637,6 +43386,17 @@
               },
               "kind": {
                 "$ref": "#/definitions/CardKind"
+              },
+              "labels": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/SourceLabels"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
               },
               "legendary": {
                 "type": "boolean"
@@ -43158,7 +43918,7 @@
           },
           {
             "const": "indefinite",
-            "description": "No stated duration (CR 611.2a).",
+            "description": "No stated duration or the rest of the game (CR 611.2a).",
             "type": "string"
           }
         ]
@@ -44484,6 +45244,13 @@
           "ability": {
             "$ref": "#/definitions/ActivatedAbilityIdentity"
           },
+          "creator_oracle_id": {
+            "description": "The printed card that names the printing of the token `source_name`\nnames, as `VisibleToken::creator_oracle_id` does; kept once the token\nhas left.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "handle": {
             "type": "string"
           },
@@ -44492,6 +45259,13 @@
           },
           "source": {
             "$ref": "#/definitions/VisibleTarget"
+          },
+          "source_name": {
+            "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "text": {
             "description": "CR 113.7a: the line the ability was activated from, as it was then.",
@@ -44551,6 +45325,17 @@
       "VisibleBound": {
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/CostChoiceAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent for objects an event or a target bound, and\nwhen this viewer sees none of them."
+          },
           "amount": {
             "anyOf": [
               {
@@ -44566,11 +45351,37 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
+          },
+          "players": {
+            "items": {
+              "$ref": "#/definitions/VisibleBoundPlayer"
+            },
+            "type": "array"
           }
         },
         "required": [
           "objects",
           "amount"
+        ],
+        "type": "object"
+      },
+      "VisibleBoundPlayer": {
+        "additionalProperties": false,
+        "description": "A public player read by a triggered ability (CR 603.3).",
+        "properties": {
+          "player": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "role": {
+            "$ref": "#/definitions/EventPlayerRole"
+          }
+        },
+        "required": [
+          "role",
+          "player"
         ],
         "type": "object"
       },
@@ -44634,6 +45445,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 7d (CR 613.4d): each target's power and toughness trade values\nafter every other layer-7 effect and counter, so two switches cancel.",
+            "properties": {
+              "change": {
+                "const": "switch_power_toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6.",
             "properties": {
               "change": {
@@ -44650,6 +45475,27 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.16a,g: independent protection abilities.",
+            "properties": {
+              "change": {
+                "const": "quality_protection",
+                "type": "string"
+              },
+              "qualities": {
+                "items": {
+                  "$ref": "#/definitions/Pred"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "qualities"
             ],
             "type": "object"
           },
@@ -44864,6 +45710,26 @@
         "additionalProperties": false,
         "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for, and `fate`, what the effect that follows does to them\n(CR 101.4c, 400.2), present only with picks. A decision whose existence\nis hidden (CR 702.94a) is absent.",
         "properties": {
+          "answers": {
+            "description": "CR 101.4b: earlier answers to a public optional action, in turn order,\neven if the player has since left. A missing earlier member was not\nasked (could not act or left first) and did not decline. The member\nbeing asked and those after them have no answer yet.",
+            "items": {
+              "items": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
           "chooser": {
             "format": "uint8",
             "maximum": 255,
@@ -44948,6 +45814,14 @@
           "history": {
             "$ref": "#/definitions/CommanderHistory"
           },
+          "next_tax": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            ],
+            "description": "CR 903.8. Tax alone for the owner's next cast from the command zone,\nexcluding other increases and reductions to the total cost."
+          },
           "oracle_id": {
             "type": "string"
           }
@@ -44955,6 +45829,7 @@
         "required": [
           "designation",
           "oracle_id",
+          "next_tax",
           "history"
         ],
         "type": "object"
@@ -45516,6 +46391,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "after": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Node"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 615.5. Additional instructions for the damage actually prevented."
+              },
               "by_filter": {
                 "anyOf": [
                   {
@@ -45667,6 +46553,87 @@
               "origin",
               "players",
               "action",
+              "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "duration": {
+                "$ref": "#/definitions/VisibleDuration"
+              },
+              "effect": {
+                "const": "player_keywords",
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "origin": {
+                "$ref": "#/definitions/VisibleEffectSource"
+              },
+              "players": {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "origin",
+              "players",
+              "keywords",
+              "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "duration": {
+                "$ref": "#/definitions/VisibleDuration"
+              },
+              "effect": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "origin": {
+                "$ref": "#/definitions/VisibleEffectSource"
+              },
+              "players": {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "origin",
+              "players",
+              "change",
               "duration"
             ],
             "type": "object"
@@ -45882,6 +46849,7 @@
             "type": "integer"
           },
           "oracle_id": {
+            "description": "CR 113.7a: for a resolved effect, the card whose printed ability or\nspell made it, even while `source` is a copy of another card. A granted\nability's effect, a static ability and a shield counter name `source` as\nit is now. Empty when no card may be named (CR 708.2a, 111.4).",
             "type": "string"
           },
           "source": {
@@ -46301,6 +47269,13 @@
           "plus_one_counters": {
             "$ref": "#/definitions/ExactQuantity"
           },
+          "protection_qualities": {
+            "description": "CR 702.16a: non-color protection abilities on face-up battlefield objects.",
+            "items": {
+              "$ref": "#/definitions/Pred"
+            },
+            "type": "array"
+          },
           "restrictions": {
             "items": {
               "$ref": "#/definitions/CreatureRestriction"
@@ -46347,6 +47322,13 @@
         "additionalProperties": false,
         "properties": {
           "convoked_by": {
+            "items": {
+              "$ref": "#/definitions/VisiblePaidObject"
+            },
+            "type": "array"
+          },
+          "returned": {
+            "description": "Battlefield identities paid as returns, including redirected moves.",
             "items": {
               "$ref": "#/definitions/VisiblePaidObject"
             },
@@ -47033,6 +48015,13 @@
           "ability": {
             "$ref": "#/definitions/VisibleTriggerAbility"
           },
+          "creator_oracle_id": {
+            "description": "The printed card that names the printing of the token `source_name`\nnames, as `VisibleToken::creator_oracle_id` does; kept once the token\nhas left.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "handle": {
             "type": "string"
           },
@@ -47050,6 +48039,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "source_name": {
+            "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "text": {
@@ -49552,19 +50548,6 @@
           },
           {
             "additionalProperties": false,
-            "properties": {
-              "test": {
-                "const": "attached_player",
-                "type": "string"
-              }
-            },
-            "required": [
-              "test"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "CR 702.105a: most life among all players still in the game, including ties.",
             "properties": {
               "test": {
@@ -50083,6 +51066,13 @@
       "CandidateLabel": {
         "additionalProperties": false,
         "properties": {
+          "departed_oracle_id": {
+            "description": "Printed card of a departed candidate as it last existed (CR 701.50b).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "event_reads": {
             "items": {
               "$ref": "#/definitions/TriggerEventRead"
@@ -50118,6 +51108,16 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "objects": {
+            "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
             ]
           },
           "ordinal": {
@@ -50267,6 +51267,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 7d (CR 613.4d): the recipient's power and toughness trade\nvalues, after every 7a-7c effect and counter.",
+            "properties": {
+              "change": {
+                "const": "switch_power_toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
@@ -50301,6 +51315,27 @@
             "required": [
               "change",
               "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.16a,g: protection from fixed characteristic predicates.",
+            "properties": {
+              "change": {
+                "const": "quality_protection",
+                "type": "string"
+              },
+              "qualities": {
+                "items": {
+                  "$ref": "#/definitions/Pred"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "qualities"
             ],
             "type": "object"
           },
@@ -51027,6 +52062,85 @@
           }
         ]
       },
+      "ClauseAt": {
+        "description": "Where a clause belongs on its face: a block's delayed or reflexive\ntrigger, or one grant change of a static ability or of a grant step\n(`Definition::grant_steps`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "block": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "followup",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "block"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "static",
+                "type": "string"
+              },
+              "static_ability": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "static_ability",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "step",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "step",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Cmp": {
         "enum": [
           "at_least",
@@ -51074,6 +52188,20 @@
       "ColorsValue": {
         "description": "CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: colors outside the controller's combined commander identity.",
+            "properties": {
+              "value": {
+                "const": "outside_commander_identity",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "description": "The printed colors.",
@@ -53032,7 +54160,8 @@
               "modify_damage",
               "redirect_damage",
               "protection_from_everything",
-              "protection_from_color"
+              "protection_from_color",
+              "protection_from_quality"
             ],
             "type": "string"
           },
@@ -53299,6 +54428,13 @@
       "DecisionContext": {
         "additionalProperties": false,
         "properties": {
+          "about": {
+            "description": "This seat’s current handle for the object the question concerns.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cancel": {
             "type": [
               "string",
@@ -53367,7 +54503,7 @@
                 "type": "null"
               }
             ],
-            "description": "CR 601.2h: a multi-object cost step, counted for the deciding seat."
+            "description": "Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c)."
           },
           "prompt": {
             "type": "string"
@@ -53422,7 +54558,7 @@
       },
       "DecisionProgress": {
         "additionalProperties": false,
-        "description": "Objects chosen so far of a cost's fixed total, never their identities.",
+        "description": "Objects chosen or passes completed before this decision, out of the fixed total.",
         "properties": {
           "chosen": {
             "format": "uint32",
@@ -53755,6 +54891,21 @@
               "exile_on_leave"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "DestroyedInstead": {
+        "description": "What a static ability does instead of a destruction.",
+        "oneOf": [
+          {
+            "const": "regenerate",
+            "description": "CR 701.19b: \"regenerate it\".",
+            "type": "string"
+          },
+          {
+            "const": "destroy_source",
+            "description": "CR 702.89a: \"instead remove all damage marked on it and destroy this\nAura\".",
+            "type": "string"
           }
         ]
       },
@@ -56314,6 +57465,53 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 611.2c, 702.11c, 702.16j, 702.18a.",
+            "properties": {
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "player_keywords",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 402.2, 514.1.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 615.12: matching damage can't be prevented.",
             "properties": {
               "event": {
@@ -56563,6 +57761,31 @@
               "rule",
               "candidates",
               "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2h: across all slots, the sum of the picked weights must\nreach min. One signed weight per candidate in table order.",
+            "properties": {
+              "min": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "rule": {
+                "const": "weight_at_least",
+                "type": "string"
+              },
+              "weights": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rule",
+              "weights",
+              "min"
             ],
             "type": "object"
           },
@@ -57210,6 +58433,24 @@
       "ManaProduction": {
         "description": "CR 106.1, 106.4: the mana added by one resolving instruction.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: one simultaneous bundle of the colors present.",
+            "properties": {
+              "mana": {
+                "const": "each_color_among",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              }
+            },
+            "required": [
+              "mana",
+              "set"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -61049,6 +62290,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.3a,d: pick the first pile, leaving the rest in the second.",
+            "properties": {
+              "reason": {
+                "const": "separate_piles",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 608.2c-d: choose cards of the decider's own hand or graveyard while\napplying an instruction. The shape's bounds say how many must be chosen.",
             "properties": {
               "reason": {
@@ -61162,6 +62417,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 303.4m: the player the source enchants at the event or static read.",
+            "properties": {
+              "ref": {
+                "const": "attached_player",
                 "type": "string"
               }
             },
@@ -61630,6 +62899,28 @@
               "event",
               "affects",
               "to",
+              "instead"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1a, 701.8a: \"If [a permanent] would be destroyed, [this]\ninstead\". Only a printed static ability states it.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "event": {
+                "const": "destroyed",
+                "type": "string"
+              },
+              "instead": {
+                "$ref": "#/definitions/DestroyedInstead"
+              }
+            },
+            "required": [
+              "event",
+              "affects",
               "instead"
             ],
             "type": "object"
@@ -62132,6 +63423,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 702.51c: the exact permanents tapped to pay this cost of\nthe spell, or of the spell that became this permanent.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/TapCost"
+              },
+              "set": {
+                "const": "tapped_for",
+                "type": "string"
+              }
+            },
+            "required": [
+              "set",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7j: live successors that reached this public destination,\nand that match `filter` as the verb is performed (CR 608.2h).",
             "properties": {
               "filter": {
@@ -62600,6 +63909,91 @@
             "type": "object"
           }
         ]
+      },
+      "SourceClause": {
+        "additionalProperties": false,
+        "description": "The printed text of one ability within its block.",
+        "properties": {
+          "at": {
+            "$ref": "#/definitions/ClauseAt"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
+      "SourceLabels": {
+        "additionalProperties": false,
+        "description": "Exact printed source blocks and compiler index bindings, never executable text.",
+        "properties": {
+          "activated": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "clauses": {
+            "description": "CR 603.7, 603.12, 113.10: a block's own printed clause for a\nfollow-up trigger or a quoted grant, sorted by `at`; a block with\nnone shows its line.",
+            "items": {
+              "$ref": "#/definitions/SourceClause"
+            },
+            "type": "array"
+          },
+          "mana": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "statics": {
+            "default": [],
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "triggered": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "text",
+          "blocks",
+          "activated",
+          "triggered",
+          "mana",
+          "statics"
+        ],
+        "type": "object"
       },
       "SpellCostChange": {
         "oneOf": [
@@ -63916,6 +65310,28 @@
               "step"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.10, 500.11: each of these players' turns proceeds past `step`\nas though it didn't exist. Read only as a turn would proceed into the\nstep, so a step that has begun is never skipped.",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "skip_step",
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/definitions/BeginningStep"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "step"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -63991,6 +65407,107 @@
           "snow"
         ],
         "type": "string"
+      },
+      "TableKeywordAction": {
+        "description": "The keyword action a [`VisibleTableEvent::KeywordAction`] completed\n(CR 701.1).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 701.17a-b: `count` cards actually left the library, which is fewer\nthan instructed when the library ran out.",
+            "properties": {
+              "count": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "keyword": {
+                "const": "mill",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyword": {
+                "const": "surveil",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyword": {
+                "const": "explore",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyword": {
+                "const": "connive",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyword": {
+                "const": "tempt",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyword": {
+                "const": "manifest_dread",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TapCost": {
+        "description": "A cost paid by tapping permanents whose payers an ability reads.",
+        "oneOf": [
+          {
+            "const": "convoke",
+            "description": "CR 702.51c: each creature that convoked the spell.",
+            "type": "string"
+          }
+        ]
       },
       "TapKeyword": {
         "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
@@ -64446,6 +65963,17 @@
           "kind": {
             "$ref": "#/definitions/CardKind"
           },
+          "labels": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/SourceLabels"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
+          },
           "legendary": {
             "type": "boolean"
           },
@@ -64521,6 +66049,17 @@
               },
               "kind": {
                 "$ref": "#/definitions/CardKind"
+              },
+              "labels": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/SourceLabels"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
               },
               "legendary": {
                 "type": "boolean"
@@ -65042,7 +66581,7 @@
           },
           {
             "const": "indefinite",
-            "description": "No stated duration (CR 611.2a).",
+            "description": "No stated duration or the rest of the game (CR 611.2a).",
             "type": "string"
           }
         ]
@@ -66630,6 +68169,13 @@
           "ability": {
             "$ref": "#/definitions/ActivatedAbilityIdentity"
           },
+          "creator_oracle_id": {
+            "description": "The printed card that names the printing of the token `source_name`\nnames, as `VisibleToken::creator_oracle_id` does; kept once the token\nhas left.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "handle": {
             "type": "string"
           },
@@ -66638,6 +68184,13 @@
           },
           "source": {
             "$ref": "#/definitions/VisibleTarget"
+          },
+          "source_name": {
+            "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "text": {
             "description": "CR 113.7a: the line the ability was activated from, as it was then.",
@@ -66720,6 +68273,103 @@
         ],
         "type": "object"
       },
+      "VisibleBatchCause": {
+        "description": "What settled the results after a [`VisibleTableEvent::Batch`]. A cause whose\nstack object has no handle for this seat is `other`.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2: an instruction or the completion of the resolving `stack`\nobject, costs paid as it resolves included.",
+            "properties": {
+              "kind": {
+                "const": "resolution",
+                "type": "string"
+              },
+              "stack": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "stack"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2h, 602.2b: a cost of the spell or ability `stack`.",
+            "properties": {
+              "kind": {
+                "const": "cost",
+                "type": "string"
+              },
+              "stack": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "stack"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508-510: combat damage, or a declaration and its costs.",
+            "properties": {
+              "kind": {
+                "const": "combat",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 704.3, 903.9a: state-based actions and a commander's return.",
+            "properties": {
+              "kind": {
+                "const": "state_based",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 502, 504.1, 505.4, 514: a turn-based action or the turn moving on.",
+            "properties": {
+              "kind": {
+                "const": "turn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "No cause given; never \"caused by what came before\". Land plays, mana\nabilities and casting reversals read so.",
+            "properties": {
+              "kind": {
+                "const": "other",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "VisibleBlock": {
         "additionalProperties": false,
         "description": "One declared blocker and one attacker it blocks (CR 509.1a).",
@@ -66740,6 +68390,17 @@
       "VisibleBound": {
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/CostChoiceAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent for objects an event or a target bound, and\nwhen this viewer sees none of them."
+          },
           "amount": {
             "anyOf": [
               {
@@ -66755,11 +68416,37 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
+          },
+          "players": {
+            "items": {
+              "$ref": "#/definitions/VisibleBoundPlayer"
+            },
+            "type": "array"
           }
         },
         "required": [
           "objects",
           "amount"
+        ],
+        "type": "object"
+      },
+      "VisibleBoundPlayer": {
+        "additionalProperties": false,
+        "description": "A public player read by a triggered ability (CR 603.3).",
+        "properties": {
+          "player": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "role": {
+            "$ref": "#/definitions/EventPlayerRole"
+          }
+        },
+        "required": [
+          "role",
+          "player"
         ],
         "type": "object"
       },
@@ -66823,6 +68510,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 7d (CR 613.4d): each target's power and toughness trade values\nafter every other layer-7 effect and counter, so two switches cancel.",
+            "properties": {
+              "change": {
+                "const": "switch_power_toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6.",
             "properties": {
               "change": {
@@ -66839,6 +68540,27 @@
             "required": [
               "change",
               "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.16a,g: independent protection abilities.",
+            "properties": {
+              "change": {
+                "const": "quality_protection",
+                "type": "string"
+              },
+              "qualities": {
+                "items": {
+                  "$ref": "#/definitions/Pred"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "qualities"
             ],
             "type": "object"
           },
@@ -67053,6 +68775,26 @@
         "additionalProperties": false,
         "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for, and `fate`, what the effect that follows does to them\n(CR 101.4c, 400.2), present only with picks. A decision whose existence\nis hidden (CR 702.94a) is absent.",
         "properties": {
+          "answers": {
+            "description": "CR 101.4b: earlier answers to a public optional action, in turn order,\neven if the player has since left. A missing earlier member was not\nasked (could not act or left first) and did not decline. The member\nbeing asked and those after them have no answer yet.",
+            "items": {
+              "items": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
           "chooser": {
             "format": "uint8",
             "maximum": 255,
@@ -67137,6 +68879,14 @@
           "history": {
             "$ref": "#/definitions/CommanderHistory"
           },
+          "next_tax": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            ],
+            "description": "CR 903.8. Tax alone for the owner's next cast from the command zone,\nexcluding other increases and reductions to the total cost."
+          },
           "oracle_id": {
             "type": "string"
           }
@@ -67144,6 +68894,7 @@
         "required": [
           "designation",
           "oracle_id",
+          "next_tax",
           "history"
         ],
         "type": "object"
@@ -67705,6 +69456,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "after": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Node"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 615.5. Additional instructions for the damage actually prevented."
+              },
               "by_filter": {
                 "anyOf": [
                   {
@@ -67856,6 +69618,87 @@
               "origin",
               "players",
               "action",
+              "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "duration": {
+                "$ref": "#/definitions/VisibleDuration"
+              },
+              "effect": {
+                "const": "player_keywords",
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "origin": {
+                "$ref": "#/definitions/VisibleEffectSource"
+              },
+              "players": {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "origin",
+              "players",
+              "keywords",
+              "duration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "duration": {
+                "$ref": "#/definitions/VisibleDuration"
+              },
+              "effect": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "origin": {
+                "$ref": "#/definitions/VisibleEffectSource"
+              },
+              "players": {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "effect",
+              "handle",
+              "origin",
+              "players",
+              "change",
               "duration"
             ],
             "type": "object"
@@ -68071,6 +69914,7 @@
             "type": "integer"
           },
           "oracle_id": {
+            "description": "CR 113.7a: for a resolved effect, the card whose printed ability or\nspell made it, even while `source` is a copy of another card. A granted\nability's effect, a static ability and a shield counter name `source` as\nit is now. Empty when no card may be named (CR 708.2a, 111.4).",
             "type": "string"
           },
           "source": {
@@ -68573,6 +70417,13 @@
           "plus_one_counters": {
             "$ref": "#/definitions/ExactQuantity"
           },
+          "protection_qualities": {
+            "description": "CR 702.16a: non-color protection abilities on face-up battlefield objects.",
+            "items": {
+              "$ref": "#/definitions/Pred"
+            },
+            "type": "array"
+          },
           "restrictions": {
             "items": {
               "$ref": "#/definitions/CreatureRestriction"
@@ -68624,6 +70475,13 @@
             },
             "type": "array"
           },
+          "returned": {
+            "description": "Battlefield identities paid as returns, including redirected moves.",
+            "items": {
+              "$ref": "#/definitions/VisiblePaidObject"
+            },
+            "type": "array"
+          },
           "sacrificed": {
             "items": {
               "$ref": "#/definitions/VisiblePaidObject"
@@ -68649,6 +70507,29 @@
         },
         "required": [
           "handle"
+        ],
+        "type": "object"
+      },
+      "VisiblePile": {
+        "additionalProperties": false,
+        "description": "CR 700.3: each seat sees the size, only seats shown the pool see oracle ids.",
+        "properties": {
+          "cards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "count": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "cards"
         ],
         "type": "object"
       },
@@ -69217,6 +71098,24 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated` and\n`pile_chosen` stand on their own: a `batch` says nothing about them and\nthey do not end it. Sent only before a result this seat sees,\nor when a continuous effect begins.",
+            "properties": {
+              "cause": {
+                "$ref": "#/definitions/VisibleBatchCause"
+              },
+              "kind": {
+                "const": "batch",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "cause"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 602.2a, 603.3: the viewer's stack identity at announcement.\nTargets and costs may still be undecided.",
             "properties": {
               "ability": {
@@ -69298,6 +71197,44 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 608.2d: a player answered an optional effect during resolution.\nA draw count above zero is a yes. Skipped players raise no event.\nNeither answer to a question conditional on privately looked-at\ncards is published (CR 402.3, 701.20e).",
+            "properties": {
+              "accepted": {
+                "type": "boolean"
+              },
+              "answer": {
+                "description": "Public words of the chosen instruction, when safe to name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "optional_answered",
+                "type": "string"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "accepted"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "destination": {
                 "anyOf": [
@@ -69336,7 +71273,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "`oracle_id` names the card only when it was shown to this viewer as it\nmoved (CR 701.20a, 701.20e, 708.9), never into a library (CR 401.4);\nthe move may then have neither handle.",
+            "description": "`oracle_id` names the card only when it was shown to this viewer as it\nmoved (CR 701.20a, 701.20e, 708.9). Into a library it names only a\npermanent that was face down, to every seat (CR 708.9), and several at\nonce come in no library order (CR 401.4). The move may then have\nneither handle.",
             "properties": {
               "from": {
                 "$ref": "#/definitions/Zone"
@@ -69526,6 +71463,30 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 707.2: a resolved effect made `object` a copy of the printed card\n`copied_oracle_id` names. None for face-down or recipe-token values, or\nwhen `object` is face down to this seat. Entering as a copy (CR 707.5)\nis the move's own and sends none.",
+            "properties": {
+              "copied_oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "became_copy",
+                "type": "string"
+              },
+              "object": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "object"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "count": {
                 "$ref": "#/definitions/ExactQuantity"
@@ -69657,6 +71618,94 @@
               "from",
               "cards",
               "looked"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.17a, 701.50a: `player` completed `action`, after the moves it\nmade. `objects` are this seat's handles, in its handle order: the\nmilled cards in whatever public zone they reached (701.17c), the\npermanent that explored or connived (possibly only its convoke\nreceipt handle after departure), or the chosen Ring-bearer. One\nwithout a handle for this seat is dropped, so a mill's `count` can\nexceed them. A mill that moved no card is not sent.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/TableKeywordAction"
+              },
+              "kind": {
+                "const": "keyword_action",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "action",
+              "objects"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 700.3a,d: selected pile first, then the remainder, each in look order.",
+            "properties": {
+              "kind": {
+                "const": "piles_separated",
+                "type": "string"
+              },
+              "piles": {
+                "items": {
+                  "$ref": "#/definitions/VisiblePile"
+                },
+                "type": "array"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "piles"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Zero-based index into the separated piles.",
+            "properties": {
+              "kind": {
+                "const": "pile_chosen",
+                "type": "string"
+              },
+              "pile": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "pile"
             ],
             "type": "object"
           },
@@ -69865,6 +71914,13 @@
           "ability": {
             "$ref": "#/definitions/VisibleTriggerAbility"
           },
+          "creator_oracle_id": {
+            "description": "The printed card that names the printing of the token `source_name`\nnames, as `VisibleToken::creator_oracle_id` does; kept once the token\nhas left.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "handle": {
             "type": "string"
           },
@@ -69882,6 +71938,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "source_name": {
+            "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "text": {

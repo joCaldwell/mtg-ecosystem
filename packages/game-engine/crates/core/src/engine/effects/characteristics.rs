@@ -287,8 +287,9 @@ fn static_colors<'a>(
             Some(EntrySelection::Color { color }) => Some(std::slice::from_ref(color)),
             _ => None,
         },
-        mtg_contracts::kir::ColorsValue::Chosen { .. } => {
-            return Err("chosen colors in a static".into());
+        mtg_contracts::kir::ColorsValue::Chosen { .. }
+        | mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {} => {
+            return Err("unsupported static color change".into());
         }
     })
 }
@@ -726,6 +727,7 @@ fn derived_characteristics_with_sources(
                 .add(&delta(toughness)?);
         }
     }
+    let mut switched = false;
     for e in &txn.state.rules.effects {
         // CR 208.3a, 611.2c, 613.4c: a resolved modification applies to its
         // captured incarnation while that object is a creature.
@@ -742,15 +744,24 @@ fn derived_characteristics_with_sources(
             continue;
         }
         for change in changes {
-            if let ResolvedChange::PowerToughness { deltas } = change {
-                let delta = deltas.get(member).ok_or("missing member delta")?;
-                c.power.as_mut().ok_or("modified power")?.add(&delta.power);
-                c.toughness
-                    .as_mut()
-                    .ok_or("modified toughness")?
-                    .add(&delta.toughness);
+            match change {
+                ResolvedChange::PowerToughness { deltas } => {
+                    let delta = deltas.get(member).ok_or("missing member delta")?;
+                    c.power.as_mut().ok_or("modified power")?.add(&delta.power);
+                    c.toughness
+                        .as_mut()
+                        .ok_or("modified toughness")?
+                        .add(&delta.toughness);
+                }
+                ResolvedChange::SwitchPowerToughness => switched = !switched,
+                _ => {}
             }
         }
+    }
+    // CR 613.4d, 613.7: layer 7d holds only switches and applies after every
+    // 7c change whatever its timestamp, so an even number of them cancels.
+    if switched {
+        std::mem::swap(&mut c.power, &mut c.toughness);
     }
     Ok(c)
 }
@@ -818,6 +829,9 @@ fn instruction_replacement(
         ReplacementRule::Destruction { what } => Ok(txn
             .regeneration_target(frame, what)?
             .map(|target| ResolvedEffectKind::RegenerationShield { target })),
+        ReplacementRule::Destroyed { .. } => {
+            Err("only a printed static ability replaces destructions".into())
+        }
         ReplacementRule::Move {
             from, to, instead, ..
         } => {

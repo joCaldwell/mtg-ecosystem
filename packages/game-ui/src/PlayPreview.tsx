@@ -3,13 +3,9 @@ import { attachmentTree, type PlayCandidate, type PlayCard, type PlayEffect } fr
 import { PlayBadgeView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
 import { PlayManaText } from './PlayMana.tsx';
+import { FIT } from './play-fit.ts';
+import { boxAt, freeSpot, PREVIEW_W, roomUnder, type PreviewBox, type PreviewStage } from './preview-place.ts';
 import styles from './PlayPreview.module.css';
-
-/** The preview's widest face, in px (PlayPreview.module.css). */
-export const PREVIEW_W = 320;
-/** Room under the image for the state strip, other-face hint and one row of
- * attachment chips, reserved for every card so the size never changes. */
-export const PREVIEW_STRIPS = 40 + 24 + 40;
 
 /** The least size, in px, a preview's rules text steps down to before the face grows taller. */
 const TEXT_FLOOR = 11;
@@ -49,14 +45,69 @@ export interface PreviewDock {
   readonly left: number;
   readonly top: number;
   readonly width: number;
-  /** Over the decision bar: the face grew past the room above it. */
+  /** Over the decision bar: the preview grew past the room above it. */
   readonly above?: boolean;
+  /** Where the decision bar, or the hand's room, begins: covered only for want of other room. */
+  readonly floor: number;
+  /** The part of the table the window shows: no part of the preview leaves it. */
+  readonly bounds: PreviewBox;
+  /** The card previewed, kept clear where there is room. */
+  readonly card: PreviewBox;
+  /** On an open stage: what it keeps clear of, and whether it lies over other choices' faces. */
+  readonly stage?: (PreviewStage & { readonly over: boolean }) | undefined;
+}
+
+/** On an open stage, places the lines that find no room under the face clear
+ * of the choices, else over their faces, the pointed card's last; never over words. */
+function placeClear(lines: HTMLElement, { left, top, width, card, stage }: PreviewDock, height: number) {
+  if (!stage) return false;
+  const face = boxAt({ left, top }, width, height);
+  lines.dataset.beside = '';
+  for (const avoid of [[stage.group], [card], []]) for (const wide of [PREVIEW_W, PREVIEW_W * .75, PREVIEW_W / 2]) {
+    lines.style.inlineSize = `${wide}px`;
+    const spot = freeSpot(stage.area, [...stage.words, ...avoid, face], wide, lines.offsetHeight, { left: face.right + FIT.rowGap, top }, FIT.rowGap);
+    if (!spot) continue;
+    lines.style.left = `${spot.left - left}px`;
+    lines.style.top = `${spot.top - top}px`;
+    if (avoid[0] !== stage.group) lines.dataset.over = '';
+    return true;
+  }
+  return false;
+}
+
+/** Places the lines that find no room under the face beside it, on the side
+ * with more of the table (toward its middle): level with the face, else just
+ * over or under the previewed card where they would cover it, and above the
+ * dock's floor where they can be. */
+function placeBeside(lines: HTMLElement, { left, top, width, floor, bounds, card }: PreviewDock) {
+  const gap = FIT.rowGap, high = bounds.top + gap, low = bounds.bottom - gap;
+  const before = left - gap - bounds.left, after = bounds.right - left - width - gap, room = Math.max(before, after);
+  lines.dataset.beside = '';
+  const at = (wide: number) => {
+    lines.style.inlineSize = `${wide}px`;
+    const tall = lines.offsetHeight, x = before >= after ? left - gap - wide : left + width + gap;
+    const level = (end: number) => Math.max(high, Math.min(top, end - tall));
+    const off = (y: number) => Math.abs(y + tall / 2 - top - width * .7);
+    const spot = (end: number) => [level(end), ...[card.bottom + gap, card.top - gap - tall].sort((a, b) => off(a) - off(b))].find((y) =>
+      y >= high && y + tall <= end && (x >= card.right || x + wide <= card.left || y >= card.bottom || y + tall <= card.top));
+    const clear = spot(Math.min(floor, low)) ?? spot(low);
+    lines.style.left = `${x - left}px`;
+    lines.style.top = `${(clear ?? level(low)) - top}px`;
+    lines.toggleAttribute('data-over', clear === undefined);
+    return { clear: clear !== undefined, fits: tall <= low - high };
+  };
+  // Wider only when that spares the card or the lines need it.
+  const narrow = Math.min(PREVIEW_W, room), first = at(narrow);
+  if (first.clear) return;
+  const second = at(Math.min(PREVIEW_W * 2, room));
+  if (first.fits && !second.clear) at(narrow);
 }
 
 /** A large, readable view of the hovered or focused card, placed by PlayTable
  * at its fixed home. Counters and marks sit in a strip under the
  * image, then the attached cards' names as chips: pointing at a chip shows
- * that card here, and `onHold` keeps the preview open meanwhile. It is not a
+ * that card here until the pointer leaves these lines, and `onHold` keeps the preview open meanwhile. All that is
+ * under the image moves beside it when the window ends first. It is not a
  * popover, so host shortcuts keep working on the hovered card. */
 export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, onHold, onMeasure }: {
   card: PlayCard;
@@ -69,7 +120,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
   /** What choosing the card does now, as the host words it (PlayCandidate.offers). */
   offers?: PlayCandidate['offers'];
   onHold?: ((held: boolean) => void) | undefined;
-  /** The frame's rendered height while it shows `card` itself, before paint. */
+  /** The height with everything under the face, while it shows `card` itself, before paint. */
   onMeasure?: ((height: number) => void) | undefined;
 }) {
   const attached = attachmentTree(card);
@@ -80,23 +131,44 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
   const counters = current.counters ?? [], marks = current.marks ?? [];
   const stats = current.liveStats ?? current.manualStats;
   const on = effects?.filter((effect) => effect.cards?.includes(current.id)) ?? [];
-  // Only a stack object's modes, X and costs (card and core text) show mana as
-  // symbols; other facts can carry a player's own name.
-  const stackLines = new Set(current.onStack?.lines);
+  // Only rules text and a stack object's modes, X and costs (card and core text)
+  // show mana as symbols; other facts can carry a player's own name.
+  const rules = new Set([...current.rules ?? [], ...current.onStack?.lines ?? []]);
   // A face-down card is the real face for a viewer allowed to see it
   // (CR 708.5), otherwise its back; either way marked, with whatever stats the host states.
   const down = current.faceDown;
   const real = down ? current.hiddenFace : face;
-  const frame = useRef<HTMLDivElement>(null), faceBox = useRef<HTMLDivElement>(null);
+  const facts = (current.facts ?? []).filter((fact) => !(textOnly && real === shown && fact === current.imageFact));
+  const frame = useRef<HTMLDivElement>(null), faceBox = useRef<HTMLDivElement>(null), lines = useRef<HTMLDivElement>(null), rows = useRef<HTMLDivElement>(null);
+  // While a chip is pointed at, the shorter lines of its card keep the chips where they are.
+  const [held, setHeld] = useState<string>();
+  const { left, top, width, bounds, stage } = dock, place = [left, top, width, ...Object.values(bounds)].join();
+  const besideAt = useRef('');
   // Fitted before the frame is measured, so the dock places its final height,
   // and measured again as the art arrives or fails and the face changes size.
+  // Always measured with the lines under the face, so where they go never
+  // feeds back; once beside it they stay there while the dock does.
   useLayoutEffect(() => {
-    if (faceBox.current) fitText(faceBox.current, dock.width);
-    const element = frame.current;
-    if (focus || !element) return;
-    onMeasure?.(element.offsetHeight);
-    const observer = new ResizeObserver(() => onMeasure?.(element.offsetHeight));
+    const element = frame.current, under = lines.current;
+    if (faceBox.current) fitText(faceBox.current, width);
+    if (!element || !under) return;
+    const settle = () => {
+      delete under.dataset.beside;
+      delete under.dataset.over;
+      under.removeAttribute('style');
+      const height = element.offsetHeight;
+      if (!focus) onMeasure?.(height);
+      // Over other choices, the chips leave them the pointer.
+      if (stage?.over) under.dataset.over = '';
+      const end = stage ? roomUnder(stage, boxAt(dock, width, 0)) : bounds.bottom;
+      if (under.offsetHeight === 0 || (top + height <= end && besideAt.current !== place)) return;
+      besideAt.current = place;
+      if (!placeClear(under, dock, height - under.offsetHeight)) placeBeside(under, dock);
+    };
+    settle();
+    const observer = new ResizeObserver(settle);
     observer.observe(element);
+    observer.observe(under);
     return () => observer.disconnect();
   });
   return <div className={styles.preview} aria-hidden="true" data-play-popup="" data-above={dock.above || undefined}
@@ -108,23 +180,27 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
         {down && <span className={styles.downMark}>Face-down</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
       </div>
-      {current === card && (offers?.length ?? 0) > 0 && <ul className={styles.offers} data-play-offers="">
-        {offers!.map((offer, i) => <li key={i} data-quiet={offer.quiet || undefined}><PlayManaText text={offer.label} /></li>)}
-      </ul>}
-      {(counters.length > 0 || marks.length > 0) && <div className={styles.state}>
-        {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
-        {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
-      </div>}
-      {(current.facts?.length ?? 0) > 0 && <ul className={styles.facts}>
-        {current.facts!.map((fact, i) => <li key={i}>{stackLines.has(fact) ? <PlayManaText text={fact} /> : fact}</li>)}
-      </ul>}
-      {on.length > 0 && <PlayEffectLines effects={on} className={styles.effects} />}
-      {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
-      {attached.length > 0 && <ul className={styles.attached} aria-label="Attached"
-        onPointerEnter={() => onHold?.(true)} onPointerLeave={() => { setFocus(null); onHold?.(false); }}>
-        {attached.map((a) => <li key={a.id} className={styles.chip} data-active={focus === a.id || undefined}
-          onPointerEnter={() => setFocus(a.id)}>{a.face.name}</li>)}
-      </ul>}
+      <div ref={lines} className={styles.lines} data-play-preview-lines="" data-held={focus ? '' : undefined}
+        onPointerEnter={() => { if (rows.current) setHeld(getComputedStyle(rows.current).blockSize); onHold?.(true); }} onPointerLeave={() => { setHeld(undefined); setFocus(null); onHold?.(false); }}>
+        <div ref={rows} className={styles.rows} style={held ? { minBlockSize: held } : undefined}>
+          {current === card && (offers?.length ?? 0) > 0 && <ul className={styles.offers} data-play-offers="">
+            {offers!.map((offer, i) => <li key={i} data-quiet={offer.quiet || undefined}><PlayManaText text={offer.label} /></li>)}
+          </ul>}
+          {(counters.length > 0 || marks.length > 0) && <div className={styles.state}>
+            {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
+            {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
+          </div>}
+          {facts.length > 0 && <ul className={styles.facts}>
+            {facts.map((fact, i) => <li key={i}>{rules.has(fact) ? <PlayManaText text={fact} /> : fact}</li>)}
+          </ul>}
+          {on.length > 0 && <PlayEffectLines effects={on} card={current.id} className={styles.effects} />}
+          {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
+        </div>
+        {attached.length > 0 && <ul className={styles.attached} aria-label="Attached">
+          {attached.map((a) => <li key={a.id} className={styles.chip} data-active={focus === a.id || undefined}
+            onPointerEnter={() => setFocus(a.id)}>{a.face.name}</li>)}
+        </ul>}
+      </div>
     </div>
   </div>;
 }

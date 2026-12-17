@@ -129,6 +129,14 @@ fn distress_reveals_and_discards_castigate_exiles_and_extortion_looks_privately(
         "profile=r4-library-witness; empty; 0H Extortion; 0B Swamp*5; 1H Forest; 1H Island; 1H Plains",
     );
     exec(&mut g, "cast 0; t p1; pay 1..=5; pass 4");
+    // A private look alone gives no seat a resolution marker.
+    let (_, events) = g.fork().advance_with_table_events(Budget::unlimited());
+    assert!(!events.iter().flatten().any(|e| matches!(
+        e,
+        VisibleTableEvent::Batch {
+            cause: VisibleBatchCause::Resolution { .. }
+        }
+    )));
     let looks: [Vec<_>; 4] = g
         .advance_reveals()
         .map(|s| s.iter().map(|r| (r.0, r.2.len(), r.4)).collect());

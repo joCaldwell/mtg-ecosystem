@@ -570,64 +570,38 @@ impl Resolution {
         }))
     }
 
-    /// The rows at `copy` are exactly the one unscoped reference at
-    /// `from`: the same resolved player, repeated.
+    /// CR 118.12a: a cost repeats the printed player's reference or
+    /// names the exact selection made when evaluating that player.
     pub(super) fn repeats_ref(
         &self,
         index: usize,
         from: &str,
         copy: &str,
     ) -> Result<bool, Failure> {
-        let block = self
-            .blocks()?
-            .get(index)
-            .ok_or_else(|| invalid("resolution", "missing block"))?;
+        let refs = self.block_refs(index)?;
         let only = |path: &str| {
-            let mut rows = block.refs.iter().filter(|entry| entry_path(entry) == path);
-            match (rows.next(), rows.next()) {
-                (Some(RefEntry::Ref(r)), None) if r.scope.is_none() => Some(&r.r#ref),
-                _ => None,
-            }
+            let mut rows = refs.iter().filter(|entry| entry_path(entry) == path);
+            let row = rows.next()?;
+            rows.next().is_none().then_some(row)
         };
-        Ok(only(from).is_some_and(|from| only(copy) == Some(from)))
-    }
-
-    pub(super) fn binds_target_player_selection(
-        &self,
-        index: usize,
-        who: &str,
-        implicit: &str,
-        slot: i64,
-    ) -> Result<bool, Failure> {
-        let block = self
-            .blocks()?
-            .get(index)
-            .ok_or_else(|| invalid("resolution", "missing block"))?;
-        let of = format!("{who}/of");
-        let selection = block.refs.iter().any(
-            |entry| matches!(entry, RefEntry::Evaluated(e) if e.path == who && e.scope.is_none()),
-        );
-        let target = block.refs.iter().any(|entry| {
-            matches!(entry, RefEntry::Ref(r) if r.path == of && r.scope.is_none()
-                && matches!(&*r.r#ref, ResolvedRef::Target(t) if t.slot == slot))
-        });
-        let payer = block
-            .refs
-            .iter()
-            .find(|entry| entry_path(entry) == implicit);
-        Ok(selection
-            && target
-            && payer.is_some_and(|entry| {
-                matches!(entry, RefEntry::Ref(r) if r.scope.is_none()
-                && matches!(&*r.r#ref, ResolvedRef::StepResult(p)
-                    if p.step == who && p.role == vocabulary::StepResultRole::Selection))
-            }))
+        let Some(RefEntry::Ref(payer)) = only(copy) else {
+            return Ok(false);
+        };
+        Ok(payer.scope.is_none()
+            && match only(from) {
+                Some(RefEntry::Ref(r)) => r.scope.is_none() && r.r#ref == payer.r#ref,
+                Some(RefEntry::Evaluated(e)) => {
+                    e.scope.is_none()
+                        && matches!(&*payer.r#ref, ResolvedRef::StepResult(p)
+                    if p.step == from && p.role == vocabulary::StepResultRole::Selection)
+                }
+                _ => false,
+            })
     }
 
     /// CR 109.5, 603.2, 608.2d: the kernel player a printed player operand
-    /// of block `index` at `path` resolves to: the block's own controller
-    /// ("you") or a kernel event player of its own trigger. Any other
-    /// resolution, or none, is no control chooser or payer.
+    /// of block `index` at `path` resolves to. An event object's controller
+    /// must be bound before it can decide.
     pub(super) fn control_player(
         &self,
         index: usize,
@@ -655,25 +629,30 @@ impl Resolution {
         let in_scope = |at: &Option<String>| at.as_deref() == scope;
         let kind = BlockKind::of(ability);
         let of = format!("{path}/of");
+        // CR 608.2h: the explicit reference and a cost's derived payer
+        // must identify the same object, measured at resolution.
+        let controller = |reference: &ResolvedRef| {
+            let object = match reference {
+                ResolvedRef::Target(t) => kir::Ref::Target {
+                    slot: u32::try_from(t.slot).ok()?,
+                },
+                ResolvedRef::EventObject(e) if kind == BlockKind::Triggered => {
+                    kir::Ref::EventObject {
+                        role: object_role(&e.role)?,
+                    }
+                }
+                _ => return None,
+            };
+            Some(kir::PlayerExpr::ControllerOf { object })
+        };
         Ok(block.refs.iter().find_map(|entry| match entry {
-            // CR 608.2h: "its controller" the account evaluates, whose
-            // object is one of the block's announced targets.
             RefEntry::Evaluated(e)
                 if e.path == path
                     && in_scope(&e.scope)
                     && matches!(nodes.player(path), Some(ast::PlayerRef::Controller(_))) =>
             {
                 block.refs.iter().find_map(|entry| match entry {
-                    RefEntry::Ref(r) if r.path == of && in_scope(&r.scope) => {
-                        match &*r.r#ref {
-                            ResolvedRef::Target(t) => u32::try_from(t.slot).ok().map(|slot| {
-                                kir::PlayerExpr::ControllerOf {
-                                    object: kir::Ref::Target { slot },
-                                }
-                            }),
-                            _ => None,
-                        }
-                    }
+                    RefEntry::Ref(r) if r.path == of && in_scope(&r.scope) => controller(&r.r#ref),
                     _ => None,
                 })
             }
@@ -702,19 +681,12 @@ impl Resolution {
                 }
                 _ => None,
             },
-            // CR 608.2h: "its controller", the current or last-known
-            // controller of one of the block's announced targets.
-            RefEntry::Derived(d) if d.path == path && in_scope(&d.scope) => {
-                match (&d.derived.relation, &*d.derived.of) {
-                    (vocabulary::PlayerRelation::Controller, ResolvedRef::Target(t)) => {
-                        u32::try_from(t.slot)
-                            .ok()
-                            .map(|slot| kir::PlayerExpr::ControllerOf {
-                                object: kir::Ref::Target { slot },
-                            })
-                    }
-                    _ => None,
-                }
+            RefEntry::Derived(d)
+                if d.path == path
+                    && in_scope(&d.scope)
+                    && d.derived.relation == vocabulary::PlayerRelation::Controller =>
+            {
+                controller(&d.derived.of)
             }
             _ => None,
         }))
@@ -910,6 +882,17 @@ pub(crate) fn object_role_label(role: kir::EventObjectRole) -> &'static str {
     }
 }
 
+/// The entry of the node at `path` that names the spell of its event.
+pub(crate) fn event_spell(path: &str) -> RefEntry {
+    RefEntry::Ref(Box::new(RefEntryRef {
+        path: path.to_owned(),
+        scope: None,
+        r#ref: Box::new(ResolvedRef::EventObject(Box::new(ResolvedRefEventObject {
+            role: object_role_label(kir::EventObjectRole::CastSpell).to_owned(),
+        }))),
+    }))
+}
+
 pub(crate) fn object_role(label: &str) -> Option<kir::EventObjectRole> {
     kir::EventObjectRole::ALL
         .into_iter()
@@ -1037,9 +1020,9 @@ impl<'a> Members<'a> {
     }
 }
 
-/// CR 113.10: whether `path` lies inside an ability a static grants in
-/// quotes.
-fn in_quoted(path: &str) -> bool {
+/// CR 113.10: whether `path` lies inside an ability a static or an effect
+/// grants in quotes.
+pub(crate) fn in_quoted(path: &str) -> bool {
     path.match_indices("/abilities/").any(|(at, list)| {
         let rest = &path[at + list.len()..];
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();

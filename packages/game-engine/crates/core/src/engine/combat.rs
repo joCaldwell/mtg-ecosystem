@@ -20,7 +20,7 @@ impl Attacker {
         use crate::query::Attacked;
         match self.planeswalker {
             _ if self.defender_removed => Attacked::Nothing,
-            Some(_) => Attacked::Planeswalker,
+            Some(_) => Attacked::Planeswalker(self.defender),
             None => Attacked::Player(self.defender),
         }
     }
@@ -263,7 +263,7 @@ impl RulesTxn {
         validate_split(self, source, assignments, defender)
     }
 
-    // CR 506.4: a blocking creature that stops being a creature is removed from combat.
+    // CR 506.4: leaving or changing controller ends every combat role.
     #[inline]
     pub(super) fn remove_from_combat(&mut self, object: ObjectId) {
         remove_from_combat(self, object)
@@ -1478,13 +1478,20 @@ fn validate_split(
     Ok(())
 }
 fn remove_from_combat(txn: &mut RulesTxn, object: ObjectId) {
-    // CR509.1g/506.4: removing an attacker does not remove its blockers.
+    remove_creature_from_combat(txn, object);
+    for attack in &mut txn.rules_mut().combat {
+        attack.defender_removed |= attack.planeswalker == Some(object);
+    }
+}
+
+/// CR 506.4d: losing creature status alone leaves a planeswalker under attack.
+pub(super) fn remove_creature_from_combat(txn: &mut RulesTxn, object: ObjectId) {
+    // CR 509.1g/506.4: removing an attacker does not remove its blockers.
     // The links below determine damage recipients (510.1d), not status.
     txn.rules_mut().blocking_creatures.remove(&object);
     txn.rules_mut().combat.retain(|a| a.attacker != object);
     for a in &mut txn.rules_mut().combat {
         a.blockers.retain(|b| *b != object);
-        a.defender_removed |= a.planeswalker == Some(object);
     }
     txn.rules_mut()
         .assign_as_unblocked

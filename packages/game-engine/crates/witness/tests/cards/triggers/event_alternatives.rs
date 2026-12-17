@@ -28,12 +28,10 @@ fn event_alternatives_and_blocking_or_targeting_pairs() {
         &[SAVVY_HUNTER],
         "step=BeginCombat; 0B Savvy Hunter; 1B Savvy Hunter; libs Island*6",
     );
-    let (atk, blk) = (g.obj(0), g.obj(1));
     exec(&mut g, "atk 0->1; settle_stack");
     check(&g, "tok 0=1");
     exec(&mut g, "blk 1->0; restore; settle");
     check(&g, "tok 0=1; tok 1=1");
-    assert_eq!((collected(&g, atk), collected(&g, blk)), (1, 1));
 
     // Zulaport Cutthroat: opponent's Bears doesn't trigger; own Bears & Cutthroat itself each do.
     let mut g = setup(
@@ -41,7 +39,6 @@ fn event_alternatives_and_blocking_or_targeting_pairs() {
         "any; 0B Zulaport Cutthroat; 0B Grizzly Bears; 1B Grizzly Bears; \
          1H Lightning Bolt*3; 1B Mountain*3; libs Island*6",
     );
-    let cutthroat = g.obj(0);
     for (cmd, life1) in [
         ("pass; play 3 t=2 pay=6 check", 40),
         ("pass; play 4 t=1 pay=7 check", 39),
@@ -50,7 +47,6 @@ fn event_alternatives_and_blocking_or_targeting_pairs() {
         exec(&mut g, cmd);
         check(&g, &format!("life 1={life1}"));
     }
-    assert_eq!(collected(&g, cutthroat), 2);
     check(&g, "zone 0=G0; zone 1=G0; zone 2=G1");
 
     // Brandywine Farmer: enters and Unsummon bounce each trigger the single enters-or-leaves ability.

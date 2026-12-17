@@ -25,12 +25,13 @@ fn simultaneous_token_recipes() {
 
 /// CR 614.1a, 614.6, 616.1: an added row is replaced and doubled like any
 /// other; the creator orders the augment before the others.
+/// Each token names the card whose recipe made it, also once restored.
 #[test]
 fn token_rows_added_and_replaced() {
-    run(
+    let g = run(
         &[
             RAPACIOUS_DRAGON,
-            record!("9070c98b-fd01-4eeb-a4ec-fc464946c7c0"), // Stridehangar Automaton
+            STRIDEHANGAR_AUTOMATON,
             record!("5917216f-5b42-41fa-8976-401bdbeb782e"), // Divine Visitation
             record!("84dc94b2-95fb-4d53-aaa2-191cb645639f"), // Parallel Lives
         ],
@@ -38,8 +39,40 @@ fn token_rows_added_and_replaced() {
         "play 0 pay=1,2,3,4,5 prio; choice; pickc 6; settle",
         "tok 0:Treasure Token=4; tok 0:Angel Token=2; tok 0:Thopter Token=0",
     );
+    assert_creator(&g, "Angel Token", 7);
+    assert_creator(&g, "Treasure Token", 0);
+    let g = run(
+        &[RAPACIOUS_DRAGON, STRIDEHANGAR_AUTOMATON],
+        "any; 0H Rapacious Dragon; 0B Mountain*5; 0B Stridehangar Automaton",
+        "play 0 pay=1,2,3,4,5 prio; settle",
+        "tok 0:Treasure Token=2; tok 0:Thopter Token=1",
+    );
+    assert_creator(&g, "Thopter Token", 6);
 }
 
+fn token_row(g: &Game, seat: u8, obj: ObjectId) -> VisibleToken {
+    let h = g.handle_for(PlayerId(seat), obj).unwrap();
+    g.observe_seat(seat)
+        .view
+        .objects
+        .into_iter()
+        .find(|r| r.handle == h)
+        .unwrap()
+        .token
+        .unwrap()
+}
+
+/// Every token of seat 0 called `name` names card `creator`, also once restored.
+fn assert_creator(g: &Game, name: &str, creator: u32) {
+    let creator = Some(&g.state.rules.cards[&CardId(creator)].oracle_id);
+    for g in [g, &restore_snapshot(g, &g.snapshot().unwrap())] {
+        for token in g.tokens(0, Some(name)) {
+            assert_eq!(token_row(g, 1, token).creator_oracle_id.as_ref(), creator);
+        }
+    }
+}
+
+const STRIDEHANGAR_AUTOMATON: &str = record!("9070c98b-fd01-4eeb-a4ec-fc464946c7c0");
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const GOBLIN_PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
 const KRENKO_MOB_BOSS: &str = record!("68418069-f615-40ef-ae0d-764192acae00");
@@ -336,12 +369,44 @@ const NINJA_OF_THE_DEEP_HOURS: &str = record!("1f3c2b00-0000-4ae1-9650-9553accac
 /// the same player. It deals the only combat damage, and its trigger draws.
 #[test]
 fn ninjutsu_swaps_in_for_an_unblocked_attacker() {
-    run(
-        &[BEARS, NINJA_OF_THE_DEEP_HOURS],
-        "any; 0B Grizzly Bears; 0H Ninja of the Deep Hours; 0B Island*2",
-        "atk 0->1; blk -; act 1; pay 2,3; req; pickc 0; restore; settle; chk tap 1=y; to_choice; opt y; to PostcombatMain",
-        "zone 0=H0; zone 1=B; hand 0=2; life 1=38",
-    );
+    // CR 903.9b, 702.84a: restore the paid return while ninjutsu waits on the stack.
+    let zombie = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
+    for (card, attacker, prepare, redirect, result) in [
+        (BEARS, "0B Grizzly Bears", "", "", "zone 0=H0; hand 0=2"),
+        (
+            BEARS,
+            "0B! Grizzly Bears",
+            "",
+            "pick 0; flag cmd;",
+            "zone 0=C0; hand 0=1",
+        ),
+        (
+            zombie,
+            "0G Dregscape Zombie",
+            "act 0; pay 4; settle;",
+            "",
+            "zone 0=E; hand 0=1",
+        ),
+    ] {
+        let mut g = run(
+            &[card, NINJA_OF_THE_DEEP_HOURS],
+            &format!("any; {attacker}; 0H Ninja of the Deep Hours; 0B Island*2; 0B Swamp"),
+            &format!(
+                "{prepare} atk 0->1; blk -; act 1; pay 2,3; req; pickc 0; {redirect} req; chk stack=1; restore"
+            ),
+            result,
+        );
+        let view = g.observe_seat(1).view;
+        let paid = view.stack[0].paid_costs.as_ref().unwrap();
+        let (_, name) = attacker.split_once(' ').unwrap();
+        assert_eq!(paid.returned[0].name.as_deref(), Some(name));
+        assert!(view.stack[0].bound.is_none());
+        exec(
+            &mut g,
+            "settle; chk tap 1=y; to_choice; opt y; to PostcombatMain",
+        );
+        check(&g, "zone 1=B; life 1=38");
+    }
 }
 
 const KAALIA: &str = record!("cb8d80c9-ed58-4f2d-aa8c-c383370c7f1a");
@@ -365,13 +430,20 @@ const VERNAL_SOVEREIGN: &str = record!("bf30b8ae-0125-4a00-bae8-ac1aa7703a08");
 
 /// CR 111.4, 604.3a, 613.4a, 613.4c: each token keeps its recipe's quoted
 /// static. The Elemental's power and toughness CDA counts every creature,
-/// the later Construct included; the Construct's pump counts itself.
+/// the later Construct included; the Construct's pump counts itself, and its
+/// printed text is public.
 #[test]
 fn tokens_keep_quoted_statics() {
-    run(
+    let g = run(
         &[URZA, VERNAL_SOVEREIGN],
         "0B Urza, Chief Artificer; 0B Vernal Sovereign",
         "atk 1->1; to End; settle",
         "tok 0:Elemental Token=1; tok 0:Construct Token=1; pt T0=4/4; pt T1=1/1",
     );
+    let view = g.observe_seat(0).view;
+    let construct = g.tokens(0, Some("Construct Token"))[0];
+    let handle = g.handle_for(view.viewer, construct).unwrap();
+    let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
+    let pump = "This token gets +1/+1 for each artifact you control.";
+    assert_eq!(row.statics[0].text, pump);
 }

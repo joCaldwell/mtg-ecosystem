@@ -1,6 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { groupEffects, markGroups, type PlayEffect } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
+import { PlayManaText } from './PlayMana.tsx';
 import { PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
 import styles from './PlayEffects.module.css';
 
@@ -55,9 +56,10 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
               onPointerEnter={() => onHover?.(effect)} onFocus={() => onHover?.(effect)} onBlur={() => onHover?.(null)}
               onClick={() => onShow?.(effect)}>
               {effect.by && <><span className={styles.by} style={seatTone(names?.seats.get(effect.by) ?? 0)}>{effect.by}</span>{' '}</>}
-              {effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
+              <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
               <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
-              {effect.affects && <> → <PlayPanelWords text={effect.affects} names={names} /></>}
+              {effect.affects && <>{' '}<span className={styles.affects}>→ <PlayPanelWords text={effect.affects} names={names} /></span></>}
+              {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}
             </button>
             {onRemove && <button type="button" className={styles.remove} aria-label={`End ${effect.text}`} title="End"
               onClick={() => { onHover?.(null); onRemove(effect); }}><PlayIcon name="close" /></button>}
@@ -68,14 +70,34 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
   </PlayPanel>;
 }
 
-/** A card's effects, for its preview: art, text, then source and duration. */
-export function PlayEffectLines({ effects, className }: { effects: readonly PlayEffect[]; className?: string | undefined }) {
+/** What the effect gives that the first of these cards to miss it does not have now. */
+function Unmet({ effect, cards }: { effect: PlayEffect; cards: readonly string[] }) {
+  const text = cards.map((card) => effect.unmetOn?.[card]).find(Boolean);
+  return text ? <span className={styles.unmet}>{text}</span> : null;
+}
+
+/** Effects that share a source and a duration, in order: each group is told once. */
+function bySource(effects: readonly PlayEffect[]): readonly (readonly [PlayEffect, ...PlayEffect[]])[] {
+  const groups = new Map<string, [PlayEffect, ...PlayEffect[]]>();
+  for (const effect of effects) {
+    const key = `${effect.source.id ?? effect.source.name}\u0000${effect.duration}`, group = groups.get(key);
+    if (group) group.push(effect); else groups.set(key, [effect]);
+  }
+  return [...groups.values()];
+}
+
+/** A card's effects, for its preview: each source's art over its effects'
+ * lines, what the card lacks of them now, then the source and duration. */
+export function PlayEffectLines({ effects, card, className }: { effects: readonly PlayEffect[]; card: string; className?: string | undefined }) {
   return <ul className={className ? `${styles.lines} ${className}` : styles.lines} aria-label="Effects">
-    {effects.map((effect) => <li key={effect.id} className={styles.line}>
-      <PlayEffectArt image={effect.source.image} />
+    {bySource(effects).map((group) => <li key={group[0].id} className={styles.line}>
+      <PlayEffectArt image={group[0].source.image} />
       <span className={styles.body}>
-        <span className={styles.text}>{effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}</span>
-        <span className={styles.sub}>{effect.source.name}, {effect.duration}</span>
+        {group.map((effect) => <span key={effect.id} className={styles.text}>
+          <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
+        </span>)}
+        {group.map((effect) => <Unmet key={effect.id} effect={effect} cards={[card]} />)}
+        <span className={styles.sub}>{group[0].source.name}, {group[0].duration}</span>
       </span>
     </li>)}
   </ul>;
@@ -100,19 +122,15 @@ export function PlayEffectMarks({ effects, place, onTip }: { effects: readonly P
 
 /** The tip for a pointed-at mark: each source's art and name over its
  * effects' lines, then when they end. */
-export function PlayEffectTip({ effects, style }: { effects: readonly PlayEffect[]; style?: CSSProperties | undefined }) {
-  const groups = new Map<string, PlayEffect[]>();
-  for (const effect of effects) {
-    const key = `${effect.source.id ?? effect.source.name}\u0000${effect.duration}`;
-    groups.set(key, [...groups.get(key) ?? [], effect]);
-  }
+export function PlayEffectTip({ effects, cards, style }: { effects: readonly PlayEffect[]; cards: readonly string[]; style?: CSSProperties | undefined }) {
   return <div className={styles.tip} role="tooltip" style={style}>
-    {[...groups.entries()].map(([key, [first, ...rest]]) => first && <section key={key} className={styles.tipGroup}>
-      <header className={styles.tipHead}><PlayEffectArt image={first.source.image} />{first.source.name}</header>
-      <ul className={styles.tipLines}>{[first, ...rest].map((effect) => <li key={effect.id}>
-        {effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}
+    {bySource(effects).map((group) => <section key={group[0].id} className={styles.tipGroup}>
+      <header className={styles.tipHead}><PlayEffectArt image={group[0].source.image} />{group[0].source.name}</header>
+      <ul className={styles.tipLines}>{group.map((effect) => <li key={effect.id}>
+        <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
+        <Unmet effect={effect} cards={cards} />
       </li>)}</ul>
-      <p className={styles.tipEnds}>{capital(first.duration)}</p>
+      <p className={styles.tipEnds}>{capital(group[0].duration)}</p>
     </section>)}
   </div>;
 }

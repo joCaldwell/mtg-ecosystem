@@ -425,22 +425,33 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     // CR 608.2h: the players read at resolution, in seat
                     // order; one who has since left stays named.
                     (
-                        Node::Do(Verb::InstallRule {
-                            rule:
-                                rule @ mtg_contracts::kir::InstallableRule::Player(
-                                    mtg_contracts::kir::PlayerRestriction { action, .. },
-                                ),
-                            until,
-                        }),
-                        ResolvedEffectKind::PlayerRestriction {
-                            players,
-                            action: saved,
-                        },
+                        Node::Do(Verb::InstallRule { rule, until }),
+                        saved @ (ResolvedEffectKind::PlayerRestriction { players, .. }
+                        | ResolvedEffectKind::PlayerKeywords { players, .. }
+                        | ResolvedEffectKind::MaximumHandSize { players, .. }),
                     ) => {
+                        use mtg_contracts::kir::InstallableRule;
+                        let same = match (rule, saved) {
+                            (
+                                InstallableRule::Player(r),
+                                ResolvedEffectKind::PlayerRestriction { action, .. },
+                            ) => &r.action == action,
+                            (
+                                InstallableRule::PlayerKeywords { keywords, .. },
+                                ResolvedEffectKind::PlayerKeywords {
+                                    keywords: saved, ..
+                                },
+                            ) => keywords == saved,
+                            (
+                                InstallableRule::MaximumHandSize { change, .. },
+                                ResolvedEffectKind::MaximumHandSize { change: saved, .. },
+                            ) => change == saved,
+                            _ => false,
+                        };
                         let mut seats = txn.state.rules.original_seating.iter();
                         once && *until == e.duration.until
                             && rule.admits_until(until)
-                            && action == saved
+                            && same
                             && !players.is_empty()
                             && players
                                 .iter()

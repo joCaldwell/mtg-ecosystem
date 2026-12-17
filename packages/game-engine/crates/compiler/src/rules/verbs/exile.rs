@@ -85,8 +85,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let mover = if let Some(who) = who {
         let player = pilot_player(cx, who)?;
-        if !(player.is_target() || player.is_event_player())
-            || !referent::mover_matches(cx, who, &player, what)?
+        // CR 101.4, 406.2: all the players' cards are exiled in one event.
+        // Only graveyards: `exiled_by_each` relies on each player owning what
+        // they exile.
+        if !referent::each_graveyard(who, what)
+            && (!(player.is_target() || player.is_event_player())
+                || !referent::mover_matches(cx, who, &player, what)?)
         {
             return Err(step("exile", "mover"));
         }
@@ -290,17 +294,7 @@ fn exile_object(
             to: Destination::Exile { counters: vec![] },
         }));
     }
-    let what = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
-        SetExpr::target(bind_graveyard_target(
-            cx.program,
-            cx.slots,
-            what,
-            false,
-            cx.x.is_none(),
-        )?)
-    } else {
-        printed_set(cx, what, TargetRequirement::Permanent)?
-    };
+    let what = zoned_target(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Move {
         what,
         to: Destination::Exile { counters: vec![] },

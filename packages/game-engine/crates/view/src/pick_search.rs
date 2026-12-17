@@ -1,6 +1,98 @@
 //! Prefix search over a `Shape::Pick`: whether a partial answer extends to
 //! one the joint rules admit. Shared by observation masks and policies.
-use crate::{JointRule, Slot};
+use crate::{JointRule, Quantity, Slot};
+
+pub(super) fn picked_weight(weights: &[Quantity], picks: &[Vec<u32>]) -> Option<Quantity> {
+    picks
+        .iter()
+        .flatten()
+        .try_fold(Quantity::zero(), |mut sum, &id| {
+            sum.add(weights.get(id as usize)?);
+            Some(sum)
+        })
+}
+
+// Exact for a weight rule alone. Other rules can only reduce the bound.
+// A repeat slot needs only one multiplication, even with no finite cap.
+fn best_weight(
+    weights: &[Quantity],
+    slots: &[Slot],
+    picks: &[Vec<u32>],
+    i: usize,
+) -> Option<Quantity> {
+    let mut sum = picked_weight(weights, picks)?;
+    for (slot, picked) in slots[i..].iter().zip(&picks[i..]) {
+        let free = (slot.max as usize).checked_sub(picked.len())?;
+        let need = (slot.min as usize).saturating_sub(picked.len());
+        if free == 0 {
+            continue;
+        }
+        let available = slot
+            .allowed
+            .iter()
+            .filter(|id| slot.repeat || !picked.contains(id))
+            .filter_map(|&id| weights.get(id as usize));
+        if slot.repeat {
+            if let Some(best) = available.max() {
+                let copies = if best.is_negative() { need } else { free };
+                let mut extra = Quantity::from_u64(copies as u64);
+                extra.multiply(best);
+                sum.add(&extra);
+            } else if need > 0 {
+                return None;
+            }
+        } else {
+            let mut best: Vec<_> = available.collect();
+            if best.len() < need {
+                return None;
+            }
+            best.sort_unstable_by(|a, b| b.cmp(a));
+            for (n, weight) in best.into_iter().take(free).enumerate() {
+                if n >= need && weight.is_negative() {
+                    break;
+                }
+                sum.add(weight);
+            }
+        }
+    }
+    Some(sum)
+}
+
+/// Complete one slot in candidate order, leaving later slots feasible.
+pub fn first_legal_pick(
+    slots: &[Slot],
+    rules: &[JointRule],
+    picks: &mut [Vec<u32>],
+    i: usize,
+) -> bool {
+    let slot = &slots[i];
+    while picks[i].len() < slot.min as usize || !pick_feasible(slots, rules, picks, i + 1) {
+        if picks[i].len() >= slot.max as usize {
+            return false;
+        }
+        let Some(&id) = slot.allowed.iter().find(|&&id| {
+            if !pick_permits(rules, slot, picks, i, id) {
+                return false;
+            }
+            if let [JointRule::WeightAtLeast { weights, min }] = rules
+                && picked_weight(weights, picks).is_some_and(|sum| sum < *min)
+                && weights
+                    .get(id as usize)
+                    .is_none_or(|w| *w <= Quantity::zero())
+            {
+                return false;
+            }
+            picks[i].push(id);
+            let fits = pick_feasible(slots, rules, picks, i);
+            picks[i].pop();
+            fits
+        }) else {
+            return false;
+        };
+        picks[i].push(id);
+    }
+    true
+}
 
 /// Whether `id` may be added to slot `i` of `picks` without breaking a rule.
 pub fn pick_permits(
@@ -43,6 +135,14 @@ pub fn pick_feasible(
     let total: usize = picks.iter().map(Vec::len).sum();
     for r in rules {
         match r {
+            JointRule::WeightAtLeast { weights, min } => {
+                if best_weight(weights, slots, picks, i).is_none_or(|sum| sum < *min) {
+                    return false;
+                }
+                if rules.len() == 1 {
+                    return true;
+                }
+            }
             JointRule::Maximize { edges, .. } => {
                 if !crate::assignment::can_maximize(slots, rules, edges, picks, i) {
                     return false;

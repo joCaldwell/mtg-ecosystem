@@ -265,10 +265,17 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const [display, setDisplay] = useLocalStorage("game.gallery", (raw) => {
     try { return galleryDisplay(JSON.parse(raw ?? "null")); } catch { return galleryDisplay(null); }
   }, (x) => JSON.stringify(x));
+  /** The top bar stays live over the stage, but what it opens on the table
+   * would sit inert under it: the stage steps aside, its draft kept. */
+  const viewTable = () => {
+    setScry((look) => look && { ...look, hidden: true });
+    setBrowse((pile) => pile && { ...pile, open: false });
+  };
   /** Opens the library panel on a verb (Shift+D, Shift+M, S). */
   const askCount = (kind: LibraryVerb) => {
     setVerb(kind);
     setDraft({ verb: kind, count });
+    viewTable();
     setBrowse(null);
     lookOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setDialog("library");
@@ -281,11 +288,12 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const openToken = (seat: number) => {
     setDialog((open) => (open === "library" ? null : open));
     setSplitting(null);
+    viewTable();
     tokenOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setTokenSeat(token === seat ? null : seat);
   };
   const closeToken = (refocus: boolean) => {
-    // Focus goes back to its opener (the seat's button, or the Game menu's)
+    // Focus goes back to its opener (the seat's button, or the table after a menu)
     // while the seat's button still shows, expanded; once focused it stays shown.
     const opener = tokenOpener.current?.isConnected ? tokenOpener.current : null;
     if (refocus && tokenSeat !== null)

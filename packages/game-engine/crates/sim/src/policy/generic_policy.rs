@@ -1440,7 +1440,9 @@ impl Strategy<'_> {
                                     o.controller,
                                     Some(o),
                                     &a.production,
-                                ) {
+                                )
+                                .as_ref()
+                                {
                                     mtg_contracts::ManaProduction::Fixed { symbols } => {
                                         symbols.len()
                                     }
@@ -1529,7 +1531,8 @@ impl Strategy<'_> {
         };
         // CR 601.2b-c: an exact- or up-to-X group names at most the
         // objects this policy would choose, and a "mana value X or less"
-        // card needs X of at least its printed mana value.
+        // card needs X of at least its printed mana value (exactly it for
+        // "mana value X").
         let counted = matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X));
         let wanted = p
             .targets
@@ -1539,9 +1542,9 @@ impl Strategy<'_> {
         let x_filtered = p
             .targets
             .first()
-            .filter(|t| t.mana_value_at_most_announced_x());
+            .and_then(|t| Some((t, t.announced_x_mana_value()?)));
         let filtered_cards: Vec<(Quantity, Quantity)> = x_filtered
-            .map(|t| {
+            .map(|(t, _)| {
                 self.desirable_objects(v, d, p, t, None)
                     .filter_map(|o| {
                         let card = o.characteristics.as_ref()?;
@@ -1584,10 +1587,13 @@ impl Strategy<'_> {
                 break;
             }
             // The best card the announced X admits; the smallest such X wins.
-            let filtered_score = x_filtered.map(|_| {
+            let filtered_score = x_filtered.map(|(_, cmp)| {
                 filtered_cards
                     .iter()
-                    .filter(|(value, _)| *value <= x)
+                    .filter(|(value, _)| match cmp {
+                        kir::Cmp::Exactly => *value == x,
+                        _ => *value <= x,
+                    })
                     .map(|(_, score)| score.clone().max(Quantity::from(1)))
                     .max()
                     .unwrap_or_default()
@@ -1837,14 +1843,7 @@ impl Strategy<'_> {
                         .iter()
                         .find(|c| c.oracle_id == o.oracle_id && c.history.owner == v.viewer)
                 {
-                    let tax = c
-                        .history
-                        .command_casts
-                        .get(&v.viewer)
-                        .cloned()
-                        .unwrap_or_default();
-                    cost.generic.add(&tax);
-                    cost.generic.add(&tax);
+                    cost.generic.add(&c.next_tax);
                 }
                 Some(cost)
             }

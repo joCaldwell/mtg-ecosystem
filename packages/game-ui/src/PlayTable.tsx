@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
 import { dragQuiet, SLIDE, useDragControl, useDrop } from './play-drag.tsx';
-import { attachmentTree, bandSeats, boardSeats, candidateSplit, closedIds, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandSeats, boardSeats, candidateCount, candidateSplit, closedIds, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, playerAttachments, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
 import { PlayRevealNotice, type PlayReveal } from './PlayRevealNotice.tsx';
 import { TableDice } from './TableThrow.tsx';
@@ -9,7 +9,7 @@ import { TableVoid } from './TableVoid.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FaceDownMark, PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { seenFaceDown } from './play-badges.ts';
-import { PlaySeatView } from './PlaySeat.tsx';
+import { PlaySeatView, usePlainSeats } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
 import { PlayEffectTip } from './PlayEffects.tsx';
 import { PlayStack, PlayStackArrows, PlayStackPeek, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
@@ -18,7 +18,9 @@ import { PlayMenu } from './PlayMenu.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
 import { useOverlayDismiss } from './play-dismiss.ts';
-import { PlayPreview, PREVIEW_STRIPS, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
+import { PlayPreview, type PreviewDock } from './PlayPreview.tsx';
+import { settledBox } from './bar-flow.ts';
+import { placeOnStage, PREVIEW_GAIN, PREVIEW_STRIPS, PREVIEW_W, readStage } from './preview-place.ts';
 import { fitCards, FIT, joinRows, RATIO } from './play-fit.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
@@ -29,8 +31,13 @@ const HOVER_DELAY_MS = 150;
 const HOVER_LINGER_MS = 80;
 /** Long enough to reach the preview's attachment chips from the card. */
 const HOVER_REACH_MS = 450;
-/** A preview narrower than this many times its card's shown width only repeats the card. */
-const PREVIEW_GAIN = 1.4;
+/** Whether a card lies behind the panel of chips beside the shown preview: the
+ * pointer may only be crossing it to reach them. */
+const behindChips = (table: HTMLElement | null, element: HTMLElement) => {
+  const panel = table?.querySelector('[data-play-preview-lines][data-beside]:not([data-over]):has(> [aria-label="Attached"])')?.getBoundingClientRect();
+  const card = element.getBoundingClientRect();
+  return Boolean(panel && card.left < panel.right && card.right > panel.left && card.top < panel.bottom && card.bottom > panel.top);
+};
 
 export interface PlayTableProps {
   model: PlayTableModel;
@@ -109,7 +116,8 @@ export interface PlayStage {
 /** How long a stage that went stays: its exit, and its own bar's void closing. */
 const STAGE_CLOSE_MS = 480;
 
-interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined }
+/** `asked`: shown by a click, not by pointing. */
+interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined; asked?: boolean | undefined }
 interface MenuState {
   target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined;
   /** A pile's menu instead of a card's. */
@@ -200,8 +208,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     // While the delay runs, so the preview usually opens on cached art.
     if (!textCards.current) preloadFaces(card);
-    if (showing.current) setShown({ card, element, reference });
-    else timer.current = setTimeout(() => setShown({ card, element, reference }), HOVER_DELAY_MS);
+    const crossing = element !== shownRef.current?.element && behindChips(root.current, element);
+    if (showing.current && !crossing) setShown({ card, element, reference });
+    else timer.current = setTimeout(() => setShown({ card, element, reference }), crossing ? HOVER_REACH_MS : HOVER_DELAY_MS);
   }, []);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   // A click on a card that shows no menu of its own: its preview at once.
@@ -209,7 +218,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (timer.current) clearTimeout(timer.current);
     target.current = { id: card.id, element };
     if (!textCards.current) preloadFaces(card);
-    setShown({ card, element });
+    setShown({ card, element, asked: true });
   }, []);
   // The pointer on the preview's attachment chips keeps it open.
   const hold = useCallback((held: boolean) => {
@@ -237,7 +246,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
 
   useLayoutEffect(() => {
     const t = target.current;
-    if (t && (!t.element.isConnected || t.element.dataset.playId !== t.id)) {
+    const holds = t && (t.element.dataset.playId ?? t.element.closest<HTMLElement>('[data-open] [data-stage-card]')?.dataset.stageCard);
+    if (t && (!t.element.isConnected || holds !== t.id)) {
       target.current = null;
       hoverChange.current?.(null);
       setShown(null);
@@ -276,12 +286,21 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     setCounters({ id, ids, element: card });
   }, [actable]);
 
+  // What the host lights, or the cards a seat's mark points at, which dim
+  // nothing else. The last beam shows: a name in the mark's list over the mark.
+  const [beams, setBeams] = useState<readonly Pick<PlayEffect, 'cards' | 'seats' | 'source'>[]>([]);
+  const light = useCallback((cards: readonly string[]) => {
+    const mine = { cards, source: { name: '' } };
+    setBeams((now) => [...now, mine]);
+    return () => setBeams((now) => now.filter((beam) => beam !== mine));
+  }, []);
+  const lighting = beams.at(-1) ?? highlight;
   const effectLit = useMemo(() => {
-    if (!highlight) return undefined;
-    const roles = new Map<string, 'source' | 'target'>((highlight.cards ?? []).map((id) => [id, 'target']));
-    if (highlight.source.id) roles.set(highlight.source.id, 'source');
+    if (!lighting) return undefined;
+    const roles = new Map<string, 'source' | 'target'>((lighting.cards ?? []).map((id) => [id, 'target']));
+    if (lighting.source.id) roles.set(lighting.source.id, 'source');
     return (id: string) => roles.get(id);
-  }, [highlight]);
+  }, [lighting]);
   // Effect marks, while the host shows them: per card and per seat. A
   // table-wide effect has no mark; the host's list shows it.
   const marked = settings.effectMarks ? model.effects ?? NO_EFFECTS : NO_EFFECTS;
@@ -312,8 +331,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
     adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
-    counting: counters?.id ?? null, renderText, actable, lit: effectLit, marks, tip: showTip,
-  }), [adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, marks, showTip]);
+    counting: counters?.id ?? null, renderText, actable, lit: effectLit, light, marks, tip: showTip,
+  }), [adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, light, marks, showTip]);
   // The tip sits above its mark (below, without room), inside the table.
   const tipRef = useRef<HTMLDivElement>(null);
   const [tipBox, setTipBox] = useState<CSSProperties | null>(null);
@@ -373,10 +392,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // The chips an effect lights: its players', and each board or pile not
   // shown that holds its source or a card it applies to.
   const litSeats = useMemo(() => {
-    if (!highlight) return null;
+    if (!lighting) return null;
     const boards = boardSeats(model), showing = shownSeat?.seat.id ?? model.player.id ?? 'player';
-    const seats = new Set(highlight.seats ?? []);
-    const ids = [...(highlight.cards ?? []), ...(highlight.source.id ? [highlight.source.id] : [])];
+    const seats = new Set(lighting.seats ?? []);
+    const ids = [...(lighting.cards ?? []), ...(lighting.source.id ? [lighting.source.id] : [])];
     for (const id of ids) {
       const board = boards.get(id);
       if (board !== undefined && board !== showing) seats.add(board);
@@ -388,7 +407,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       if (ids.some((id) => held.includes(id))) seats.add(seat.id);
     }
     return seats;
-  }, [highlight, model, shownSeat]);
+  }, [lighting, model, shownSeat]);
+  // The cards attached to players, less what is phased out (CR 702.26b).
+  const attached = useMemo(() => playerAttachments(model).filter(({ card }) => !card.phasedOut), [model]);
   // So do the players selected cards are attached to.
   const selectedSeats = useMemo(() => new Set([...selected].flatMap((id) => cards.get(id)?.enchanting?.seat ?? [])), [selected, cards]);
   const rollBoard = shownSeat?.seat.id ?? model.player.id ?? 'player';
@@ -413,10 +434,15 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
       prompt: prompted ? promptHeight : 0, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
   }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows, peeking, tableWidth]);
+  const plain = usePlainSeats(band, seats.map(({ seat }, i) => {
+    const offer = adapter.candidate?.(seat.id);
+    return [seat.id, offer?.short ?? offer?.label ?? '', fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : candidateCount(seat.cards, adapter) + pileCandidates(seat.piles, adapter)].join(':');
+  }).join());
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
 
+  const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
   // The preview has one home, the field's top right beside the rail, at one
   // size for every card; it moves to the mirrored top left only while the
   // card would sit under it. It follows the live card and goes when the card
@@ -430,21 +456,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // The field, or the board beside the rail while choosing an opening hand.
     const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
     const start = field?.left ?? inner.left + FIT.pad, end = field?.right ?? (rail?.left ?? inner.right) - FIT.pad;
-    let top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
-    // A card on an open stage (a Gallery's grid, a look) previews inside its
-    // scroller, else from its own top, and above the bar: clear of the
-    // stage's heading, tools and bar.
-    const onStage = stageRef.current;
-    const staging = Boolean(onStage?.hasAttribute('data-open') && onStage.contains(shown.element));
-    let scroller: DOMRect | null = null;
-    if (onStage && staging) {
-      let band: Element | null = shown.element.parentElement;
-      while (band && band !== onStage && !/auto|scroll/.test(getComputedStyle(band).overflowY)) band = band.parentElement;
-      scroller = band && band !== onStage ? band.getBoundingClientRect() : null;
-      const bar = frame.querySelector('[data-play-prompt] [data-play-keep]')?.getBoundingClientRect();
-      top = Math.max(top, scroller?.top ?? shown.element.getBoundingClientRect().top);
-      bottom = Math.min(bottom, scroller?.bottom ?? bottom, bar ? bar.top - FIT.pad : bottom);
-    }
+    const top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
     // Where the card rests: less any slide its slot is still making (useSlide).
     // A hand card turns and rises inside its slot, which never does: measure the slot.
     const slot = shown.element.closest<HTMLElement>('[data-play-slot]');
@@ -469,6 +481,23 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
+    const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });
+    const bounds = within({ left: inner.left + FIT.pad, right: inner.right - FIT.pad, top: Math.max(outer.top, 0), bottom: Math.min(outer.bottom, table.ownerDocument.documentElement.clientHeight) });
+    const settle = (next: PreviewDock | null) => setDock((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+    // A card on an open stage previews anywhere on the veiled table, clear of
+    // the choices; never smaller than worth showing, so some get none, but a
+    // click always asks for one.
+    const onStage = stageRef.current;
+    if (onStage?.contains(shown.element)) {
+      // A stage put away (View table, its end) takes its preview along.
+      if (!onStage.hasAttribute('data-open')) { setShown(null); return; }
+      const read = readStage(table, onStage, shown.element, { ...bounds, top: Math.max(bounds.top, inner.top - outer.top + FIT.pad), bottom: bounds.bottom - FIT.pad });
+      // A row shows its card's art alone, so its height says how large.
+      const least = Math.min(read.card.right - read.card.left, (read.card.bottom - read.card.top) / RATIO) * PREVIEW_GAIN;
+      const place = least > PREVIEW_W && !adds && !shown.asked ? null : placeOnStage(read.stage, read.card, Math.min(PREVIEW_W, least), frameHeight?.id === live.id ? frameHeight.height : undefined);
+      settle(place && { left: place.left, top: place.top, width: place.width, floor: read.floor, bounds, card: read.card, stage: { ...read.stage, over: place.over } });
+      return;
+    }
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
     // Collisions use the rendered preview's height once it has one (measured
     // before paint), else the reserve.
@@ -477,18 +506,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       * Math.max(0, Math.min(card.bottom, top + height) - Math.max(card.top, top));
     const home = end - width;
     let x = overlap(home) > overlap(start) ? start : home;
-    // A stage card previews level with itself: beside its grid where that
-    // fits, else beside the card, right before left, anywhere on the veiled
-    // table, never on its heading.
-    if (staging) {
-      const sides = [scroller, card].flatMap((r) => r ? [r.right + FIT.pad, r.left - FIT.pad - width] : []);
-      const side = sides.find((at) => at >= inner.left + FIT.pad && at + width <= inner.right - FIT.pad);
-      if (side !== undefined) { x = side; top = Math.max(top, Math.min(card.top, bottom - height)); }
-    }
     // A face grown past the room left above the bar lies over the bar while it shows.
-    const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}) };
-    setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.above === next.above ? prev : next);
-  }, [shown, model, box, cards, alternate, frameHeight]);
+    settle({ left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}), floor: bottom - outer.top, card: within(card), bounds });
+  }, [shown, model, box, cards, alternate, frameHeight, stageBox, given_stage]);
 
   // A viewer opens beside its pile, growing to the left and up from its
   // bottom, or down from its top where that leaves more room.
@@ -642,12 +662,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       else if (!stageOpenNow && child.hasAttribute('data-stage-inert')) { child.removeAttribute('inert'); child.removeAttribute('data-stage-inert'); }
     }
   });
-  // Back from the table, focus returns to the stage's first card.
+  // Back from the table, or asked for again as it closes, focus returns to
+  // the stage's first card, or to the Gallery.
   const stageRef = useRef<HTMLDivElement>(null);
-  const stageOpen = given_stage?.open;
+  const stageOpen = stage?.open;
   const wasOpen = useRef(stageOpen);
   useEffect(() => {
-    if (stageOpen && wasOpen.current === false) stageRef.current?.querySelector<HTMLElement>('[data-face]')?.focus({ preventScroll: true });
+    if (stageOpen && wasOpen.current === false)
+      (stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
     wasOpen.current = stageOpen;
   }, [stageOpen]);
 
@@ -667,8 +689,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
   const stack = model.stack;
-  // The stack shows in the drawer only while its list is open: from the peek,
-  // or by itself for triggers to order or a choice among stack objects.
+  // The stack shows in the drawer only while its list is open, and only the
+  // peek opens it: a decision about the stack (triggers to order, a stack
+  // target) shows on the stage, so nothing on the board moves by itself.
   const busy = Boolean(!opening && stack && (stack.cards.length > 0 || (stackOrder?.cards.length ?? 0) > 0));
   const listed = stack && peeking && listOpen && busy ? stack : null;
   const listedRef = useRef(listed);
@@ -676,22 +699,6 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // The open list closes as the stack empties, so a later spell never
   // reopens it over a choice.
   if (listOpen && (!busy || !peeking)) setListOpen(false);
-  // Triggers to order open the list, so their order shows
-  // before it is sent; a list they opened closes once they are stacked.
-  const ordering = peeking && Boolean(stackOrder?.cards.length);
-  const orderOpened = useRef(false);
-  useLayoutEffect(() => {
-    if (ordering && !listOpen) { orderOpened.current = true; setListOpen(true); }
-    else if (!ordering && orderOpened.current) { orderOpened.current = false; setListOpen(false); }
-  }, [ordering]);
-  // So does a choice among stack objects alone (PlayAdapter.stackChoice);
-  // a list the player opened stays theirs.
-  const aiming = peeking && busy && Boolean(adapter.stackChoice);
-  const aimOpened = useRef(false);
-  useLayoutEffect(() => {
-    if (aiming && !listOpen) { aimOpened.current = true; setListOpen(true); }
-    else if (!aiming && aimOpened.current) { aimOpened.current = false; setListOpen(false); }
-  }, [aiming]);
   const peekButton = useRef<HTMLButtonElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const listId = useId();
@@ -721,35 +728,44 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     focusList.current = false;
   }, [listed]);
   const peek = peeking && stack ? <PlayStackPeek key="peek" zone={stack} order={stackOrder} busy={busy} open={Boolean(listed)} list={listId} button={peekButton}
-    onToggle={(keyboard) => { focusList.current = keyboard && !listed; aimOpened.current = false; setListOpen(!listed); }} /> : null;
+    onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} /> : null;
   // The peek closes the band's first row: one keyed list with the seats, so
   // a row that reflows moves it without remounting it.
   const firstBreak = fit?.seatBreaks.indexOf(true) ?? -1;
   const opened = drawer?.open ? drawer : null;
   const aside = Boolean(opened || listed);
-  // The stage spans the board over the battlefield, down to the bar.
-  const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
+  // The stage spans the board over the battlefield, down to the bar, and
+  // follows the bar's height; a bar that replaces another is watched anew.
+  // While it closes, its bar already gone, it keeps the box it had.
+  const leaving = staged && !given_stage;
+  const barOf = () => (stageBarRef.current ?? promptRef.current)?.querySelector<HTMLElement>('section') ?? null;
+  const [stageFoot, setStageFoot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => { if (!leaving) setStageFoot(staged ? barOf() : null); });
   useLayoutEffect(() => {
     const frame = layout.current;
+    if (leaving) return;
     if (!staged || !frame) { setStageBox(null); return; }
     const measure = () => {
       const outer = frame.getBoundingClientRect();
       const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
-      const bar = (stageBarRef.current ?? promptRef.current)?.querySelector('section')?.getBoundingClientRect();
+      const bar = barOf();
       if (!field) return;
-      const floor = bar?.height ? bar.top - FIT.rowGap : field.bottom;
+      const floor = bar?.offsetHeight ? settledBox(bar).top - FIT.rowGap : field.bottom;
       const top = field.top - outer.top, left = field.left - outer.left;
       const pile = origin ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
         .find((el) => el.dataset.playPile === origin)?.getBoundingClientRect() : undefined;
-      const next: CSSProperties = { left, width: field.width, top, height: Math.max(0, floor - field.top),
-        ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} };
+      // Over the seats, veiled meanwhile, is room for more than the box holds.
+      const next = { left, width: field.width, top, height: Math.max(0, floor - field.top), '--game-stage-head': `${Math.max(0, top - FIT.pad)}px`,
+        ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} } as CSSProperties;
       setStageBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(frame);
+    const flow = stageFoot?.querySelector('[data-flow]');
+    if (flow) observer?.observe(flow);
     return () => observer?.disconnect();
-  }, [staged, origin, box, model]);
+  }, [staged, leaving, origin, box, model, stageFoot]);
   // A drawer or viewer opening takes over from the preview.
   const covered = Boolean(opened) || Boolean(overlay);
   useEffect(() => {
@@ -781,7 +797,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           e.preventDefault();
           closeList();
         }
-        else if (e.key === 'Escape' && !e.defaultPrevented && (selected.size || board)) {
+        // An open stage takes Esc for View table; the board under it stays.
+        else if (e.key === 'Escape' && !e.defaultPrevented && !stageOpenNow && (selected.size || board)) {
           e.preventDefault();
           if (selected.size) select([], 'replace');
           else setFocus(null);
@@ -794,8 +811,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
-          {seats.flatMap(({ seat, shown, readOnly, self, player, handle }, i) => [...i === firstBreak && peek ? [peek] : [], <PlaySeatView key={seat.id} seat={seat}
-            width={fit?.seatWidths[i]} cells={fit?.seatCells} rowStart={fit?.seatBreaks[i]} peeking={peeking} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
+          {seats.flatMap(({ seat, shown, readOnly, self, player, handle }, i) => [...i === firstBreak && peek ? [peek] : [], <PlaySeatView key={seat.id} seat={seat} attached={attached.filter((on) => on.seat === seat.id)}
+            width={fit?.seatWidths[i]} cells={fit?.seatCells} rowStart={fit?.seatBreaks[i]} peeking={peeking} plain={plain} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />]).concat(firstBreak < 0 && peek ? [peek] : [])}
         </div>}
@@ -803,7 +820,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           layoutKey={seats.map(({ seat }, i) => `${seat.id}:${seat.active ? 1 : 0}:${fit?.seatWidths[i] ?? ''}`).join()} />}
         {opening ? <div className={styles.opening}>
           {hand}
-          {prompt && <div className={styles.openingPrompt}><TableVoid>{prompt}</TableVoid></div>}
+          {prompt && <div className={styles.openingPrompt} data-play-opening-prompt=""><TableVoid>{prompt}</TableVoid></div>}
         </div> : <>
           <Battlefield seat={board}>
             {joinRows([front, ...rest], fit?.rows ?? (settings.rows === 2 ? 2 : 3))
@@ -865,8 +882,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {opened && <div className={styles.drawerBody} data-fill={opened.fill || undefined}>{opened.content}</div>}
       </aside>}
       {listed && <PlayStackArrows table={root} cards={listed.cards} pointed={pointed} />}
-      {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} /></div>}
-      {live && dock && overlayPlacement !== 'card' && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
+      {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} cards={'cards' in tip.at ? tip.at.cards : []} /></div>}
+      {live && dock && (overlayPlacement !== 'card' || !onOverlayDismiss) && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
         textOnly={settings.textCards} effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
         onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}
       {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
@@ -1020,7 +1037,8 @@ function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, seat }:
     slot?.querySelector<HTMLElement>(':scope > [data-play-card]')?.focus({ preventScroll: true });
   });
   // Past touching, a whole tapped card's follower shifts RATIO times as far (play-fit laneGaps).
-  const shift = Math.min(0, gap - FIT.slotGap), wide = gap < 0 ? gap * RATIO - FIT.slotGap : shift;
+  // An empty lane has no card to take the shift back, so it takes none: a few px more would wrap the lane beside it.
+  const shift = groups.length ? Math.min(0, gap - FIT.slotGap) : 0, wide = gap < 0 ? gap * RATIO - FIT.slotGap : shift;
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
     data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined}
     style={shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px` } as CSSProperties : undefined} {...drop.state}

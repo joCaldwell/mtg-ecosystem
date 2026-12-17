@@ -505,18 +505,6 @@ fn hybrid_costs(
     costs
 }
 
-/// CR 903.4: the combined color identity of `player`'s commanders, as the
-/// engine reads it from their public commander histories.
-fn commander_colors(view: &PermittedView, player: PlayerId) -> Vec<Color> {
-    view.commanders
-        .iter()
-        .filter(|c| c.history.owner == player)
-        .flat_map(|c| c.history.color_identity.iter().copied())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
 fn controlled_permanent(view: &PermittedView, object: &VisibleObject) -> bool {
     object.zone == Zone::Battlefield && !object.phased_out && object.controller == view.viewer
 }
@@ -703,7 +691,7 @@ fn production_colors(
     controller: PlayerId,
     source: Option<&VisibleObject>,
 ) -> Vec<Color> {
-    match active_production(view, controller, source, mana) {
+    match active_production(view, controller, source, mana).as_ref() {
         ManaProduction::Fixed { symbols } => symbols.clone(),
         ManaProduction::SourceChosenColor => vec![],
         ManaProduction::Instead { .. } | ManaProduction::EventProducedType {} => vec![],
@@ -731,7 +719,13 @@ fn production_colors(
             .into_iter()
             .filter(|color| devotion(view, controller, *color) > Quantity::zero())
             .collect(),
-        ManaProduction::CommanderColor => commander_colors(view, controller),
+        ManaProduction::CommanderColor => {
+            query::commander_colors(view.commanders.iter().map(|c| &c.history), controller)
+                .unwrap_or_default()
+                .into_iter()
+                .collect()
+        }
+        ManaProduction::EachColorAmong { .. } => vec![],
         // Unbound, a choice that includes the entry color knows only its
         // printed colors.
         ManaProduction::Choose { colors, .. } => colors.clone(),
@@ -754,14 +748,25 @@ pub fn active_production<'a>(
     controller: PlayerId,
     source: Option<&VisibleObject>,
     production: &'a ManaProduction,
-) -> &'a ManaProduction {
+) -> std::borrow::Cow<'a, ManaProduction> {
+    use std::borrow::Cow;
+    if let ManaProduction::EachColorAmong { set } = production {
+        return Cow::Owned(
+            query::mana_among(
+                view.objects.iter().map(|o| query::in_view(view, o)),
+                controller,
+                set,
+            )
+            .unwrap_or_else(|| ManaProduction::Fixed { symbols: vec![] }),
+        );
+    }
     let ManaProduction::Instead {
         condition,
         original,
         replacement,
     } = production
     else {
-        return production;
+        return Cow::Borrowed(production);
     };
     let replace = match condition {
         ManaReplacementCondition::Controlled { condition } => {
@@ -771,7 +776,7 @@ pub fn active_production<'a>(
             view.active == Some(controller) && view.turn.lands_played > 0
         }
     };
-    if replace { replacement } else { original }
+    Cow::Borrowed(if replace { replacement } else { original })
 }
 
 fn names_land(player: PlayerId, lands: ManaLandController, land_controller: PlayerId) -> bool {
@@ -973,8 +978,11 @@ fn possible_ability_loss<'a>(
                                             Atom::Type { .. }
                                                 | Atom::NotType { .. }
                                                 | Atom::AnyType { .. }
-                                        ) && query::matches_atom(object, holder.controller, atom)
-                                            == query::Tri::No
+                                        ) && query::matches_atom(
+                                            object,
+                                            holder.controller.into(),
+                                            atom,
+                                        ) == query::Tri::No
                                     }))
                         }
                     };
@@ -1286,6 +1294,7 @@ fn departure_stable(ability: &ManaAbility) -> bool {
                 count.as_fixed().is_some() || stable_count(count)
             }
             ManaProduction::LandsCouldProduce { .. }
+            | ManaProduction::EachColorAmong { .. }
             | ManaProduction::EventProducedType {}
             | ManaProduction::Instead { .. } => false,
             ManaProduction::Fixed { .. }
@@ -1425,31 +1434,36 @@ fn plan_quote(
             // guessing its destination or recalculating active abilities.
             let stable_after_departure = matches!(identity, ManaAbilityIdentity::Printed { .. })
                 && departure_stable(ability);
-            let productions =
-                match active_production(view, o.controller, Some(o), &ability.production) {
-                    ManaProduction::Bundles { options } => options
-                        .iter()
-                        .cloned()
-                        .map(|symbols| (ManaProduction::Fixed { symbols }, true))
-                        .collect(),
-                    // CR 106.1a: a fixed count offers each split as a
-                    // bundle; a count read as it resolves offers none.
-                    ManaProduction::Combination { colors, count } => count
-                        .as_fixed()
-                        .and_then(|n| {
-                            ManaProduction::combinations(colors, n, mtg_contracts::MAX_MANA_BUNDLES)
-                        })
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|symbols| (ManaProduction::Fixed { symbols }, true))
-                        .collect(),
-                    production => vec![(
-                        production.bind_color(
-                            o.entry_selection.as_ref().and_then(|choice| choice.color()),
-                        ),
-                        false,
-                    )],
-                };
+            let productions = match active_production(
+                view,
+                o.controller,
+                Some(o),
+                &ability.production,
+            )
+            .as_ref()
+            {
+                ManaProduction::Bundles { options } => options
+                    .iter()
+                    .cloned()
+                    .map(|symbols| (ManaProduction::Fixed { symbols }, true))
+                    .collect(),
+                // CR 106.1a: a fixed count offers each split as a
+                // bundle; a count read as it resolves offers none.
+                ManaProduction::Combination { colors, count } => count
+                    .as_fixed()
+                    .and_then(|n| {
+                        ManaProduction::combinations(colors, n, mtg_contracts::MAX_MANA_BUNDLES)
+                    })
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|symbols| (ManaProduction::Fixed { symbols }, true))
+                    .collect(),
+                production => vec![(
+                    production
+                        .bind_color(o.entry_selection.as_ref().and_then(|choice| choice.color())),
+                    false,
+                )],
+            };
             for (production, choose_bundle) in productions {
                 let colors = production_colors(catalog, view, &production, view.viewer, Some(o));
                 // A one-color count read as it resolves offers no amount.

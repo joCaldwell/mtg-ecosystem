@@ -6,7 +6,7 @@ import type { FitLane } from './play-fit.ts';
  * decides nothing about legality. Ids are opaque handles. */
 
 export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'target' | 'more' | 'token'
-  | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift' | 'search';
+  | 'hand' | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift' | 'search';
 
 /** A count or total. A string is an exact value the host supplies, such as
  * an engine's arbitrary-precision decimal: shown as given, never stepped. */
@@ -53,6 +53,8 @@ export interface PlayBadge {
   readonly key: string;
   /** Short text on the badge, such as "+1/+1" or "Oil". */
   readonly short: string;
+  /** A card the mark names after `short` ("Blocks" Yuma): shown whole, or left to the title on a card too narrow for it. */
+  readonly named?: string;
   /** Full spoken name, such as "+1/+1 counters". */
   readonly label: string;
   readonly value?: PlayAmount;
@@ -101,6 +103,10 @@ export interface PlayCard {
   readonly liveStats?: string | null;
   /** Current state lines for the hover preview, such as "Attached to Forest". */
   readonly facts?: readonly string[];
+  /** The facts that are rules text, whose costs draw as symbols. */
+  readonly rules?: readonly string[];
+  /** The one of `facts` that only corrects the image: the face's own type line says it, so a text preview leaves it out. */
+  readonly imageFact?: string;
   /** Equal keys in one lane group into a stack. Absent means never grouped. */
   readonly stackKey?: string | null;
   /** Cards tucked under this one on the battlefield. */
@@ -123,12 +129,12 @@ export interface PlayCard {
    * card is in (the viewer's own areas: the viewer). Visibility and
    * permission follow it, never the host a card is attached to. */
   readonly seat?: string;
-  /** The seat this card attacks: the card shows `short` (such as "→ 2") in
-   * the seat's colour, and pointing at the card lights the seat. */
+  /** The seat this card attacks: the card shows `short` (such as "→ 2", or
+   * "→ Jace" for its planeswalker) in the seat's colour, and pointing at the card lights the seat. */
   readonly attack?: PlayAttack | null;
   /** The player this card is attached to, as an Aura enchants a player (CR
    * 303.4): shown and lit like `attack`, and listed among the effects. */
-  readonly enchanting?: PlayAttack | null;
+  readonly enchanting?: PlayEnchanting | null;
   /** What the viewer is responding to, such as a card in hand or on the
    * battlefield a choice names: an accent ring. */
   readonly current?: boolean;
@@ -164,7 +170,9 @@ export interface PlayStackInfo {
   /** How the live host says it left the stack, held on it as a tag while it
    * goes: only the exceptions, never a plain resolution or a removal. */
   readonly outcome?: 'countered' | 'fizzled';
-  /** A copy (CR 707.10): a folded run says "copy ×N". */
+  /** What it is where it is named by its source, which may be a spell under it. */
+  readonly kind?: 'trigger' | 'ability' | undefined;
+  /** A copy (CR 707.10). */
   readonly copy?: boolean;
 }
 
@@ -193,6 +201,21 @@ export interface PlayAttack {
   readonly label: string;
   /** The seat's colour, 1–5, as PlaySeat.tone. */
   readonly tone: number;
+}
+
+/** `kind` is the card's type as it is now (attachedKind); absent, it is
+ * something else the host attached. */
+export interface PlayEnchanting extends PlayAttack { readonly kind?: 'curse' | 'aura' }
+
+/** What a card attached to a player is, from its current subtypes (a Curse is an Aura, CR 205.3h). */
+export function attachedKind(subtypes: readonly string[]): Pick<PlayEnchanting, 'kind'> {
+  return subtypes.includes('Curse') ? { kind: 'curse' } : subtypes.includes('Aura') ? { kind: 'aura' } : {};
+}
+
+/** An attacked planeswalker in an attack mark's few letters: its planeswalker
+ * type ("Jace"); any other card has none, and the mark names the seat. */
+export function attackedShort(typeLine: string | null | undefined): string | undefined {
+  return /\bPlaneswalker\b.* — (\S+)/.exec(typeLine ?? '')?.[1];
 }
 
 /** How many cards of one stack attack one seat. */
@@ -367,6 +390,8 @@ export interface PlayMenuItem {
   readonly hint?: string;
   /** A value shown at the end of the row, such as a counter count. */
   readonly detail?: string;
+  /** Its full text on hover, such as the ability's own rules text. */
+  readonly title?: string;
   readonly disabled?: boolean;
   readonly tone?: 'cut';
   readonly separated?: boolean;
@@ -485,10 +510,6 @@ export interface PlayAdapter {
   candidate?(id: string): PlayCandidate | null;
   /** `'menu'`: the card's choices open in its menu, at the card. */
   choose?(id: string): void | 'menu';
-  /** The host's current choice offers only objects on the stack, such as a
-   * counterspell's target: the table opens its stack list for it and
-   * closes it again once this is false, unless the player opened it. */
-  readonly stackChoice?: boolean;
   /** An amount the viewer sets on this card for the host's current
    * decision, such as damage assigned to a blocker: a stepper on it. */
   amount?(id: string): PlayAmountStep | null;
@@ -550,6 +571,10 @@ export interface PlayEffect {
   readonly duration: string;
   /** Applies nothing yet. */
   readonly pending?: boolean;
+  /** What it gives that a card does not have now: `no hexproof now`. */
+  readonly unmet?: string;
+  /** That line for each card it misses, by card id. */
+  readonly unmetOn?: Readonly<Record<string, string>>;
   /** The cards and seats it applies to. */
   readonly cards?: readonly string[];
   readonly seats?: readonly string[];
@@ -635,6 +660,30 @@ export function boardSeats(model: PlayTableModel): Map<string, string> {
     for (const row of seat.battlefield ?? []) for (const lane of row) lane.cards.forEach(add(seat.id));
   }
   return boards;
+}
+
+/** A card attached to the player `seat`, and the name of whose it is. */
+export interface PlayAttached { readonly card: PlayCard; readonly seat: string; readonly by: string }
+
+/** Every card on the battlefield attached to a player, in table order. */
+export function playerAttachments(model: PlayTableModel): PlayAttached[] {
+  const names = new Map([[ownSeat(model), model.player.name], ...(model.opponents ?? []).map((seat) => [seat.id, seat.name] as const)]);
+  const found: PlayAttached[] = [];
+  const add = (area: string) => (card: PlayCard) => {
+    if (card.enchanting) found.push({ card, seat: card.enchanting.seat, by: names.get(card.seat ?? area) ?? '' });
+    card.attachments?.forEach(add(area));
+  };
+  for (const row of model.battlefield) for (const lane of row) lane.cards.forEach(add(ownSeat(model)));
+  for (const seat of model.opponents ?? []) for (const row of seat.battlefield ?? []) for (const lane of row) lane.cards.forEach(add(seat.id));
+  return found;
+}
+
+/** What a seat's mark says of the cards attached to it: "Curse", "3 Curses",
+ * "2 Auras" once one is not a Curse, "2 attached" once one is neither. */
+export function attachedWords(cards: readonly PlayAttached[]): string {
+  const kinds = cards.map(({ card }) => card.enchanting?.kind);
+  const word = kinds.every((kind) => kind === 'curse') ? 'Curse' : kinds.every(Boolean) ? 'Aura' : null;
+  return !word ? `${cards.length} attached` : cards.length === 1 ? word : `${cards.length} ${word}s`;
 }
 
 export interface PlayDrawer {

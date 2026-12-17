@@ -1,6 +1,7 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::BeginningStep;
 use std::borrow::Cow;
 
 #[mtg_de::via_value(crate)]
@@ -414,6 +415,13 @@ pub enum StaticRule {
     /// it; an untap by an effect or a cost does not.
     UntapStep {
         step: UntapStepRule,
+    },
+    /// CR 614.10, 500.11: each of these players' turns proceeds past `step`
+    /// as though it didn't exist. Read only as a turn would proceed into the
+    /// step, so a step that has begun is never skipped.
+    SkipStep {
+        player: PlayerExpr,
+        step: BeginningStep,
     },
 }
 
@@ -1331,7 +1339,8 @@ impl StaticRule {
             } => std::iter::once(affects).chain(targets).collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
             Self::Replacement { effect } => match effect {
-                ReplacementRule::Move { affects, .. } => vec![affects],
+                ReplacementRule::Move { affects, .. }
+                | ReplacementRule::Destroyed { affects, .. } => vec![affects],
                 ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
             },
             Self::PreventDamage { event, .. }
@@ -1345,6 +1354,7 @@ impl StaticRule {
             | Self::RevealAsDrawn
             | Self::LinkedExileLook
             | Self::AdditionalLandPlays { .. }
+            | Self::SkipStep { .. }
             | Self::ModifyQuantity { .. }
             | Self::ModifyTokens { .. }
             | Self::PlayerRestriction(_)
@@ -1475,6 +1485,7 @@ impl StaticEffect {
                     Change::PowerToughness { power, toughness } => [power, toughness]
                         .iter()
                         .all(|n| n.as_fixed().is_some_and(|n| !n.is_negative())),
+                    Change::QualityProtection { .. } => true,
                     change if change.grants_keywords() => change
                         .possible_keywords()
                         .iter()
@@ -1515,6 +1526,13 @@ impl StaticEffect {
                 rule: StaticRule::ModifyQuantity { .. } | StaticRule::ModifyTokens { .. },
                 ..
             } => Capability::QuantityReplacementV1,
+            Self::Rule {
+                rule:
+                    StaticRule::Replacement {
+                        effect: ReplacementRule::Destroyed { .. },
+                    },
+                ..
+            } => Capability::StaticDestructionReplacementV1,
             Self::Rule { .. } => Capability::RuleStaticsV1,
             Self::DefinePowerToughness { .. } => Capability::CharacteristicPowerToughnessV1,
         }
@@ -1601,7 +1619,10 @@ fn entry_amount(amount: &Amount, costs: &[crate::OptionalCostDeclaration]) -> bo
 
 fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
     filter.0.iter().all(|atom| match atom {
-        atom if atom.unreadable_attack() => false,
+        // CR 613.8: do not consult another permanent's controller in layers.
+        Atom::Attacking {
+            defender: Some(test),
+        } if test.filter_reads_board() => false,
         Atom::Designated {
             designation: ObjectDesignation::Goaded,
         } => false,
@@ -1692,6 +1713,7 @@ pub(super) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::LinkedExile {}
+        | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }
         | SetExpr::Union { .. } => false,
@@ -1748,7 +1770,6 @@ pub(super) fn condition_amount(amount: &Amount) -> bool {
 /// make one CDA depend on another's layer-7 result, CR 613.8).
 fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
-        atom if atom.unreadable_attack() => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::Legendary
@@ -1927,6 +1948,14 @@ pub fn pt_modifier_amount(amount: &Amount) -> bool {
 /// permanents by their current characteristics.
 pub(crate) fn cost_amount(amount: &Amount) -> bool {
     match amount {
+        Amount::Distinct {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+            characteristic: DistinctCharacteristic::Color,
+        } => predicate_in_layer(filter, Layer::Color),
         Amount::CountPlayers { players } => players.is_opponents_of_you(),
         greatest @ Amount::Greatest { .. }
             if let Some((
@@ -2078,34 +2107,9 @@ fn action_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
             .is_none_or(|p| declaration_pred_valid(&p) && choice_predicate_linked(&p, d))
 }
 
-fn declaration_scope_valid(scope: &Scope, d: &crate::Definition, kind: CardKind) -> bool {
-    action_scope_valid(scope, d)
-        && match scope {
-            Scope::Source => kind == CardKind::Creature,
-            // CR 508.1a, 509.1a: declarations already require a creature.
-            // A restriction can name a bare subtype such as "Survivors".
-            Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
-        }
-}
-
-/// CR 301.5, 303.4: only an Aura or an Equipment is attached to an object,
-/// so only one names its host. The host is whatever the source is attached
-/// to; the compiler matches "enchanted" or "equipped" to the subtype.
-fn host_bound(scope: &Scope, d: &crate::Definition) -> bool {
-    scope.attachment().is_none()
-        || d.characteristics
-            .subtypes
-            .iter()
-            .any(|s| s == "Aura" || s == "Equipment")
-}
-
-fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) -> bool {
-    host_bound(scope, d)
-        && scope.filter().is_none_or(|p| {
-            (predicate_in_layer(&p, layer) || layer == Layer::Type && layer4_scope(&p))
-                && choice_predicate_linked(&p, d)
-        })
-}
+mod scopes;
+pub(super) use scopes::enchants_player;
+use scopes::{declaration_scope_valid, host_bound, scope_valid};
 
 /// CR 613.6, 613.8: a static whose first layer is 4 may read card types in
 /// its scope. The layer-4 resolver re-tests every static's recipients after
@@ -2412,10 +2416,10 @@ fn creature_type_scope(scope: &Scope, d: &crate::Definition) -> bool {
 /// ability on the stack is independent of the grant (CR 113.7a), so a
 /// condition that stops holding while costs are paid changes nothing, and
 /// only a recipient filter that tapping could change is refused. A chosen
-/// tap cost (crew, CR 702.122a) or sacrifice (CR 118.3, 701.21a) is paid
-/// from the stack entry like a printed one's. A restriction
-/// keyed by use rows, a cost change, X, hybrid symbols, modes and other
-/// chosen or counter costs need their own admission rows.
+/// tap (CR 702.122a), sacrifice (CR 701.21a) or discard from the
+/// activating player's hand (CR 701.9a) is paid from the stack entry
+/// like a printed one's. Counter placement can charge the holder (CR
+/// 122.1). Removing counters from the source or payer remains excluded.
 pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility) -> bool {
     affects.filter().is_none_or(|filter| !untap_status(&filter))
         && a.functioning_zone == crate::FunctioningZone::Battlefield
@@ -2427,7 +2431,9 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && a.cost.chosen().is_none_or(|c| {
             matches!(
                 c.action,
-                crate::ChosenCostAction::Tap | crate::ChosenCostAction::Sacrifice
+                crate::ChosenCostAction::Tap
+                    | crate::ChosenCostAction::Sacrifice
+                    | crate::ChosenCostAction::Discard
             )
         })
         && a.cost.removed_counters().is_none()
@@ -2546,7 +2552,7 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                         Change::AddSupertype {
                             supertype: Supertype::Legendary,
                         } => true,
-                        change if change.grants_keywords() => true,
+                        change if change.grants_unquoted() => true,
                         Change::PowerToughness { power, toughness } => {
                             power.as_fixed().is_some() && toughness.as_fixed().is_some()
                         }
@@ -2726,7 +2732,7 @@ fn graveyard_grant(affects: &Scope, changes: &[Change], condition: Option<&Cond>
             && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
         && condition.is_none_or(guard)
         && changes.iter().all(|c| {
-            c.grants_keywords()
+            c.grants_unquoted()
                 || matches!(
                     c,
                     Change::GrantAbility {
@@ -3059,15 +3065,20 @@ impl crate::StaticAbility {
                                     .all(|n| n.as_fixed().is_some() || member_read(n))
                         }
                         Change::SetPowerToughness { .. } => false,
-                        // CR 702.16a: listed colours only; a chosen colour
-                        // needs a resolving choice, and a source's entry
-                        // choice is not yet read by a static grant.
+                        // CR 702.16a, 903.4f: live protection is read in layer 6.
+                        Change::ColorProtection {
+                            colors: ColorsValue::OutsideCommanderIdentity {},
+                        } => creature_type_scope(affects, definition),
                         Change::ColorProtection {
                             colors: ColorsValue::Listed { colors },
                         } => {
                             colors_within(colors, 1, 5) && creature_type_scope(affects, definition)
                         }
                         Change::ColorProtection { .. } => false,
+                        Change::QualityProtection { qualities } => {
+                            Pred::valid_protection(qualities)
+                                && creature_type_scope(affects, definition)
+                        }
                         Change::AddKeywords { keywords } => {
                             !keywords.is_empty()
                                 && keywords.iter().all(|k| {
@@ -3094,14 +3105,16 @@ impl crate::StaticAbility {
                         Change::GrantAbility {
                             ability: GrantedAbility::Triggered(ability),
                         } => granted_triggered_supported(condition.as_ref(), ability),
-                        Change::Controller { .. } | Change::Copy { .. } => false,
+                        Change::Controller { .. }
+                        | Change::Copy { .. }
+                        | Change::SwitchPowerToughness => false,
                         Change::RemoveKeywords { keywords }
                         | Change::ForbidKeywords { keywords } => {
                             removable_keywords(keywords) && creature_type_scope(affects, definition)
                         }
                         Change::RemoveAllAbilities { except_own_grants } => {
                             let grants = changes.iter().any(|c| {
-                                c.grants_keywords() || matches!(c, Change::GrantAbility { .. })
+                                c.grants_unquoted() || matches!(c, Change::GrantAbility { .. })
                             });
                             *except_own_grants == grants
                         }
@@ -3155,7 +3168,8 @@ impl crate::StaticAbility {
                             // CR 607.2d, 613.8a: the source's linked entry
                             // color, which no layer changes.
                             ColorsValue::SourceChosen {} => entry_choice(definition, true),
-                            ColorsValue::Chosen { .. } => false,
+                            ColorsValue::Chosen { .. }
+                            | ColorsValue::OutsideCommanderIdentity {} => false,
                         },
                         Change::Subtypes {
                             op: ChangeOp::Add,
@@ -3372,6 +3386,12 @@ impl crate::StaticAbility {
                                     instead: Destination::Exile { .. },
                                     cause: None,
                                 } => on_battlefield && move_subject(filter),
+                                ReplacementRule::Destroyed { .. } => {
+                                    on_battlefield
+                                        && effect.static_destruction(
+                                            &definition.characteristics.subtypes,
+                                        )
+                                }
                                 _ => false,
                             }
                     }
@@ -3416,6 +3436,10 @@ impl crate::StaticAbility {
                         on_battlefield
                             && player_is_bound(player)
                             && !matches!(allowance, Allowance::Additional { count } if *count <= Quantity::zero())
+                    }
+                    // The turn walk reads a skip only before a draw step.
+                    StaticRule::SkipStep { player, step } => {
+                        on_battlefield && player_is_bound(player) && *step == BeginningStep::Draw
                     }
                     // CR 603.2d: permanents' triggered abilities, counted
                     // where they trigger.

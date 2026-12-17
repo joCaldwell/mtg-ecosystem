@@ -17,7 +17,7 @@ use mtg_contracts::{Catalog, canonical, digest, sha256};
 use mtg_core::{
     Advance, Answer, Budget, CommittedObservation, CoreInputIdentity, Game, InputProcessingCause,
     InputProcessingFact, MatchConfig, Observation, PlayerId, Prepared, QueryResult, QueryValue,
-    TraceMode,
+    TraceMode, VisibleTableEvent,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -99,7 +99,6 @@ pub struct HostState {
     /// Each seat's last published decision; a different one refills its clock.
     pub decisions: [Option<String>; 4],
     pub viewer_cursors: [u64; 4],
-    pub observation_hashes: [Option<String>; 4],
     pub outstanding: Vec<PendingCommand>,
 }
 impl Default for HostState {
@@ -110,7 +109,6 @@ impl Default for HostState {
             ready: [false; 4],
             decisions: std::array::from_fn(|_| None),
             viewer_cursors: [0; 4],
-            observation_hashes: std::array::from_fn(|_| None),
             outstanding: vec![],
         }
     }
@@ -239,7 +237,6 @@ struct WorkerRecord {
     before_host_sha256: String,
     action: Action,
     after_host: HostState,
-    publication_hashes: [Vec<String>; 4],
     execution_updates: Vec<ExecutionUpdate>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,7 +289,32 @@ type PilotedAnswer = (
     Answer,
     Option<crate::protocol::PilotPass>,
 );
-type TableEvents = [Vec<mtg_core::VisibleTableEvent>; 4];
+type TableEvents = [Vec<VisibleTableEvent>; 4];
+/// Keep a pathological resolution from growing a private queue across
+/// advances. Drop the whole animation, never a prefix. Discount only a marker paired
+/// with the following result, even across advances (at most 2,048 entries).
+#[doc(hidden)]
+pub fn buffer_table_events(mut buffers: TableEvents, suffix: TableEvents) -> Option<TableEvents> {
+    for (buffer, suffix) in buffers.iter_mut().zip(suffix) {
+        let mut events = buffer.iter().chain(&suffix).peekable();
+        let mut count = 0;
+        while let Some(event) = events.next() {
+            if matches!(event, VisibleTableEvent::Batch { .. })
+                && events
+                    .peek()
+                    .is_some_and(|next| !matches!(next, VisibleTableEvent::Batch { .. }))
+            {
+                continue;
+            }
+            count += 1;
+            if count > 1024 {
+                return None;
+            }
+        }
+        buffer.extend(suffix);
+    }
+    Some(buffers)
+}
 pub struct Worker {
     /// Live animation facts across a budget suspension. None skips an
     /// oversized sequence until the next publication. Never recovered.
@@ -447,8 +469,6 @@ fn write_canonical_host_state(host: &HostState, out: &mut Vec<u8>) -> Result<(),
     let start = out.len();
     out.extend_from_slice(br#"{"decisions":"#);
     serde_json::to_writer(&mut *out, &host.decisions).map_err(|e| e.to_string())?;
-    out.extend_from_slice(br#","observation_hashes":"#);
-    serde_json::to_writer(&mut *out, &host.observation_hashes).map_err(|e| e.to_string())?;
     out.extend_from_slice(br#","outstanding":"#);
     if host.outstanding.is_empty() {
         out.extend_from_slice(b"[]");
@@ -527,7 +547,6 @@ fn format_worker_record(
     before_host_sha256: &str,
     action: &Action,
     after_host_json: &[u8],
-    publication_hashes: &[Vec<String>; 4],
     execution_updates: &[ExecutionUpdate],
     #[cfg(debug_assertions)] after_host: &HostState,
 ) -> Result<String, String> {
@@ -559,9 +578,7 @@ fn format_worker_record(
         )
         .map_err(|e| e.to_string())?;
     }
-    out.extend_from_slice(br#"],"publication_hashes":"#);
-    serde_json::to_writer(&mut out, publication_hashes).map_err(|e| e.to_string())?;
-    write!(out, r#","worker_record_version":{VERSION}}}"#).map_err(|e| e.to_string())?;
+    write!(out, r#"],"worker_record_version":{VERSION}}}"#).map_err(|e| e.to_string())?;
     let text = String::from_utf8(out).map_err(|e| e.to_string())?;
     #[cfg(debug_assertions)]
     {
@@ -571,7 +588,6 @@ fn format_worker_record(
             before_host_sha256: before_host_sha256.to_owned(),
             action: action.clone(),
             after_host: after_host.clone(),
-            publication_hashes: publication_hashes.clone(),
             execution_updates: execution_updates.to_vec(),
         })?;
         debug_assert_eq!(text, expected);
@@ -628,28 +644,17 @@ fn publications(
             }
             after.decisions[index] = decision;
             // Exact equality with this seat's previously published observation
-            // proves identical canonical bytes, digest and safe-integer check.
-            if before.observation_hashes[index].is_some()
-                && previous.view(index) == Some(&committed)
-            {
-                #[cfg(debug_assertions)]
-                {
-                    buf.clear();
-                    committed.write_canonical(&mut buf)?;
-                    debug_assert_eq!(
-                        before.observation_hashes[index].as_deref(),
-                        Some(sha256(&buf).as_str()),
-                        "unchanged committed observation hash mismatch"
-                    );
-                }
+            // proves identical canonical bytes and safe-integer check.
+            if previous.view(index) == Some(&committed) {
                 if committed.decision.is_some() {
                     output.ready_observations[index] = Some(committed);
                 }
                 continue;
             }
             // Serialised once: the `view_replaced` wrapper and its inner
-            // canonical observation bytes share one buffer, giving both
-            // digests, the delta size comparison and lazy `latest` storage.
+            // canonical observation bytes share one buffer, checking bounds and
+            // JS-safe integers, and feeding eager delta encoding and lazy
+            // `latest` storage.
             buf.clear();
             buf.extend_from_slice(crate::views::VIEW_REPLACED_PREFIX);
             let canon_start = buf.len();
@@ -671,21 +676,15 @@ fn publications(
                     "core integer exceeds JavaScript safe range; resource pause required".into(),
                 );
             }
-            let hash = sha256(canonical_bytes);
-            if before.observation_hashes[index].as_ref() != Some(&hash) {
-                let full_hash = sha256(&buf);
-                output.rows[index].push(Encoded::from_committed(
-                    previous.view(index),
-                    &committed,
-                    &buf,
-                    &hash,
-                    full_hash,
-                    events.as_mut().map(|e| std::mem::take(&mut e[index])),
-                    lazy_seats[index],
-                )?);
-                after.observation_hashes[index] = Some(hash);
-                output.views[index] = Some(committed.clone());
-            }
+            output.rows[index].push(Encoded::from_committed(
+                previous.view(index),
+                &committed,
+                &buf,
+                canonical_bytes,
+                events.as_mut().map(|e| std::mem::take(&mut e[index])),
+                lazy_seats[index],
+            )?);
+            output.views[index] = Some(committed.clone());
             if committed.decision.is_some() {
                 output.ready_observations[index] = Some(committed);
             }
@@ -945,7 +944,8 @@ impl Worker {
                     let index = usize::from(seat);
                     let mut entries = store.latest_entries(seat)?.1;
                     entries.retain(|entry| entry.cursor.get() <= host.viewer_cursors[index]);
-                    recent.seed(index, &entries)?;
+                    let view = observe_committed(&game, seat)?;
+                    recent.seed(index, &entries, view)?;
                 }
                 let cursor = ReplayCursor {
                     game,
@@ -1033,8 +1033,8 @@ impl Worker {
                 return Err("orphan command idempotency rows".into());
             }
             // The durable resume rows are exactly the replayed latest
-            // publications; replay already proved each recorded hash after
-            // the snapshot, and rows from before it seeded the cursor.
+            // publications; this comparison is the only recovery check on the
+            // published decision and decision context.
             if store.latest_entries(seat)?
                 != (
                     cursor.host.viewer_cursors[usize::from(seat)],
@@ -1159,7 +1159,6 @@ impl Worker {
             host,
             execution_updates,
         } = candidate;
-        let publication_hashes = pubs.hashes();
         // Inside a step only the step's last record binds a digest
         // (`end_batch`); the bound below reserves its 64 hex digits.
         let state_sha256 = if self.store.batching() {
@@ -1175,7 +1174,6 @@ impl Worker {
             &self.host_sha256,
             &action,
             &after_host_json,
-            &publication_hashes,
             &execution_updates,
             #[cfg(debug_assertions)]
             &host,
@@ -1530,16 +1528,8 @@ impl Worker {
         )?;
         let (coherent, terminal) = finish_advance(&mut host, &expected_return);
         let mut pending = self.pending_events.replace(Default::default());
-        if let Some(buffers) = &mut pending {
-            for (buffer, suffix) in buffers.iter_mut().zip(events) {
-                // Keep a pathological resolution from growing a private queue
-                // across advances. Drop the whole animation, never a prefix.
-                if buffer.len() + suffix.len() > 1024 {
-                    pending = None;
-                    break;
-                }
-                buffer.extend(suffix);
-            }
+        if let Some(buffers) = pending.take() {
+            pending = buffer_table_events(buffers, events);
         }
         let suspended = matches!(expected_return, AdvanceStop::Suspended);
         // None (an animation dropped as oversized) publishes events as unknown.
@@ -1652,6 +1642,19 @@ impl Worker {
         }
         observe(&self.game, seat)
     }
+    /// Whether every seat's recorded change base equals the state's committed
+    /// view, so recovery from a snapshot at this state restores the same base.
+    fn views_match_committed(&self) -> bool {
+        (0..4u8).all(|seat| {
+            let Some(previous) = self.recent.view(usize::from(seat)) else {
+                return false;
+            };
+            observe_committed(&self.game, seat).is_ok_and(|committed| previous == &committed)
+        })
+    }
+    fn snapshot_due(&self) -> bool {
+        self.head.sequence >= self.snapshot_sequence + SNAPSHOT_RECORDS
+    }
     /// One broker step (an advance or a clock control), then every automated
     /// decision it exposes. Commits inside the step sync once, before the reply.
     pub fn step(
@@ -1665,10 +1668,12 @@ impl Worker {
         self.store.begin_batch()?;
         let result = operation(self, now).and_then(|_| self.automate());
         // The step's last record binds the digest of the state it left, and
-        // every `SNAPSHOT_RECORDS` that state's snapshot too.
-        let due = self.head.sequence >= self.snapshot_sequence + SNAPSHOT_RECORDS;
+        // every `SNAPSHOT_RECORDS` that state's snapshot too once every seat's
+        // published view matches the committed view.
+        let take_snapshot =
+            self.head.state_sha256.is_none() && self.snapshot_due() && self.views_match_committed();
         let digest = match self.head.state_sha256 {
-            None if due => self
+            None if take_snapshot => self
                 .game
                 .snapshot_with_digest()
                 .map(|(snapshot, digest)| (Some(digest), Some(snapshot))),
@@ -1678,7 +1683,7 @@ impl Worker {
         let synced = digest.and_then(|(digest, snapshot)| self.store.end_batch(digest, snapshot));
         match synced {
             Ok(Some(head)) => {
-                if due {
+                if take_snapshot {
                     self.snapshot_sequence = head.sequence;
                 }
                 self.head = head;
@@ -1727,6 +1732,8 @@ impl Worker {
         let started = Instant::now();
         // The last thing done was an autopilot answer, not yet advanced past.
         let mut piloted = false;
+        // The last thing done was an automated answer, not yet advanced past.
+        let mut automated_answered = false;
         loop {
             if self.halted {
                 return Ok(false);
@@ -1738,12 +1745,14 @@ impl Worker {
                     || started.elapsed() >= self.step_budget);
             match self.host.phase {
                 WorkerPhase::Running => {
-                    if spent && !piloted {
+                    let due = self.snapshot_due();
+                    if spent && !piloted && !(automated_answered && due) {
                         return Ok(true);
                     }
                     self.advance(Instant::now())?;
                     advances += 1;
                     piloted = false;
+                    automated_answered = false;
                     continue;
                 }
                 WorkerPhase::Waiting => {}
@@ -1782,7 +1791,9 @@ impl Worker {
             self.last_automated = Some(Instant::now());
             answered += 1;
             match accepted {
-                Ok(true) => {}
+                Ok(true) => {
+                    automated_answered = true;
+                }
                 // A storage failure halts the worker; recovery owns it.
                 Err(error) if self.halted => return Err(error),
                 // Anything else would repeat after recovery: pause instead.
@@ -2518,9 +2529,6 @@ impl ReplayCursor {
             || candidate.rule_boundary() != durable.head.boundary
         {
             return Err("operation after-state/host/hash mismatch".into());
-        }
-        if pubs.hashes() != record.publication_hashes {
-            return Err("private publication hash mismatch".into());
         }
         for update in &execution_updates {
             let expected = crate::protocol::CommandExecution {

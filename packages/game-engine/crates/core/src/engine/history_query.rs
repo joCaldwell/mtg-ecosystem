@@ -149,6 +149,10 @@ pub struct CompletedSpell {
     pub stack_id: StackId,
     pub x: Quantity,
     pub costs: CompletionCosts,
+    /// CR 702.51c, 707.10: the creatures that convoked it, or the original
+    /// of a copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub convoked_by: Vec<ObjectId>,
 }
 
 /// CR 607.2i, 702.33e: the declaration owner and the choices made from it.
@@ -234,6 +238,7 @@ impl CompletedSpell {
                 face,
                 selected: paid_identities(txn, entry),
             },
+            convoked_by: entry.convoked_by.iter().map(|row| row.object).collect(),
         })
     }
 }
@@ -529,6 +534,8 @@ pub struct HistoryContext<'a> {
     /// CR 608.2h: the member a player filter is testing.
     pub bound_player: Option<PlayerId>,
     pub event: Option<&'a HistoryId>,
+    /// CR 608.2h: the spell of the trigger's event, as its witness froze it.
+    pub event_spell: Option<ObjectId>,
     pub cast: Option<StackId>,
     pub staged_cast: Option<&'a StackInstance>,
     /// CR 400.7d, 614.12: the prospective entrant for a linked cast test.
@@ -545,6 +552,7 @@ impl HistoryContext<'_> {
             event_player: None,
             bound_player: None,
             event: None,
+            event_spell: None,
             cast: None,
             staged_cast: None,
             entrant: None,
@@ -854,6 +862,12 @@ fn validate_completion(
     let invalid = || "snapshot history completing spell movement invariant".to_owned();
     let costs = &spell.costs;
     validate_selections(txn, costs)?;
+    let mut convoked = BTreeSet::new();
+    if !spell.convoked_by.iter().all(|&object| {
+        convoked.insert(object) && resolution_triggers::valid_capture_incarnation(txn, object)
+    }) {
+        return Err(invalid());
+    }
     let matches_owner = |definition: &Definition, face: CardFace| {
         definition.oracle_id == costs.oracle_id && face == costs.face
     };
@@ -1169,6 +1183,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                     binding.role,
                                     Ref::Source
                                         | Ref::Target { .. }
+                                        | Ref::BoundVar { .. }
                                         | Ref::EventObject {
                                             role: mtg_contracts::kir::EventObjectRole::Entered
                                                 | mtg_contracts::kir::EventObjectRole::Attacked
@@ -1476,12 +1491,16 @@ fn read_history(
         }
         // CR 903.8, 903.3d: one card's casts from the command zone, keyed
         // by card like the tax, whoever cast it.
-        if *query == HistoryQuery::source_command_casts() {
-            let card = context
-                .source
-                .ok_or("command casts read without a source")?
-                .card;
-            return Ok(rules.commanders.casts_of(card));
+        for (counted, object) in [
+            (HistoryQuery::source_command_casts(), context.source),
+            (HistoryQuery::event_command_casts(), context.event_spell),
+        ] {
+            if *query == counted {
+                let card = object
+                    .ok_or("command casts read without their object")?
+                    .card;
+                return Ok(rules.commanders.casts_of(card));
+            }
         }
         if !query.command_zone_casts() {
             return Err("history game aggregate has no retained summary".into());

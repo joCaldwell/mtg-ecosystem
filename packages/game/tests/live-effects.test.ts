@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { effectsPanel, effectsPanelAfter } from '../web/src/features/live/effects-panel.ts';
 import { loadEffectMarks, loadEffectsPanel, loadCardMarks, loadRows, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveRows } from '../web/src/session/effects/table-display.ts';
-import { changeText, condition, effectMark, fallback, liveEffect, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
+import { changeText, condition, effectMark, fallback, gainedProtection, liveEffect, liveEffects, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
 // Synthetic structural samples: handles and names are placeholders, not card
 // facts. Each test pins the phrase the renderer says for one shape.
@@ -100,9 +100,18 @@ test('every effect arm is said from its structure', () => {
   assert.equal(fog.text, 'Prevent all combat damage');
   assert.equal(fog.table, true);
   assert.equal(fog.affects, 'everyone');
-  const shieldN = say(effect('prevent_damage', { kind: 'all', to_object: target('a'), remaining: '3' }));
-  assert.equal(shieldN.text, 'Prevent the next 3 damage');
+  const amount = { amount: 'var', of: { ref: 'event_amount' } } as const;
+  const gain = { do: { verb: 'gain_life', player: { player: 'is', who: { ref: 'controller', role: 'spell_controller' } }, amount } } as const;
+  assert.equal(say(effect('prevent_damage', { kind: 'combat', after: gain }, thisTurn, 1)).text, 'Prevent all combat damage. Seat 2 gains that much life');
+  const counters = { do: { verb: 'put_counters', parts: [
+    { on: { set: 'one', object: { ref: 'event_object', role: 'damaged' } }, counter: { counter: 'plus_one_plus_one' }, amount },
+  ] } } satisfies NonNullable<Arm<'prevent_damage'>['after']>;
+  const protection = { kind: 'all', to_object: target('a'), remaining: '3' } as const;
+  const shieldN = say(effect('prevent_damage', { ...protection, after: counters }));
+  assert.equal(shieldN.text, 'Prevent the next 3 damage. Put that many +1/+1 counters on it');
   assert.deepEqual(shieldN.cards, ['card-a']);
+  assert.equal(say(effect('prevent_damage', { ...protection, after: { seq: [counters, gain] } })).text, `${shieldN.text}. You gain that much life`);
+  assert.equal(say(effect('prevent_damage', { ...protection, after: { seq: [gain, { seq: [] }] } })).text, 'Prevention from Source Card');
   const byObject = say(effect('prevent_damage', { kind: 'noncombat', to_player: 1, by_object: target('b') }));
   assert.equal(byObject.text, 'Prevent all noncombat damage dealt by Bravo');
   assert.deepEqual(byObject.seats, ['seat:1']);
@@ -124,6 +133,12 @@ test('every effect arm is said from its structure', () => {
   assert.equal(some.text, 'Can’t lose the game');
   assert.equal(some.affects, 'Seat 2');
   assert.equal(say(effect('player_restriction', { players: [1], action: 'win_game' })).text, 'Can’t win the game');
+  // What one source gives the same players for the same time is one row; all players read as "Players".
+  const given = (players: number[]) => liveEffects([effect('player_restriction', { players, action: 'gain_life' }),
+    effect('player_keywords', { players, keywords: ['hexproof'] }), effect('maximum_hand_size', { players, change: 'unlimited' }, { duration: 'indefinite' })], names)
+    .map((row) => [row.text, row.affects, !!row.table]);
+  assert.deepEqual(given([0, 1, 2]), [['Players can’t gain life and have hexproof', 'everyone', true], ['Players have no maximum hand size', 'everyone', true]]);
+  assert.deepEqual(given([1]), [['Seat 2 can’t gain life and has hexproof', null, false], ['Seat 2 has no maximum hand size', null, false]]);
   assert.equal(say(effect('player_restriction', { players: [1], action: 'lose_life' })).text, 'Can’t lose life');
   assert.equal(say(effect('player_restriction', { players: [1, 2], action: { cast: { spells: [] } } })).text, 'Can’t cast spells');
   assert.equal(say(effect('player_restriction', { players: [1], action: { cast: { spells: [{ atom: 'type', kind: 'creature' }] } } })).text,
@@ -213,6 +228,7 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
   assert.equal(c({ change: 'set_power_toughness', power: '4' }), 'base power 4');
   assert.equal(c({ change: 'set_power_toughness', toughness: '4' }), 'base toughness 4');
   assert.equal(c({ change: 'set_power_toughness' }), null);
+  assert.equal(c({ change: 'switch_power_toughness' }), 'power and toughness switched');
   assert.equal(c({ change: 'add_keywords', keywords: ['protection_from_everything'] }), 'gains protection from everything');
   assert.equal(c({ change: 'add_keywords', keywords: ['flying', 'first strike', 'protection_from_red'] }), 'gains flying, first strike and protection from red');
   assert.equal(c({ change: 'add_keywords', keywords: ['flying', 'protection_from_white', 'protection_from_blue'] }), 'gains flying and protection from white and from blue');
@@ -327,6 +343,20 @@ test('review cases: next-turn durations, spent permissions and object-only preve
   const two = say(effect('continuous', { targets: [target('a'), target('b')], changes: [{ change: 'add_keywords', keywords: ['flying'] }] }));
   assert.deepEqual([two.text, two.affects], ['Gain flying', '2 permanents']);
   assert.equal(say(effect('continuous', { targets: [target('a')], changes: [{ change: 'controller', player: 0 }] })).text, 'Under your control');
+
+  // A granted keyword core does not list on a target now is said plainly; a
+  // cause only when another effect there forbids that keyword.
+  const grant = effect('continuous', { targets: [target('a'), target('b'), target('c')], changes: [{ change: 'add_keywords', keywords: ['hexproof', 'flying'] }] });
+  const forbid = effect('continuous', { targets: [target('a')], changes: [{ change: 'forbid_keywords', keywords: ['hexproof'] }] });
+  const keywords = (handle: string) => ({ a: ['flying'], b: ['hexproof', 'flying'] })[handle] ?? null;
+  assert.deepEqual([[grant], [grant, forbid]].map((all) => liveEffects(all, { ...names, keywords })[0]!).map((e) => [e.unmet, e.unmetOn]),
+    [['Alpha: no hexproof now', { 'card-a': 'No hexproof now' }], ['Alpha: no hexproof now (Source Card)', { 'card-a': 'No hexproof now (Source Card)' }]]);
+
+  // A protection the drawn face's keyword line prints is not said again; one
+  // only a sentence of it grants is gained.
+  const qualities: Parameters<typeof gainedProtection>[0] = [[{ atom: 'subtype', subtype: 'Demon' }], [{ atom: 'type', kind: 'artifact' }]];
+  assert.deepEqual(['Flying, protection from Demons and from artifacts (It can’t be blocked.)', 'Protection from Demons', 'This creature has protection from Demons.', null]
+    .map((text) => gainedProtection(qualities, text)), [null, 'protection from artifacts', 'protection from Demons and from artifacts', 'protection from Demons and from artifacts']);
 
   // A continuous effect's object is not an announced target, so a
   // condition on target slot 0 is not named from it.

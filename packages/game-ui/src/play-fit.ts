@@ -109,11 +109,9 @@ export const FIT = {
   seatSteps: 320, // below this, a seat holding a choice drops its life steps for the choice and its count
   seatNamed: 272, // below this, a full seat beside the stack peek drops its life steps so a 14-character name (about 100px) keeps its room
   seatSide: 190, // a compact cell this wide keeps total, name and menu side by side (a full chip's name room); narrower, they stack
+  seatWords: 128, // a stacked cell this wide says "Hand 7"; narrower, a glyph and the number
   seatCell: 70, // a compact cell's narrowest: total over name over chips
   seatEnd: 128, // the stack peek's slot at the band's first row's end
-  // Life controls, total, padding and menu take 172px before the keyword row.
-  seatOneKeyword: 232,
-  seatTwoKeywords: 280,
   seatGap: 6, // between seats, and the band's inset around them: one unit
   seatTop: 4, // the field's top room under the band
   overlapLimit: .3, // the least of each hand card shown before the hand scrolls

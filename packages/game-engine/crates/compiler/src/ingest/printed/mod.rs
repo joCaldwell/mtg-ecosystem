@@ -24,7 +24,7 @@ pub(in crate::ingest) struct ArchivedResult {
 #[serde(deny_unknown_fields)]
 pub(in crate::ingest) struct ArchivedLine {
     #[serde(skip)]
-    recorded_costs: std::collections::BTreeMap<usize, std::ops::Range<usize>>,
+    recorded_costs: std::collections::BTreeMap<String, std::ops::Range<usize>>,
     #[serde(skip)]
     node_starts: std::collections::BTreeMap<String, Option<usize>>,
     #[serde(skip)]

@@ -191,3 +191,21 @@ fn mana_base_sources_reversals_and_restricted_mana() {
             && g.state.rules.players[0].restricted_mana[0].color == Color::U
     );
 }
+
+/// CR 205.4g, 707.2: both the artifact and the creature copy keep snow.
+#[test]
+fn snow_permanents() {
+    let heart = record!("21d700e8-0255-418e-96a0-6fe05b3f836d");
+    let frostfang = record!("b99ada26-9a61-4175-9fb8-15a106960220");
+    let g = mtg_witness::run(
+        &[heart, frostfang, crate::permanent_copies::CLONE],
+        "0H Coldsteel Heart; 1B Ohran Frostfang; 0H Clone; 0B Grizzly Bears; 0B Island*6; libs Forest*6",
+        "play 0 pay=4,5 prio; choice; col G; settle; play 2 pay=6..=9 prio; choice; pickc 1; settle; \
+         atk 3->1; to Blockers; chk has_kw 3=deathtouch; blk -; to CombatDamage; settle_stack",
+        "tap 0=y; hand 0=1",
+    );
+    for game in [&g, &restore_snapshot(&g, &g.snapshot().unwrap())] {
+        let snow = |id| game.characteristics(game.obj(id)).unwrap().snow;
+        assert!(snow(0) && snow(2) && !snow(3));
+    }
+}

@@ -62,8 +62,7 @@ fn targets_amounts_players_destinations_groups_and_bound_x() {
             &mut BTreeMap::new(),
             &tgt(ex),
             TargetRequirement::Creature,
-            None,
-            false,
+            &TargetReads::new(Context::Spell, false),
         )
     };
     let (mut opt, mut ctrl, mut gnd) = (prog(), prog(), prog());
@@ -106,8 +105,7 @@ fn targets_amounts_players_destinations_groups_and_bound_x() {
         &mut BTreeMap::new(),
         &all,
         TargetRequirement::Permanent,
-        None,
-        false,
+        &TargetReads::new(Context::Spell, false),
     );
     assert!(code(e.unwrap_err()) == "operand:target:ref_all");
 

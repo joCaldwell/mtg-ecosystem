@@ -32,10 +32,12 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
 - **Counters.** Card badges with hover +/-; Counters panel (+1/+1, −1/−1, loyalty,
   generic, then charge, shield, stun, oil, custom); +/- keys; proliferate. Always-visible player
   counters: poison, commander damage per commander, energy, experience, rad,
-  monarch, initiative, day/night. The playtester counts commander tax from casts; live shows only the tax core locks into a stack entry. A Card marks setting
+  monarch, initiative, day/night. The playtester counts commander casts. Live shows the owner’s next tax off the stack and the locked tax on it. A Card marks setting
   hides such marks on table cards (the preview keeps them).
 - **Layout.** Seat bar at top: one black band with an uneven amber lower edge, one
-  equal chip per player (life total, counters, designations, menu), yours first then
+  equal chip per player (life total, menu, then one tag line: hand count always
+  first, cards attached to the player, the rest, and a "+N" opening the counters
+  panel for what does not fit), yours first then
   opponents in turn order; chips don't move and count waiting choices. The turn
   player's name, dot and life are amber over an amber pulse on the edge (static under
   reduced motion, paused while unseen); the shown board's chip has a thin seat-colour
@@ -50,7 +52,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   of a choice is a stack object (closing once picked unless pressed open); that list closes by
   the peek, its close button or Esc, never an outside press.
   Every open drawer pushes the board at every width: cards re-fit beside it, the hand keeps
-  its drawer-closed size (fanning tighter), and nothing is ever under the drawer. Rail holds command zone (commander; the playtester adds its tax badge) and library/graveyard/exile
+  its drawer-closed size (fanning tighter), and nothing is ever under the drawer. Rail holds command zone (commander with nonzero tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens
   a public pile in the Gallery). Creatures attacking you show as a front row on your
   board; blockers drop on them. Centred reorderable battlefield
@@ -90,7 +92,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    a library, graveyard or exile under 5 cards, in
    both clients (playtester Look, Scry, Surveil), open `CenterStage` over the
    blurred table: View table or Esc hides the stage with its draft kept, one
-   card submits from the bar, more than 3 rows pick from a menu. Core's
+   card submits from the bar, more than 3 rows (or 3 too wide) pick from a menu. Core's
    follow-up order is answered from the arrangement only on an exact candidate match. Pile browsing, searches and picks among five or more off-table
    cards open the shared `Gallery` on the stage: grown from its pile,
    eligibility only from core's decision (the playtester's from the recorded

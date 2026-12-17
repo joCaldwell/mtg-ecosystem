@@ -188,6 +188,16 @@ fn lower_clause(
         return Ok(query.compare(cmp, value));
     }
     Ok(match clause {
+        // CR 508.5, 603.4: compare the individual attack's defender at
+        // both checks of the intervening condition.
+        C::IsDefendingPlayer(test)
+            if site.event_pattern.is_some() && matches!(*test.who, ast::PlayerRef::You(_)) =>
+        {
+            Cond::Among {
+                player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                players: player(site, &format!("{path}/who"), &test.who)?,
+            }
+        }
         // CR 505.1: whose turn it is.
         C::YourTurn(_) => Cond::Among {
             player: PlayerExpr::active(),

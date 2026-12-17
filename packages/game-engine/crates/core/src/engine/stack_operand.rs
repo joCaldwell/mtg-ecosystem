@@ -100,18 +100,18 @@ pub(super) fn trigger_stack_operand<'a>(
     witness: &'a TriggerEventWitness,
 ) -> Result<StackOperand<'a>, String> {
     match (event, witness) {
-        (TriggerOccurrenceId::Cast(occurrence), TriggerEventWitness::SpellCast { cast })
-            if occurrence.cast == cast.stack_id =>
-        {
-            Ok(StackOperand {
-                id: cast.stack_id,
-                domain: TargetDomain::stack_spells(),
-                legal: true,
-                appearance: Some(cast.spell.object),
-                event_cast: Some(cast),
-                actor: Some(cast.caster),
-            })
-        }
+        (
+            TriggerOccurrenceId::Cast(CastOccurrenceId { cast: id })
+            | TriggerOccurrenceId::ManaSpent(triggers::ManaSpentOccurrenceId { cast: id, .. }),
+            TriggerEventWitness::SpellCast { cast },
+        ) if *id == cast.stack_id => Ok(StackOperand {
+            id: cast.stack_id,
+            domain: TargetDomain::stack_spells(),
+            legal: true,
+            appearance: Some(cast.spell.object),
+            event_cast: Some(cast),
+            actor: Some(cast.caster),
+        }),
         (
             TriggerOccurrenceId::Target(occurrence),
             TriggerEventWitness::BecameTarget {

@@ -69,12 +69,6 @@ pub(super) fn parse(line: &str, adventure: bool) -> Result<ParsedTypes, Failure>
             "unsupported type combination",
         ));
     }
-    if supertypes.contains("Snow") && kind != CardKind::Creature {
-        return Err(unsupported(
-            "source.type_line.supertype",
-            "snow support requires a non-mana creature",
-        ));
-    }
     if supertypes.contains("Basic") && kind != CardKind::Land {
         return Err(invalid("source.type_line", "basic requires land"));
     }

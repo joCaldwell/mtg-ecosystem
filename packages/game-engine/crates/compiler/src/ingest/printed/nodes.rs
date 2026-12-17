@@ -108,37 +108,40 @@ impl<'a> BlockNodes<'a> {
         })
     }
 
-    /// Exact cost terms must be recorded in the first physical line,
-    /// since they precede the colon (CR 602.1a).
+    /// Keep the ability path on each single-run cost and its object (CR
+    /// 602.1a). A quoted ability can begin after the block's first line.
     pub(super) fn recorded_costs(
         &self,
         first: usize,
         offset: usize,
         lines: &[Line<'_>],
-    ) -> std::collections::BTreeMap<usize, Range<usize>> {
+    ) -> std::collections::BTreeMap<String, Range<usize>> {
         self.entries
             .iter()
             .filter_map(|node| {
                 let PrintedNode::Recorded(node) = node else {
                     return None;
                 };
-                let term = node
-                    .path
-                    .strip_prefix("/costs/")
-                    .or_else(|| node.path.strip_prefix("/keywords/0/cost/"))?
-                    .parse()
+                let (ability, term) = node.path.rsplit_once("/costs/").or_else(|| {
+                    node.path
+                        .strip_prefix("/keywords/0/cost/")
+                        .map(|term| ("", term))
+                })?;
+                term.strip_suffix("/what")
+                    .unwrap_or(term)
+                    .parse::<usize>()
                     .ok()?;
                 let [TokenRun([line, start, end])] = node.span.as_slice() else {
                     return None;
                 };
-                if *line as usize != first
+                if (ability.is_empty() && *line as usize != first)
                     || node.folds.as_ref().is_some_and(|folds| !folds.is_empty())
                 {
                     return None;
                 }
-                let tokens = &lines[first].tokens;
+                let tokens = &lines[*line as usize].tokens;
                 Some((
-                    term,
+                    node.path.clone(),
                     (tokens[*start as usize].n[0] as usize - offset)
                         ..(tokens[*end as usize - 1].n[1] as usize - offset),
                 ))

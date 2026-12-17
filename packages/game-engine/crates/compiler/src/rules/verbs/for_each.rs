@@ -74,18 +74,20 @@ pub(super) fn lower(
             });
         }
         // CR 608.2e-f, 608.2h: group by last controller. Each player
-        // creates one lot per matching permanent, all in one token event.
+        // creates one lot per matching permanent, all in one token event,
+        // or draws that many times as many cards in turn order (CR 121.2c).
         return member_loop(cx, &path, PlayerExpr::EachPlayer, |cx, var| {
             let mut instruction = lower_step(cx, body)?;
-            let Instruction::Kernel {
-                node:
-                    kir::Node::Do(Verb::CreateTokens {
-                        controller, parts, ..
-                    }),
-                ..
-            } = &mut instruction
-            else {
-                return Err(step("for_each", "member_reference"));
+            let Instruction::Kernel { node, .. } = &mut instruction;
+            let (controller, counts) = match node {
+                kir::Node::Do(Verb::CreateTokens {
+                    controller, parts, ..
+                }) => {
+                    let counts = parts.iter_mut().map(|part| &mut part.count).collect();
+                    (controller, counts)
+                }
+                kir::Node::Do(Verb::Draw { player, amount }) => (player, vec![amount]),
+                _ => return Err(step("for_each", "member_reference")),
             };
             if !matches!(controller, PlayerExpr::ControllerOf {object: Ref::BoundVar {id}} if *id == var)
             {
@@ -94,9 +96,9 @@ pub(super) fn lower(
             *controller = PlayerExpr::Is {
                 who: Ref::BoundVar { id: var },
             };
-            let size = card_result::destroyed_by_controller(cx, &each.filter, controller.clone())?;
-            for part in parts {
-                scale(&mut part.count, &size).ok_or_else(|| step("for_each", "member_quantity"))?;
+            let size = card_result::last_controlled_count(cx, &each.filter, controller.clone())?;
+            for count in counts {
+                scale(count, &size).ok_or_else(|| step("for_each", "member_quantity"))?;
             }
             Ok(instruction)
         });

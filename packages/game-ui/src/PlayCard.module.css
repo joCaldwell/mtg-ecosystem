@@ -252,17 +252,22 @@
 /* Above the power/toughness line, so the two never meet at any card size. */
 .badges[data-above] { inset-block-end: calc(var(--game-h) * .039 + max(var(--game-h) * .066, 1.125rem) + .1875rem); }
 /* Tapped, the card is wide: the column sits low on the left, beside the
-   power/toughness in the lower-right. */
-.slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); max-inline-size: calc(var(--game-h) - 3.25rem); }
+   power/toughness in the lower-right. Where a lane of creatures overlaps, the
+   next card's column would cover that, so each sits above its line instead. */
+[data-overlap]:has(> .slot > .stats) > .slot[data-tapped] { --game-badge-lift: calc(var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem); }
+.slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-badge-lift, .25rem)); max-inline-size: calc(var(--game-h) - 3.25rem); }
 .slot[data-size='tucked'] > .badges { display: none; }
 /* On a card's art the column grows up from the art's lower-left corner,
    clear of the type line and text box; a text-only face keeps it low. */
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges,
 .card:not([data-text]) > .badges { inset-block-end: calc(var(--game-h) * .45); }
-/* The column ends under the card's top: what does not fit folds into "⋯N"
-   (PlayCardView), the count and power/toughness never. */
-.slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - .25rem); }
-.slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .5rem - var(--game-token-room, 0px)); }
+/* The column ends under the printed name bar, whose foot is 12% down the
+   card: what does not fit folds into "⋯N" (PlayCardView), the count, the
+   decision's marks and power/toughness never. */
+.slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .43 - .125rem); }
+/* A banner's name is at its foot, so its column has the height above. */
+.slot[data-size='banner']:not([data-tapped]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - .25rem); }
+.slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .25rem - var(--game-badge-lift, .25rem) - var(--game-token-room, 0px)); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
    there. Tapped, that foot is the rotated face's right edge. */
@@ -293,7 +298,7 @@
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .badges) .text { padding-block-end: calc(var(--game-h) * .03 + var(--game-badge-row)); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> .badges[data-above]) .text { padding-block-end: calc(var(--game-stats-top) + var(--game-badge-row)); }
 .slot[data-tapped]:not([data-size='mini']):has(> .card[data-text]):has(> :is(.badges, .stats)) .text {
-  padding-inline-end: max(var(--game-badge-row) + .25rem, var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
+  padding-inline-end: max(var(--game-badge-row) + var(--game-badge-lift, .25rem), var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
 }
 /* The current power/toughness stands in for the printed one, as it covers
    the printed box on a card's art. */
@@ -329,12 +334,34 @@
 .badges .mark, .badges > [data-effect-mark] { min-block-size: 1.6em; }
 .badges .badge { min-block-size: 1.8em; }
 .badges .badgeBody, .badges .mark .badgeBody { padding: .25em .6em; }
+/* The card a mark names ("Blocks Yuma") shows whole or, where the card is too
+   narrow for the mark's letters, not at all: the title has it. The width comes
+   from the letter count, so nothing is measured; in an overlapping lane the
+   room ends at the next card. */
+.badges { --game-mark-room: min(var(--game-w) - .5rem, var(--game-w) + var(--game-lane-shift, 0px)); }
+.slot[data-tapped] > .badges { --game-mark-room: min(var(--game-h) - 3.25rem, var(--game-h) + var(--game-lane-wide, 0px)); }
+.badgeNamed {
+  display: inline-block;
+  max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - 2.1em) * 9999, 100vw);
+  overflow-x: clip;
+}
 .badges .badgeIcon { font-size: 1.15em; }
 .badges > [data-effect-mark] { padding: .15em .4em; }
 .badges .count { padding: .15em .5em; }
-/* In the command zone the marks sit under the card. */
-.slot[data-size='mini']:has(> .badges) { margin-block-end: 1.75rem; }
-.slot[data-size='mini'] > .badges { inset-block-end: auto; inset-block-start: calc(100% + .3125rem); inset-inline: 0; align-items: center; max-inline-size: none; }
+/* In the command zone the marks lie over the card's foot, so one coming or
+   going moves nothing. A card covered by the next, such as a partner, has only
+   its name to show: its marks stand beside that, as icon and value. */
+.slot[data-size='mini'] > .badges { inset-inline: 0; align-items: center; max-inline-size: none; }
+.slot[data-size='mini']:has(> .badges) .textStats { display: none; }
+/* On a small card it hangs into the gap below, clear of a long name. The cost
+   it would cut is hidden in place: the rail's card size is measured from it. */
+@media (max-width: 80rem) {
+  .slot[data-size='mini'] > .badges { inset-block-end: -.375rem; }
+  .slot[data-size='mini']:has(> .badges) .textCost { visibility: hidden; }
+}
+/* Beside the card, but never past the 9.375rem rail's edge with two digits. */
+.slot[data-size='mini']:not(:last-child) > .badges { inset: 0 auto auto min(100% - .25rem, 50% + 2rem); }
+.slot[data-size='mini']:not(:last-child) > .badges .badgeIcon + .badgeShort { display: none; }
 /* The card's counters: one button that opens the counter panel. */
 .counters {
   display: flex;
@@ -418,7 +445,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .badge[data-seat] .badgeShort { color: var(--game-seat); }
 .badgeBody { display: inline-flex; align-items: baseline; gap: .25rem; padding: .1875rem .5rem; }
 .badgeIcon { font-size: .875rem; flex: none; align-self: center; }
-.badgeShort { font-weight: 600; color: var(--game-soft); }
+.badgeShort { font-weight: 600; color: var(--game-soft); white-space: nowrap; }
 .badge[data-tone='loyalty'] .badgeShort { color: #333; }
 .step {
   display: none;
@@ -594,7 +621,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot:not([data-size='mini']):has(> [data-play-amount]) > .badges { inset-block-end: calc(var(--game-amount-at) + var(--game-amount-h) + .1875rem); }
 .slot:not([data-tapped], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
   inset-block-end: max(var(--game-h) * .45, var(--game-amount-at) + var(--game-amount-h) + .1875rem);
-  max-block-size: calc(min(var(--game-h) * .55, var(--game-h) - var(--game-amount-at) - var(--game-amount-h) - .1875rem) - .25rem);
+  max-block-size: calc(min(var(--game-h) * .43, var(--game-h) * .88 - var(--game-amount-at) - var(--game-amount-h) - .1875rem) - .125rem);
 }
 .slot[data-tapped]:not([data-edge], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
   max-block-size: calc((var(--game-h) + var(--game-w)) / 2 - var(--game-amount-at) - var(--game-amount-h) - .4375rem - var(--game-token-room, 0px));

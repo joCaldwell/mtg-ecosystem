@@ -329,7 +329,7 @@ impl Walk<'_, '_, '_> {
                     Some(facts) => Some(triggers::holds(
                         filter,
                         Some(&self.txn.frozen_event_fact(facts)),
-                        read.controller,
+                        read.controller.into(),
                         facts.object,
                         &identity,
                     )),
@@ -775,7 +775,7 @@ impl Walk<'_, '_, '_> {
                     Resolved::Present(filter) => Some(triggers::holds(
                         &filter,
                         Some(&txn.frozen_event_fact(&facts)),
-                        read.controller,
+                        read.controller.into(),
                         facts.object,
                         &|r: &Ref| (*r == Ref::Source).then_some(read.source),
                     )),
@@ -1164,7 +1164,12 @@ impl Walk<'_, '_, '_> {
         }
         let rest = Pred(rest);
         let source = self.source();
-        let identity = |r: &Ref| (*r == Ref::Source).then_some(source).flatten();
+        let identity = |r: &Ref| match r {
+            Ref::Source => source,
+            // CR 301.5a: a battlefield rule names the current host only.
+            Ref::AttachedTo => txn.current(source?).ok()?.attached_to?.object(),
+            _ => None,
+        };
         Ok(txn
             .state
             .rules
@@ -1178,7 +1183,15 @@ impl Walk<'_, '_, '_> {
             })
             .filter(|o| controller.is_none_or(|c| o.controller == c))
             .filter(|o| hosts.iter().all(|host| o.is_attached_to(*host)))
-            .filter(|o| triggers::holds(&rest, Some(&txn.object_facts(o)), you, o.id, &identity))
+            .filter(|o| {
+                triggers::holds(
+                    &rest,
+                    Some(&txn.object_facts(o)),
+                    you.into(),
+                    o.id,
+                    &identity,
+                )
+            })
             .map(|o| o.id)
             .collect())
     }

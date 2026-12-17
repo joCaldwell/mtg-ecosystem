@@ -1,7 +1,9 @@
 /* A folded turn shows whole prints. */
-.strip { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.strip { display: flex; align-items: center; gap: 4px; min-width: 0; min-block-size: 1.5rem; overflow: hidden; white-space: nowrap; }
+/* A print is narrower than its box, so a full strip narrows the boxes and keeps its "+12" whole. */
 .thumb {
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: 1.25rem;
   inline-size: 2rem;
   block-size: 1.5rem;
   border-radius: 4px;
@@ -29,6 +31,21 @@
   font-weight: 600;
   line-height: 1;
 }
+/* The same pill in a line: the cards past a long list's first few, or the
+   lines past a long block's, opened in place. */
+button.more {
+  display: inline-grid;
+  min-block-size: 0;
+  block-size: var(--game-panel-chip);
+  margin-block-start: calc((var(--game-panel-line) - var(--game-panel-chip)) / 2);
+  border: 0;
+  font-family: inherit;
+  vertical-align: top;
+  cursor: pointer;
+}
+button.more:hover { background: rgb(255 255 255 / .13); color: var(--game-text); }
+button.more:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
+.shown:focus { outline: none; }
 /* A chip with the brackets and stops beside it, on one line; a long name
    shrinks the chip to its ellipsis rather than overflow the line. */
 .keep { display: inline-flex; max-inline-size: 100%; vertical-align: top; white-space: nowrap; }

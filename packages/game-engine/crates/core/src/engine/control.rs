@@ -96,8 +96,25 @@ fn reconcile_controllers(txn: &mut RulesTxn) -> Result<(), String> {
         .into_iter()
         .filter_map(|(o, gone)| gone.then_some(o))
         .collect();
+    // CR 506.4c-d: losing the planeswalker type ends only the attack
+    // destination, even if that permanent is also blocking. Regaining the
+    // type later in combat does not restore the destination.
+    let mut lost_destinations = Vec::new();
+    for (index, attack) in txn.state.rules.combat.iter().enumerate() {
+        if !attack.defender_removed
+            && let Some(id) = attack.planeswalker
+            && !txn
+                .structural_characteristics(id)?
+                .has_type(CardKind::Planeswalker)
+        {
+            lost_destinations.push(index);
+        }
+    }
+    for index in lost_destinations {
+        txn.rules_mut().combat[index].defender_removed = true;
+    }
     for object in gone {
-        txn.remove_from_combat(object);
+        combat::remove_creature_from_combat(txn, object);
     }
     Ok(())
 }
@@ -173,7 +190,7 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
         txn.exile_without_controller(object, authority.clone())?;
     }
     for fact in prior {
-        txn.retain_source_facts(&fact);
+        txn.retain_source_facts(&fact, true);
     }
     Ok(true)
 }

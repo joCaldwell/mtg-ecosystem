@@ -130,7 +130,7 @@ pub enum Frame {
     },
     ChosenObjectCost {
         cast: Casting,
-        selected: Vec<ObjectId>,
+        counter_source: Option<ObjectId>,
     },
     ResolutionPayment {
         frame: Resolving,

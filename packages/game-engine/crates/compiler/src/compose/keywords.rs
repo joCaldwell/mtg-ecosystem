@@ -46,6 +46,11 @@ pub(super) fn unproved_form(keyword: &ast::KeywordInstance) -> Option<String> {
         .as_deref()
         .is_some_and(|cost| cost.iter().any(|part| !matches!(part, ast::Cost::Mana(_))));
     match keyword.keyword.as_str() {
+        "protection" => keyword.from.as_deref().and_then(|from| {
+            protection(from)
+                .err()
+                .map(|why| format!("keyword:protection:{why}"))
+        }),
         "flashback" if nonmana => Some("keyword:flashback:compound-graveyard-cast-payment".into()),
         "madness" if nonmana => Some("keyword:madness:nonmana-cost".into()),
         "miracle" if nonmana => Some("keyword:miracle:nonmana-cost".into()),
@@ -90,9 +95,19 @@ pub(super) fn exiles_linked(keyword: &ast::KeywordInstance) -> bool {
 }
 
 /// The static ability a triggered keyword defines beside its [`triggered`]
-/// row: ravenous's entry counters, hideaway's look grant.
+/// row, once per instance (CR 702.43b, 702.58b).
 pub(super) fn triggered_static(keyword: &ast::KeywordInstance) -> Option<StaticAbility> {
     match keyword.keyword.as_str() {
+        // CR 702.43a, 702.58a: this permanent enters with N +1/+1 counters.
+        "modular" | "graft" => Some(StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: kir::StaticEffect::EntersWithCounters {
+                affects: kir::Scope::Source,
+                kind: kir::CounterKind::PlusOnePlusOne,
+                amount: Amount::fixed(i64::from(amount(keyword)?)),
+                condition: None,
+            },
+        }),
         "ravenous" => Some(ravenous()),
         // CR 702.75a: "The player who controls the permanent that exiled
         // this card may look at this card in the exile zone."
@@ -399,6 +414,7 @@ const NAMED: &[&str] = &[
     "aftermath",
     "rebound",
     "madness",
+    "umbra armor",
     "miracle",
     "jump-start",
     "undaunted",
@@ -426,6 +442,9 @@ const NAMED: &[&str] = &[
     "afterlife",
     "persist",
     "undying",
+    "graft",
+    "fabricate",
+    "modular",
     "soulshift",
     "exalted",
     "myriad",
@@ -562,7 +581,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         "partner with" => &["pairedWith"],
         "suspend" => &["amount", "cost"],
         "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator"
-        | "hideaway" => &["amount"],
+        | "hideaway" | "graft" | "fabricate" | "modular" => &["amount"],
         _ => &[],
     };
     let present = parameters(keyword);
@@ -576,15 +595,8 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     if keyword.amount.is_some() && amount(keyword).is_none() {
         return Err(gap(format!("keyword:{name}:amount")));
     }
-    if keyword.from.as_deref().is_some_and(|from| {
-        from.iter().any(|scope| {
-            !matches!(
-                scope,
-                ast::ProtectionScope::Color(_) | ast::ProtectionScope::AllColors(_)
-            )
-        })
-    }) {
-        return Err(gap("keyword:protection:quality".into()));
+    if let Some(from) = &keyword.from {
+        protection(from).map_err(|why| gap(format!("keyword:protection:{why}")))?;
     }
     Ok(())
 }
@@ -599,27 +611,11 @@ fn amount(keyword: &ast::KeywordInstance) -> Option<u32> {
 }
 
 pub(super) fn lower(
-    kind: CardKind,
-    keywords: &[ast::KeywordInstance],
-    text: &str,
-) -> Result<Vec<KeywordAbility>, Failure> {
-    lower_with_protection_text(kind, keywords, Some(text))
-}
-
-/// Companion evergreen/protection/landwalk keywords sharing a triggered-keyword
-/// line; `triggered_printed` validates the entire line's token spelling.
-pub(super) fn lower_triggered_companion(
-    kind: CardKind,
-    keywords: &[ast::KeywordInstance],
-) -> Result<Vec<KeywordAbility>, Failure> {
-    lower_with_protection_text(kind, keywords, None)
-}
-
-fn lower_with_protection_text(
-    kind: CardKind,
+    definition: &mut Definition,
     keywords: &[ast::KeywordInstance],
     protection_text: Option<&str>,
-) -> Result<Vec<KeywordAbility>, Failure> {
+) -> Result<(), Failure> {
+    let kind = definition.characteristics.kind;
     if keywords.is_empty() {
         return Err(unsupported("abilities.keywords", "empty keyword block"));
     }
@@ -642,7 +638,23 @@ fn lower_with_protection_text(
                     format!("keyword:{}:parameters", keyword.keyword),
                 ));
             }
-            lowered.extend(fixed_color_protection(kind, from, protection_text)?);
+            let gap = |why: &str| unsupported("keyword", format!("keyword:protection:{why}"));
+            if kind != CardKind::Creature {
+                return Err(gap("source"));
+            }
+            let p = protection(from).map_err(|why| gap(&why))?;
+            if let Some(text) = protection_text {
+                let text = text.to_lowercase();
+                let clause = p.phrase().to_lowercase();
+                if text != clause && !text.ends_with(&format!(", {clause}")) {
+                    return Err(gap("printed_quality"));
+                }
+            }
+            if p.dynamic.is_some() {
+                return Err(gap("static-grant-only"));
+            }
+            definition.protection_qualities.extend(p.qualities);
+            lowered.extend(p.keywords);
         } else {
             let ability = TABLE
                 .iter()
@@ -654,82 +666,12 @@ fn lower_with_protection_text(
             lowered.push(ability);
         }
     }
-    Ok(lowered)
+    definition.keywords.extend(lowered);
+    Ok(())
 }
 
-/// The printed colors of a protection list, when it names only colors.
-fn protection_colors(from: &[ast::ProtectionScope]) -> Option<Vec<&'static str>> {
-    from.iter()
-        .map(|scope| match scope {
-            ast::ProtectionScope::Color(scope) => Some(scope.color.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// CR 702.16a, 702.16h: the independent fixed-colour protection qualities
-/// of a static or resolving grant ([`mtg_contracts::kir::Change::ColorProtection`]).
-pub(crate) fn fixed_color_grant(from: &[ast::ProtectionScope]) -> Result<Vec<Color>, String> {
-    use ast::ProtectionScope as P;
-    use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
-    let keywords = if matches!(from, [P::AllColors(_)]) {
-        KEYWORDS.to_vec()
-    } else {
-        let mut keywords = Vec::new();
-        for scope in from {
-            let P::Color(color) = scope else {
-                return Err(variant(scope));
-            };
-            let keyword = keyword_for_name(color.color.as_str()).ok_or("color")?;
-            if keywords.contains(&keyword) {
-                return Err("repeated".into());
-            }
-            keywords.push(keyword);
-        }
-        keywords
-    };
-    Ok(keywords
-        .iter()
-        .filter_map(|k| k.fixed_protection_color())
-        .collect())
-}
-
-// CR 702.16a,g,h: each printed color is an independent protection ability.
-pub(crate) fn fixed_color_protection(
-    kind: CardKind,
-    from: &[ast::ProtectionScope],
-    text: Option<&str>,
-) -> Result<Vec<KeywordAbility>, Failure> {
-    use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
-    let gap = |detail| unsupported("keyword", format!("keyword:protection:{detail}"));
-    if kind != CardKind::Creature {
-        return Err(gap("source"));
-    }
-    let colors = protection_colors(from);
-    let (phrase, abilities) = match (from, colors.as_deref()) {
-        ([ast::ProtectionScope::AllColors(_)], _) => ("each color".to_owned(), KEYWORDS.to_vec()),
-        (_, Some([color])) => (
-            (*color).to_owned(),
-            vec![keyword_for_name(color).ok_or_else(|| gap("color"))?],
-        ),
-        (_, Some([color, other])) if color != other => (
-            format!("{color} and from {other}"),
-            vec![
-                keyword_for_name(color).ok_or_else(|| gap("color"))?,
-                keyword_for_name(other).ok_or_else(|| gap("color"))?,
-            ],
-        ),
-        _ => return Err(gap("quality_list")),
-    };
-    if let Some(text) = text {
-        let text = text.to_ascii_lowercase();
-        let clause = format!("protection from {phrase}");
-        if text != clause && !text.ends_with(&format!(", {clause}")) {
-            return Err(gap("printed_quality"));
-        }
-    }
-    Ok(abilities)
-}
+mod protection;
+pub(crate) use protection::protection;
 
 /// The source's keyword list (Scryfall `keywords`) and the lowered intrinsic
 /// keywords must name the same evergreen keywords. A source that lists Flash
@@ -738,16 +680,21 @@ pub(crate) fn fixed_color_protection(
 pub(super) fn printed(
     source: &crate::ingest::Source,
     lowered: &[KeywordAbility],
+    has_qualities: bool,
 ) -> Result<(), Failure> {
-    check_printed(source, lowered, |_| false)
+    check_printed(source, lowered, has_qualities, |_| false)
 }
 
 pub(super) fn printed_with_grants(
     source: &crate::ingest::Source,
     definition: &Definition,
 ) -> Result<(), Failure> {
-    check_printed(source, &definition.keywords, |ability| {
-        matches!(
+    check_printed(
+        source,
+        &definition.keywords,
+        !definition.protection_qualities.is_empty(),
+        |ability| {
+            matches!(
             definition.characteristics.kind,
             CardKind::Instant | CardKind::Sorcery
         ) && definition
@@ -755,16 +702,20 @@ pub(super) fn printed_with_grants(
             .flat_map(|program| &program.instructions)
             .any(|instruction| {
                 matches!(instruction.verb(), Some(kir::Verb::Continuous { changes, .. })
-                    if changes.iter().any(|change| change.grants_keywords()
-                        && change.possible_keywords().contains(ability)))
+                    if changes.iter().any(|change| match ability {
+                        Some(k) => change.grants_keywords() && change.possible_keywords().contains(k),
+                        None => matches!(change, kir::Change::ColorProtection { .. } | kir::Change::QualityProtection { .. }),
+                    }))
             })
-    })
+        },
+    )
 }
 
 fn check_printed(
     source: &crate::ingest::Source,
     lowered: &[KeywordAbility],
-    also_granted: impl Fn(&KeywordAbility) -> bool,
+    has_qualities: bool,
+    also_granted: impl Fn(Option<&KeywordAbility>) -> bool,
 ) -> Result<(), Failure> {
     let mismatch = || unsupported("source.keywords", "keyword list differs from the AST");
     // An absent list cannot witness the AST's keywords; an empty one can.
@@ -782,13 +733,13 @@ fn check_printed(
         // A spell's metadata can index a combat keyword its effect grants
         // (CR 113.10a, 611.2c). The exact lowered grant accounts for this
         // extra tag. A missing intrinsic keyword still fails the test.
-        if observed && also_granted(ability) {
+        if observed && also_granted(Some(ability)) {
             continue;
         }
         return Err(mismatch());
     }
-    if listed.contains("protection") != lowered.iter().any(|k| k.fixed_protection_color().is_some())
-    {
+    let intrinsic = has_qualities || lowered.iter().any(|k| k.is_color_protection());
+    if listed.contains("protection") != intrinsic && (intrinsic || !also_granted(None)) {
         return Err(mismatch());
     }
     // Scryfall lists both "Landwalk" and the exact "[type]walk" keyword.
@@ -1088,6 +1039,12 @@ fn equip_spelling(keyword: &ast::KeywordInstance) -> Result<(String, PermanentFi
     let reject = || unsupported("keyword", "keyword:equip:qualification");
     let (phrase, atom) = match keyword.filter.as_deref() {
         None => ("Equip".into(), None),
+        Some(filter) if present_fields(filter) == ["commander"] => (
+            "Equip commander".into(),
+            Some(kir::Atom::CommanderOf {
+                player: kir::PlayerExpr::EachPlayer,
+            }),
+        ),
         Some(filter)
             if present_fields(filter) == ["types", "supertypes"]
                 && strings(&filter.supertypes) == ["legendary"]
@@ -1771,7 +1728,7 @@ pub(super) fn mode_cost_instance(
                 .is_some_and(|text| text.starts_with(action))
                 || !line
                     .recorded_costs
-                    .get(&0)
+                    .get("/keywords/0/cost/0")
                     .is_some_and(|span| span.start == prefix.len() && Some(span.end) == end)
             {
                 return Err(unsupported(path, "keyword:mode-cost:printed"));
@@ -1973,7 +1930,8 @@ fn enchant_restriction(
     {
         return Err(reject("filter:cls"));
     }
-    crate::operands::lower_target_filter(f, None, false).map_err(|_| reject("filter"))
+    crate::operands::lower_target_filter(f, &TargetReads::new(Context::Spell, false))
+        .map_err(|_| reject("filter"))
 }
 
 /// The printed keyword form of a permanent enchant restriction, as the
@@ -2129,6 +2087,9 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("afterlife", true),
     ("persist", false),
     ("undying", false),
+    ("graft", true),
+    ("fabricate", true),
+    ("modular", true),
     ("soulshift", true),
     ("exalted", false),
     ("dethrone", false),
@@ -2294,7 +2255,7 @@ fn consume_separator(tokens: &[LineToken]) -> Option<&[LineToken]> {
     }
 }
 
-/// Consume one two-color protection separator matching `parseProtectionScopes`
+/// Consume one repeated protection separator matching `parseProtectionScopes`
 /// (`packages/oracle-parser/src/parser/keywords.ts:248-252`): `, from`,
 /// `, and from`, or `and from`.
 fn consume_protection_separator(tokens: &[LineToken]) -> Option<&[LineToken]> {
@@ -2363,25 +2324,17 @@ fn consume_keyword<'a>(
         if keyword.keyword != "protection" {
             return None;
         }
-        use mtg_contracts::fixed_color_protection::keyword_for_name;
-        let rest = consume_words(tokens, &["protection", "from"])?;
-        return match (from.as_slice(), protection_colors(from).as_deref()) {
-            ([ast::ProtectionScope::AllColors(_)], _) => consume_words(rest, &["each", "color"])
-                .or_else(|| consume_words(rest, &["all", "colors"])),
-            (_, Some([color])) if keyword_for_name(color).is_some() => {
-                consume_word(rest, &color.to_ascii_lowercase())
+        let p = protection(from).ok()?;
+        let mut rest = consume_words(tokens, &["protection", "from"])?;
+        for (i, name) in p.names.iter().enumerate() {
+            if i > 0 {
+                rest = consume_protection_separator(rest)?;
             }
-            (_, Some([color, other]))
-                if color != other
-                    && keyword_for_name(color).is_some()
-                    && keyword_for_name(other).is_some() =>
-            {
-                let rest = consume_word(rest, &color.to_ascii_lowercase())?;
-                let rest = consume_protection_separator(rest)?;
-                consume_word(rest, &other.to_ascii_lowercase())
+            for word in name.to_lowercase().split_whitespace() {
+                rest = consume_word(rest, word)?;
             }
-            _ => None,
-        };
+        }
+        return Some(rest);
     }
     let (name, _) = TABLE.iter().find(|(name, _)| *name == keyword.keyword)?;
     let mut rest = tokens;
@@ -2770,9 +2723,8 @@ pub(super) fn granted(
                 spelling,
             )
         }
-        // CR 702.79a, 702.93a: only a printed persist or undying lowers; a
-        // grant stays refused.
-        "persist" | "undying" => {
+        // Only printed instances lower, never a grant.
+        "persist" | "undying" | "graft" | "fabricate" | "modular" => {
             return Err(unsupported(
                 "keyword",
                 format!("keyword:{}:granted", keyword.keyword),
@@ -3421,6 +3373,113 @@ pub(super) fn triggered(
                         attacking: None,
                     },
                 }),
+                block,
+            ));
+            EventPattern::Dies {
+                object: Pred::source(),
+            }
+        }
+        // CR 702.58a, 603.4: check the source at both trigger and resolution.
+        // CR 122.5 separately requires both endpoints to still be present.
+        "graft" if permanent => {
+            intervening = Some(kir::Cond::Compare {
+                left: Amount::CountersOn {
+                    object: Ref::Source,
+                    counter: Some(kir::CounterKind::PlusOnePlusOne),
+                },
+                cmp: kir::Cmp::AtLeast,
+                right: Amount::fixed(1),
+            });
+            program.instructions.push(kernel(
+                control::optional(
+                    PlayerExpr::you(Context::Triggered),
+                    Box::new(Node::Do(Verb::TransferCounters {
+                        from: Ref::Source,
+                        to: SetExpr::One {
+                            object: Ref::EventObject {
+                                role: kir::EventObjectRole::Entered,
+                            },
+                        },
+                        counter: kir::CounterSelection::Named(kir::CounterKind::PlusOnePlusOne),
+                        amount: Amount::fixed(1),
+                    })),
+                )?,
+                block,
+            ));
+            EventPattern::Enters {
+                from: None,
+                created: false,
+                object: Pred(vec![
+                    Atom::Type {
+                        kind: CardKind::Creature,
+                    },
+                    Atom::IsNot {
+                        object: Ref::Source,
+                    },
+                ]),
+            }
+        }
+        // CR 702.123a-b: each instance has its own decision and fallback.
+        "fabricate" if permanent => {
+            let count = Amount::fixed(i64::from(n));
+            let controller = PlayerExpr::you(Context::Triggered);
+            let counters = Node::Do(Verb::put_counters(
+                this,
+                kir::CounterKind::PlusOnePlusOne,
+                count.clone(),
+            ));
+            let tokens = Node::Do(Verb::CreateTokens {
+                controller: controller.clone(),
+                parts: vec![kir::TokenPart {
+                    count,
+                    token: kir::TokenSpec::Recipe(TokenRecipe {
+                        additional_types: vec![CardKind::Artifact],
+                        ..TokenRecipe::creature(
+                            vec![],
+                            vec!["Servo".into()],
+                            Quantity::from(1),
+                            Quantity::from(1),
+                        )
+                    }),
+                }],
+                tapped: false,
+                attacking: None,
+            });
+            program.instructions.push(kernel(
+                control::optional_or(controller, counters, tokens)?,
+                block,
+            ));
+            EventPattern::self_enters()
+        }
+        // CR 702.43a, 608.2h: measure the departed battlefield incarnation.
+        "modular" if permanent => {
+            program.targets.push(
+                TargetSpec::new(0, "artifact-creature", TargetDomain::BattlefieldPermanent)
+                    .with_filter(
+                        PermanentFilter {
+                            predicate: Some(Pred(vec![Atom::Type {
+                                kind: CardKind::Artifact,
+                            }])),
+                            ..PermanentFilter::any()
+                        }
+                        .with_types([CardKind::Creature]),
+                    ),
+            );
+            let count = Amount::CountersOn {
+                object: Ref::EventObject {
+                    role: kir::EventObjectRole::Died,
+                },
+                counter: Some(kir::CounterKind::PlusOnePlusOne),
+            };
+            program.instructions.push(kernel(
+                control::optional(
+                    PlayerExpr::you(Context::Triggered),
+                    Box::new(Node::Do(Verb::put_counters(
+                        SetExpr::target(0),
+                        kir::CounterKind::PlusOnePlusOne,
+                        count,
+                    ))),
+                )?,
                 block,
             ));
             EventPattern::Dies {

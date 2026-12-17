@@ -79,7 +79,7 @@ fn counter_cost_replacements_bloodletter_quill_and_requiting_hex() {
     let druid = g.obj(0);
     exec(
         &mut g,
-        "mana 0; req; chk reason=0:Priority; chk tap 0=y; act 0; req; chk reason=0:Priority; chk tap 0=y",
+        "mana 0; req; chk reason=0:Priority; chk tap 0=y; chk can_act 0=Put a −1/−1 counter on this: Untap=-; act 0; req; chk reason=0:Priority; chk tap 0=y",
     );
     assert!(
         g.state.rules.stack.last().unwrap().paid.is_some()

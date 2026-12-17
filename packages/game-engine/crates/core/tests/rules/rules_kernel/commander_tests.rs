@@ -23,7 +23,9 @@ fn command_casts_charge_exact_tax_failed_cast_reverses_and_forgeries_reject() {
     );
 
     g.play_spell(0).pay(&[1]).to_priority();
-    assert_eq!(tax(&g, 0, 0), q(2));
+    for seat in 0..4 {
+        assert_eq!(g.observe_seat(seat).view.commanders[0].next_tax, q(2));
+    }
     pass_round(&mut g);
     Driver::pass(&mut g);
     let cmdr = g.obj(0);

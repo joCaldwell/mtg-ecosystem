@@ -12,6 +12,7 @@ mod counters;
 mod damage;
 mod destroy;
 mod evaluated;
+mod keyword_action;
 mod library;
 mod mana;
 mod modify;
@@ -21,7 +22,9 @@ mod play;
 mod player;
 mod reads;
 mod tap;
+mod target;
 mod tokens;
+mod union;
 pub(crate) use counters::counter_capabilities;
 pub(crate) use mana::{
     check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
@@ -29,8 +32,12 @@ pub(crate) use mana::{
 };
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
 pub use reads::{CostRead, EventReads, cost_reads, event_reads, reads_event_subject};
+pub use target::target_filter_keyword;
+use target::{BoundReads, battlefield_target_atom, target_bound};
+pub(super) use target::{TargetSite, audit_target_predicate};
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
+use union::union_shape;
 
 // ---------------------------------------------------------------------------
 // Checking
@@ -71,7 +78,8 @@ pub struct Env<'a> {
     /// [`crate::ActivationWindow::only_in_combat`]).
     pub in_combat: bool,
     /// CR 607.2d: the source's "as this enters, choose a creature type"
-    /// answer is linked to this program, so a hidden-card filter may read it.
+    /// answer is linked to this program, so a hidden-card or target filter
+    /// may read it.
     pub linked_type: bool,
     /// CR 303.4: the source face is an Aura, so its host-departure trigger
     /// may read [`Ref::SourceSuccessor`].
@@ -226,101 +234,6 @@ fn measured_value(value: &Amount) -> bool {
     }
 }
 
-/// CR 107.3a, 601.2c, 608.2b, 701.23a: a comparison may use X and
-/// fixed offsets. A battlefield target may also read the source's stat
-/// (current or last known, CR 113.7a).
-fn target_bound(value: &Amount, source: bool) -> bool {
-    match value {
-        Amount::Fixed { .. } => true,
-        Amount::StatOf {
-            object: Ref::Source,
-            ..
-        } => source,
-        Amount::Sum { terms } => terms.iter().all(|term| target_bound(term, source)),
-        Amount::Difference {
-            minuend,
-            subtrahend,
-        } => target_bound(minuend, source) && target_bound(subtrahend, source),
-        _ => value.is_announced_x(),
-    }
-}
-
-fn target_stat_bound(atom: &Atom) -> bool {
-    matches!(
-        atom,
-        Atom::Power { value, .. } | Atom::Toughness { value, .. } | Atom::ManaValue { value, .. }
-            if target_bound(value, true)
-    )
-}
-
-pub(super) fn audit_target_predicate(
-    filter: &Pred,
-    graveyard: bool,
-    event: Option<&TriggerCondition>,
-    per_player: bool,
-) -> Result<(), KirError> {
-    if filter.0.is_empty() {
-        return unaudited("empty target predicate");
-    }
-    if graveyard {
-        for atom in &filter.0 {
-            // CR 400.7e, 603.3d: only a death supplies the graveyard
-            // incarnation to exclude when announcing a target.
-            if let Atom::IsNot {
-                object:
-                    Ref::EventObject {
-                        role: EventObjectRole::ZoneChangeSuccessor,
-                    },
-            } = atom
-                && event.is_some_and(|e| e.pattern().supplies_object(EventObjectRole::Died))
-            {
-                continue;
-            }
-            if !matches!(atom, Atom::ManaValue { cmp: Cmp::AtMost, value } if value.is_announced_x())
-            {
-                Walk::library_card_filter(&Pred(vec![atom.clone()]))?;
-            }
-        }
-        return Ok(());
-    }
-    filter.0.iter().try_for_each(|atom| match atom {
-        // CR 601.2c: a per-player pick's slot names the player it is for;
-        // the program's per-player count binds it.
-        Atom::ControlledBy {
-            player: PlayerExpr::Is {
-                who: Ref::PickPlayer,
-            },
-        } if per_player => Ok(()),
-        _ => battlefield_target_atom(atom, true, event),
-    })
-}
-
-/// The evergreen keywords a battlefield target filter may test.
-const TARGET_FILTER_KEYWORDS: [KeywordAbility; 17] = [
-    KeywordAbility::Defender,
-    KeywordAbility::Flying,
-    KeywordAbility::Reach,
-    KeywordAbility::Vigilance,
-    KeywordAbility::Haste,
-    KeywordAbility::Lifelink,
-    KeywordAbility::Deathtouch,
-    KeywordAbility::Indestructible,
-    KeywordAbility::Trample,
-    KeywordAbility::FirstStrike,
-    KeywordAbility::DoubleStrike,
-    KeywordAbility::Menace,
-    KeywordAbility::Plainswalk,
-    KeywordAbility::Islandwalk,
-    KeywordAbility::Swampwalk,
-    KeywordAbility::Mountainwalk,
-    KeywordAbility::Forestwalk,
-];
-
-/// Whether a live permanent target may test this keyword.
-pub fn target_filter_keyword(keyword: KeywordAbility) -> bool {
-    TARGET_FILTER_KEYWORDS.contains(&keyword)
-}
-
 /// CR 400.7: a member's own move this turn on `route`. Entries are read in
 /// battlefield sets; departures only where a graveyard move hands each
 /// member to the reader as the candidate (`graveyard_card_filter`), since
@@ -334,84 +247,6 @@ fn candidate_move_check(atom: &Atom) -> Result<(), KirError> {
     match atom {
         Atom::History { query, .. } => query.check_at(super::HistoryReader::Candidate),
         _ => Ok(()),
-    }
-}
-
-/// CR 601.2c, 608.2b: a battlefield target's characteristic, status and
-/// keyword terms, evaluated on the permanent's current derived facts at
-/// announcement and again at resolution (CR 110.5, 506.4, 509.1g,
-/// 613.1d-f). Stat bounds are [`target_bound`]s. "Another" (`IsNot` the source) is a
-/// top-level conjunct. Controller terms use the target domain, except a
-/// player the trigger's `event` supplies.
-fn battlefield_target_atom(
-    atom: &Atom,
-    top: bool,
-    event: Option<&TriggerCondition>,
-) -> Result<(), KirError> {
-    match atom {
-        atom if atom.unreadable_attack() => kind("unreadable attack defender test"),
-        Atom::Type { .. }
-        | Atom::NotType { .. }
-        | Atom::AnyType { .. }
-        | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
-        | Atom::ManaCostX {}
-        // CR 201.2, 708.2a: names, read on the permanent's copiable values.
-        | Atom::Named { .. }
-        | Atom::NotNamed { .. }
-        | Atom::Color { .. }
-        | Atom::NotColor { .. }
-        | Atom::Designated {..} | Atom::Tapped
-        | Atom::Untapped
-        | Atom::Attacking { .. } | Atom::Unblocked
-        | Atom::Blocking
-        | Atom::Token
-        | Atom::NotToken
-        // CR 700.9: counters and attachments, read as the permanent is now.
-        | Atom::Modified => Ok(()),
-        Atom::Keyword { keyword } | Atom::NotKeyword { keyword }
-            if target_filter_keyword(*keyword) =>
-        {
-            Ok(())
-        }
-        atom if target_stat_bound(atom) => Ok(()),
-        // CR 601.2c: another object's stat (a target, a step's result or
-        // an event's object) is not read when targets are chosen.
-        Atom::Power { .. } | Atom::Toughness { .. } | Atom::ManaValue { .. } => {
-            unaudited("target compared object")
-        }
-        Atom::IsNot {
-            object: Ref::Source,
-        } if top => Ok(()),
-        // CR 603.3d, 608.2b: the trigger's binding freezes the player, so
-        // announcement and the resolution recheck read the same one.
-        Atom::ControlledBy {
-            player:
-                PlayerExpr::Is {
-                    who: Ref::EventPlayer { role },
-                },
-        } if top && event.is_some_and(|event| event_supplies(event, *role)) => Ok(()),
-        Atom::Counters { counter, value, .. }
-            if counter_test_valid(counter.as_ref(), value) =>
-        {
-            Ok(())
-        }
-        Atom::History { query, value, .. } if !value.is_negative() && query.event.binds_candidate() => {
-            query.check_at(super::HistoryReader::Candidate)
-        }
-        Atom::AnyOf { alternatives }
-            if alternatives.len() >= 2 && alternatives.iter().all(|a| !a.0.is_empty()) =>
-        {
-            alternatives
-                .iter()
-                .flat_map(|alternative| &alternative.0)
-                .try_for_each(|atom| battlefield_target_atom(atom, false, None))
-        }
-        _ => unaudited("battlefield target predicate atom"),
     }
 }
 
@@ -710,6 +545,8 @@ struct Walk<'a, 'e> {
     captured_facts: Option<bool>,
     /// Scan only: a body read [`SetExpr::Captured`] or [`Ref::Captured`].
     reads_capture: bool,
+    /// CR 110.2a: the member variable of the enclosing owner return.
+    returned_member: Option<u32>,
     /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
     /// may keep no source facts.
     nested_trigger: bool,
@@ -725,6 +562,8 @@ struct Walk<'a, 'e> {
     divided_hit: Option<u32>,
     bound_reads: BTreeSet<u32>,
     action: Option<(u32, Ref)>,
+    /// CR 701.44d, 701.50c: the member whose own action the next node is.
+    acting_member: Option<u32>,
     /// CR 701.54c: the node is one half of an adjacent named command-zone
     /// grant and the tempting action that follows it ([`Walk::sequence`]).
     tempting: bool,
@@ -752,8 +591,8 @@ struct Walk<'a, 'e> {
     /// CR 700.3: public prefix and the partition in scope (pool, subset).
     public_prefix: Option<(u32, u32)>,
     partition: Option<(u32, u32)>,
-    /// CR 608.2d: single member bound by a choice of one opponent.
-    chosen_opponent: Option<u32>,
+    /// CR 608.2d: set and member bound by a choice of one opponent.
+    chosen_opponent: Option<(u32, u32)>,
     /// CR 701.40a, 701.40e: the member variables of an unshown library
     /// prefix being manifested one at a time, with the manifesting player.
     manifested: Vec<(u32, PlayerExpr)>,
@@ -974,49 +813,6 @@ fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))
 }
 
-/// CR 608.2c, 700.1: a union holds two or more distinct, non-union parts
-/// that no simpler set denotes: announced parts are one `Targets` part and
-/// filters of one zone are one `Matching` part with `AnyOf`.
-fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
-    if parts.len() < 2
-        || parts
-            .iter()
-            .any(|part| matches!(part, SetExpr::Union { .. }))
-        || parts
-            .iter()
-            .enumerate()
-            .any(|(i, part)| parts[..i].contains(part))
-    {
-        return kind("union parts");
-    }
-    let announced = parts.iter().filter(|part| {
-        matches!(
-            part,
-            SetExpr::Targets { .. }
-                | SetExpr::One {
-                    object: Ref::Target { .. }
-                }
-        )
-    });
-    if announced.count() > 1 {
-        return kind("announced union parts are one target set");
-    }
-    let zones: Vec<_> = parts
-        .iter()
-        .filter_map(|part| match part {
-            SetExpr::Matching { zone, .. } => Some(zone),
-            _ => None,
-        })
-        .collect();
-    if zones
-        .iter()
-        .enumerate()
-        .any(|(i, zone)| zones[..i].contains(zone))
-    {
-        return kind("one zone's union filters are one matching set");
-    }
-    Ok(())
-}
 impl<'a, 'e> Walk<'a, 'e> {
     fn new(env: &'a Env<'e>) -> Self {
         Self {
@@ -1025,6 +821,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             required_target: None,
             capture: false,
             reads_capture: false,
+            returned_member: None,
             captured_facts: None,
             nested_trigger: false,
             event_subject: None,
@@ -1034,6 +831,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             divided_hit: None,
             bound_reads: BTreeSet::new(),
             action: None,
+            acting_member: None,
             tempting: false,
             reads: BTreeSet::new(),
             absent_reads: None,
@@ -1071,6 +869,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             required_target: None,
             capture: false,
             reads_capture: false,
+            returned_member: None,
             captured_facts: None,
             nested_trigger: false,
             event_subject,
@@ -1080,6 +879,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             divided_hit: None,
             bound_reads: BTreeSet::new(),
             action: None,
+            acting_member: None,
             tempting: false,
             reads: BTreeSet::new(),
             absent_reads: None,
@@ -1415,6 +1215,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 return unaudited("spell host as an object operand");
             }
             Ref::AttachedTo => RefKind::Object,
+            Ref::AttachedPlayer => return scope("enchanted player outside event or static scope"),
             // CR 603.7c: a departed target is read only as its controller.
             Ref::Captured => return scope("captured target outside its controller"),
             // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger
@@ -1481,10 +1282,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn cast_stack_event(&self) -> bool {
         self.env.context == Context::Triggered
             && self.env.event.is_some_and(|event| {
-                event
-                    .pattern()
-                    .alternatives()
-                    .all(|branch| matches!(branch, EventPattern::Cast { .. }))
+                event.pattern().alternatives().all(|branch| {
+                    matches!(
+                        branch,
+                        EventPattern::Cast { .. } | EventPattern::ManaSpent { .. }
+                    )
+                })
             })
     }
 
@@ -1631,113 +1434,6 @@ impl<'a, 'e> Walk<'a, 'e> {
         self.manifested.push((*member, player.clone()));
         let result = self.nested(body, true);
         self.manifested.pop();
-        self.bound.pop();
-        result
-    }
-
-    /// CR 701.62a: the bound actor of the enclosing manifest dread.
-    fn dread_actor(&self, player: &PlayerExpr) -> bool {
-        matches!((player, self.dread), (PlayerExpr::Is { who: Ref::BoundVar { id } }, Some(actor)) if *id == actor)
-    }
-
-    /// CR 701.62a-b: the acting player privately looks at the top two cards
-    /// of their library, chooses exactly one when any can be, puts it onto
-    /// the battlefield face down, then puts the rest of those cards still
-    /// there into their graveyard. The actor is the controller, or the
-    /// controller of the one announced target.
-    fn manifest_dread(
-        &mut self,
-        actor: u32,
-        participant: &Ref,
-        body: &Node,
-    ) -> Result<(), KirError> {
-        let kind = match participant {
-            Ref::Controller { .. } => RefKind::Player,
-            Ref::Target { slot: 0 } if self.env.targets.len() == 1 => RefKind::Object,
-            _ => return unaudited("manifest dread participant"),
-        };
-        if self.action.is_some() {
-            return unaudited("nested keyword action");
-        }
-        let player = PlayerExpr::Is {
-            who: Ref::BoundVar { id: actor },
-        };
-        let Node::Inspect {
-            var: pool,
-            viewer,
-            source:
-                InspectSource::LibraryTop {
-                    player: library,
-                    count: 2,
-                    until: None,
-                },
-            visibility: InspectVisibility::Private,
-            body: steps,
-        } = body
-        else {
-            return unaudited("manifest dread inspection");
-        };
-        let revealed = |var: u32| SetExpr::Revealed {
-            var,
-            filter: Pred(vec![]),
-            except: None,
-        };
-        let shape = match steps.as_ref() {
-            Node::Seq(nodes) => match nodes.as_slice() {
-                [
-                    Node::Choose {
-                        var: chosen,
-                        chooser: ChoiceBy::Decision { player: chooser },
-                        domain:
-                            ChoiceDomain::Objects {
-                                set,
-                                minimum,
-                                maximum,
-                            },
-                        body: entry,
-                    },
-                    Node::Do(Verb::Move {
-                        what: rest,
-                        to: Destination::OwnerGraveyard,
-                    }),
-                ] if chooser == &player
-                    && *set == revealed(*pool)
-                    && *minimum == Amount::fixed(1)
-                    && *maximum == Amount::fixed(1)
-                    && *rest == revealed(*pool) =>
-                {
-                    match entry.as_ref() {
-                        Node::ForEach {
-                            var: member,
-                            over: Domain::Objects { set },
-                            body: step,
-                        } if *set == revealed(*chosen)
-                            && matches!(step.as_ref(), Node::Do(Verb::Move {
-                                what: SetExpr::One { object: Ref::BoundVar { id } },
-                                to: Destination::Battlefield { controller, tapped: false, counters, face_down: true, attacking: None },
-                            }) if id == member && *controller == player && counters.is_empty()) =>
-                        {
-                            Some(*member)
-                        }
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some(member) = shape.filter(|_| *viewer == player && *library == player) else {
-            return unaudited("manifest dread body");
-        };
-        self.expect(participant, &[kind], "keyword action participant")?;
-        self.bind(actor, RefKind::Player)?;
-        self.action = Some((actor, *participant));
-        self.dread = Some(actor);
-        self.manifested.push((member, player));
-        let result = self.nested(body, false);
-        self.manifested.pop();
-        self.dread = None;
-        self.action = None;
         self.bound.pop();
         result
     }
@@ -1909,6 +1605,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ok(())
             }
             SetExpr::LinkedExile {} => scope("linked exile read outside an ability of its object"),
+            // CR 702.51c: read only by its two own operands
+            // ([`Walk::tapped_for`], [`Walk::one_at_a_time`]).
+            SetExpr::TappedFor { .. } if self.scan => Ok(()),
+            SetExpr::TappedFor { .. } => unaudited("permanents tapped for a cost"),
             SetExpr::One { object } => self
                 .expect(
                     object,
@@ -2061,25 +1761,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     Some(_) => return unaudited("result destination"),
                 }
-                // CR 608.2h: a destroyed or sacrificed permanent keeps its
-                // last-known controller, which the filter may test; a
-                // discarded card's is its owner, who discarded it (CR 108.4a).
-                // A scan, which knows no producers, admits nothing.
-                let controlled = self.scan
-                    || self
-                        .steps
-                        .get(*step as usize)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|producer| {
-                            producer.signature.is_some_and(|s| {
-                                matches!(
-                                    s.verb,
-                                    EvaluatedVerb::Destroy
-                                        | EvaluatedVerb::Sacrifice
-                                        | EvaluatedVerb::Discard
-                                )
-                            })
-                        });
+                // CR 111.1, 608.2h: a destroyed, sacrificed or exiled
+                // permanent keeps its last-known controller and whether it
+                // is a token, which the filter may test; a discarded card's
+                // controller is its owner, who discarded it (CR 108.4a).
+                // A scan, which knows no producers, admits both.
+                let producer = self.steps.get(*step as usize).and_then(Option::as_ref);
+                let verb = producer.and_then(|p| p.signature).map(|s| s.verb);
+                let permanents = self.scan
+                    || matches!(
+                        verb,
+                        Some(EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)
+                    )
+                    || verb == Some(EvaluatedVerb::Move)
+                        && producer.and_then(|p| p.result_zone) == Some(ResultZone::Exile);
+                let controlled = permanents || verb == Some(EvaluatedVerb::Discard);
                 let mut printed = vec![];
                 for atom in &filter.0 {
                     match atom {
@@ -2088,6 +1784,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         {
                             self.player(player)?;
                         }
+                        Atom::Token | Atom::NotToken if permanents => {}
                         atom => printed.push(atom.clone()),
                     }
                 }
@@ -2225,6 +1922,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::BlockersOf { object, .. } => self
                 .expect(object, &[RefKind::Object], "blocked object")
                 .map(drop),
+            // CR 608.2h, 903.8: the reference proves the event supplies the
+            // spell whose retained total this reads.
+            Amount::History { query } if **query == HistoryQuery::event_command_casts() => {
+                self.reference(&HistoryQuery::EVENT_SPELL).map(drop)
+            }
             Amount::History { query } => {
                 if let Some(reads) = &mut self.event_reads {
                     reads.stack |= query.window == HistoryWindow::EventPrefix;
@@ -3026,6 +2728,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         ..
                     }) if own_until == Some(until)
                 );
+            // CR 110.2a, 608.2f: the owner return still moves its whole set
+            // in one event, and that set may be an earlier step's result.
+            let owners = !in_control && node.returned_to_owners().is_some();
             // CR 608.2c: a member reads earlier steps directly or
             // through single-child control bodies (`control_body`);
             // an object choice reads them in its domain only (its
@@ -3046,7 +2751,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                             over: Domain::Players { .. },
                             ..
                         }
-                );
+                )
+                || owners;
             // CR 608.2c: a repeat can also be the producer in a top-level sequence.
             let repeat = !in_control && node.repeated_flipper().is_some();
             // A single token distribution still performs once and may
@@ -3072,7 +2778,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 || tempt(node) && index > 0 && grant(&nodes[index - 1]);
             let checked = self.node(
                 node,
-                !(final_followup || own_effect || reads_own_effect || repeat || tokens),
+                !(final_followup || own_effect || reads_own_effect || repeat || tokens || owners),
             );
             self.tempting = false;
             checked?;
@@ -3371,10 +3077,32 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.control_body(child, true)
             }
+            Node::ForEach {
+                var,
+                over:
+                    Domain::Objects {
+                        set: SetExpr::TappedFor { .. },
+                    },
+                body,
+            } => self.one_at_a_time(*var, body),
+            Node::ForEach { var, body, .. }
+                if !in_control && let Some((_, set)) = node.returned_to_owners() =>
+            {
+                self.owner_return(*var, set, body)
+            }
             Node::ForEach { var, over, body } => {
                 let bound = match over {
                     Domain::Players { players } => {
-                        self.control_player(players, false)?;
+                        // Distributed actions re-evaluate their domain instead
+                        // of keeping the controller in a saved member task.
+                        if over.event_controller()
+                            && !signatures::distributes_player_actions(*var, body)
+                        {
+                            // reference() proves the role on every trigger alternative.
+                            self.player(players)?;
+                        } else {
+                            self.control_player(players, false)?;
+                        }
                         RefKind::Player
                     }
                     Domain::Objects { set } => {
@@ -3427,11 +3155,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                         self.player_member_body(body, false)
                     }
                     (Domain::Players { .. }, _) => {
-                        // CR 608.2d: a single chosen opponent makes one
-                        // decision. No action is distributed across players.
-                        distributable = self.chosen_opponent == Some(*var)
-                            && (body.pile_partition().is_some() || body.pile_pair().is_some());
-                        self.nested(body, true)
+                        // CR 608.2d: one member needs no distribution. Only
+                        // the proved recipes have a durable address here.
+                        distributable = self.at_most_one_member(over);
+                        let creates = self
+                            .chosen_opponent
+                            .is_some_and(|(_, member)| member == *var)
+                            && body.creates_chosen_recipes();
+                        self.nested_with(
+                            body,
+                            true,
+                            !(creates || node.creates_after_controller_declines()),
+                        )
                     }
                     // CR 120.3, 608.2f, 608.2h: every member deals its damage,
                     // or is copied, in the one simultaneous event; a copied
@@ -3473,107 +3208,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Perform {
                 actor,
-                participant: object,
-                action: KeywordAction::Tempt,
-                body,
-            } => {
-                if self.action.is_some() || !matches!(object, Ref::Controller { .. }) {
-                    return unaudited("player action participant");
-                }
-                if !std::mem::take(&mut self.tempting) && !self.scan {
-                    return kind("tempting action without its command-zone grant");
-                }
-                // CR 701.54a: one mandatory selection, exactly the controlled
-                // creatures. Only the selected incarnation can be designated.
-                let Node::Choose {
-                    var,
-                    chooser: ChoiceBy::Decision { player },
-                    domain:
-                        ChoiceDomain::Objects {
-                            set,
-                            minimum,
-                            maximum,
-                        },
-                    body: assign,
-                } = &**body
-                else {
-                    return kind("mandatory creature choice");
-                };
-                let eligible = |filter: &Pred| {
-                    let creature = Atom::Type {
-                        kind: CardKind::Creature,
-                    };
-                    let controlled = Atom::ControlledBy {
-                        player: player.clone(),
-                    };
-                    filter.0.len() == 2
-                        && filter.0.contains(&creature)
-                        && filter.0.contains(&controlled)
-                };
-                if !player.is_you()
-                    || !matches!(set, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter } if eligible(filter))
-                    || *minimum != Amount::fixed(1)
-                    || *maximum != Amount::fixed(1)
-                    || !matches!(&**assign, Node::Do(Verb::DesignateObjects {
-                        on:SetExpr::Pool {pool:Ref::BoundVar {id}}, designation:ObjectDesignation::RingBearer
-                    }) if id == var)
-                {
-                    return kind("invalid designation choice");
-                }
-                self.expect(object, &[RefKind::Player], "keyword action player")?;
-                self.bind(*actor, RefKind::Player)?;
-                self.action = Some((*actor, *object));
-                let result = self.nested(body, false);
-                self.action = None;
-                self.bound.pop();
-                result
-            }
-            Node::Perform {
-                actor,
                 participant,
-                action: KeywordAction::ManifestDread,
-                body,
-            } => self.manifest_dread(*actor, participant, body),
-            Node::Perform {
-                actor,
-                participant: object,
                 action,
                 body,
-            } => {
-                // CR 701.44c, 701.50b: the participant is a permanent the
-                // ability names: its source, a permanent target, or the
-                // battlefield object its trigger event supplies (CR 510.1:
-                // combat damage is dealt by a permanent).
-                let participant = match object {
-                    Ref::Source => true,
-                    Ref::Target { slot } => self.scan || self.permanent_target(*slot)?,
-                    Ref::EventObject {
-                        role:
-                            role @ (EventObjectRole::Entered
-                            | EventObjectRole::Attacked
-                            | EventObjectRole::DealtDamage),
-                    } => {
-                        self.scan
-                            || self.env.event.is_some_and(|event| {
-                                event.pattern().supplies_battlefield_object(*role)
-                            })
-                    }
-                    _ => false,
-                };
-                if *action == KeywordAction::Surveil || !participant {
-                    return unaudited("keyword action participant");
-                }
-                self.expect(object, &[RefKind::Object], "keyword action object")?;
-                if self.action.is_some() {
-                    return unaudited("nested keyword action");
-                }
-                self.bind(*actor, RefKind::Player)?;
-                self.action = Some((*actor, *object));
-                let result = self.nested(body, false);
-                self.action = None;
-                self.bound.pop();
-                result
-            }
+            } => self.perform(*actor, participant, *action, body),
             Node::Inspect {
                 var,
                 viewer,
@@ -3613,8 +3251,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                         count,
                         until,
                     } => {
-                        self.single_player(player)?;
-                        if *count == 0 || !inspected(player) {
+                        // CR 608.2e: opponents reveal "until" as one action,
+                        // whose cards all move at once.
+                        let group = player.is_opponents_of_you();
+                        if group {
+                            if *visibility != InspectVisibility::Public
+                                || until.is_none()
+                                || !library::moves_every_revealed_card(*var, body)
+                            {
+                                return unaudited("inspected library group");
+                            }
+                            self.player(player)?;
+                        } else {
+                            self.single_player(player)?;
+                        }
+                        if *count == 0 || !(group || inspected(player)) {
                             return unaudited("inspected library subject or count");
                         }
                         // CR 701.20a: only a reveal runs "until" a match.
@@ -3643,10 +3294,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 };
                 self.bind(*var, RefKind::Inspected)?;
-                // CR 701.20a: the found cards are revealed library cards
-                // matching a filter that reads no hidden or private state.
+                // CR 701.20a: the found cards are revealed library cards;
+                // their filter reads no hidden or private state.
                 if let Some(until) = until {
-                    let found = Self::library_card_filter(&until.filter)
+                    let found = self
+                        .until_filter(&until.filter)
                         .and_then(|()| self.bind(until.found, RefKind::Inspected));
                     if let Err(error) = found {
                         self.bound.pop();
@@ -5114,6 +4766,7 @@ fn locks_its_reads(verb: &Verb) -> bool {
             matches!(colors, ColorsValue::Listed { .. })
         }
         Change::AddKeywords { .. }
+        | Change::QualityProtection { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::RemoveAllAbilities { .. }
@@ -5121,7 +4774,8 @@ fn locks_its_reads(verb: &Verb) -> bool {
         | Change::Subtypes { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. }
-        | Change::AllCreatureTypes => true,
+        | Change::AllCreatureTypes
+        | Change::SwitchPowerToughness => true,
         _ => false,
     }))
 }
@@ -5153,7 +4807,8 @@ fn set_controller(
         || match controllers {
             Controllers::Plain => false,
             Controllers::Resolving(walk) => {
-                walk.supplies_event_player(player)
+                walk.you_or_chosen_opponent(player)
+                    || walk.supplies_event_player(player)
                     || matches!(
                         walk.player_target(player),
                         Ok(Some(TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))

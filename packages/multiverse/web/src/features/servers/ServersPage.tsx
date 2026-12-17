@@ -15,7 +15,7 @@ const ended = (game: GameRecord) => game.state === "completed" || game.state ===
 
 function gameState(game: GameRecord): string {
   if (game.outcome?.kind === "draw") return "Draw";
-  if (game.outcome?.kind === "win") return game.outcome.winner === 0 ? "You won" : `Automated seat ${game.outcome.winner + 1} won`;
+  if (game.outcome?.kind === "win") return game.outcome.winner === 0 ? "You won" : `Seat ${game.outcome.winner + 1} won`;
   if (game.pause === "owner_ended") return "Ended by you";
   if (game.state === "completed") return "Complete";
   if (game.state === "interrupted") return "Interrupted";

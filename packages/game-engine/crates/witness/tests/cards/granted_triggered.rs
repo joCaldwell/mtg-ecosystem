@@ -119,6 +119,27 @@ fn granted_triggers_independence_stacking_and_kataki_upkeep() {
     assert!(stacked(&g) == [(grant, PlayerId(0))] && g.current(*grant.grantor().unwrap()).is_err());
     exec(&mut g, "chk zone 0=G0; recover; settle_order; chk hand 0=1");
 
+    // CR 603.10a: order the departed token's granted trigger beside a live source.
+    let mut g = setup(
+        &[
+            INFERNAL_SCARRING,
+            record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+            record!("76b003e0-15af-4f22-bdf2-1ade5430964a"),
+        ],
+        "any; 0H Raise the Alarm; 0H Infernal Scarring; 0H Murder; 0B Plains*2; 0B Swamp*5; 0B Zulaport Cutthroat",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=3,4; play 1 t=T0 pay=5,6; play 2 t=T0 pay=7,8,9 prio; choice; chk reason=0:OrderTriggers",
+    );
+    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    assert_eq!(labels[0].text, "Soldier Token");
+    assert_eq!(labels[1].text, "Zulaport Cutthroat");
+    assert_eq!(
+        labels[0].source.as_ref().unwrap().text,
+        "Granted by Infernal Scarring: When this creature dies, draw a card."
+    );
+
     // Two Dormant Slivers grant separate triggers; Bolt kills first grantor while both are stacked -> draw 2.
     let mut g = setup(
         &[DORMANT_SLIVER],
@@ -171,18 +192,12 @@ fn granted_triggers_independence_stacking_and_kataki_upkeep() {
             vec![(grant, PlayerId(1))]
         )
     );
-    exec(
-        &mut g,
-        "recover; to_choice; chk reason=1:OptionalEffect; chk instr 1=At the beginning of your upkeep, sacrifice this artifact unless you pay {1}.",
-    );
-    // CR 113.7: the taxed artifact, not Kataki, is the prompt's source.
-    let source = g
-        .observe_seat(1)
-        .decision_context
-        .unwrap()
-        .source
-        .unwrap()
-        .object;
+    exec(&mut g, "recover; to_choice; chk reason=1:OptionalEffect");
+    let tax = "At the beginning of your upkeep, sacrifice this artifact unless you pay {1}.";
+    mtg_witness::check(&g, &format!("instr 1={tax}; detail 1={tax}"));
+    // CR 113.7: the taxed artifact is the prompt's source.
+    let ctx = g.observe_seat(1).decision_context.unwrap();
+    let source = ctx.source.unwrap().object;
     assert_eq!(source, g.handle_for(PlayerId(1), ring).ok());
     exec(&mut g, "opt n");
     drive_until(&mut g, |g, _| {

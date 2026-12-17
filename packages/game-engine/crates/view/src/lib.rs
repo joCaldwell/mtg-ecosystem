@@ -23,7 +23,7 @@ pub use intent::TestRulesSpace;
 mod assignment;
 pub use assignment::{free_assignment, maximum_weight};
 mod pick_search;
-pub use pick_search::{pick_feasible, pick_permits};
+pub use pick_search::{first_legal_pick, pick_feasible, pick_permits};
 mod pay_options;
 mod pay_staged;
 mod payment_choices;

@@ -43,6 +43,11 @@ impl CommanderLedger {
     pub fn history(&self, card: CardId) -> Option<&CommanderHistory> {
         self.records.get(&card)
     }
+    /// CR 903.3, 903.3d: whose commander a spell cast as `card` is. A cast
+    /// copy of a card (CR 707.12) has its own identity and is none.
+    pub(super) fn owner(&self, card: CardId) -> Option<PlayerId> {
+        self.history(card).map(|history| history.owner)
+    }
     pub(super) fn casts_from_command(&self, caster: PlayerId) -> Quantity {
         self.records
             .values()
@@ -242,7 +247,7 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
     if let Some(events) = &mut txn.table_events
         && let Some(top) = txn.state.rules.stack.last()
     {
-        events.pending.push(publish::table_events::Beat::Resolving(
+        events.push(publish::table_events::Beat::Resolving(
             top.id,
             txn.state.rules.passes.clone(),
         ));
@@ -565,9 +570,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
                 && !txn.state.rules.stack[index].kind.is_spell()
             {
                 use publish::table_events::{Beat, Exit};
-                events
-                    .pending
-                    .push(Beat::Depart(*id, Exit::Removed, None, None));
+                events.push(Beat::Depart(*id, Exit::Removed, None, None));
             }
             txn.unstack(index)?;
         }
@@ -701,7 +704,6 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
             txn.reverse_departure_cast(cast)?;
         }
     }
-    txn.revalidate_sacrifice_departure()?;
     txn.revalidate_chosen_cost_departure()?;
     txn.revalidate_payment_order_departure()?;
     txn.revalidate_special_action_departure()?;
@@ -792,6 +794,17 @@ impl Game {
         mode: TraceMode,
     ) -> Result<Self, String> {
         let mut game = Self::with_trace(prepared, mode);
+        game.extend_replay(journal, boundary)?;
+        Ok(game)
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn replay_to_verified(
+        prepared: Prepared,
+        journal: &ReplayJournal,
+        boundary: Option<u64>,
+        mode: TraceMode,
+    ) -> Result<Self, String> {
+        let mut game = Self::for_verified_replay(prepared, mode);
         game.extend_replay(journal, boundary)?;
         Ok(game)
     }

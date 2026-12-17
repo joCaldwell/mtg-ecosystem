@@ -248,3 +248,44 @@ fn attach_on_resolution() {
         ),
     ]);
 }
+
+/// CR 702.16a-g, 707.2, 613.7: printed, static and resolving protection.
+#[test]
+fn protection_from_characteristics() {
+    mtg_witness::run_cases(&[
+        (
+            "Dragon fight prevented, token copy and attack",
+            &[
+                record!("0e11792b-7fe5-4208-aa0b-e5d09b2b65fe"),
+                record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe"),
+                record!("b3c12848-528d-4005-878f-4f950a07240a"),
+                record!("9e2adca5-f39c-4a09-bcce-8238ebac2c4a"),
+                record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67"),
+                record!("feb244f8-bcb1-44cf-9940-2719221a7309"),
+            ],
+            "any; 0B Baneslayer Angel; 1B Rapacious Dragon*2; 1B Vampire Nighthawk; 0H Prey Upon; 0H Cackling Counterpart; 0B Forest; 0B Island*5; 0H Turn to Frog; libs Forest*6",
+            "cast 4; t 0 | 1; pay 6; settle_stack; chk zone 1=G1; chk dmg 0=0; recover; play 5 t=0 pay=7,8,9; chk qualities T0=Demons,Dragons; play 12 t=T0 pay=10,11; chk qualities T0=-; atk 0->1",
+            "blocks 2=!0; blocks 3=0",
+        ),
+        (
+            "Aura grant excludes creature abilities but permits an instant",
+            &[
+                record!("7ed8f5bc-022b-4b1b-8592-57694bf59a0b"),
+                record!("29b3cb3e-aeb1-43eb-8095-9f7881aa34bd"),
+                record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a"),
+                record!("5748ebf1-24e3-499d-ab7c-c2cebd462a24"),
+                record!("feb244f8-bcb1-44cf-9940-2719221a7309"),
+            ],
+            "any; 0B Vampire Nighthawk; 0H Holy Mantle; 0B Prodigal Pyromancer; 0H Giant Growth; 0H Disenchant; 0B Plains*6; 0B Forest; libs Forest*6",
+            "chk qualities 0=-; play 1 t=0 pay=5..=8; chk qualities 0=creatures; act 2; req; chk no_offer=0; t p1; pay; settle_stack; play 3 t=0 pay=11; chk pt 0=7/8; play 4 t=1 pay=9,10",
+            "zone 1=G0; qualities 0=-",
+        ),
+        (
+            "Equipment detaches and the grant lasts to cleanup",
+            &[record!("ac08fae8-208c-4602-8d39-9bfd29b53a5e"), BOOTS],
+            "any; 0B Grizzly Bears; 0B Swiftfoot Boots; 0B Tower of the Magistrate; 0B Forest*2; libs Forest*6",
+            "use 1 t=0 pay=3; chk attach 1=0; use 2 t=0 pay=4; chk attach 1=-; restore; chk qualities 0=artifacts; next_turn",
+            "zone 1=B; attach 1=-; qualities 0=-",
+        ),
+    ]);
+}

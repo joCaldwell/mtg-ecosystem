@@ -23,9 +23,6 @@ pub(super) fn lower(
     let (token, tapped, attacking) = recipe(cx, token)?;
     let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
-        Some(who) if crate::compose::attached_player::attacking_opponent(who) => {
-            super::referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))?
-        }
         Some(who) => pilot_player(cx, who)?,
     };
     Ok(cx.act(Verb::CreateTokens {

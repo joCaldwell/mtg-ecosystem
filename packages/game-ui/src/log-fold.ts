@@ -1,22 +1,22 @@
-import type { PlayLogLine } from './PlayLog.tsx';
+import type { PlayLogCard, PlayLogLine, PlayLogPart } from './PlayLog.tsx';
 
 /** A running total closing a line ("Gained 1 life (52)"): repeats that only move it read as one line. */
 const TOTAL = / \(-?\d+\)$/u;
 /** A card's copies closing a line ("Created Treasure Token ×2"). */
 const COPIES = /^ ×(\d+)$/u;
-/** A line's words, cards and seats, its closing total dropped; a card by its
- * printing and the face its preview shows (a token's power/toughness). */
-const same = (line: PlayLogLine) => JSON.stringify(line.parts.map((part, i) => {
-  if (typeof part === 'string') return i === line.parts.length - 1 ? part.replace(TOTAL, '') : part;
-  if ('word' in part) return [part.seat, part.word];
-  const face = part.preview?.()?.face;
-  return [part.key, part.name, face?.stats ?? null, face?.typeLine ?? null];
-}));
+export const isLogCard = (part: PlayLogPart | undefined): part is PlayLogCard => typeof part === 'object' && 'name' in part;
+const said = (parts: readonly PlayLogPart[]): unknown[] => parts.map((part, i) => {
+  if (typeof part === 'string') return i === parts.length - 1 ? part.replace(TOTAL, '') : part;
+  return 'word' in part ? [part.seat, part.word] : 'more' in part ? said(part.more) : [part.key, part.name];
+});
+/** A line's words, cards and seats, what its amount lands on and what it came to, its closing total dropped. */
+const same = (line: PlayLogLine) => JSON.stringify([line.on ?? null, line.digest ?? null, !line.details, said(line.parts)]);
 
 /** One player's run with each stretch of one line, or of one pair of lines,
  * said once with a count, in order: "Verdant Sun's Avatar triggered ×20", then
  * "Gained 1 life ×20 (71)" and "Verdant Sun's Avatar resolved ×20". Any other
- * line between ends the stretch; the newest total stays. */
+ * line between ends the stretch; the newest total stays. Lines that came to the same
+ * fold with all their details. */
 export function foldLines(lines: readonly PlayLogLine[]): readonly PlayLogLine[] {
   const keys = lines.map(same), out: PlayLogLine[] = [];
   for (let i = 0; i < lines.length;) {
@@ -39,12 +39,15 @@ export function foldLines(lines: readonly PlayLogLine[]): readonly PlayLogLine[]
 function counted(group: readonly PlayLogLine[]): PlayLogLine {
   const first = group[0]!, end = group.at(-1)!.parts.at(-1), tail = first.parts.at(-1);
   const total = typeof end === 'string' ? TOTAL.exec(end)?.[0] ?? '' : '';
-  // After a card or its copies, " ×N" would read as its copies ("Bears ×2"), so the line's count is
-  // bracketed; copies new to each line add up ("Created Treasure Token ×2" five times reads ×10).
-  const copies = typeof tail === 'string' ? COPIES.exec(tail) : null;
-  const parts = copies ? [...first.parts.slice(0, -1), first.adds ? ` ×${Number(copies[1]) * group.length}` : `${tail as string} (×${group.length})`]
-    : typeof tail === 'string' ? [...first.parts.slice(0, -1), `${tail.replace(TOTAL, '')} ×${group.length}${total}`]
-    : [...first.parts, typeof tail === 'object' && !('word' in tail) ? ` (×${group.length})` : ` ×${group.length}`];
+  // One card's copies new to each line add up ("Created Treasure Token ×2" five times reads ×10). Otherwise,
+  // where " ×N" would read as more copies, a bigger amount or more seats ("Bears ×2 got 1 +1/+1
+  // counter each"), the line's own count is bracketed: "(×3)".
+  const copies = typeof tail === 'string' ? COPIES.exec(tail) : null, n = group.length;
+  const own = first.on || isLogCard(tail) || first.parts.some((p) => typeof p === 'string' && COPIES.test(p));
+  const times = own ? ` (×${n})` : ` ×${n}`;
+  const sole = first.parts.filter(isLogCard).length === 1;
+  const parts = copies && first.adds && sole ? [...first.parts.slice(0, -1), ` ×${Number(copies[1]) * n}`]
+    : typeof tail === 'string' ? [...first.parts.slice(0, -1), `${tail.replace(TOTAL, '')}${times}${total}`] : [...first.parts, times];
   const lit = (k: 'cards' | 'seats') => [...new Set(group.flatMap((line) => line.lights?.[k] ?? []))];
-  return { ...first, parts, ...(group.some((line) => line.lights) ? { lights: { cards: lit('cards'), seats: lit('seats') } } : {}) };
+  return { ...first, parts, ...(first.details ? { details: group.flatMap((line) => line.details ?? []) } : {}), ...(group.some((line) => line.lights) ? { lights: { cards: lit('cards'), seats: lit('seats') } } : {}) };
 }

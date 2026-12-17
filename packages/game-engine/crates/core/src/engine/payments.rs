@@ -814,11 +814,13 @@ fn stack_spell_payment(
     {
         return Ok(None);
     }
-    txn.check_sacrifice_payment(stack, cast)?;
+    if !txn.sacrifice_payable(stack, cast) {
+        return Ok(None);
+    }
     let mut terms = txn.spell_cost_terms(stack)?;
     let subjects = if let Some(chosen) = txn.invocation_chosen_cost(stack)? {
         if !txn.chosen_cost_payable(player, source, &chosen, false, selected)? {
-            return Err("chosen-object cost is not payable".into());
+            return Ok(None);
         }
         // Retrace and escape provide the chosen term at invocation.
         if !terms
@@ -905,12 +907,8 @@ fn cast_spending_riders(
     };
     // CR 903.3d: casting a commander is a spell that is a commander; "your"
     // commander is one its caster owns.
-    let commander = txn
-        .state
-        .rules
-        .commanders
-        .history(stack.source_id()?.card)
-        .is_some_and(|history| history.owner == stack.controller);
+    let commander =
+        txn.state.rules.commanders.owner(stack.source_id()?.card) == Some(stack.controller);
     let mut riders = SpentRiders::default();
     for unit in &cast.spending_restricted {
         riders.uncounterable |= unit.restriction.prevents_countering(&spell);

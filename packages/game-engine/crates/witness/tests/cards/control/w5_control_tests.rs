@@ -10,6 +10,16 @@ const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
 
 #[test]
 fn optional_triggers_unless_pays_and_conditional_replacements() {
+    // The opponent declines damage, but the caster draws.
+    let mut g = setup(
+        &[record!(witness_only "7f61a2a6-2fe2-48ec-8e2e-74d147be0a0a")],
+        "any; 0H Risk Factor; 0B Mountain*3; libs Island*6",
+    );
+    exec(&mut g, "play 0 t=p1 pay=1..=3 prio; choice");
+    let labels = g.observe_seat(1).decision_context.unwrap().candidates;
+    assert_eq!(labels[1].text, "Skip damage");
+    exec(&mut g, "flag n; settle; chk hand 0=3; chk hand 1=0");
+
     // Rhystic Study: caster decides payment first; only unpaid does controller choose to draw.
     for (pay, draw) in [(false, true), (false, false), (true, false)] {
         let mut g = setup(
@@ -82,7 +92,9 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
     g.reply(&d, Answer::Pick { picks: vec![picks] });
     exec(&mut g, "settle_stack; recover; chk hand 0=2");
 
-    // CR 118.12a: "unless" pays with one chosen object, of any action.
+    // CR 118.12a: the payer may pay the specified cost to skip the effect.
+    const TYRANNIZE: &str = record!("27da0af7-85d3-42aa-9426-b86c5e464f81");
+    let tyrannize = "empty; 0H Tyrannize; 0B Swamp*5; 1H Forest*2; libs Island*4";
     run_cases(&[
         (
             "a land returns an untapped Island, not a tapped one",
@@ -92,18 +104,18 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
             "zone 1=H0; zone 0=B; zone 2=B",
         ),
         (
-            "the damaged player declines and loses life per creature",
-            &[TOMB_BLADE],
-            "empty; life 1=20; 0B Tomb Blade; 1B Grizzly Bears*2; libs Island*4",
-            "atk 0->1; blk -; to_choice; chk reason=1:OptionalEffect; recover; flag n; settle",
-            "life 1=13; zone 1=B; zone 2=B",
-        ),
-        (
             "the target player pays with a land from their own hand",
             &[COMPULSIVE_RESEARCH],
             "empty; 0H Compulsive Research; 0B Island*3; 1H Forest; 1H Grizzly Bears; libs Grizzly Bears*4",
             "play 0 t=p1 pay=1..=3 prio; to_choice; chk reason=1:OptionalEffect; chk offer_objs=4; pickc 4; settle",
             "zone 4=G1; hand 1=4",
+        ),
+        (
+            "the target pays seven life to keep their hand",
+            &[TYRANNIZE],
+            tyrannize,
+            "cast 0; hyb B,B; t p1; pay 1..=5; to_choice; chk reason=1:OptionalEffect; flag y; settle",
+            "life 1=33; hand 1=2",
         ),
         (
             "a token pays a return and ceases to exist",
@@ -113,6 +125,38 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
             "zone 1=B; tok 0=1",
         ),
     ]);
+
+    for (card, board, script, decline, after) in [
+        (
+            TOMB_BLADE,
+            "empty; life 1=20; 0B Tomb Blade; 1B Grizzly Bears*2; libs Island*4",
+            "atk 0->1; blk -; to_choice; chk reason=1:OptionalEffect; recover",
+            "Lose life",
+            "life 1=13; zone 1=B; zone 2=B",
+        ),
+        (
+            TYRANNIZE,
+            tyrannize,
+            "cast 0; hyb B,B; t p1; pay 1..=5; to_choice",
+            "Discard your hand",
+            "life 1=40; hand 1=0; zone 6=G1; zone 7=G1",
+        ),
+    ] {
+        let mut g = setup(&[card], board);
+        exec(&mut g, script);
+        let d = g.req();
+        let i = d
+            .index(&Candidate::Flag {
+                flag: Flag::Decline,
+            })
+            .unwrap();
+        let ctx = crate::checked_decision_labels(&g, &d)
+            .decision_context
+            .unwrap();
+        assert_eq!(ctx.candidates[i as usize].text, decline);
+        exec(&mut g, "flag n; settle");
+        check(&g, after);
+    }
 
     // Dega Sanctuary: upkeep outer if (black) and inner replacement (black + red -> 4 life).
     for (black, red, gain) in [(false, false, 0), (true, false, 2), (true, true, 4)] {

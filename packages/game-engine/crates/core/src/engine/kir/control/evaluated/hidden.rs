@@ -202,7 +202,9 @@ fn public_move_characteristics(
 /// went counts: Kaya's Wrath ruling (2019-01-25), "If a creature you control
 /// is destroyed but put into a zone other than a graveyard, you will gain
 /// life for it." A regenerated (CR 701.19a) or indestructible (CR 702.12b)
-/// permanent did not move, so it is not one.
+/// permanent did not move, so it is not one. Nor is an Aura destroyed in
+/// place of one (CR 702.89a) that the instruction did not itself destroy:
+/// its receipt follows the proposed ones.
 fn finish_destruction(
     txn: &mut RulesTxn,
     frame: Resolving,
@@ -213,7 +215,14 @@ fn finish_destruction(
         ..StepResult::default()
     };
     let mut movements = vec![];
+    let proposed = match batch.map(|batch| &batch.group) {
+        Some(EventGroup::Simultaneous { occurrences }) => occurrences.len(),
+        _ => usize::MAX,
+    };
     for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
+        if matches!(receipt.id.path.last(), Some(leaf) if *leaf as usize >= proposed) {
+            continue;
+        }
         let Some(movement) = &receipt.actual.movement else {
             continue;
         };
@@ -243,9 +252,16 @@ fn result_cards(
     let (Some(result), verb) = txn.read_result_set_by(task, step)? else {
         return Ok(Resolved::Absent(AbsentReason::NotPerformed));
     };
-    // CR 608.2h: only a destroy or sacrifice result counts permanents as
-    // they last existed; other movers count the card in its new zone (CR 400.7).
-    let read_last_known = matches!(verb, EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice);
+    // CR 109.4, 608.2h: a destroy or sacrifice result counts permanents as
+    // they last existed, and so does a move's whose filter names their
+    // controller, which a card in its new zone no longer has. Any other
+    // reader counts the card in its new zone (CR 400.7).
+    let names_controller = filter
+        .0
+        .iter()
+        .any(|atom| matches!(atom, Atom::ControlledBy { .. }));
+    let read_last_known = matches!(verb, EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)
+        || verb == EvaluatedVerb::Move && names_controller;
     let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));
     let destination = match destination {
         None | Some(ZoneExpr::Graveyards) => None,

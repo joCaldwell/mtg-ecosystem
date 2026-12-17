@@ -52,6 +52,11 @@ impl Action {
 /// only parts of different shapes form a `Union`. `None` when the parts
 /// have no canonical union (a nested union or repeated announced slots).
 pub(super) fn combine(operands: Vec<SetExpr>) -> Option<SetExpr> {
+    combine_sets(operands, false)
+}
+
+fn combine_sets(operands: Vec<SetExpr>, status: bool) -> Option<SetExpr> {
+    let mergeable = |filter: &Pred| !status || !filter.needs_controller_binding();
     let mut slots = Vec::new();
     let mut announced = None;
     let mut parts: Vec<SetExpr> = Vec::new();
@@ -67,12 +72,12 @@ pub(super) fn combine(operands: Vec<SetExpr>) -> Option<SetExpr> {
                 slots.extend(each);
                 announced.get_or_insert(parts.len());
             }
-            SetExpr::Matching { zone, filter } => {
+            SetExpr::Matching { zone, filter } if mergeable(&filter) => {
                 if let Some(SetExpr::Matching {
                     filter: Pred(atoms),
                     ..
                 }) = parts.iter_mut().find(
-                    |part| matches!(part, SetExpr::Matching { zone: other, .. } if *other == zone),
+                    |part| matches!(part, SetExpr::Matching { zone: other, filter } if *other == zone && mergeable(filter)),
                 ) {
                     match atoms.as_mut_slice() {
                         [Atom::AnyOf { alternatives }] => alternatives.push(filter),
@@ -114,6 +119,23 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     if members.len() < 2 {
         return Err(step("simultaneous", "unlowered"));
     }
+    // CR 611.2c: none of these installs changes the operands another reads.
+    let nodes = members
+        .iter()
+        .map(|effect| {
+            let Instruction::Kernel { node, .. } = lower_step(cx, effect)?;
+            Ok(node)
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    if nodes
+        .iter()
+        .all(|n| matches!(n, kir::Node::Do(Verb::InstallRule { .. })))
+    {
+        return Ok(Instruction::Kernel {
+            node: kir::Node::Seq(nodes),
+            source_block: cx.source_block,
+        });
+    }
     let mut action = None;
     let mut operands = Vec::with_capacity(members.len());
     // CR 115.3, 120.2: damage clauses of one source are hits of one event.
@@ -121,8 +143,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     // CR 122.6, 608.2c: counter clauses are parts of one placement.
     let mut counters: Option<Vec<kir::CounterPart>> = None;
     let mut creation = None;
-    for effect in members {
-        let Instruction::Kernel { node, .. } = lower_step(cx, effect)?;
+    for node in nodes {
         let kir::Node::Do(verb) = node else {
             return Err(step("simultaneous", "unlowered"));
         };
@@ -220,11 +241,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
         return Ok(cx.act(Verb::PutCounters { parts }));
     }
     let action = action.expect("two members");
-    let what = combine(operands).ok_or_else(|| step("simultaneous", "unlowered"))?;
-    // CR 701.26: the tap status audit reads one shape; a union of shapes is
-    // not admitted there.
-    if matches!(what, SetExpr::Union { .. }) && matches!(action, Action::Tap | Action::Untap) {
-        return Err(step("simultaneous", "status_union"));
-    }
+    let what = combine_sets(operands, matches!(action, Action::Tap | Action::Untap))
+        .ok_or_else(|| step("simultaneous", "unlowered"))?;
     Ok(cx.act(action.verb(what)))
 }

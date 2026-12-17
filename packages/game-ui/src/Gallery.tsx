@@ -133,15 +133,16 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     e.stopPropagation();
     play.inspect(card, el);
   };
-  // In the list the hovered or focused card shows in the preview, not over it.
-  const listPlay = useMemo(() => ({ ...play, hover: (card: PlayCard | null) => { if (card) setCurrent(card.id); } }), [play]);
+  // In the list the hovered or focused card shows in the preview, not over it,
+  // and ends the look a click on the last one opened.
+  const listPlay = useMemo(() => ({ ...play, hover: (card: PlayCard | null) => { if (card) { setCurrent(card.id); play.hover(null, null); } } }), [play]);
 
   const clear = () => { setQuery(''); setType(''); setOnly(false); };
   const cardsShown = shown.map((card) => {
     const tile = list_
       ? <PlayCardView key={card.id} card={card} zone={zone} size="row" group={groups?.get(card.id)} body={<span className={styles.row}>
         <span className={styles.art} style={card.face.image ? { backgroundImage: `url("${card.face.image}")` } : undefined} />
-        <span className={styles.caption}><b>{card.face.name}{(groups?.get(card.id)?.length ?? 0) > 1 && ` ×${groups!.get(card.id)!.length}`}</b><small>{card.face.typeLine}</small></span>
+        <span className={styles.caption} data-stage-words=""><b>{card.face.name}{(groups?.get(card.id)?.length ?? 0) > 1 && ` ×${groups!.get(card.id)!.length}`}</b><small>{card.face.typeLine}</small></span>
       </span>}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>
       : <PlayCardView key={card.id} card={card} zone={zone} size="grid" group={groups?.get(card.id)}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
     return drop.before === card.id ? [<span key={`gap ${card.id}`} className={styles.gap}>{drop.gap}</span>, tile] : [tile];
@@ -158,14 +159,14 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
 
   return <div ref={root} tabIndex={-1} className={styles.gallery} data-view={display.view} aria-label={title}
     style={{ '--game-gallery-cols': galleryCols(size) } as CSSProperties}>
-    <header className={styles.heading}>
+    <header className={styles.heading} data-stage-words="">
       <h2>{title}</h2>
       <small>{found === total ? '' : `${found} of `}{total} {total === 1 ? 'card' : 'cards'}</small>
       {detail && <p className={styles.detail}>{detail}</p>}
       {some && <button type="button" className={styles.only} aria-pressed={only} onClick={() => setOnly(!only)}>Eligible only</button>}
       <button type="button" className={styles.peek} onClick={onView}><PlayIcon name="eye" />View table</button>
     </header>
-    <div className={styles.tools}>
+    <div className={styles.tools} data-stage-words="">
       <label className={styles.find}>
         <PlayIcon name="search" />
         <input ref={find} type="search" aria-label="Search cards" placeholder="Search cards" value={query} onChange={(e) => setQuery(e.target.value)}
@@ -195,7 +196,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     <div className={styles.body}>
       {list_ ? <PlayContext.Provider value={listPlay}>{body}</PlayContext.Provider> : body}
       {list_ && previewed && <aside className={styles.preview} aria-label="Preview">
-        <button type="button" aria-label={`Inspect ${previewed.face.name}`} onClick={(e) => play.inspect(previewed, e.currentTarget)}>
+        <button type="button" data-play-id={previewed.id} aria-label={`Inspect ${previewed.face.name}`} onClick={(e) => play.inspect(previewed, e.currentTarget)}>
           <PlayFaceView face={previewed.face} textOnly={!previewed.face.image} />
         </button>
       </aside>}

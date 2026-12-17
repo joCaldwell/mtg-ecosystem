@@ -188,10 +188,6 @@ pub struct Knowledge {
     /// Number of distinct permitted views published to this viewer so far.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub history_len: u64,
-    /// Domain-separated rolling SHA-256 chain over the canonical JSON bytes of
-    /// every distinct permitted view published to this viewer, in order.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub history_digest: String,
     /// Most recently published permitted view for this viewer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_view: Option<StoredPermittedView>,
@@ -290,8 +286,7 @@ impl Knowledge {
             |namespace| format!("{namespace}:{handle}"),
         )
     }
-    /// Commits a newly projected view when it differs from `last_view`,
-    /// advancing the rolling SHA-256 history chain.
+    /// Commits a newly projected view when it differs from `last_view`.
     pub fn record_view(&mut self, view: StoredPermittedView) -> Result<bool, String> {
         if self
             .last_view
@@ -300,17 +295,15 @@ impl Knowledge {
         {
             return Ok(false);
         }
-        let next_digest = next_history_digest(&self.history_digest, &view)?;
         self.history_len = self
             .history_len
             .checked_add(1)
             .ok_or("visibility history count limit")?;
-        self.history_digest = next_digest;
         self.last_view = Some(view);
         Ok(true)
     }
     /// Commits a public view when it differs from `last_view`, reusing equal
-    /// rows from `last_view` before advancing the rolling history chain.
+    /// rows from `last_view`.
     #[cfg(any(debug_assertions, test, feature = "testkit"))]
     pub fn record_public_view(&mut self, view: PermittedView) -> Result<bool, String> {
         if self
@@ -355,6 +348,7 @@ type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 struct ObjectCore {
     faces: Option<VisibleFaces>,
     keywords: Vec<KeywordAbility>,
+    protection_qualities: Vec<mtg_contracts::kir::Pred>,
     keyword_changes: Option<mtg_view::VisibleKeywordChanges>,
     granted: Vec<(
         ability_layers::GrantKey,
@@ -622,6 +616,20 @@ impl RulesTxn {
         object: ObjectId,
     ) -> Result<&str, String> {
         visible_ability_oracle_id(self, object)
+    }
+
+    /// CR 111.4: the name of a token source whose published `oracle_id` is
+    /// empty, read from its effective definition or, once it has left, from
+    /// the last-known facts its ability kept (CR 113.7a, 608.2h). Publish it
+    /// only beside that id, to the same viewers.
+    #[inline]
+    pub(in crate::engine) fn visible_ability_source_name(
+        &self,
+        oracle_id: &str,
+        object: ObjectId,
+        kept: Option<&ObjectBefore>,
+    ) -> Result<Option<&str>, String> {
+        visible_ability_source_name(self, oracle_id, object, kept)
     }
 
     #[inline]
@@ -1340,6 +1348,16 @@ fn visible_pending_trigger(
         EffectiveTriggerAbility::Rule { ability } => Some(ability.label().into()),
         _ => txn.trigger_source_label(trigger.source_key, trigger.ability, trigger.own_grant()),
     };
+    let oracle_id = trigger
+        .source
+        .map(|source| txn.visible_ability_oracle_id(source))
+        .transpose()?;
+    let source_name = match (oracle_id, trigger.source) {
+        (Some(oracle_id), Some(source)) => {
+            txn.visible_ability_source_name(oracle_id, source, trigger.source_facts.as_ref())?
+        }
+        _ => None,
+    };
     Ok(VisiblePendingTrigger {
         label: label.map(std::borrow::Cow::into_owned),
         handle: txn
@@ -1351,10 +1369,8 @@ fn visible_pending_trigger(
             .ok_or("missing trigger handle")?
             .clone(),
         source,
-        oracle_id: trigger
-            .source
-            .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
-            .transpose()?,
+        oracle_id: oracle_id.map(str::to_owned),
+        source_name: source_name.map(str::to_owned),
         ability: txn.visible_trigger_ability(
             trigger.ability,
             trigger.grantor.as_deref(),
@@ -1766,6 +1782,25 @@ fn visible_ability_oracle_id(txn: &RulesTxn, object: ObjectId) -> Result<&str, S
         &original.oracle_id
     })
 }
+fn visible_ability_source_name<'txn>(
+    txn: &'txn RulesTxn,
+    oracle_id: &str,
+    object: ObjectId,
+    kept: Option<&ObjectBefore>,
+) -> Result<Option<&'txn str>, String> {
+    if !oracle_id.is_empty() {
+        return Ok(None);
+    }
+    // CR 708.2: face-down values are no token's, live or last known, so a
+    // face-down token names nothing here.
+    let effective = match kept {
+        _ if txn.current(object).is_ok() => txn.copiable_definition(object)?,
+        Some(facts) => txn.fact_definition(facts)?,
+        None => return Ok(None),
+    };
+    let token = effective.oracle_id.starts_with("token:") && !effective.name.is_empty();
+    Ok(token.then_some(effective.name.as_str()))
+}
 #[cfg(feature = "testkit")]
 fn visible_object(
     txn: &RulesTxn,
@@ -1985,6 +2020,7 @@ fn project_or_reuse_stored_object(
             .all(|(a, b)| a.kind == b.kind && a.count == b.count)
         && row.mana_ability_used == core.mana_ability_used
         && row.keywords == core.keywords
+        && row.protection_qualities == core.protection_qualities
         && row.keyword_changes == core.keyword_changes
         && row.statics == core.statics
         && row.restrictions == core.restrictions
@@ -2125,6 +2161,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             mana_ability_used: None,
             token: None,
             keywords: vec![],
+            protection_qualities: vec![],
             keyword_changes: None,
             granted_abilities: vec![],
             statics: vec![],
@@ -2179,6 +2216,7 @@ fn project_visible_object<H: Clone + Ord, E>(
     let ObjectCore {
         faces,
         keywords,
+        protection_qualities,
         keyword_changes,
         granted,
         statics,
@@ -2237,6 +2275,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         attached_player: object.attached_to.and_then(AttachmentHost::player),
         attachments,
         keywords,
+        protection_qualities,
         keyword_changes,
         granted_abilities: offered
             .into_iter()
@@ -2393,16 +2432,25 @@ fn object_core(
     };
     // CR 708.2a, 707.9a: both reads use the face-down values or the
     // copied face with its exceptions, even for a viewer who knows the card.
-    let (keywords, keyword_changes) = if object.zone == Zone::Battlefield {
-        let current = txn.current_keywords_with_sources(object.id, static_sources)?;
+    let (keywords, protection_qualities, keyword_changes) = if object.zone == Zone::Battlefield {
+        let held = attachments::current_abilities(txn, object.id, static_sources)?;
+        let current = held.keywords;
         let copiable = txn.copiable_keywords(object.id)?;
         let gained = keyword_difference(&current, &copiable);
         let lost = keyword_difference(&copiable, &current);
         let changes = (!gained.is_empty() || !lost.is_empty())
             .then_some(mtg_view::VisibleKeywordChanges { gained, lost });
-        (current, changes)
+        (
+            current,
+            if object.face_down.is_some() {
+                vec![]
+            } else {
+                held.qualities
+            },
+            changes,
+        )
     } else {
-        (vec![], None)
+        (vec![], vec![], None)
     };
     Ok(ObjectCore {
         copy_exceptions,
@@ -2413,6 +2461,7 @@ fn object_core(
             .collect(),
         faces: txn.visible_faces(object)?,
         keywords,
+        protection_qualities,
         keyword_changes,
         restrictions: if object.present_on_battlefield() {
             let current: Vec<_> = txn
@@ -2483,6 +2532,49 @@ type StackIdentity<H, O, E> = (
     bool,
 );
 
+/// How a stack item names its ability's source; nothing for a spell or a
+/// sourceless ability.
+#[derive(Default)]
+pub(in crate::engine) struct AbilitySource {
+    pub(in crate::engine) oracle_id: Option<String>,
+    /// A token source's name, when `oracle_id` names no printed card.
+    pub(in crate::engine) name: Option<String>,
+    /// The creator of the token whose values gave `name`.
+    creator_oracle_id: Option<String>,
+}
+
+pub(in crate::engine) fn stack_ability_source(
+    txn: &RulesTxn,
+    instance: &StackInstance,
+) -> Result<AbilitySource, String> {
+    let Some(source) = instance.source.filter(|_| !instance.kind.is_spell()) else {
+        return Ok(AbilitySource::default());
+    };
+    let oracle_id = match instance.kind {
+        // CR 113.7a, 707.9a: a printed ability names the card whose values
+        // it was activated from, which a copy exception's ability is
+        // printed on.
+        StackKind::Activated {
+            ability: ActivatedAbilityIdentity::Printed { .. },
+            ..
+        } => txn
+            .key_oracle_id(instance.program_key()?)?
+            .unwrap_or_default(),
+        _ => txn.visible_ability_oracle_id(source)?.into(),
+    };
+    let kept = instance.source_facts.as_ref();
+    let name = txn.visible_ability_source_name(&oracle_id, source, kept)?;
+    Ok(AbilitySource {
+        // CR 708.2: only values that name a token name its creator.
+        creator_oracle_id: match name {
+            Some(_) => txn.source_creator_oracle_id(source, kept)?,
+            None => None,
+        },
+        name: name.map(str::to_owned),
+        oracle_id: Some(oracle_id),
+    })
+}
+
 /// CR 602.2a, 603.3: the viewer's stack identity is available before targets and costs are chosen.
 pub(super) fn stack_identity<
     H: for<'a> From<&'a HandleId<b's'>>,
@@ -2493,6 +2585,11 @@ pub(super) fn stack_identity<
     viewer: PlayerId,
     instance: &StackInstance,
 ) -> Result<StackIdentity<H, O, E>, String> {
+    let AbilitySource {
+        oracle_id,
+        name: source_name,
+        creator_oracle_id,
+    } = stack_ability_source(txn, instance)?;
     let (spell, ability, triggered) = match &instance.kind {
         StackKind::Spell => (
             Some(
@@ -2525,10 +2622,9 @@ pub(super) fn stack_identity<
                         })
                     })
                     .transpose()?,
-                oracle_id: instance
-                    .source
-                    .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
-                    .transpose()?,
+                oracle_id,
+                source_name,
+                creator_oracle_id,
                 ability: txn.visible_trigger_ability(*ability, grantor.as_deref(), viewer)?,
                 text: txn.stack_ability_line(instance).map(Into::into),
             }),
@@ -2553,15 +2649,9 @@ pub(super) fn stack_identity<
                         .map(O::from)
                         .ok(),
                 },
-                // CR 113.7a, 707.9a: a printed ability names the card whose
-                // values it was activated from, which a copy exception's
-                // ability is printed on.
-                oracle_id: match ability {
-                    ActivatedAbilityIdentity::Printed { .. } => txn
-                        .key_oracle_id(instance.program_key()?)?
-                        .unwrap_or_default(),
-                    _ => txn.visible_ability_oracle_id(instance.source_id()?)?.into(),
-                },
+                oracle_id: oracle_id.ok_or("this ability has no source")?,
+                source_name,
+                creator_oracle_id,
                 // CR 113.7a: the grantor as announced; it may have left.
                 ability: match ability {
                     ActivatedAbilityIdentity::Printed { index } => {
@@ -2695,24 +2785,25 @@ fn project_stack_entry<
             name: item.name.clone(),
         })
     };
-    let paid_costs = instance
-        .paid_costs
-        .as_ref()
-        .map(|costs| -> Result<_, String> {
-            Ok(VisiblePaidCosts {
-                convoked_by: costs
-                    .convoked_by
-                    .iter()
-                    .map(paid)
-                    .collect::<Result<_, _>>()?,
-                sacrificed: costs
-                    .sacrificed
-                    .iter()
-                    .map(paid)
-                    .collect::<Result<_, _>>()?,
-            })
+    let rows = |items: &[PaidPermanent]| items.iter().map(paid).collect::<Result<_, String>>();
+    // CR 707.10: a copy keeps the creatures that convoked the original, but
+    // nothing was paid for it.
+    let convoked =
+        !instance.convoked_by.is_empty() && instance.paid.is_some() && !txn.is_spell_copy(instance);
+    let paid_costs = if convoked || instance.paid_costs.is_some() {
+        let costs = instance.paid_costs.as_deref();
+        Some(VisiblePaidCosts {
+            convoked_by: if convoked {
+                rows(&instance.convoked_by)?
+            } else {
+                vec![]
+            },
+            returned: rows(costs.map_or(&[], |costs| &costs.returned))?,
+            sacrificed: rows(costs.map_or(&[], |costs| &costs.sacrificed))?,
         })
-        .transpose()?;
+    } else {
+        None
+    };
     let (tax, cost_changes) = instance
         .cost_lock
         .as_ref()
@@ -2734,7 +2825,7 @@ fn project_stack_entry<
         bound: instance
             .bound
             .as_ref()
-            .and_then(|bound| bound.project(txn, viewer)),
+            .and_then(|bound| bound.project(txn, viewer, instance)),
         cost_changes,
         tax,
         paid_costs,
@@ -2798,9 +2889,11 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         let Frame::Kernel { task } = &txn.state.rules.frame else {
             return None;
         };
-        let (chooser, member, picks, fate) = task.public_choice()?;
+        let choice = task.public_choice()?;
+        let (chooser, member) = (choice.chooser, choice.member);
         (txn.is_live(chooser) && txn.is_live(member)).then_some(())?;
-        let picks = picks
+        let picks = choice
+            .picks
             .iter()
             .map(|&(p, o)| {
                 let seen =
@@ -2812,7 +2905,8 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         Some(VisibleChoosing {
             chooser,
             member,
-            fate: (!picks.is_empty()).then_some(fate),
+            fate: (!picks.is_empty()).then_some(choice.fate),
+            answers: choice.answers,
             picks,
         })
     };
@@ -2821,6 +2915,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         Some(VisibleChoosing {
             chooser: decider.player,
             member: decider.player,
+            answers: vec![],
             picks: vec![],
             fate: None,
         })
@@ -2902,12 +2997,15 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
                 .records
                 .iter()
                 .enumerate()
-                .map(|(index, (card, history))| VisibleCommander {
-                    designation: format!("v{}-c{index}", viewer.0),
-                    oracle_id: txn.state.rules.cards[card].oracle_id.clone(),
-                    history: history.clone(),
+                .map(|(index, (card, history))| {
+                    Ok(VisibleCommander {
+                        designation: format!("v{}-c{index}", viewer.0),
+                        oracle_id: txn.state.rules.cards[card].oracle_id.clone(),
+                        next_tax: txn.state.rules.commanders.tax(*card, history.owner)?,
+                        history: history.clone(),
+                    })
                 })
-                .collect()
+                .collect::<Result<_, String>>()?
         } else {
             vec![]
         },
@@ -2976,6 +3074,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         mana_ability_used: _,
         attached_player: _,
         keywords: _,
+        protection_qualities: _,
         keyword_changes: _,
         statics: _,
         gained_abilities: _,
@@ -3269,6 +3368,8 @@ fn mark_effect_dirty(
             ..
         }
         | ResolvedEffectKind::PlayerRestriction { .. }
+        | ResolvedEffectKind::PlayerKeywords { .. }
+        | ResolvedEffectKind::MaximumHandSize { .. }
         | ResolvedEffectKind::SpellRule { .. } => true,
         ResolvedEffectKind::RegenerationShield { .. }
         | ResolvedEffectKind::MoveReplacement { .. }
@@ -3636,6 +3737,10 @@ fn publish_full(
     } else {
         [false; 4]
     };
+    // CR 701.44c, 701.50b: members of an open order question that have left
+    // keep the handles their cost recorded until it closes. Those name the
+    // old permanents, never the cards' new objects.
+    let departed: Vec<_> = _txn.departed_offers()?.into_iter().cloned().collect();
     let fast_visibility_base = !reference
         && !has_visible_tops
         && frame_clean(&_txn.state.rules.frame)
@@ -3763,6 +3868,7 @@ fn publish_full(
                     .binary_search_by_key(&id.card, |object| object.id.card)
                     .is_ok_and(|pos| current[pos].id == id)
             };
+            let kept = |id: ObjectId| in_current(id) || departed.iter().any(|row| row.object == id);
             let previous_handles = &_txn.state.knowledge.visibility[v as usize].handles;
             let has_extra_order = has_tops
                 || looked_prefix.is_some()
@@ -3815,8 +3921,11 @@ fn publish_full(
                 .clone();
             {
                 let k_ro = &_txn.state.knowledge.visibility[v as usize];
-                let need_handle_retain = !k_ro.handles.entries.values().all(|&id| in_current(id));
+                let need_handle_retain = !k_ro.handles.entries.values().all(|&id| kept(id));
                 let need_handle_insert = has_extra_order
+                    || departed
+                        .iter()
+                        .any(|row| k_ro.handles.handle_for(row.object).is_none())
                     || current
                         .iter()
                         .any(|object| k_ro.handles.handle_for(object.id).is_none());
@@ -3837,7 +3946,7 @@ fn publish_full(
                     // still shares it.
                     let k = &mut *_txn.state.knowledge.visibility[v as usize];
                     if need_handle_retain {
-                        k.handles.retain_objects_with(in_current);
+                        k.handles.retain_objects_with(kept);
                     }
                     if need_ability_update {
                         if abilities.is_empty() {
@@ -3865,6 +3974,12 @@ fn publish_full(
                     // consume viewer counters. Equal permitted histories retain equal
                     // counters even when hidden cards/IDs differ.
                     if need_handle_insert {
+                        for row in &departed {
+                            let handle = row.handles[v as usize]
+                                .clone()
+                                .ok_or("missing handle of a departed permanent")?;
+                            k.handles.insert(handle, row.object);
+                        }
                         if !has_extra_order {
                             for object in &current {
                                 let id = object.id;

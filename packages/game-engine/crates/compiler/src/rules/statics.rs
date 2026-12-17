@@ -7,12 +7,18 @@ use kir::{
     SpellAbilityGrant, SpellCostChange, StaticRule, UntapStepRule, ZoneExpr,
 };
 
+mod conditions;
+pub(super) mod grants;
+use conditions::*;
 mod prevention;
 mod replacement;
 mod spell_grants;
+mod turn_steps;
+use grants::{hand_size, keyword};
 use prevention::*;
 use replacement::*;
 pub(crate) use spell_grants::*;
+use turn_steps::*;
 
 fn gap(code: &str) -> Failure {
     unsupported("static", format!("static:{code}"))
@@ -605,7 +611,7 @@ pub(crate) fn lower_static(
         S::Group(_) => return Err(gap("group")),
         S::AsCascade(_) => return Err(gap("as-cascade")),
         S::EntryCopy(x) => ability(Battlefield, entry_copy(x)?),
-        S::SkipTime(_) => return Err(gap("skip-time")),
+        S::SkipTime(x) => step_skip(x)?,
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),
         S::Replacement(x) => match &*x.replacement.event {
@@ -615,6 +621,9 @@ pub(crate) fn lower_static(
             | ast::ReplacementEvent::Variant4(_) => quantity_replacement(&x.replacement)?,
             ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,
             ast::ReplacementEvent::MoveZone(event) => move_replacement(&x.replacement, event)?,
+            ast::ReplacementEvent::Destroy(event) => {
+                destruction_replacement(&x.replacement, event)?
+            }
             _ => damage_replacement(&x.replacement)?,
         },
         S::SpellAdditionalCost(_) => return Err(gap("spell-additional-cost")),
@@ -1924,226 +1933,6 @@ fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
     })
 }
 
-fn counted_set(
-    filter: &ast::ObjectFilter,
-    controller: Option<PlayerExpr>,
-) -> Result<SetExpr, Failure> {
-    let mut terms = filter.clone();
-    let zone = match terms.zone.take().as_deref() {
-        None => ZoneExpr::Battlefield,
-        Some(ast::ZoneRef {
-            zone: ast::Zone::Battlefield,
-            depth: None,
-            position: None,
-            owner: None,
-        }) => ZoneExpr::Battlefield,
-        // CR 402.3: the number of cards in a player's hand is public; the
-        // cards' characteristics are not, so only the unfiltered count reads.
-        Some(ast::ZoneRef {
-            zone: ast::Zone::Hand,
-            depth: None,
-            position: None,
-            owner,
-        }) => {
-            use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-            if owner.as_deref() != Some(&Owner::Your)
-                || controller.is_some()
-                || terms.cls != Some(ast::ObjectFilterCls::Card)
-                || present_fields(&terms) != ["cls"]
-            {
-                return Err(gap("conditional:hand"));
-            }
-            return Ok(SetExpr::Matching {
-                zone: ZoneExpr::Hand {
-                    of: PlayerExpr::static_controller(),
-                },
-                filter: Pred::default(),
-            });
-        }
-        Some(other) => graveyard_zone(other)?,
-    };
-    if !matches!(zone, ZoneExpr::Battlefield) && terms.cls == Some(ast::ObjectFilterCls::Card) {
-        terms.cls = None;
-    }
-    let mut filter = static_filter(&terms)?;
-    if let Some(player) = controller {
-        if !matches!(zone, ZoneExpr::Battlefield) {
-            return Err(gap("conditional:control-zone"));
-        }
-        filter.0.push(Atom::ControlledBy { player });
-    }
-    Ok(SetExpr::Matching { zone, filter })
-}
-
-fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
-    match value {
-        ast::Amount::Fixed(n) => Ok(Amount::fixed(n.value)),
-        ast::Amount::Count(n) => Ok(Amount::Count {
-            set: counted_set(&n.of, None)?,
-        }),
-        // CR 611.3a: "you've drawn this turn" is read on each check.
-        ast::Amount::CastCount(_) | ast::Amount::PlayerActionCount(_) => {
-            match crate::compose::history_amount(value) {
-                Ok(Some(query)) => Ok(query.amount()),
-                _ => Err(gap(&format!("amount:{}", variant(value)))),
-            }
-        }
-        // CR 122.1: counters of one kind on the source itself.
-        ast::Amount::CounterCount(_) => crate::operands::source_counter_amount(value)
-            .map_err(|_| gap("conditional:amount:counter_count")),
-        ast::Amount::Devotion(n) => {
-            let colors = match &*n.colors {
-                ast::AmountDevotionColors::Array((a,)) => vec![color(a)],
-                ast::AmountDevotionColors::Array2((a, b)) => vec![color(a), color(b)],
-                ast::AmountDevotionColors::Choice(_) => {
-                    return Err(gap("conditional:chosen-devotion"));
-                }
-            };
-            Ok(Amount::Devotion {
-                player: player(&n.who)?,
-                colors,
-            })
-        }
-        other => Err(gap(&format!("conditional:amount:{}", variant(other)))),
-    }
-}
-
-/// CR 604.1, 611.3a: a static ability's condition
-/// ([`crate::compose::condition::lower`]); the static site admits it.
-fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
-    let site = crate::compose::condition::Site {
-        you: PlayerExpr::static_controller(),
-        resolved: None,
-        event_pattern: None,
-        set: &counted_set,
-        amount: &|_, value| amount(value),
-        reject: &|what| gap(&format!("conditional:{what}")),
-        object: None,
-        at: crate::compose::condition::ReadAt::Source,
-        leaf: Some(&static_leaf),
-        vars: &crate::compose::vars::VarIds::default(),
-    };
-    crate::compose::condition::lower(&site, "", value)
-}
-
-/// "This creature", "this enchantment" or a node the account resolved to
-/// the source.
-fn names_source_subject(what: &ast::ObjectRef) -> bool {
-    matches!(
-        what,
-        ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
-    ) || crate::references::names_source(what)
-}
-
-/// CR 113.6b, 604.2: only a required conjunct can establish the zone
-/// where this static functions. Keep every other test for normal lowering.
-fn take_graveyard_guard<'a>(
-    clause: &'a ast::Condition,
-    remaining: &mut Vec<&'a ast::Condition>,
-) -> bool {
-    match clause {
-        ast::Condition::Conditions(group)
-            if group.condition == ast::ConditionConditionsCondition::AllOf
-                && !group.conditions.is_empty() =>
-        {
-            let mut found = false;
-            for part in &group.conditions {
-                found |= take_graveyard_guard(part, remaining);
-            }
-            found
-        }
-        ast::Condition::IsFilter(is)
-            if is.time.is_none()
-                && matches!(&*is.what, ast::ObjectRef::This(this) if this.noun == "card")
-                && crate::operands::present_fields(&is.filter) == ["zone"]
-                && is.filter.zone.as_deref().is_some_and(|z| {
-                    matches!(graveyard_zone(z), Ok(ZoneExpr::Graveyard { .. }))
-                }) =>
-        {
-            true
-        }
-        _ => {
-            remaining.push(clause);
-            false
-        }
-    }
-}
-
-fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
-    match attached_to_source(path, clause)? {
-        Some(cond) => Ok(Some(cond)),
-        None => source_counters(clause),
-    }
-}
-
-/// CR 122.1, 611.3a: "as long as this creature has four or more +1/+1
-/// counters on it": the source's counters of one named kind, read whenever
-/// the effect is, so it turns on and off as counters come and go. Any other
-/// filter on the source is refused by the field it reads.
-fn source_counters(clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
-    let ast::Condition::IsFilter(is) = clause else {
-        return Ok(None);
-    };
-    if !names_source_subject(&is.what) {
-        return Ok(None);
-    }
-    // A quoted static's "this" would name the holder, a host no reader binds.
-    if crate::references::in_quoted() {
-        return Err(gap("conditional:is_filter:source"));
-    }
-    if is.time.is_some() {
-        return Err(gap("conditional:is_filter:time"));
-    }
-    let Some(constraint) = crate::compose::condition::counter_comparison(is) else {
-        let fields = crate::operands::present_fields(&is.filter).join("+");
-        return Err(gap(&format!("conditional:is_filter:source:{fields}")));
-    };
-    let (counter, cmp, value) = crate::operands::lower_counter_comparison(constraint, "condition")?;
-    // CR 122.1: "a counter on it" sums every kind, which no reader admits.
-    let Some(kind) = counter else {
-        return Err(gap("conditional:is_filter:source:all_kinds"));
-    };
-    if !kind.admitted() || kind == kir::CounterKind::Loyalty {
-        return Err(gap("conditional:is_filter:source:counter_kind"));
-    }
-    Ok(Some(Cond::Compare {
-        left: kir::Amount::CountersOn {
-            object: kir::Ref::Source,
-            counter: Some(kind),
-        },
-        cmp,
-        right: kir::Amount::fixed(value),
-    }))
-}
-
-/// CR 301.5a, 303.4b, 604.1: "as long as this creature is equipped" (or
-/// "enchanted"): some Equipment (or Aura) is attached to the source now.
-/// The creature requirement of "equipped" is CR 301.5c and 704.5n's, which
-/// unattach an Equipment from anything else; the read is the attachment.
-fn attached_to_source(_: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
-    let ast::Condition::Status(status) = clause else {
-        return Ok(None);
-    };
-    let ast::ConditionStatus { what, status, time } = status.as_ref();
-    let Some(kind) = crate::compose::attachment_status(status) else {
-        return Ok(None);
-    };
-    // A quoted static's "this" would name the holder, a host no reader binds.
-    if time.is_some() || crate::references::in_quoted() || !crate::references::names_source(what) {
-        return Err(gap("conditional:status"));
-    }
-    Ok(Some(Cond::Exists {
-        set: kir::SetExpr::battlefield(Pred(vec![
-            kir::Atom::Subtype {
-                subtype: crate::compose::attachment_subtype(kind).into(),
-            },
-            kir::Atom::AttachedTo {
-                host: kir::Ref::Source,
-            },
-        ])),
-    }))
-}
-
 fn prohibition(action: &ast::CantAction) -> Result<CombatRequirement, Failure> {
     use ast::CantAction as A;
     Ok(match action {
@@ -2634,7 +2423,14 @@ fn player_keywords(value: &ast::StaticEffectPlayerAbilities) -> Result<StaticAbi
 /// "Your life total can't change" as its two clauses (CR 119.7, 119.8).
 fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Failure> {
     if let ast::PlayerRule::MaximumHandSize(x) = value {
-        return hand_size(x);
+        return Ok(rule(
+            FunctioningZone::Battlefield,
+            StaticRule::MaximumHandSize {
+                player: player(&x.who)?,
+                change: hand_size(x)?,
+            },
+            None,
+        ));
     }
     let (who, action) = restricted_action(value).map_err(|code| gap(&code))?;
     Ok(rule(
@@ -2740,107 +2536,6 @@ fn your_turn_window(when: Option<&ast::ProhibitionWindow>) -> Result<Option<Cond
         }
         Some(other) => Err(gap(&format!("prohibit:window:{}", variant(other)))),
     }
-}
-
-fn hand_size(x: &ast::PlayerRuleMaximumHandSize) -> Result<StaticAbility, Failure> {
-    use ast::PlayerRuleMaximumHandSizeChange as C;
-    let change = match &*x.change {
-        C::None(_) => HandSizeChange::Unlimited,
-        C::Set(x) => HandSizeChange::Set {
-            size: fixed_nonnegative(&x.value)?,
-        },
-        C::Amount(x) => {
-            let amount = fixed_nonnegative(&x.amount)?;
-            let delta = match x.operation {
-                ast::CostModificationChangeDirection::Increase => amount,
-                ast::CostModificationChangeDirection::Reduce => negative(&amount),
-            };
-            HandSizeChange::Adjust { delta }
-        }
-    };
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::MaximumHandSize {
-            player: player(&x.who)?,
-            change,
-        },
-        None,
-    ))
-}
-
-/// CR 502.3: "[permanents] don't untap during [their controller's] untap
-/// step". "Your untap step" is that step only when the rule keeps its own
-/// source tapped; an Aura's "enchanted creature … your untap step" names
-/// another player's step and is refused.
-fn untap_step_skip(x: &ast::StaticEffectUntapStepSuppression) -> Result<StaticAbility, Failure> {
-    use ast::UntapStepWindowOwner as Owner;
-    let affects = scope(&x.what, false)?;
-    let controllers_step = match &*x.step.owner {
-        Owner::EachAffectedObjectsController => true,
-        Owner::PlayerRef(who) => {
-            matches!(&**who, ast::PlayerRef::You(_)) && affects == Scope::Source
-        }
-    };
-    if x.step.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each || !controllers_step {
-        return Err(gap("untap-step-suppression:owner"));
-    }
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::UntapStep {
-            step: UntapStepRule::Skip { affects },
-        },
-        None,
-    ))
-}
-
-/// CR 502.3: "[permanents] untap during each other player's untap step".
-/// "Each other player" is every player but the static's controller.
-fn untap_step_join(x: &ast::StaticEffectUntapDuringStep) -> Result<StaticAbility, Failure> {
-    let ast::PlayerRef::Filtered(owner) = &*x.step.owner else {
-        return Err(gap("untap-during-step:owner"));
-    };
-    if owner.random.is_some()
-        || !matches!(*owner.base, ast::PlayerRef::EachPlayer(_))
-        || crate::operands::player_filter_fields(&owner.filter) != ["otherThan"]
-        || !matches!(
-            owner.filter.other_than.as_deref(),
-            Some(ast::PlayerRef::You(_))
-        )
-    {
-        return Err(gap("untap-during-step:owner"));
-    }
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::UntapStep {
-            step: UntapStepRule::Join {
-                affects: scope(&x.what, false)?,
-                players: PlayerExpr::each_other_than(PlayerExpr::static_controller()),
-            },
-        },
-        None,
-    ))
-}
-
-/// CR 502.3, 101.2: "players can't untap more than N [permanents] during
-/// their untap steps" binds each player's own step; "you can't" binds the
-/// source's controller's.
-fn untap_step_limit(x: &ast::StaticEffectUntapStepLimit) -> Result<StaticAbility, Failure> {
-    let players = match &*x.who {
-        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
-        ast::PlayerRef::You(_) => PlayerExpr::static_controller(),
-        _ => return Err(gap("untap-step-limit:who")),
-    };
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::UntapStep {
-            step: UntapStepRule::Limit {
-                players,
-                filter: static_filter(&x.what)?,
-                maximum: fixed_nonnegative(&x.maximum)?,
-            },
-        },
-        None,
-    ))
 }
 
 /// CR 401.5: a continuing private look at exactly the controller's top card.
@@ -3510,125 +3205,8 @@ fn graveyard_zone(zone: &ast::ZoneRef) -> Result<ZoneExpr, Failure> {
     }
 }
 
-fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
-    let ast::GainedAbility::Keyword(g) = grant else {
-        return Err(gap(&format!("modifier:grant:{}", variant(grant))));
-    };
-    let ast::KeywordInstance {
-        keyword,
-        cost,
-        cost_modifications,
-        restriction,
-        amount,
-        bindings,
-        variable_constraints,
-        from,
-        filter,
-        materials,
-        companion,
-        paired_with,
-        enchant_player,
-        prototype,
-        additional_costs,
-        gift,
-    } = &*g.keyword;
-    if cost.is_some()
-        || cost_modifications.is_some()
-        || restriction.is_some()
-        || amount.is_some()
-        || bindings.is_some()
-        || variable_constraints.is_some()
-        || from.is_some()
-        || (filter.is_some() && keyword != "landwalk")
-        || materials.is_some()
-        || companion.is_some()
-        || paired_with.is_some()
-        || enchant_player.is_some()
-        || prototype.is_some()
-        || additional_costs.is_some()
-        || gift.is_some()
-    {
-        return Err(gap("modifier:parameterized-keyword"));
-    }
-    if keyword == "landwalk" {
-        return filter
-            .as_deref()
-            .and_then(crate::compose::keywords::basic_landwalk)
-            .ok_or_else(|| gap("modifier:landwalk:quality"));
-    }
-    KeywordAbility::deserialize(
-        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(keyword),
-    )
-    .map_err(|_| gap(&format!("keyword:{keyword}")))
-}
-
-/// CR 702.16a, 702.16g: a granted protection from named colors, or from
-/// each color, is one independent protection keyword per color, read by
-/// the protection runtime as a printed one is. Any other quality keeps a
-/// located `modifier:protection:<quality>`. `Ok(None)` is protection from
-/// the colors of each recipient itself ("from its own colors"): the
-/// account resolves that object to the effect's own member, and
-/// [`own_color_protection`] lowers it per color. Every other grant is
-/// [`keyword`]'s.
-fn granted_keywords(
-    grant: &ast::GainedAbility,
-    what: &ast::ObjectRef,
-) -> Result<Option<Change>, Failure> {
-    let one = |k| Change::AddKeywords { keywords: vec![k] };
-    let ast::GainedAbility::Keyword(g) = grant else {
-        return keyword(grant).map(|k| Some(one(k)));
-    };
-    let ast::GainedAbilityKeyword {
-        keyword: k,
-        protection_attachment_exception,
-        cost_definition,
-    } = &**g;
-    // CR 702.16c-d: "This effect doesn't remove <this Aura>" exempts an
-    // attachment from the protection's SBA, which the printed keyword's
-    // runtime has no exception for; a defined cost is a cost no keyword
-    // here reads.
-    if protection_attachment_exception.is_some() {
-        return Err(gap("modifier:protection:attachment-exception"));
-    }
-    if cost_definition.is_some() {
-        return Err(gap("modifier:grant:cost-definition"));
-    }
-    let k = &**k;
-    let (true, Some(from)) = (k.keyword == "protection", k.from.as_deref()) else {
-        return keyword(grant).map(|k| Some(one(k)));
-    };
-    let mut bare = k.clone();
-    bare.from = None;
-    if !bare_keyword(&bare, "protection") {
-        return Err(gap("modifier:parameterized-keyword"));
-    }
-    use ast::ProtectionScope as P;
-    match from {
-        [P::ColorsOf(of)] => {
-            let Some(crate::references::Resolved {
-                entry: crate::resolution::RefEntry::Ref(entry),
-            }) = crate::references::object(&of.what)
-            else {
-                return Err(gap("modifier:protection:colors-of"));
-            };
-            match &*entry.r#ref {
-                crate::resolution::ResolvedRef::BoundVar(bound)
-                    if crate::references::path(what).as_deref() == Some(bound.id.as_str()) =>
-                {
-                    Ok(None)
-                }
-                _ => Err(gap("modifier:protection:colors-of")),
-            }
-        }
-        scopes => crate::compose::keywords::fixed_color_grant(scopes)
-            .map(|colors| {
-                Some(Change::ColorProtection {
-                    colors: kir::ColorsValue::Listed { colors },
-                })
-            })
-            .map_err(|reason| gap(&format!("modifier:protection:{reason}"))),
-    }
-}
+mod protection;
+use protection::granted_keywords;
 
 /// CR 702.16a, 105.2, 613.1e-f: "each creature has protection from its own
 /// colors". A recipient's colors are settled in layer 5, before this
@@ -3869,6 +3447,7 @@ fn modify(
                 plain!(m);
                 // CR 113.10, 613.1f: one layer-6 effect may add keywords and
                 // quoted abilities; each kind is its own change.
+                let mut qualities = vec![];
                 let (mut keywords, mut quoted, mut protection) =
                     (Vec::new(), Vec::new(), Vec::new());
                 for grant in &m.abilities {
@@ -3892,34 +3471,47 @@ fn modify(
                                 quoted.push(ability);
                                 continue;
                             }
-                            match granted_keywords(other, &x.what)? {
-                                Some(Change::AddKeywords { keywords: granted }) => {
-                                    keywords.extend(granted)
+                            if let Some(grants) = granted_keywords(other, &x.what)? {
+                                for grant in grants {
+                                    match grant {
+                                        Change::AddKeywords { keywords: granted } => {
+                                            keywords.extend(granted)
+                                        }
+                                        Change::ColorProtection {
+                                            colors: kir::ColorsValue::Listed { colors },
+                                        } => protection.extend(colors),
+                                        grant @ Change::ColorProtection { .. } => {
+                                            changes.push(grant)
+                                        }
+                                        Change::QualityProtection { qualities: granted } => {
+                                            qualities.extend(granted)
+                                        }
+                                        _ => return Err(gap("modifier:grant")),
+                                    }
                                 }
-                                Some(Change::ColorProtection {
-                                    colors: kir::ColorsValue::Listed { colors },
-                                }) => protection.extend(colors),
-                                Some(_) => return Err(gap("modifier:grant")),
-                                None => own_colors = true,
+                            } else {
+                                own_colors = true;
                             }
                         }
                     }
                 }
-                // One change per quoted ability: each is a grant of its own.
-                changes.extend(
-                    quoted
-                        .into_iter()
-                        .map(|ability| Change::GrantAbility { ability }),
-                );
+                if !keywords.is_empty() {
+                    changes.push(Change::AddKeywords { keywords });
+                }
                 if !protection.is_empty() {
                     changes.push(Change::ColorProtection {
                         colors: kir::ColorsValue::Listed { colors: protection },
                     });
                 }
-                if keywords.is_empty() {
-                    continue;
+                if !qualities.is_empty() {
+                    changes.push(Change::QualityProtection { qualities });
                 }
-                Change::AddKeywords { keywords }
+                changes.extend(
+                    quoted
+                        .into_iter()
+                        .map(|ability| Change::GrantAbility { ability }),
+                );
+                continue;
             }
             M::Colors(m) => {
                 plain!(m);

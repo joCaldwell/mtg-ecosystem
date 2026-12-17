@@ -40,7 +40,13 @@ pub(crate) fn static_interference(
                         GrantedAbility::Triggered(ability) => {
                             mana_tap(ability.condition.pattern(), &mut charge)?
                         }
-                        GrantedAbility::Mana(_) => reaches_source,
+                        GrantedAbility::Mana(mana) => {
+                            reaches_source
+                                || matches!(
+                                    mana.production,
+                                    mtg_contracts::ManaProduction::EachColorAmong { .. }
+                                )
+                        }
                         GrantedAbility::Activated(_) => false,
                     },
                     Change::RemoveAllAbilities { .. }
@@ -54,9 +60,10 @@ pub(crate) fn static_interference(
                     | Change::Controller { .. }
                     | Change::Copy { .. }
                     | Change::PowerToughness { .. }
+                    | Change::SwitchPowerToughness
                     | Change::SetPowerToughness { .. } => reaches_source,
                     // CR 702.16: protection never changes what a tap can do.
-                    Change::ColorProtection { .. } => false,
+                    Change::ColorProtection { .. } | Change::QualityProtection { .. } => false,
                     Change::AddKeywords { keywords }
                     | Change::RemoveKeywords { keywords }
                     | Change::ForbidKeywords { keywords } => {
@@ -128,6 +135,7 @@ pub(crate) fn static_interference(
             | StaticRule::SpellCost { .. }
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::AdditionalLandPlays { .. }
+            | StaticRule::SkipStep { .. }
             | StaticRule::AdditionalTriggers { .. }
             | StaticRule::LookPermission { .. }
             | StaticRule::LinkedExileLook

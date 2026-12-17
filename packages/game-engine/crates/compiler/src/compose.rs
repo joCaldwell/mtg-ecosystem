@@ -191,6 +191,16 @@ thread_local! {
     /// (`references::Copied`), so a quote is found by value, not address.
     static RESOLVING: std::cell::RefCell<Vec<(ast::Ability, Result<QuotedAbility, Failure>)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// CR 111.3-111.4: the printed text of each quote of the one token the
+    /// block creates ([`clauses::TokenQuotes`]), set and dropped with
+    /// `RESOLVING`.
+    static TOKEN_QUOTES: std::cell::RefCell<Option<clauses::TokenQuotes>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The labels of a token recipe whose quoted abilities are `grants`.
+pub(crate) fn token_labels(grants: &[ast::GainedAbility]) -> Option<SourceLabels> {
+    TOKEN_QUOTES.with(|quotes| clauses::token_labels(quotes.borrow().as_ref()?, grants))
 }
 
 /// The block's resolving quoted grants while it lowers; dropped with it.
@@ -252,6 +262,7 @@ impl ResolvingQuotes {
                 RESOLVING.with(|lowered| lowered.borrow_mut().push((ability.clone(), quote)));
             }
         }
+        TOKEN_QUOTES.with(|quotes| *quotes.borrow_mut() = clauses::token_quotes(site));
         Self
     }
 }
@@ -259,6 +270,7 @@ impl ResolvingQuotes {
 impl Drop for ResolvingQuotes {
     fn drop(&mut self) {
         RESOLVING.with(|lowered| lowered.borrow_mut().clear());
+        TOKEN_QUOTES.with(|quotes| *quotes.borrow_mut() = None);
     }
 }
 
@@ -385,12 +397,7 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
         return Err(restricted());
     }
     let path = quoted_path(ability, site)?;
-    // A quoted ability records no chosen cost spans, so the printed-cost
-    // check below rejects its chosen costs (`costs::printed`).
-    let printed = costs::PrintedCosts {
-        text: quoted_text(path, site)?,
-        recorded_costs: &BTreeMap::new(),
-    };
+    let printed = quoted_costs(path, site, costs)?;
     let lowered = activation(
         costs,
         &peeled.sentences,
@@ -485,7 +492,13 @@ fn quoted_trigger(
     let modifiers = ast::TriggerModifiers::default();
     let lower = |sentences: &[ast::Sentence]| {
         trigger(
-            site.card, event, &modifiers, sentences, None, site.block, site.vars,
+            site.card,
+            (event, None),
+            &modifiers,
+            sentences,
+            None,
+            site.block,
+            site.vars,
         )
     };
     let mut lowered = lower(&peeled.sentences)?;
@@ -625,9 +638,13 @@ fn quoted_path<'a>(ability: &ast::Ability, site: &QuotedSite<'a>) -> Result<&'a 
         .ok_or_else(quoted_unlocated)
 }
 
-/// CR 113.10a: a quoted ability's own printed text, between its quotation
-/// marks in the static's line.
-fn quoted_text<'a>(path: &str, site: &QuotedSite<'a>) -> Result<&'a str, Failure> {
+/// CR 113.10a, 602.1a: scope cost evidence to the quoted ability's path
+/// and measure its spans from the first byte inside the quotation marks.
+fn quoted_costs<'a>(
+    path: &'a str,
+    site: &QuotedSite<'a>,
+    original: &'a [ast::Cost],
+) -> Result<costs::PrintedCosts<'a>, Failure> {
     let unlocated = quoted_unlocated;
     let start = site
         .line
@@ -638,7 +655,13 @@ fn quoted_text<'a>(path: &str, site: &QuotedSite<'a>) -> Result<&'a str, Failure
         .ok_or_else(unlocated)?;
     let rest = site.line.text.get(start..).ok_or_else(unlocated)?;
     let rest = rest.strip_prefix('"').unwrap_or(rest);
-    Ok(&rest[..rest.find('"').ok_or_else(unlocated)?])
+    Ok(costs::PrintedCosts {
+        text: &rest[..rest.find('"').ok_or_else(unlocated)?],
+        line: site.line,
+        original,
+        path,
+        offset: site.line.text.len() - rest.len(),
+    })
 }
 
 fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
@@ -885,7 +908,7 @@ fn activation_header(
 /// name.
 fn trigger(
     card: &Card<'_>,
-    event: &ast::Trigger,
+    event: (&ast::Trigger, Option<FunctioningZone>),
     modifiers: &ast::TriggerModifiers,
     effects: &[ast::Sentence],
     condition: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
@@ -955,13 +978,32 @@ fn trigger(
     Ok(ability)
 }
 
-/// The base event ([`events::pattern`]), its intervening clause
-/// ([`events::intervening`]) and the ability's effects, lowered once
-/// against that event (CR 603.2, 603.4). A discard of this card triggers
-/// from the graveyard (CR 702.29c).
-fn trigger_event(
+/// The zones one printed triggered ability lowers for, an ability each
+/// ([`events::zones`], CR 113.6): `None` alone when one ability holds the
+/// whole event. The abilities of a split line would each count a printed
+/// limit apart, so such a line rejects by name.
+fn trigger_zones(
     card: &Card<'_>,
     trigger: &ast::Trigger,
+    limited: bool,
+) -> Result<Vec<Option<FunctioningZone>>, Failure> {
+    let zones = events::zones(card, trigger);
+    if zones.len() < 2 {
+        return Ok(vec![None]);
+    }
+    if limited {
+        return Err(unsupported("compose.block", "trigger:split_zones:limit"));
+    }
+    Ok(zones.into_iter().map(Some).collect())
+}
+
+/// The base event ([`events::pattern`]), or its alternatives that function
+/// from the given zone, its intervening clause ([`events::intervening`]) and
+/// the ability's effects, lowered once against that event (CR 603.2, 603.4).
+/// A discard of this card triggers from the graveyard (CR 702.29c).
+fn trigger_event(
+    card: &Card<'_>,
+    (trigger, zone): (&ast::Trigger, Option<FunctioningZone>),
     effects: &[ast::Sentence],
     condition: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
     block: usize,
@@ -978,7 +1020,11 @@ fn trigger_event(
         Some(trigger) => (trigger, None),
         None => (trigger, condition),
     };
-    let (pattern, match_if) = events::pattern(card, trigger)?;
+    let (mut pattern, match_if) = events::pattern(card, trigger)?;
+    if let Some(zone) = zone {
+        pattern = events::in_zone(&pattern, zone)
+            .ok_or_else(|| invalid("abilities.trigger", "no alternative in this zone"))?;
+    }
     if pattern.casts_source() && crate::references::effects_read_cast_source() {
         return Err(trigger_field("cast", "source_read"));
     }
@@ -1276,7 +1322,11 @@ fn compose_card(
             .chain(&back.keywords)
             .copied()
             .collect();
-        keywords::printed(&card.source, &keywords)?;
+        keywords::printed(
+            &card.source,
+            &keywords,
+            !front.protection_qualities.is_empty() || !back.protection_qualities.is_empty(),
+        )?;
         match card.layout {
             // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
@@ -1630,11 +1680,7 @@ fn compose_face(
                                 return Err(unsupported("keyword", "keyword:ward:printed"));
                             }
                             if !keywords.is_empty() {
-                                definition
-                                    .keywords
-                                    .extend(keywords::lower_triggered_companion(
-                                        card.kind, &keywords,
-                                    )?);
+                                keywords::lower(&mut definition, &keywords, None)?;
                             }
                             keywords::ward_printed(&names, &wards, text)?;
                             for ward in &wards {
@@ -1921,6 +1967,21 @@ fn compose_face(
                             definition.triggered.push(trigger);
                             labels.triggered.push(label);
                         }
+                        // CR 702.89a: umbra armor appears on Auras.
+                        [one] if one.keyword == "umbra armor" => {
+                            let aura = definition
+                                .characteristics
+                                .subtypes
+                                .iter()
+                                .any(|subtype| subtype == "Aura");
+                            if !aura || text != "Umbra armor" {
+                                return Err(unsupported("keyword", "keyword:umbra armor:source"));
+                            }
+                            definition
+                                .static_abilities
+                                .push(StaticAbility::umbra_armor());
+                            labels.statics.push(label);
+                        }
                         // CR 702.127a: only the half bearing the keyword.
                         [one] if one.keyword == "aftermath" => {
                             if card_source.layout != FaceLayout::Split
@@ -2024,9 +2085,7 @@ fn compose_face(
                             }
                             definition.characteristics.all_creature_types = true;
                             if !rest.is_empty() {
-                                definition
-                                    .keywords
-                                    .extend(keywords::lower(card.kind, &rest, text)?);
+                                keywords::lower(&mut definition, &rest, Some(text))?;
                             }
                         }
                         // CR 702.108a, 702.45a, 702.135a, 702.46a:
@@ -2036,9 +2095,7 @@ fn compose_face(
                             let (triggers, rest): (Vec<_>, Vec<_>) =
                                 keywords.iter().cloned().partition(keywords::is_triggered);
                             if !rest.is_empty() {
-                                definition
-                                    .keywords
-                                    .extend(keywords::lower_triggered_companion(card.kind, &rest)?);
+                                keywords::lower(&mut definition, &rest, None)?;
                             }
                             keywords::triggered_printed(&keywords, text, &card_source.source)?;
                             for keyword in &triggers {
@@ -2061,9 +2118,7 @@ fn compose_face(
                                 }
                             }
                         }
-                        _ => definition
-                            .keywords
-                            .extend(keywords::lower(card.kind, &keywords, text)?),
+                        _ => keywords::lower(&mut definition, &keywords, Some(text))?,
                     }
                 }
                 ast::Ability::Static(ability) => {
@@ -2322,6 +2377,8 @@ fn compose_face(
                 }
                 ast::Ability::Activated(ability) => {
                     let immediate = is_mana_activation(&typed_blocks[block])?;
+                    let printed_costs =
+                        costs::PrintedCosts::outer(&result.lines[block], &typed_blocks[block])?;
                     let ast::AbilityActivated {
                         ability_word: word,
                         restriction,
@@ -2386,14 +2443,7 @@ fn compose_face(
                             &site,
                             |sentences| {
                                 direct_sentences(sentences)?;
-                                activation(
-                                    costs,
-                                    sentences,
-                                    timing,
-                                    block,
-                                    (&result.lines[block]).into(),
-                                    &vars,
-                                )
+                                activation(costs, sentences, timing, block, printed_costs, &vars)
                             },
                             |a: &mut ActivatedAbility| &mut a.program,
                         )?;
@@ -2465,7 +2515,7 @@ fn compose_face(
                             return Err(unsupported("compose.block", "mana ability cost change"));
                         }
                         if mana.costs.chosen().is_some() {
-                            costs::printed(costs, (&result.lines[block]).into())?;
+                            costs::printed(costs, printed_costs)?;
                         }
                         if spell_kind
                             || timing != SpellTiming::Instant
@@ -2492,14 +2542,7 @@ fn compose_face(
                         definition.mana_abilities.push(mana);
                     } else {
                         let lower = |sentences: &[ast::Sentence]| {
-                            activation(
-                                costs,
-                                sentences,
-                                timing,
-                                block,
-                                (&result.lines[block]).into(),
-                                &vars,
-                            )
+                            activation(costs, sentences, timing, block, printed_costs, &vars)
                         };
                         let mut ability = lower(&peeled.sentences)?;
                         if spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
@@ -2625,48 +2668,6 @@ fn compose_face(
                         &segments,
                     )?;
                     let condition = condition.as_deref().map(|clause| (clause, refs));
-                    // CR 603.3c, 700.2: modes are chosen as the trigger is
-                    // put on the stack.
-                    if modal::declared(effects) {
-                        let line = &result.lines[block];
-                        let site = control::Site {
-                            resolution,
-                            index: block,
-                            typed: &typed_blocks[block],
-                            context: Context::Triggered,
-                            optional_placement: None,
-                            vars: &vars,
-                            trigger: None,
-                        };
-                        let (mut ability, modal) = modal::lower_ability(
-                            effects,
-                            line,
-                            modal::Header::Triggered,
-                            &site,
-                            |sentences| {
-                                direct_sentences(sentences)?;
-                                trigger(
-                                    &card, event, &modifiers, sentences, condition, block, &vars,
-                                )
-                            },
-                            |a: &mut TriggeredAbility| &mut a.program,
-                        )?;
-                        ability.modal = Some(modal);
-                        finish_printed_trigger(
-                            &mut ability,
-                            (once_each_turn, action_once),
-                            modifiers.grouped,
-                            spell_kind,
-                        )?;
-                        labels.triggered.push(label);
-                        definition.triggered.push(ability);
-                        return printed::choices_printed(
-                            &line.text,
-                            &typed_blocks[block],
-                            &segments,
-                            &result.lines[block].node_starts,
-                        );
-                    }
                     let site = control::Site {
                         resolution,
                         index: block,
@@ -2676,53 +2677,84 @@ fn compose_face(
                         vars: &vars,
                         trigger: None,
                     };
-                    // Read the original payment and body before peeling control.
-                    let ability = {
-                        let peeled = control::peel(effects)?;
+                    let modal = modal::declared(effects);
+                    let limited = once_each_turn || action_once || modifiers.occurrence.is_some();
+                    for zone in trigger_zones(&card, event, limited)? {
+                        let event = (&**event, zone);
                         let lower = |sentences: &[ast::Sentence]| {
                             trigger(&card, event, &modifiers, sentences, condition, block, &vars)
                         };
-                        let mut ability = lower(&peeled.sentences)?;
-                        // CR 603.2, 608.2c: a resolving "if" may read the
-                        // source this lowered event proves.
-                        let site = control::Site {
-                            trigger: Some(control::Trigger {
-                                roles: crate::operands::EventRoles::of(ability.condition.pattern()),
-                                zone: ability.functioning_zone,
-                            }),
-                            ..site
+                        // CR 603.3c, 700.2: modes are chosen as the trigger is
+                        // put on the stack.
+                        let mut ability = if modal {
+                            let (mut ability, modal) = modal::lower_ability(
+                                effects,
+                                &result.lines[block],
+                                modal::Header::Triggered,
+                                &site,
+                                |sentences| {
+                                    direct_sentences(sentences)?;
+                                    lower(sentences)
+                                },
+                                |a: &mut TriggeredAbility| &mut a.program,
+                            )?;
+                            ability.modal = Some(modal);
+                            ability
+                        } else {
+                            // Read the original payment and body before peeling
+                            // control.
+                            let peeled = control::peel(effects)?;
+                            let mut ability = lower(&peeled.sentences)?;
+                            // CR 603.2, 608.2c: a resolving "if" may read the
+                            // source this lowered event proves.
+                            let site = control::Site {
+                                trigger: Some(control::Trigger {
+                                    roles: crate::operands::EventRoles::of(
+                                        ability.condition.pattern(),
+                                    ),
+                                    zone: ability.functioning_zone,
+                                }),
+                                ..site
+                            };
+                            control::apply(
+                                &peeled,
+                                &site,
+                                (&mut ability.program.instructions, &ability.program.targets),
+                                0,
+                                |prefix| Ok(lower(prefix)?.program.instructions),
+                            )?;
+                            control::admitted(
+                                &peeled,
+                                &ability.program.instructions,
+                                &control_env(
+                                    Context::Triggered,
+                                    ability.functioning_zone,
+                                    &ability.program.targets,
+                                    Some(&ability.condition),
+                                ),
+                            )?;
+                            if producer {
+                                linked_exile::mark_producer(&mut ability.program.instructions)?;
+                            }
+                            ability
                         };
-                        control::apply(
-                            &peeled,
-                            &site,
-                            (&mut ability.program.instructions, &ability.program.targets),
-                            0,
-                            |prefix| Ok(lower(prefix)?.program.instructions),
+                        finish_printed_trigger(
+                            &mut ability,
+                            (once_each_turn, action_once),
+                            modifiers.grouped,
+                            spell_kind,
                         )?;
-                        control::admitted(
-                            &peeled,
-                            &ability.program.instructions,
-                            &control_env(
-                                Context::Triggered,
-                                ability.functioning_zone,
-                                &ability.program.targets,
-                                Some(&ability.condition),
-                            ),
-                        )?;
-                        ability
-                    };
-                    let mut ability = ability;
-                    if producer {
-                        linked_exile::mark_producer(&mut ability.program.instructions)?;
+                        labels.triggered.push(label);
+                        definition.triggered.push(ability);
                     }
-                    finish_printed_trigger(
-                        &mut ability,
-                        (once_each_turn, action_once),
-                        modifiers.grouped,
-                        spell_kind,
-                    )?;
-                    labels.triggered.push(label);
-                    definition.triggered.push(ability);
+                    if modal {
+                        return printed::choices_printed(
+                            &result.lines[block].text,
+                            &typed_blocks[block],
+                            &segments,
+                            &result.lines[block].node_starts,
+                        );
+                    }
                 }
                 // CR 614.12c: the choice block of an anchor-word split.
                 ast::Ability::AnchorWords(_) => {

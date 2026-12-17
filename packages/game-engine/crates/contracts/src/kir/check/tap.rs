@@ -8,6 +8,15 @@ pub(super) struct Status;
 impl VerbDesc for Status {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            Verb::Tap {
+                what: SetExpr::Union { parts },
+            }
+            | Verb::Untap {
+                what: SetExpr::Union { parts },
+            } => {
+                union::status_parts(parts)?;
+                parts.iter().try_for_each(|part| walk.set(part))
+            }
             Verb::Tap { what } | Verb::PhaseOut { what } => walk.set(what),
             Verb::Untap { what } => walk.battlefield_recipient(what),
             Verb::ChangeFace { what, .. } => {
@@ -27,6 +36,15 @@ impl VerbDesc for Status {
             foreign(verb)
         };
         match operands {
+            Evaluated::TapStatus {
+                what: SetExpr::Union { parts },
+                ..
+            } => {
+                for part in parts {
+                    walk.check_tap_status(part)?;
+                }
+                Ok(Tiers::EXECUTES)
+            }
             // CR 701.26b: only untap reads such an arrival.
             Evaluated::TapStatus {
                 what:
@@ -36,6 +54,21 @@ impl VerbDesc for Status {
                     },
                 ..
             } if matches!(verb, Verb::Untap { .. }) => Ok(Tiers::EXECUTES),
+            // CR 400.7, 608.2c: the live battlefield object of the event,
+            // acted on only while it is the same incarnation.
+            Evaluated::TapStatus {
+                what:
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    },
+                ..
+            } if walk
+                .env
+                .event
+                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 702.26b: the same battlefield permanent operands as a tap.
             Evaluated::TapStatus { what, .. } | Evaluated::PhaseOut { what } => {
                 walk.check_tap_status(what)?;
@@ -55,11 +88,17 @@ impl VerbDesc for Status {
 
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
-            Verb::Tap { what } => tap_capabilities(what, out),
+            Verb::Tap { what } => what
+                .parts()
+                .iter()
+                .for_each(|part| tap_capabilities(part, out)),
             Verb::ChangeFace { .. } => {
                 out.insert(Capability::TransformSourceV1);
             }
-            Verb::Untap { what } => untap_capabilities(what, out),
+            Verb::Untap { what } => what
+                .parts()
+                .iter()
+                .for_each(|part| untap_capabilities(part, out)),
             // CR 702.26.
             Verb::PhaseOut { .. } => {
                 out.insert(Capability::PhaseOutV1);
@@ -198,6 +237,7 @@ fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::LinkedExile {}
+        | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }
         | SetExpr::Union { .. } => {}

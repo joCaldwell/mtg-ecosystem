@@ -64,7 +64,7 @@ mod pred;
 mod refs;
 mod signatures;
 mod statics;
-mod tiers;
+pub(crate) mod tiers;
 mod verbs;
 
 pub use activation::*;

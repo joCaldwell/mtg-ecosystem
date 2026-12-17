@@ -594,6 +594,7 @@ struct Proof {
     case: Case,
     state_sha256: Option<String>,
     journal_sha256: Option<String>,
+    views_sha256: Option<[String; 4]>,
     error: Option<String>,
 }
 
@@ -675,19 +676,28 @@ fn check_sample(source: PodSource<'_>, options: &Options, measured: &mut Pod) ->
             measured.analytics.as_deref(),
             source.catalog(),
         )?;
-        Ok((state_sha256, mtg_contracts::digest(&journal)?))
+        let faulted = matches!(
+            measured.row.outcome,
+            Outcome::ResourceTruncation | Outcome::RulesFault
+        );
+        let views_sha256 = (!faulted)
+            .then(|| original.view_history_sha256())
+            .transpose()?;
+        Ok((state_sha256, mtg_contracts::digest(&journal)?, views_sha256))
     })();
     match checked {
-        Ok((state, journal)) => Proof {
+        Ok((state, journal, views)) => Proof {
             case,
             state_sha256: Some(state),
             journal_sha256: Some(journal),
+            views_sha256: views,
             error: None,
         },
         Err(error) => Proof {
             case,
             state_sha256: None,
             journal_sha256: None,
+            views_sha256: None,
             error: Some(error),
         },
     }
@@ -982,6 +992,7 @@ mod tests {
             case,
             state_sha256: Some(game.state_digest().unwrap()),
             journal_sha256: Some(mtg_contracts::digest(&game.replay_journal()).unwrap()),
+            views_sha256: Some(game.view_history_sha256().unwrap()),
             error: None,
         };
         let dir = test_output("terminal");

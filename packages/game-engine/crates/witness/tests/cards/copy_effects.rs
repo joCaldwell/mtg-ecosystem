@@ -107,12 +107,31 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
 #[test]
 fn resolved_copy_exceptions_change_the_copy() {
     // Shore Leave Planet copies Bears as a Robot artifact until end of turn, then is a land again.
-    let mut g = run(
+    let mut g = setup(
         &[SHORE_LEAVE_PLANET],
         "any; 0B Shore Leave Planet; 0B Grizzly Bears; 0B Island*5; libs Forest*6",
-        "act 0; t 1; pay 2..=6; settle; restore",
+    );
+    let seats = g.capture_table_events(|g| exec(g, "act 0; t 1; pay 2..=6; settle; restore"));
+    check(
+        &g,
         "pt 0=2/2; has_type 0=Artifact; has_type 0=Creature; subtypes 0=Bear,Robot",
     );
+    // CR 707.2, 113.7a: every seat sees what it became, and its effect names the printed card.
+    for (seat, events) in seats.iter().enumerate() {
+        let view = g.observe_seat(seat as u8).view;
+        let [VisibleEffect::Copy { origin, target, .. }] = &view.effects[..] else {
+            panic!("{:?}", view.effects);
+        };
+        assert_eq!(
+            origin.oracle_id,
+            mtg_witness::lower(SHORE_LEAVE_PLANET).oracle_id
+        );
+        let became = VisibleTableEvent::BecameCopy {
+            object: target.current.clone().unwrap(),
+            copied_oracle_id: Some(BEARS.into()),
+        };
+        assert_eq!(events.iter().filter(|e| **e == became).count(), 1);
+    }
     exec(&mut g, "to_turn 1");
     check(&g, "kind 0=Land; no_pt 0=y");
     // Volrath copies Bears after its trigger gives Bears a -1/-1 counter, staying 7/5.

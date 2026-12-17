@@ -15,7 +15,7 @@
 //!             `div <t>,...|=` (one unit per listed target; `=` takes the offered defaults),
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
-//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`,
+//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`, `to_player_kw <s>`,
 //!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `dmg_dist <c>=<N>,...`,
 //!             `settle`, `settle_stack`, `settle_order`, `next_turn`, `concede <s>`, `restore`, `recover`,
 //!             `chk <expectation>`
@@ -24,8 +24,8 @@
 //!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
-//!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
-//!   `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
+//!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
+//!   `qualities <c>=<name,...|->`, `blocks <blocker>=<attacker|!attacker>`, `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
 //!   `can_cast[_grant] <c>=<y|n|text=mana[=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
@@ -34,7 +34,7 @@
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
-//!   `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
+//!   `choosing V=C,M,N[,k|s][,2y,3n]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
 use mtg_contracts::{
     CardFace, Color, HybridPayment, KeywordAbility, PickFate, Quantity, kir::CounterKind,
 };
@@ -101,12 +101,7 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
     let mut b = if cards.is_empty() {
         Board::witness(profile)
     } else {
-        let catalog = if any_tier {
-            crate::catalog(cards)
-        } else {
-            crate::catalog_executes(cards)
-        };
-        Board::from_catalog(catalog, profile)
+        Board::from_catalog(crate::prepared_catalog(cards, !any_tier), profile)
     }
     .step(step)
     .seed(seed);
@@ -208,6 +203,11 @@ fn parts(spec: &str) -> impl Iterator<Item = &str> {
 
 fn items(list: &str) -> impl Iterator<Item = &str> {
     list.split(',').map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Expected list with a dash for no values.
+fn values(s: &str) -> impl Iterator<Item = &str> {
+    items(if s == "-" { "" } else { s })
 }
 
 fn split_eq(s: &str) -> (&str, &str) {
@@ -939,23 +939,27 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "req" => _ = g.req(),
         "choice" => _ = advance_until(g, 1, 64, |_, d| d.reason != Reason::Priority),
-        // Stop before trigger placement, even mid-instruction.
-        "to_pending" => {
+        // Stop mid-resolution, before state-based actions or trigger placement.
+        "to_pending" | "to_player_kw" => {
             for _ in 0..128 {
-                if !g.state.rules.pending_triggers.is_empty() {
+                if match cmd {
+                    "to_pending" => !g.state.rules.pending_triggers.is_empty(),
+                    _ => !g.observe_seat(0).view.players[parse_u8(rest) as usize]
+                        .keywords
+                        .is_empty(),
+                } {
                     return;
                 }
-                let boundary = g.advance(Budget::new(1));
-                if matches!(boundary, Advance::Suspended { .. }) {
-                    continue;
-                }
-                let Some(d) = next_decision(boundary) else {
+                let Some(d) = (match g.advance(Budget::new(1)) {
+                    Advance::Suspended { .. } => continue,
+                    boundary => next_decision(boundary),
+                }) else {
                     return;
                 };
                 assert_eq!(d.reason, Reason::Priority);
                 g.reply(&d, d.pass());
             }
-            panic!("missing pending triggers");
+            panic!("did not reach {raw}");
         }
         "to_choice" => {
             advance_auto(g, |_, d| {
@@ -1064,30 +1068,20 @@ fn run_cmd(g: &mut Game, raw: &str) {
 #[track_caller]
 fn check_one(g: &Game, raw: &str) {
     let (lhs, rhs) = split_eq(raw);
-    let (key, arg) = lhs
-        .split_once(' ')
-        .map_or((lhs, ""), |(k, a)| (k, a.trim()));
+    let (key, arg) = lhs.split_once(' ').unwrap_or((lhs, ""));
+    let arg = arg.trim();
     let context = || g.observe_seat(parse_u8(arg)).decision_context.unwrap();
     let obj = || g.current(resolve_obj(g, arg)).unwrap();
     let permission = |name: &str| (name != "-").then(|| oracle_id(&g.prepared.catalog, name));
-    let keywords = |s: &str| -> Vec<_> {
-        if s == "-" {
-            vec![]
-        } else {
-            items(s).map(parse_keyword).collect()
-        }
-    };
+    let keywords = |s: &str| values(s).map(parse_keyword).collect::<Vec<_>>();
+    let colors = || values(rhs).map(parse_color).collect::<Vec<_>>();
     match key {
-        "life" => {
-            let seat = parse_u8(arg);
-            assert_eq!(g.life(seat), Quantity::from(parse_i64(rhs)), "{raw}");
-        }
-        "poison" | "energy" => {
+        "life" | "poison" | "energy" => {
             let player = &g.state.rules.players[usize::from(parse_u8(arg))];
-            let balance = if key == "energy" {
-                &player.energy_counters
-            } else {
-                &player.poison_counters
+            let balance = match key {
+                "energy" => &player.energy_counters,
+                "poison" => &player.poison_counters,
+                _ => &player.life,
             };
             assert_eq!(*balance, Quantity::from(parse_i64(rhs)), "{raw}");
         }
@@ -1137,21 +1131,21 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(obj.attached_to, want, "{raw}");
         }
         "phased" => assert_eq!(obj().phased_out.is_some(), parse_bool(rhs), "{raw}"),
-        // `instr S=T` / `title S=T`: seat S's pending decision shows instruction text / title T.
+        "detail" => assert_eq!(context().detail.as_deref(), Some(rhs), "{raw}"),
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
-        // `progress S=J`: seat S's cost step counts as wire JSON J (`null`: none).
         "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
         "title" => assert_eq!(context().name, rhs, "{raw}"),
-        // `choosing V=C,M,N[,k|s]`: seat V sees C choose for M, N picks shown,
-        // kept or sacrificed; `-` if none.
         "choosing" => {
-            let c = g.observe_seat(parse_u8(arg)).view.choosing;
-            let got = c.map(|c| {
-                let f = c
-                    .fate
-                    .map_or("", |f| [",k", ",s"][(f == PickFate::Sacrificed) as usize]);
-                format!("{},{},{}{f}", c.chooser.0, c.member.0, c.picks.len())
+            let got = g.observe_seat(parse_u8(arg)).view.choosing.map(|c| {
+                let mut text = format!("{},{},{}", c.chooser.0, c.member.0, c.picks.len());
+                if let Some(f) = c.fate {
+                    text.push_str([",k", ",s"][(f == PickFate::Sacrificed) as usize]);
+                }
+                for (p, yes) in c.answers {
+                    text.push_str(&format!(",{}{}", p.0, if yes { 'y' } else { 'n' }));
+                }
+                text
             });
             assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");
         }
@@ -1234,6 +1228,10 @@ fn check_one(g: &Game, raw: &str) {
             };
             assert_eq!(g.tokens(seat, name).len(), parse_u32(rhs) as usize, "{raw}");
         }
+        "player_kw" => {
+            let seat = parse_u8(arg) as usize;
+            assert_eq!(g.observe_seat(0).view.players[seat].keywords, keywords(rhs));
+        }
         "kw" => {
             let mut got = g.current_keywords(resolve_obj(g, arg));
             got.sort();
@@ -1241,10 +1239,27 @@ fn check_one(g: &Game, raw: &str) {
             want.sort();
             assert_eq!(got, want, "{raw}");
         }
-        "kw_changes" => {
+        "blocks" => {
+            let attacker = resolve_obj(g, rhs.trim_start_matches('!'));
+            assert_eq!(
+                g.can_block(obj().id, attacker),
+                !rhs.starts_with('!'),
+                "{raw}"
+            );
+        }
+        "kw_changes" | "qualities" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
+            if key == "qualities" {
+                let names = row
+                    .protection_qualities
+                    .iter()
+                    .map(|q| q.protection_name().unwrap())
+                    .collect::<Vec<_>>();
+                assert_eq!(names, values(rhs).collect::<Vec<_>>(), "{raw}");
+                return;
+            }
             match &row.keyword_changes {
                 None => assert_eq!(rhs, "-", "{raw}"),
                 Some(changes) => {
@@ -1260,11 +1275,7 @@ fn check_one(g: &Game, raw: &str) {
         }
         "col" => {
             let got = g.characteristics(resolve_obj(g, arg)).unwrap().colors;
-            let want: Vec<Color> = if rhs == "-" {
-                Vec::new()
-            } else {
-                items(rhs).map(parse_color).collect()
-            };
+            let want = colors();
             assert_eq!(got, want, "{raw}");
         }
         // `mv O=N`: O's mana value (CR 202.3).
@@ -1291,11 +1302,7 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(pool, want, "{raw}");
         }
         "mana_abils" => {
-            let want: Vec<Color> = if rhs == "-" {
-                Vec::new()
-            } else {
-                items(rhs).map(parse_color).collect()
-            };
+            let want = colors();
             assert_eq!(
                 g.mana_abilities(resolve_obj(g, arg)).unwrap(),
                 want,
@@ -1303,14 +1310,7 @@ fn check_one(g: &Game, raw: &str) {
             );
         }
         "subtypes" => {
-            let want: Vec<String> = if rhs == "-" {
-                Vec::new()
-            } else {
-                rhs.split(',')
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            };
+            let want: Vec<_> = values(rhs).collect();
             assert_eq!(
                 g.characteristics(resolve_obj(g, arg)).unwrap().subtypes,
                 want,
@@ -1421,6 +1421,7 @@ fn check_one(g: &Game, raw: &str) {
                 "SearchLibrary" => matches!(d.reason, Reason::SearchLibrary),
                 "SearchSplitBattlefield" => matches!(d.reason, Reason::SearchSplitBattlefield),
                 "ChooseInspected" => matches!(d.reason, Reason::ChooseInspected),
+                "SeparatePiles" => matches!(d.reason, Reason::SeparatePiles),
                 "ResolveCardChoice" => matches!(d.reason, Reason::ResolveCardChoice),
                 "ResolveObjectChoice" => matches!(d.reason, Reason::ResolveObjectChoice),
                 "ResolveEntityChoice" => matches!(d.reason, Reason::ResolveEntityChoice),

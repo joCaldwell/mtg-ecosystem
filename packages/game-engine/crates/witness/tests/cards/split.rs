@@ -165,10 +165,14 @@ fn split_halves_characteristics_privacy_and_departed_queries() {
         },
     ]);
     fn named(f: &impl query::ObjectFacts, n: &str) -> query::Tri {
-        query::matches_atom(f, PlayerId(0), &kir::Atom::Named { name: n.into() })
+        query::matches_atom(f, PlayerId(0).into(), &kir::Atom::Named { name: n.into() })
     }
     fn not_named(f: &impl query::ObjectFacts, n: &str) -> query::Tri {
-        query::matches_atom(f, PlayerId(0), &kir::Atom::NotNamed { name: n.into() })
+        query::matches_atom(
+            f,
+            PlayerId(0).into(),
+            &kir::Atom::NotNamed { name: n.into() },
+        )
     }
     for i in 0..5u32 {
         let id = g.obj(i);

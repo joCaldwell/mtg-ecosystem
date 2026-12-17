@@ -229,14 +229,17 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
 /// CR 114.3: sampled grants outlive the public appearance of the spell.
 #[test]
 fn hidden_creator_keeps_the_public_grant() {
+    let nf = record!("e0fa6d08-1808-4a29-b1e4-5cec9d31d798");
     let mut g = setup(
-        &[super::ring::ESCAPE],
-        "any; 0H Birthday Escape; 0B Grizzly Bears; 0B Island; 0L Forest*91; 1L Forest*92; 2L Forest*92; 3L Forest*92",
+        &[super::ring::ESCAPE, nf],
+        "any; 0H Birthday Escape; 0H Not Forgotten; 0H Lightning Bolt; 0B Grizzly Bears; 0B Island; 0B Plains*2; 0B Mountain; 0L Forest*91; 1L Forest*92; 2L Forest*92; 3L Forest*92",
     );
-    exec(&mut g, "cast 0; pay 2; settle");
-    let spell = g.obj(0);
-    g.move_object(spell, Zone::Library { owner: PlayerId(0) })
-        .unwrap();
+    exec(
+        &mut g,
+        "cast 0; pay 4; settle; cast 1; t 0; pay 5..=6; choice; pick 0; settle",
+    );
+    let tok = g.state.rules.tokens.keys().next().unwrap().0;
+    exec(&mut g, &format!("play 2 t={tok} pay=7"));
     let (world, budget) = (SearchWorldWitness::new(&g), Budget::unlimited());
     let cap = world.capture(PlayerId(0), budget).unwrap();
     let mut p = proposal(&cap, oracle_id(&g.prepared.catalog, "Forest"));

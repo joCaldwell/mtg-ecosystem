@@ -18,6 +18,10 @@ const AGENTS_TOOLKIT: &str = record!("a87abe7a-fee9-45fd-b3d8-896e43ed6b3c");
 const VILLAINOUS_HIDEOUT: &str = record!("cd2888aa-71f3-47ee-ba33-7bb95d5bc836");
 const KANG: &str = record!("b43350a8-fc4d-41ed-becd-f0277512bb5f");
 const WOJEK_INVESTIGATOR: &str = record!("ab41243d-b178-4ebe-a7ac-bea37427be99");
+const LETHAL_SCHEME: &str = record!("c4660b3c-a234-4a3e-83e7-e2fa9d556685");
+const DIREGRAF_GHOUL: &str = record!("6048fc70-0dcc-4b54-977d-16e240225f82");
+const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
+const TURN_AGAINST: &str = record!("634d6357-af76-4e25-8c63-81522bc726f5");
 const EXPANSION_ALGORITHM: &str = record!("afbc348a-7b27-4577-8c24-cd6d5b894dc1");
 
 #[test]
@@ -108,20 +112,13 @@ fn object_keyword_actions() {
             "zone 0=H0; hand 0=2; ctr 4:+1=1; life 0=43",
         ),
         (
-            "a target and an attacker connive; only a nonland discard adds a counter",
-            &[VILLAINOUS_HIDEOUT, KANG],
-            "0B Villainous Hideout; 0B Kang, Temporal Tyrant; 0B Island*3; 0H Grizzly Bears; libs Forest*8",
-            "act 0; t 1; pay 2,3,4; choice; chk reason=0:ResolveDiscard; recover; pickc 5; settle; atk 1->1; choice; pick 0; settle",
-            "ctr 1:+1=1; zone 5=G0; gy 0=2; hand 0=1; life 0=41; life 1=39",
-        ),
-        (
             "a may move is offered only while the entered creature remains",
             &[
                 AGENTS_TOOLKIT,
                 record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
             ],
             "any; 0H Agent's Toolkit; 0H Grizzly Bears*2; 0H Unsummon; 0B Forest*4; 0B Island*4; libs Forest*8",
-            "play 0 pay=4,8,9; cast 1; pay 5,10; choice; recover; flag accept; pick 1; settle; cast 2; pay 6,7; pass 4; req; cast 3; t 2; pay 11; settle",
+            "play 0 pay=4,8,9; cast 1; pay 5,10; choice; chk prompt 0=Move a counter?; recover; flag accept; pick 1; settle; cast 2; pay 6,7; pass 4; req; cast 3; t 2; pay 11; settle",
             "ctr 1:kw:flying=1; ctr 0:kw:flying=0; ctr 0:+1=1; ctr 0:kw:deathtouch=1; zone 2=H0",
         ),
         (
@@ -135,6 +132,142 @@ fn object_keyword_actions() {
             "ctr 0:+1=8; ctr 7:+1=2; ctr 1:+1=0",
         ),
     ]);
+
+    // A target and an attacker connive; only a nonland discard adds a counter.
+    // CR 701.50a: every seat reads each completed connive and who connived.
+    let mut g = setup(
+        &[VILLAINOUS_HIDEOUT, KANG],
+        "0B Villainous Hideout; 0B Kang, Temporal Tyrant; 0B Island*3; 0H Grizzly Bears; libs Forest*8",
+    );
+    let script = "act 0; t 1; pay 2,3,4; choice; chk reason=0:ResolveDiscard; recover; pickc 5; settle; atk 1->1; choice; pick 0; settle; recover";
+    let seats = g.capture_table_events(|g| exec(g, script));
+    check(
+        &g,
+        "ctr 1:+1=1; zone 5=G0; gy 0=2; hand 0=1; life 0=41; life 1=39",
+    );
+    for (seat, mut events) in seats.into_iter().enumerate() {
+        let kang = g.object_handle_id(PlayerId(seat as u8), g.obj(1)).unwrap();
+        events.retain(|e| matches!(e, VisibleTableEvent::KeywordAction { .. }));
+        let connived = VisibleTableEvent::KeywordAction {
+            player: PlayerId(0),
+            action: TableKeywordAction::Connive,
+            objects: vec![kang.into()],
+        };
+        assert_eq!(events, [connived.clone(), connived]);
+    }
+}
+
+/// CR 702.51c, 701.50b-c: the creatures that convoked a spell connive one at
+/// a time, in an order their controllers pick.
+#[test]
+fn convoking_creatures_connive_in_turn() {
+    run_cases(&[
+        (
+            "a phased-out creature is skipped, and the destroyed one draws but gets no counter",
+            &[
+                LETHAL_SCHEME,
+                DIREGRAF_GHOUL,
+                record!("504d5c29-7c37-4c31-8549-2a49eeef74c8"),
+            ],
+            "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 0H Reality Ripple; 0B Island*2; 0H Grizzly Bears; libs Grizzly Bears*8",
+            "cast 0; t 1; reserve 1,2,3,4; finish; cast 5; t 4; pay 6,7; pass 4; req; chk phased 4=y; recover; choice; chk reason=0:ResolveObjectChoice; chk offer_count=3; recover; pickc 3; choice; chk reason=0:ResolveDiscard; recover; pick 1; choice; chk offer_count=2; recover; pick 1; choice; recover; pick 1; choice; chk reason=0:ResolveDiscard; pick 1; settle",
+            "zone 1=G0; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=0; gy 0=6; hand 0=1",
+        ),
+        (
+            "an opponent who controls one by then connives with it after the caster",
+            &[LETHAL_SCHEME, DIREGRAF_GHOUL, TURN_AGAINST],
+            "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 1H Turn Against; 1B Mountain*5; 1B Grizzly Bears; libs Grizzly Bears*8",
+            "cast 0; t 11; reserve 1,2,3,4; finish; pass; cast 5; t 1; pay 6..=10; pass 4; req; choice; chk reason=0:ResolveObjectChoice; chk offer_objs=2,3,4; recover; pickc 4; choice; pickc 2; settle",
+            "ctrl 1=1; ctr 1:+1=1; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=1; gy 0=4; gy 1=3",
+        ),
+        (
+            "a player who leaves while asked takes their departed creature along",
+            &[LETHAL_SCHEME, DIREGRAF_GHOUL, TURN_AGAINST],
+            "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 1H Turn Against*2; 1B Mountain*10; libs Grizzly Bears*8",
+            "cast 0; t 1; reserve 1,2,3,4; finish; pass; cast 5; t 1; pay 7..=11; pass 4; req; pass; cast 6; t 2; pay 12..=16; pass 4; req; choice; chk offer_objs=3,4; pickc 4; choice; chk reason=1:ResolveObjectChoice; chk offer_count=2; recover; concede 1; req; recover; settle",
+            "zone 1=G0; ctrl 2=0; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=1; gy 0=5",
+        ),
+        (
+            "a permanent's own entry counts only the convoking creatures still there",
+            &[
+                record!("d157a9df-59bc-40ad-b62b-43f973f14be1"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+                CLOUDSHIFT,
+            ],
+            "any; 0H Venerated Loxodon; 0B Grizzly Bears*4; 0H Unsummon; 0H Cloudshift*2; 0B Island; 0B Plains*3; libs Forest*8",
+            "cast 0; reserve 1,2,3,4; pay 9; req; pass 4; req; chk stack=1; cast 5; t 1; pay 8; pass 4; req; cast 6; t 2; pay 10; pass 4; req; recover; settle; chk ctr 0:+1=0; chk ctr 3:+1=1; cast 7; t 0; pay 11; settle",
+            "zone 1=H0; ctr 2:+1=0; ctr 3:+1=1; ctr 4:+1=1",
+        ),
+    ]);
+
+    // CR 707.10: a copy names the creatures that convoked the original, and
+    // shows no payment of its own.
+    let mut g = setup(
+        &[
+            LETHAL_SCHEME,
+            DIREGRAF_GHOUL,
+            record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb"),
+        ],
+        "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 0H Twincast; 0B Island*2; 1B Grizzly Bears; 0H Grizzly Bears; libs Grizzly Bears*8",
+    );
+    let ghoul = [0, 1, 2, 3].map(|seat| g.handle_for(PlayerId(seat), g.obj(1)).unwrap());
+    exec(
+        &mut g,
+        "cast 0; t 8; reserve 1,2,3,4; finish; cast 5; t s0; pay 6,7; pass 4; choice; pickc 1; req; recover",
+    );
+    let stack = g.observe_seat(1).view.stack;
+    let convoked = |row: usize| {
+        stack[row]
+            .paid_costs
+            .as_ref()
+            .map(|paid| paid.convoked_by.len())
+    };
+    assert_eq!([convoked(0), convoked(1)], [Some(4), None]);
+    exec(
+        &mut g,
+        "choice; chk offer_count=4; chk prompt 0=Choose the next creature to connive; recover",
+    );
+    let ctx = g.observe_seat(0).decision_context.unwrap();
+    let left = ctx.candidates.last().unwrap();
+    assert_eq!(
+        (left.text.as_str(), left.ordinal),
+        ("Diregraf Ghoul", Some(2))
+    );
+    assert_eq!(
+        left.departed_oracle_id.as_deref(),
+        Some("6048fc70-0dcc-4b54-977d-16e240225f82")
+    );
+    reject_forged(
+        &g,
+        |state| drop(state.as_object_mut().unwrap().remove("departed_facts")),
+        "a convoking creature has no facts",
+    );
+    exec(&mut g, "pick 3; choice; chk reason=0:ResolveDiscard");
+    let ctx = g.observe_seat(0).decision_context.unwrap();
+    assert_eq!((ctx.name.as_str(), ctx.about), ("Diregraf Ghoul", None));
+    let seats = g.capture_table_events(|g| exec(g, "pick 1; choice"));
+    for (events, handle) in seats.iter().zip(ghoul) {
+        assert!(events.contains(&VisibleTableEvent::KeywordAction {
+            player: PlayerId(0),
+            action: TableKeywordAction::Connive,
+            objects: vec![handle],
+        }));
+    }
+    exec(&mut g, "pickc 3; choice; restore");
+    let ctx = g.observe_seat(0).decision_context.unwrap();
+    assert_eq!(ctx.name, "Grizzly Bears");
+    assert_eq!(
+        ctx.about.unwrap(),
+        g.handle_for(PlayerId(0), g.obj(3)).unwrap()
+    );
+    exec(
+        &mut g,
+        "pick 1; choice; pickc 2; choice; pick 1; choice; pick 1; req",
+    );
+    check(
+        &g,
+        "stack=1; zone 1=G0; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=1; gy 0=6",
+    );
 }
 
 #[test]
@@ -296,7 +429,7 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     let perm = g.obj(4);
     exec(
         &mut g,
-        "cast 0; pay 7,8; pass; cast 1; pay 6; settle_stack; play 2 pay=11..=14; cast 3; pay 9,10; choice; chk reason=OptionalEffect",
+        "cast 0; pay 7,8; pass; cast 1; pay 6; settle_stack; play 2 pay=11..=14; cast 3; pay 9,10; choice; chk reason=ResolveEntityChoice",
     );
     let before = g.trace().records.len();
     crate::proliferate(&mut g, 0, &[(perm, true)], None);
@@ -357,6 +490,20 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
         "player counter quantity",
     );
 
+    // CR 800.4a: the last permanent leaves after the answer, before it runs.
+    let mut left = setup(
+        &[
+            PROLOGUE_TO_PHYRESIS,
+            CONTENTIOUS_PLAN,
+            crate::planeswalker::JACE,
+        ],
+        "any; 0H Prologue to Phyresis; 0H Contentious Plan; 1B Jace Beleren; 0B Island*4; libs Forest*6",
+    );
+    exec(
+        &mut left,
+        "play 0 pay=3,4; play 1 pay=5,6 prio; choice; chk offer_objs=2; pickc 2; concede 1; choice; pickp 2; settle; chk poison 2=2; recover",
+    );
+
     // 10th poison counter SBA loss (player-only proliferate).
     let mut g = setup(
         &[PROLOGUE_TO_PHYRESIS, CONTENTIOUS_PLAN],
@@ -383,7 +530,7 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
             CONTAGION_ENGINE,
             EXPANSION_ALGORITHM,
         ],
-        "any; profile=r4-keyword-actions; 0H Prologue to Phyresis; 0H Titania's Boon; 0H Contagion Engine; 0H Expansion Algorithm*2; 0B Grizzly Bears*3; 1B Grizzly Bears; 0B Island*14; 0B Forest*4; libs Forest*20",
+        "any; profile=r4-keyword-actions; 0H Prologue to Phyresis; 0H Titania's Boon; 0H Contagion Engine; 0H Expansion Algorithm*2; 0B Grizzly Bears*3; 1B Grizzly Bears; 0B Island*14; 0B Forest*4; 0B Island*4; libs Forest*20",
     );
     exec(
         &mut g,
@@ -393,7 +540,13 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     let opps = [PlayerId(1), PlayerId(2), PlayerId(3)];
     exec(
         &mut g,
-        "play 4 x=0 pay=17,18; settle_stack; chk zone 4=G0; chk ctr 5:+1=1; chk ctr 8:-1=1; chk poison 1=1; cast 3; x 2; pay 19..=22",
+        "play 4 x=0 pay=17,18; settle_stack; chk zone 4=G0; chk ctr 5:+1=1; chk ctr 8:-1=1; chk poison 1=1; cast 3; x 2; pay 19..=22; choice; chk progress 0={\"chosen\":0,\"total\":2}",
+    );
+    // Even an answer naming only survivors is stale when the offer changes.
+    let mut revised = g.fork();
+    exec(
+        &mut revised,
+        "pickc 5; concede 1; choice; chk offer_count=3; chk offer_slot 0=0..3; pickc 6; choice; pickp 2; req; chk ctr 5:+1=1; chk ctr 6:+1=2",
     );
     crate::proliferate(
         &mut g,
@@ -408,7 +561,7 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     );
     exec(
         &mut g,
-        "req; chk reason=OptionalEffect; chk stack=1; chk ctr 5:+1=2; chk ctr 6:+1=2; chk ctr 7:+1=1; chk ctr 8:-1=2; chk pt 8=0/0; chk poison 1=2; restore",
+        "req; chk progress 0={\"chosen\":1,\"total\":2}; chk stack=1; chk ctr 5:+1=2; chk ctr 6:+1=2; chk ctr 7:+1=1; chk ctr 8:-1=2; chk pt 8=0/0; chk poison 1=2; restore",
     );
     crate::proliferate(
         &mut g,
@@ -425,5 +578,9 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     check(
         &g,
         "ctr 5:+1=3; ctr 6:+1=2; ctr 7:+1=1; zone 8=G1; poison 1=3; poison 2=1; poison 3=1",
+    );
+    exec(
+        &mut g,
+        "act 2; pay 27..=30; choice; chk progress 0={\"chosen\":0,\"total\":2}; pickc 5; choice; pickp 1; choice; chk progress 0={\"chosen\":1,\"total\":2}",
     );
 }

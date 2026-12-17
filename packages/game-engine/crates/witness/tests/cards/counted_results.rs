@@ -19,6 +19,7 @@ const PLAGUECRAFTER: &str = r7!("2e3ee458-fa3f-4452-ab95-5a7fb5a0483b");
 const WINDFALL: &str = r7!("08becc07-28bc-4a2f-a6b0-28a2998d2f50");
 const DEADLY_TEMPEST: &str = r7!("b5516bc9-ec8d-4323-8748-96c49d7d0622");
 const HELLION_ERUPTION: &str = r7!("e1894a57-0faa-4e0d-8ab9-e4785f0457a4");
+const FAR_WANDERINGS: &str = r7!("2ef797ef-c05f-4309-85c7-1bd151dac3fa");
 const STITCH_TOGETHER: &str = r7!("bc3d5911-3580-4132-9daf-2826495b5739");
 
 #[test]
@@ -61,6 +62,14 @@ fn tolarian_winds_and_victimize_counted_and_conditional_results() {
             "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Stitch Together; 0B Swamp*2; 0G Grizzly Bears; 0G Swamp*6; libs Swamp*3",
             "cast 0; t 3; pay 1,2; settle",
             "zone 3=B; hand 0=0",
+        ),
+        (
+            // CR 614.15: only the "instead" half's search happens.
+            "far wanderings at threshold puts three searched lands in tapped",
+            &[FAR_WANDERINGS],
+            "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Far Wanderings; 0B Forest*3; 0G Swamp*7; libs Swamp*5",
+            "cast 0; pay 1..=3; choice; pickc 11,12,13; settle",
+            "zone 11=B; tap 11=y; zone 12=B; tap 12=y; zone 13=B; tap 13=y; zone 14=L0; stack=0",
         ),
         (
             "victimize returns targets when creature sacrificed",

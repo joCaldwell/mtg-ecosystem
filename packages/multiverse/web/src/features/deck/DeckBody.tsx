@@ -25,7 +25,7 @@ const decodeWidth = (raw: string | null): number | null => {
 };
 const encodeWidth = (width: number | null) => (width === null ? "" : String(width));
 
-export function DeckBody({ list, panel }: { list: ReactNode; panel: ReactNode }) {
+export function DeckBody({ toolbar, list, panel }: { toolbar: ReactNode; list: ReactNode; panel: ReactNode }) {
   const tablet = useMediaQuery(PANEL_QUERY);
   const ui = useDeckUi();
   const [sheet, setSheet] = useState(false);
@@ -49,7 +49,8 @@ export function DeckBody({ list, panel }: { list: ReactNode; panel: ReactNode })
   });
   const attach = useCallback((slot: HTMLDivElement | null) => { if (slot) slot.appendChild(host); }, [host]);
   const body = useRef<HTMLDivElement>(null);
-  const pane = useRef<HTMLDivElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const listPane = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useLocalStorage(PANEL_WIDTH_KEY, decodeWidth, encodeWidth);
   const limits = useMemo(
     () => ({
@@ -62,17 +63,21 @@ export function DeckBody({ list, panel }: { list: ReactNode; panel: ReactNode })
   );
   const [measured, setMeasured] = useState<{ value: number; max: number } | null>(null);
   useLayoutEffect(() => {
-    const container = body.current, panel = pane.current;
-    if (!container || !panel) return;
+    const container = body.current, column = listPane.current, bar = controls.current;
+    if (tablet || !container || !column || !bar) return;
     const measure = () => {
       const max = Math.max(limits.min, Math.min(limits.max, container.clientWidth - limits.list));
-      const value = Math.round(panel.getBoundingClientRect().width);
+      // The list width tracks the divider without observing the panel height we change.
+      const available = column.clientWidth;
+      const value = container.clientWidth - available;
+      container.toggleAttribute("data-raised-panel", bar.clientWidth <= available);
       setMeasured(previous => previous?.value === value && previous.max === max ? previous : { value, max });
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(container);
-    observer.observe(panel);
+    observer.observe(column);
+    observer.observe(bar);
     return () => observer.disconnect();
   }, [tablet, limits]);
 
@@ -90,8 +95,9 @@ export function DeckBody({ list, panel }: { list: ReactNode; panel: ReactNode })
       className={tablet ? styles.stacked : styles.body}
       style={tablet || width === null ? undefined : ({ "--deck-panel-w": `${width}px` } as CSSProperties)}
     >
-      <div className={tablet ? styles.stackedList : styles.listPane}>{list}</div>
-      {!tablet && <div ref={pane} className={styles.panelPane}>
+      <div ref={controls} className={styles.toolbar}>{toolbar}</div>
+      <div ref={listPane} className={tablet ? styles.stackedList : styles.listPane}>{list}</div>
+      {!tablet && <div className={styles.panelPane}>
         <ResizeHandle
           label="Resize the deck panel"
           edge="left"

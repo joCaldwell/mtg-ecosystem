@@ -66,13 +66,29 @@ impl TargetSpec {
         self.computed_bounds().any(kir::bound_reads_announced_x)
     }
 
-    /// CR 601.2b-c: only the graveyard target's mana-value ceiling
-    /// supplies a minimum for choosing X before announcing targets.
-    pub fn mana_value_at_most_announced_x(&self) -> bool {
-        matches!(
+    /// CR 601.2b-c: how a graveyard target's mana value compares with X,
+    /// when it needs an X of at least that mana value. Its cards supply a
+    /// minimum for choosing X before announcing targets.
+    pub fn announced_x_mana_value(&self) -> Option<kir::Cmp> {
+        let graveyard = matches!(
             self.domain,
-            TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
-        ) && self.has_announced_x_bound()
+            TargetDomain::OwnGraveyardCard
+                | TargetDomain::OwnGraveyardCreatureCard
+                | TargetDomain::GraveyardCard { .. }
+        );
+        let predicate = self.filter.as_ref().filter(|_| graveyard)?;
+        predicate
+            .predicate
+            .iter()
+            .flat_map(|p| &p.0)
+            .find_map(|atom| match atom {
+                kir::Atom::ManaValue { cmp, value }
+                    if *cmp != kir::Cmp::AtLeast && value.is_announced_x() =>
+                {
+                    Some(*cmp)
+                }
+                _ => None,
+            })
     }
 
     /// CR 601.2c, 115.1: the controller announces one target for `slot` as the
@@ -120,8 +136,19 @@ impl SpellProgram {
     /// CR 115.3, 608.2b: one instruction acts on every announced
     /// target as one set ("destroy target A and up to one other target B").
     /// An unchosen or illegal optional slot leaves the set smaller; it does
-    /// not skip the instruction.
+    /// not skip the instruction. With a variable number of targets, a
+    /// sequence's one step that reads them may be that action: the other
+    /// steps read its result, which may be empty (CR 608.2c, 608.2h).
     pub fn whole_target_set(&self, node: &kir::Node) -> bool {
+        let node = match node {
+            kir::Node::Seq(steps) if self.variable_target_count.is_some() => {
+                let Some(step) = kir::Node::sole_target_reader(steps) else {
+                    return false;
+                };
+                step
+            }
+            node => node,
+        };
         // CR 701.24d: a shuffle of cards in your graveyard still
         // names your library when no cards were chosen.
         let shuffle = matches!(
@@ -565,6 +592,32 @@ impl StaticAbility {
                         instead: kir::Destination::Exile { counters: vec![] },
                         cause: Some(kir::MoveCause::Discard),
                     },
+                },
+                condition: None,
+            },
+        }
+    }
+
+    /// CR 702.89a: "If enchanted permanent would be destroyed, instead
+    /// remove all damage marked on it and destroy this Aura."
+    pub fn umbra_armor() -> Self {
+        Self::destruction_replacement(
+            kir::Scope::attached(kir::Pred(vec![])),
+            kir::DestroyedInstead::DestroySource,
+        )
+    }
+
+    /// CR 701.19b: "If this permanent would be destroyed, regenerate it."
+    pub fn static_regeneration() -> Self {
+        Self::destruction_replacement(kir::Scope::Source, kir::DestroyedInstead::Regenerate)
+    }
+
+    fn destruction_replacement(affects: kir::Scope, instead: kir::DestroyedInstead) -> Self {
+        Self {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::Replacement {
+                    effect: kir::ReplacementRule::Destroyed { affects, instead },
                 },
                 condition: None,
             },

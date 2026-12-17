@@ -15,7 +15,7 @@
 //! table does not hold (an unregistered clone, or a block lowered with no
 //! account) has no answer, and the lowerer rejects it rather than guess.
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::ops::Deref;
 
@@ -135,6 +135,8 @@ struct Table {
     /// variable the payment binds once the sentence has lowered
     /// ([`payment_binds_x`]).
     paid_x: HashMap<String, (String, Option<u32>)>,
+    /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
+    copied: HashSet<String>,
 }
 
 impl Table {
@@ -301,6 +303,9 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
     });
     // The recipient pronoun is placed at its grant's "what".
     ability.visit_steps(|path, step| {
+        if matches!(step, ast::Effect::CopyStackObject(_)) {
+            table.copied.insert(format!("{path}/what"));
+        }
         let ast::Effect::GainAbilities(grant) = step else {
             return;
         };
@@ -376,7 +381,11 @@ pub(crate) fn names_cost(node: &ast::ObjectRef) -> bool {
 }
 
 /// CR 113.7a, 400.7: a triggered ability can outlive the spell it was on.
-/// An own-cast body that reads that spell needs an exact stack binding.
+/// An own-cast body that reads that spell needs an exact stack binding, as
+/// "copy this spell" has (CR 707.10, `rules/verbs/copy_spell.rs`). A
+/// reference scoped to a quoted ability names the object that has that
+/// ability, not this spell (CR 113.7). The card's own name there is
+/// unscoped: it names this spell (CR 201.5a), so it is refused.
 pub(crate) fn effects_read_cast_source() -> bool {
     BLOCK.with(|block| {
         block.borrow().as_ref().is_some_and(|table| {
@@ -390,8 +399,13 @@ pub(crate) fn effects_read_cast_source() -> bool {
                 else {
                     return false;
                 };
+                if entry.scope.is_some() && crate::resolution::in_quoted(&node.path) {
+                    return false;
+                }
                 match entry.r#ref.as_ref() {
-                    ResolvedRef::Source(_) => true,
+                    ResolvedRef::Source(_) => {
+                        entry.scope.is_some() || !table.copied.contains(&node.path)
+                    }
                     ResolvedRef::EventObject(object) => {
                         // Only the explicit event operand was proved as a
                         // stack reference by the account (CR 707.10).
@@ -798,6 +812,28 @@ fn placed(table: &Table, step: &ast::Effect) -> Option<String> {
     at.flatten()
 }
 
+/// CR 106.6, 608.2c: `nodes`, which the account leaves out with the mana
+/// rider that prints them, name the spell of that rider's event. A node the
+/// account did answer keeps its answer.
+pub(crate) fn name_event_spell(nodes: &[&ast::ObjectRef]) {
+    BLOCK.with(|block| {
+        let mut block = block.borrow_mut();
+        let Some(table) = block.as_mut() else {
+            return;
+        };
+        for node in nodes.iter().map(|node| Node::Object(node)) {
+            let Some(held) = table.nodes.get_mut(&node.address()) else {
+                continue;
+            };
+            if held.answer.is_none() && node.is(&held.node) {
+                held.answer = Some(Resolved {
+                    entry: crate::resolution::event_spell(&held.path),
+                });
+            }
+        }
+    });
+}
+
 /// The instructions from `from` on were joined into the one instruction at
 /// `from`: a step lowered to one of them now lies inside it, so it is no
 /// longer an instruction of its own.
@@ -1164,6 +1200,25 @@ pub(crate) fn instruction_of(step: &str) -> Option<usize> {
             .borrow()
             .as_ref()
             .and_then(|table| table.lowered.get(step).copied())
+    })
+}
+
+/// CR 608.2c: "each player" performs the step that lowered to the
+/// instruction at `instruction`, still an instruction of its own.
+pub(crate) fn each_player_performs(instruction: usize) -> bool {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let Some(table) = block.as_ref() else {
+            return false;
+        };
+        let mut steps = table.lowered.iter().filter(|(_, at)| **at == instruction);
+        let (Some((step, _)), None) = (steps.next(), steps.next()) else {
+            return false;
+        };
+        table.nodes.values().any(|held| {
+            held.path.strip_prefix(step.as_str()) == Some("/who")
+                && matches!(held.node, Owned::Player(ast::PlayerRef::EachPlayer(_)))
+        })
     })
 }
 

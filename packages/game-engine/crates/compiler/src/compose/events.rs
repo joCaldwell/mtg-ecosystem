@@ -41,6 +41,7 @@
 //! CR 201.5: "this" and the card's name are the source; "other" excludes it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::one_filter as one;
 
 /// CR 603.2: the trigger forms the typed rows read, and the fields each
 /// reads. A trigger outside them, or printing a field its form does not
@@ -132,7 +133,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         }
         T::Draws(draw) => {
             reads(&["who"])?;
-            selector(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
+            player_match(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
         }
         T::Variant37(_) => reads(&["phase", "whose"])?,
         T::PutIntoGraveyard(put) => {
@@ -183,7 +184,6 @@ pub(super) fn attack_player(who: &ast::PlayerRef) -> Option<kir::AttackPlayerTes
     use kir::AttackPlayerTest as Test;
     let players = |who| Test::Player { who };
     match who {
-        P::EnchantedPlayer(_) => Some(Test::AttachedPlayer),
         P::Filtered(who) if who.random.is_none() && matches!(*who.base, P::APlayer(_)) => {
             match crate::operands::player_filter_fields(&who.filter).as_slice() {
                 ["otherThan"] if matches!(who.filter.other_than.as_deref(), Some(P::You(_))) => {
@@ -212,28 +212,9 @@ fn attack_planeswalker(
     trigger: &str,
     field: &str,
 ) -> Result<PlayerExpr, Failure> {
-    let reject = || trigger_field(trigger, field);
-    let filter = one(what).ok_or_else(reject)?;
-    let types = filter.types.as_deref().ok_or_else(reject)?;
-    if types.iter().any(|kind| kind == "battle") {
-        return Err(trigger_field(trigger, &format!("{field}:battle")));
-    }
-    if types != ["planeswalker"]
-        || !matches!(
-            present_fields(filter).as_slice(),
-            ["types"] | ["types", "control"]
-        )
-    {
-        return Err(reject());
-    }
-    match filter.control {
-        None => Ok(PlayerExpr::EachPlayer),
-        Some(ast::ObjectFilterControl::You) => Ok(PlayerExpr::you(Context::Triggered)),
-        Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
-            Ok(PlayerExpr::opponents(Context::Triggered))
-        }
-        _ => Err(reject()),
-    }
+    attacked_planeswalker(what, &PlayerExpr::you(Context::Triggered), |suffix| {
+        trigger_field(trigger, &format!("{field}{suffix}"))
+    })
 }
 
 fn creature_attack_defender(
@@ -587,8 +568,19 @@ pub(super) fn pattern(
     // CR 603.2c, 603.6c, 509.3a: one alternative of an any-of event, read
     // as the object event the alternatives share.
     let alternative = |event: &ast::Trigger| -> Result<Option<(Kind, Pred)>, Failure> {
+        let mut status = None;
         let (kind, what) = match event {
-            T::Enters(enters) if only(event, &["what", "from"]) => {
+            T::Enters(enters)
+                if only(event, &["what", "from", "tapped", "untapped"])
+                    && !(enters.tapped.is_some() && enters.untapped.is_some()) =>
+            {
+                // CR 110.5b, 603.6a: "enters tapped" and "enters untapped"
+                // read the entrant's status in the facts its entry is
+                // matched on, so a later tap or untap changes neither.
+                status = enters
+                    .tapped
+                    .map(|_| Atom::Tapped)
+                    .or(enters.untapped.map(|_| Atom::Untapped));
                 let from = match enters.from.as_deref() {
                     None => None,
                     Some(zone) => {
@@ -644,7 +636,9 @@ pub(super) fn pattern(
             }
             _ => return Ok(None),
         };
-        Ok(Some((kind, subject(card, what)?)))
+        let mut object = subject(card, what)?;
+        object.0.extend(status);
+        Ok(Some((kind, object)))
     };
     let single = |event: &ast::Trigger| -> Result<Option<EventPattern>, Failure> {
         Ok(alternative(event)?.map(|(kind, object)| kind.event(object)))
@@ -786,6 +780,20 @@ pub(super) fn pattern(
             })
         }
         T::DealsDamage(damage) => {
+            if let Some(ast::TriggerDealsDamageTo::PlayerRef(player)) = damage.to.as_deref()
+                && matches!(**player, ast::PlayerRef::EnchantedPlayer(_))
+                && only(trigger, &["what", "combat", "to"])
+                && damage.combat != Some(false)
+            {
+                let recipient = player_match(player).ok_or_else(|| trigger_field(name, "to"))?;
+                let event = EventPattern::DealsDamage {
+                    source: subject(card, &damage.what)?,
+                    combat: damage.combat == Some(true),
+                    recipient: Some(recipient),
+                    permanent_recipient: None,
+                };
+                return Ok((event, None));
+            }
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
             let to_opponent = damage_to_opponent(damage);
             let to_one_player = to_any && damage.grouping.is_none() && damage.recipients.is_none();
@@ -798,7 +806,7 @@ pub(super) fn pattern(
             let typed = if combat_any || source_damage || to_opponent {
                 what.and_then(|what| {
                     Ok(EventPattern::DealsDamage {
-                        source: lower_damage_subject(card, &what)?,
+                        source: lower_damage_subject(card, &what, to_opponent && damage.combat == Some(true))?,
                         combat: damage.combat == Some(true),
                         recipient: Some(if to_opponent {
                             PlayerExpr::opponents(Context::Triggered)
@@ -916,16 +924,7 @@ pub(super) fn pattern(
         T::Copy(copy) => tiers(None, copy_trigger(copy), &none),
         T::Plays(plays) => tiers(None, plays_trigger(plays), &none),
         T::Draws(draw) => {
-            let typed = match selector(&draw.who) {
-                None => Err(trigger_field(name, "who")),
-                Some(_) => match draw.who.as_ref() {
-                    ast::PlayerRef::You(_) => Ok(you()),
-                    ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(Context::Triggered)),
-                    ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
-                    _ => Err(unsupported("trigger.who", "unsupported drawing player")),
-                }
-                .map(|player| EventPattern::Draws { player }),
-            };
+            let typed = player_match(&draw.who).map(|player| EventPattern::Draws { player }).ok_or_else(|| trigger_field(name, "who"));
             tiers(None, typed, &none)
         }
         T::Variant37(phase) => {
@@ -949,6 +948,8 @@ pub(super) fn pattern(
             let typed = step.and_then(|step| {
                 use ast::TriggerVariant37Whose::TurnOwner as Whose;
                 let active = match *phase.whose {
+                    ast::TriggerVariant37Whose::PlayerRef(ref who) if matches!(**who, ast::PlayerRef::EnchantedPlayer(_)) =>
+                        player_match(who).ok_or_else(|| trigger_field(name, "whose"))?,
                     Whose(ast::TurnOwner::Your) => you(),
                     Whose(ast::TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
                     Whose(ast::TurnOwner::EachOpponent) => {
@@ -1158,6 +1159,17 @@ pub(super) fn pattern(
         T::AnyOf(any) => tiers(None, Err(unbound()), &|| {
             if !only(trigger, &["events"]) || any.events.len() < 2 {
                 return Ok(None);
+            }
+            // An entry status beside another event is not read yet.
+            for (index, event) in any.events.iter().enumerate() {
+                if let T::Enters(enters) = event
+                    && (enters.tapped.is_some() || enters.untapped.is_some())
+                {
+                    let field = if enters.tapped.is_some() { "tapped" } else { "untapped" };
+                    let mut failure = trigger_field(event.tag(), field);
+                    failure.path = format!("abilities.trigger.events[{index}].{}", failure.path);
+                    return Err(failure);
+                }
             }
             // Same-kind object alternatives are one predicate, preserving a
             // scalar subject and the exact role of that primitive event.
@@ -1506,6 +1518,35 @@ fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern 
     }
 }
 
+/// CR 113.6, 113.6k: the zones the alternatives of `trigger` function from,
+/// in printed order. "When you cast this spell and whenever this creature
+/// attacks" functions on the stack for the first event and on the battlefield
+/// for the second, so it lowers to one ability per zone ([`in_zone`]).
+pub(super) fn zones(card: &Card<'_>, trigger: &ast::Trigger) -> Vec<FunctioningZone> {
+    let mut zones = vec![];
+    // An event no row reads rejects where the ability lowers it.
+    if let Ok((pattern, _)) = pattern(card, trigger) {
+        for zone in pattern
+            .alternatives()
+            .filter_map(EventPattern::functioning_zone)
+        {
+            if !zones.contains(&zone) {
+                zones.push(zone);
+            }
+        }
+    }
+    zones
+}
+
+/// The alternatives of `pattern` that function from `zone` ([`zones`]).
+pub(super) fn in_zone(pattern: &EventPattern, zone: FunctioningZone) -> Option<EventPattern> {
+    pattern
+        .alternatives()
+        .filter(|event| event.functioning_zone() == Some(zone))
+        .cloned()
+        .reduce(event_alternative)
+}
+
 /// CR 700.4, 603.10a: a filtered creature death a typed row admits: a
 /// creature you control, optionally another, nontoken or non-Spirit one.
 fn creature_death(what: &Subject<'_>) -> Option<(Pred, bool)> {
@@ -1603,29 +1644,15 @@ fn blocking_pair(
     Ok(Some((source, other)))
 }
 
-/// The event player "you", "an opponent" or "a player" (CR 109.5, 102.3).
+/// The event actor or recipient (CR 109.5, 102.3, 303.4m).
 fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
     match who {
+        ast::PlayerRef::EnchantedPlayer(_) => Some(PlayerExpr::Is {
+            who: kir::Ref::AttachedPlayer,
+        }),
         ast::PlayerRef::You(_) => Some(PlayerExpr::you(Context::Triggered)),
         ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents(Context::Triggered)),
         ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
-        _ => None,
-    }
-}
-
-/// "a [filter]": exactly one object, with no quantity qualifier.
-fn one(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
-    let ast::ObjectRef::Filter(what) = what else {
-        return None;
-    };
-    match what.as_ref() {
-        ast::ObjectRefFilter {
-            filter,
-            count,
-            up_to: None,
-            group_constraints: None,
-            random: None,
-        } if matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) => Some(filter),
         _ => None,
     }
 }
@@ -1825,7 +1852,7 @@ fn gate_reject(detail: &str) -> Failure {
 /// - `look_back`: a death, sacrifice or other leaves-the-battlefield event,
 ///   alone or in a "one or more" group, whose gate would be read before the
 ///   event (CR 603.10a);
-/// - `cast`: a cast event (CR 601.2i);
+/// - `cast`: the cast of a spell other than this one (CR 601.2i);
 /// - `designation`, `source_state` and `predicate`: a player designation
 ///   such as the monarch (CR 726), the source's own status, counters or
 ///   zone, or any other condition the reader can't read at this event.
@@ -1857,7 +1884,7 @@ fn gated(
     if pattern.looks_back() {
         return Err(gate_reject("look_back"));
     }
-    if pattern.observes_cast() {
+    if pattern.observes_cast() && !pattern.casts_source() {
         return Err(gate_reject("cast"));
     }
     let source = |what: &ast::ObjectRef| {

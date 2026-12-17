@@ -14,13 +14,15 @@ use std::ops::Deref;
 
 mod queries;
 
-testkit_fields! {
 /// A committed executor only lends its rules for reads. Rule routines receive
 /// an owned, copy-on-write stage. Only this module installs its changes.
 pub struct Game {
     committed: RulesTxn,
-}
-
+    // Debug-only (test/testkit) cached `validate_state().is_ok()` for `committed`.
+    // Private alongside `committed`, so every write path (`from_initial`,
+    // `DerefMut`, `enter_fault`, `transact`) clears or proves it for the exact state.
+    #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+    committed_valid: Option<bool>,
 }
 impl Deref for Game {
     type Target = RulesTxn;
@@ -34,19 +36,38 @@ impl std::ops::DerefMut for Game {
     fn deref_mut(&mut self) -> &mut RulesTxn {
         self.committed.published = None;
         self.committed.priority_cache = Arc::default();
+        #[cfg(debug_assertions)]
+        {
+            self.committed_valid = None;
+        }
         &mut self.committed
     }
 }
 
 impl Game {
     pub(in crate::engine) fn from_initial(committed: RulesTxn) -> Self {
-        Self { committed }
+        Self {
+            committed,
+            #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+            committed_valid: None,
+        }
     }
     pub fn new(prepared: Prepared) -> Self {
         Self::from_initial(RulesTxn::new(prepared))
     }
     pub fn with_trace(prepared: Prepared, mode: TraceMode) -> Self {
         Self::from_initial(RulesTxn::with_trace(prepared, mode))
+    }
+    /// Test-only: a fresh `Game` for a replay that ends in a full state or
+    /// state-digest comparison, skipping the debug complete-projection check.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn for_verified_replay(prepared: Prepared, mode: TraceMode) -> Self {
+        let mut game = Self::with_trace(prepared, mode);
+        #[cfg(debug_assertions)]
+        {
+            game.committed.skip_projection_check = true;
+        }
+        game
     }
     /// Committed cast reversals since admission or snapshot restore. This
     /// executor diagnostic is independent of the trace mode and rule state.
@@ -92,13 +113,21 @@ impl Game {
         // Committed state is identical, so a warm priority decision can be
         // reused by `check_player_response` before any mutation runs.
         forked.priority_cache = self.committed.priority_cache.clone();
-        Self::from_initial(forked)
+        Self {
+            committed: forked,
+            #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+            committed_valid: self.committed_valid,
+        }
     }
     /// A failed step is never a rules outcome: the game keeps its pre-step
     /// state and stops at a fault, typed when a capacity was exhausted.
     pub(in crate::engine) fn enter_fault(&mut self, error: RuleError) -> Advance {
         self.committed.published = None;
         self.committed.priority_cache = Arc::default();
+        #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+        {
+            self.committed_valid = None;
+        }
         self.committed.rules_mut().frames.clear();
         self.committed.rules_mut().typed_fault = error.fault().cloned();
         let reason = String::from(error);
@@ -219,7 +248,9 @@ impl Game {
         // satisfy it beforehand (a white-box test's synthetic board) proves
         // nothing either way.
         #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
-        let valid_before = self.validate_state().is_ok();
+        let valid_before = *self
+            .committed_valid
+            .get_or_insert_with(|| self.committed.validate_state().is_ok());
         #[cfg(all(debug_assertions, not(any(test, feature = "testkit"))))]
         let valid_before = true;
         let mut staged = self.committed.fork();
@@ -246,6 +277,10 @@ impl Game {
                 }
                 self.committed.published = staged.published.take();
                 self.committed.commit_staged_state(staged);
+                #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+                {
+                    self.committed_valid = valid_before.then_some(true);
+                }
                 self.committed.state_token = crate::engine::next_identity_token();
                 self.committed.priority_cache = Arc::default();
                 Ok(value)
@@ -311,5 +346,7 @@ fn pre_event(txn: &RulesTxn) -> PreEvent {
         replacement_answers: Arc::new([]),
         replacement_request: None,
         quantity_log: vec![],
+        #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+        skip_projection_check: false,
     })
 }

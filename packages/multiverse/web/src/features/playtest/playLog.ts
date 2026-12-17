@@ -63,6 +63,27 @@ export function lineText(parts: readonly LogPart[]): string {
   return parts.map((part) => (typeof part === "string" ? part : part.name)).join("");
 }
 
+/** An entry's cards by name. A nameless card, such as a copy of a face-down
+ * permanent, is described by what everyone sees of it, never as an empty name. */
+const chipsOf = (session: Session, entry: LogEntry): LogPart[] => (entry.cards ?? []).map((oracle) => {
+  const card = session.cards[oracle];
+  if (card?.name) return { oracle, name: card.name };
+  return card?.power != null && card.toughness != null
+    ? `a nameless ${card.power}/${card.toughness} ${(card.type_line || "card").toLowerCase()}` : "a card";
+});
+/** A line that lists several cards after its words, as the log panel opens
+ * it: the words, and each different card with how many of it. */
+export function listedCards(session: Session, line: LogLine): { head: LogPart[]; cards: { card: LogPart; n: number }[] } | null {
+  const at = line.parts.indexOf(": ");
+  if (at < 0 || !line.entry || line.entry.kind === "target") return null;
+  const cards = new Map<string, { card: LogPart; n: number }>();
+  for (const card of chipsOf(session, line.entry)) {
+    const key = typeof card === "string" ? card : card.oracle, n = cards.get(key)?.n ?? 0;
+    cards.set(key, { card, n: n + 1 });
+  }
+  return { head: line.parts.slice(0, at), cards: [...cards.values()] };
+}
+
 const MAX_NAMES = 5;
 /** The cards an entry acted on: one named card in the sentence; several as
  * a count, listed after a colon; unnamed cards as a count, their public
@@ -70,14 +91,7 @@ const MAX_NAMES = 5;
 function subject(session: Session, entry: LogEntry, bare = false): { inline: LogPart[]; list: LogPart[]; listed: boolean } {
   const n = entry.count ?? entry.cards?.length ?? 0;
   if (entry.cards?.length) {
-    // A nameless card, such as a copy of a face-down permanent, is described
-    // by what everyone sees of it, never as an empty name.
-    const chips: LogPart[] = entry.cards.map((oracle) => {
-      const card = session.cards[oracle];
-      if (card?.name) return { oracle, name: card.name };
-      return card?.power != null && card.toughness != null
-        ? `a nameless ${card.power}/${card.toughness} ${(card.type_line || "card").toLowerCase()}` : "a card";
-    });
+    const chips = chipsOf(session, entry);
     // One card made several times reads as its chip and a count: "Warrior ×3".
     if (chips.length === 1) return { inline: n > 1 ? [chips[0]!, ` ×${n}`] : chips, list: [], listed: false };
     const shown = chips.slice(0, MAX_NAMES), more = chips.length - shown.length;

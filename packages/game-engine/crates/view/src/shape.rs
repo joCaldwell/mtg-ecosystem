@@ -96,6 +96,12 @@ pub enum JointRule {
         candidates: Vec<u32>,
         count: u32,
     },
+    /// CR 601.2h: across all slots, the sum of the picked weights must
+    /// reach min. One signed weight per candidate in table order.
+    WeightAtLeast {
+        weights: Vec<Quantity>,
+        min: Quantity,
+    },
     Total {
         min: u32,
         max: u32,

@@ -580,6 +580,8 @@ fn stable_production(
             | VisibleEffect::AdditionalLandPlays { .. }
             | VisibleEffect::PlayPermission { .. }
             | VisibleEffect::PlayerRestriction { .. }
+            | VisibleEffect::PlayerKeywords { .. }
+            | VisibleEffect::MaximumHandSize { .. }
             | VisibleEffect::DamageCantBePrevented { .. } => {}
             // CR 603.7: a waiting delayed trigger changes nothing until its event.
             VisibleEffect::DelayedTrigger { .. } => {}

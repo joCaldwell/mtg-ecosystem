@@ -302,6 +302,8 @@ impl Walk<'_, '_> {
                 .target_slot()
                 .is_some_and(|slot| self.target_player(slot))
                 || self.supplies_event_player(player)
+        } else if search.returns_from_graveyard() {
+            self.you_or_chosen_opponent(player)
         } else {
             // A group acts only on libraries (CR 101.4).
             !player.is_group() && !self.library_player(player)?
@@ -383,6 +385,28 @@ impl Walk<'_, '_> {
             .try_for_each(|atom| Self::library_card_atom(atom, false))
     }
 
+    /// The cards a public reveal "until" stops at: a library card's printed
+    /// characteristics, and at most one shared with an object the trigger
+    /// event supplies, measured once before the reveal (CR 608.2h).
+    pub(super) fn until_filter(&mut self, filter: &Pred) -> Result<(), KirError> {
+        let mut printed = filter.clone();
+        let shared = printed
+            .0
+            .iter()
+            .position(|atom| matches!(atom, Atom::SharesValue { .. }))
+            .map(|at| printed.0.remove(at));
+        if let Some(Atom::SharesValue { set, .. }) = &shared {
+            let SetExpr::One {
+                object: object @ Ref::EventObject { .. },
+            } = set
+            else {
+                return unaudited("revealed card comparison");
+            };
+            self.expect(object, &[RefKind::Object], "shared characteristic")?;
+        }
+        Self::library_card_filter(&printed)
+    }
+
     /// A graveyard card's printed characteristics (as a library card's),
     /// or its own departure from the battlefield this turn (CR 400.7).
     pub(super) fn graveyard_card_filter(filter: &Pred) -> Result<(), KirError> {
@@ -417,7 +441,9 @@ impl Walk<'_, '_> {
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => {
-                if value.as_fixed().is_none() && !(search && target_bound(value, false)) {
+                if value.as_fixed().is_none()
+                    && !(search && target_bound(value, BoundReads::default()))
+                {
                     return unaudited("computed library comparison");
                 }
             }
@@ -455,4 +481,15 @@ impl Walk<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// Whether `body` only puts every card the inspection `var` revealed into
+/// its owner's graveyard. With several libraries revealed, "that card" and
+/// "the rest" would each be one per player, which no binding holds.
+pub(super) fn moves_every_revealed_card(var: u32, body: &Node) -> bool {
+    matches!(body, Node::Seq(steps) if matches!(steps.as_slice(),
+        [Node::Do(Verb::Move {
+            what: SetExpr::Revealed { var: moved, filter, except: None },
+            to: Destination::OwnerGraveyard,
+        })] if *moved == var && filter.is_empty()))
 }

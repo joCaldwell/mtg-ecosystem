@@ -108,7 +108,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
   readonly media: (option: Option) => ReactNode;
   /** The seat holding an option's object, telling same-named amounts apart. */
   readonly owner?: (option: Option) => string | null;
-  /** The source's printed mana cost, beside X. */
+  /** What X pays, beside it (`xCost`). */
   readonly cost?: string | null | undefined;
   readonly disabled: boolean;
   /** A split's amounts the table steps on their cards; the bar leaves them out. */

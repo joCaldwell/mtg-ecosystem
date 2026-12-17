@@ -1,8 +1,9 @@
 //! Seat publications serialised once. Each changed view is encoded to its
-//! canonical JSON one time; those bytes give its digest, the durable latest
-//! row and the full form a stream entry carries. A seat's stream carries its
-//! full view only for its first view and the first of each turn, and
-//! otherwise `ViewChanges` from its previous view plus the full view's digest
+//! canonical JSON one time; those bytes give the durable latest row and the
+//! full form a stream entry carries, and are hashed only when a delta wins on
+//! the wire (on read for lazy seats). A seat's stream carries its full view
+//! only for its first view and the first of each turn, and otherwise
+//! `ViewChanges` from its previous view plus the full view's digest
 //! (protocol.rs `Publication::ViewChanged`), whichever is smaller. A resume or
 //! a cursor older than the ring reads the latest full view (`latest`), which
 //! never carries events. Changes are computed from the two permitted views
@@ -18,6 +19,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub(crate) const VIEW_REPLACED_PREFIX: &[u8] = br#"{"kind":"view_replaced","observation":"#;
+const DIGEST_PREFIX: &[u8] = br#","digest":""#;
+const DIGEST_SUFFIX: &[u8] = br#""}"#;
+const SHA256_HEX_LEN: usize = 64;
 
 /// Full publication payload for durable `latest` storage and gap fallback:
 /// either already materialized (`Ready`) or a `CommittedObservation` rendered
@@ -73,7 +77,6 @@ pub struct LazyView {
     pub previous: Option<CommittedObservation>,
     pub next: CommittedObservation,
     pub full: LatestPayload,
-    pub digest: String,
     pub events: Option<Vec<mtg_core::VisibleTableEvent>>,
 }
 
@@ -86,7 +89,6 @@ impl WirePayload {
                 lazy.previous.as_ref(),
                 &lazy.next,
                 &lazy.full,
-                &lazy.digest,
                 lazy.events.as_deref(),
             ),
         }
@@ -94,8 +96,7 @@ impl WirePayload {
 }
 
 /// One publication as bytes: `wire` is the stream's form, `latest` the form a
-/// resume or gap reads (for a view, the full view; otherwise the same bytes),
-/// and `hash` is SHA-256 of the full `latest` form for the worker record.
+/// resume or gap reads (for a view, the full view; otherwise the same bytes).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Encoded {
     pub kind: &'static str,
@@ -103,7 +104,6 @@ pub struct Encoded {
     pub viewer: Option<u8>,
     pub wire: WirePayload,
     pub latest: LatestPayload,
-    pub hash: String,
 }
 
 fn attach_events(
@@ -130,13 +130,28 @@ fn attach_events(
     })
 }
 
+fn canonical_sha256(next: &CommittedObservation, full: &LatestPayload) -> Result<String, String> {
+    match full {
+        LatestPayload::Ready(bytes) => {
+            let raw = bytes.as_bytes();
+            debug_assert!(raw.starts_with(VIEW_REPLACED_PREFIX) && raw.ends_with(b"}"));
+            Ok(sha256(&raw[VIEW_REPLACED_PREFIX.len()..raw.len() - 1]))
+        }
+        LatestPayload::Lazy { len, .. } => {
+            let mut buf = Vec::with_capacity(len.saturating_sub(VIEW_REPLACED_PREFIX.len() + 1));
+            next.write_canonical(&mut buf)?;
+            Ok(sha256(&buf))
+        }
+    }
+}
+
 /// Renders a view's stream entry (`view_changed` when same turn and smaller,
-/// else `view_replaced`), attaching best-effort `events` within `MAX_VIEW_BYTES`.
+/// else `view_replaced`), hashing `next` only when the delta wins and attaching
+/// best-effort `events` within `MAX_VIEW_BYTES`.
 pub(crate) fn render_view_wire(
     previous: Option<&CommittedObservation>,
     next: &CommittedObservation,
     full: &LatestPayload,
-    digest: &str,
     events: Option<&[mtg_core::VisibleTableEvent]>,
 ) -> Result<Arc<str>, String> {
     let bare: Arc<str> = if let Some(prev) = previous
@@ -145,15 +160,15 @@ pub(crate) fn render_view_wire(
         let mut delta = Vec::with_capacity(512);
         delta.extend_from_slice(br#"{"kind":"view_changed","changes":"#);
         let emitted = next.write_view_changes(prev, &mut delta)?;
-        if emitted {
-            delta.extend_from_slice(br#","digest":""#);
+        if emitted
+            && delta.len() + DIGEST_PREFIX.len() + SHA256_HEX_LEN + DIGEST_SUFFIX.len() < full.len()
+        {
+            let digest = canonical_sha256(next, full)?;
+            debug_assert_eq!(digest.len(), SHA256_HEX_LEN);
+            delta.extend_from_slice(DIGEST_PREFIX);
             delta.extend_from_slice(digest.as_bytes());
-            delta.extend_from_slice(br#""}"#);
-            if delta.len() < full.len() {
-                String::from_utf8(delta).map_err(|e| e.to_string())?.into()
-            } else {
-                full.render()?
-            }
+            delta.extend_from_slice(DIGEST_SUFFIX);
+            String::from_utf8(delta).map_err(|e| e.to_string())?.into()
         } else {
             full.render()?
         }
@@ -168,7 +183,6 @@ impl Encoded {
     /// `latest` is `wire` here, so a view given to it must carry no events.
     pub fn of(publication: &Publication) -> Result<Self, String> {
         let wire: Arc<str> = mtg_contracts::canonical(publication)?.into();
-        let hash = sha256(wire.as_bytes());
         Ok(Self {
             kind: crate::store::publication_kind(publication),
             viewer: match publication {
@@ -177,19 +191,18 @@ impl Encoded {
             },
             latest: LatestPayload::Ready(wire.clone()),
             wire: WirePayload::Ready(wire),
-            hash,
         })
     }
     /// The stream's form for a changed view from a committed observation.
     /// `full_bytes` is the already-formatted `{"kind":"view_replaced","observation":<canonical>}`
-    /// buffer, and `full_hash` is its SHA-256 digest. Defers allocating an `Arc<str>`
-    /// copy of the full view whenever `lazy` is true or a smaller same-turn delta wins.
+    /// buffer and `canonical_bytes` is its inner canonical observation slice.
+    /// Defers allocating an `Arc<str>` copy of the full view whenever `lazy`
+    /// is true or a smaller same-turn delta wins, and hashes only when a delta wins.
     pub(crate) fn from_committed(
         previous: Option<&CommittedObservation>,
         next: &CommittedObservation,
         full_bytes: &[u8],
-        digest: &str,
-        full_hash: String,
+        canonical_bytes: &[u8],
         events: Option<Vec<mtg_core::VisibleTableEvent>>,
         lazy: bool,
     ) -> Result<Self, String> {
@@ -202,7 +215,6 @@ impl Encoded {
                 previous: previous.cloned(),
                 next: next.clone(),
                 full: latest.clone(),
-                digest: digest.to_owned(),
                 events,
             }));
             return Ok(Self {
@@ -210,7 +222,6 @@ impl Encoded {
                 viewer: Some(next.viewer().0),
                 wire,
                 latest,
-                hash: full_hash,
             });
         }
         let mut delta_win: Option<Arc<str>> = None;
@@ -220,13 +231,16 @@ impl Encoded {
             let mut delta = Vec::with_capacity(512);
             delta.extend_from_slice(br#"{"kind":"view_changed","changes":"#);
             let emitted = next.write_view_changes(prev, &mut delta)?;
-            if emitted {
-                delta.extend_from_slice(br#","digest":""#);
+            if emitted
+                && delta.len() + DIGEST_PREFIX.len() + SHA256_HEX_LEN + DIGEST_SUFFIX.len()
+                    < full_bytes.len()
+            {
+                let digest = sha256(canonical_bytes);
+                debug_assert_eq!(digest.len(), SHA256_HEX_LEN);
+                delta.extend_from_slice(DIGEST_PREFIX);
                 delta.extend_from_slice(digest.as_bytes());
-                delta.extend_from_slice(br#""}"#);
-                if delta.len() < full_bytes.len() {
-                    delta_win = Some(String::from_utf8(delta).map_err(|e| e.to_string())?.into());
-                }
+                delta.extend_from_slice(DIGEST_SUFFIX);
+                delta_win = Some(String::from_utf8(delta).map_err(|e| e.to_string())?.into());
             }
         }
         let (bare, latest) = if let Some(delta) = delta_win {
@@ -249,7 +263,6 @@ impl Encoded {
             viewer: Some(next.viewer().0),
             wire,
             latest,
-            hash: full_hash,
         })
     }
     /// The stream's form for a changed view: the changes when there is a
@@ -294,19 +307,12 @@ impl Encoded {
         let viewer = next["view"]["viewer"]
             .as_u64()
             .and_then(|v| u8::try_from(v).ok());
-        let hash = sha256(full.as_bytes());
         Ok(Self {
             kind: "view_replaced",
             viewer: Some(viewer.ok_or("view without a viewer")?),
             wire: WirePayload::Ready(wire),
             latest: LatestPayload::Ready(full),
-            hash,
         })
-    }
-    /// The record's publication hash: of the full form, so a replay that
-    /// starts without the previous view reproduces it.
-    pub(crate) fn hash(&self) -> String {
-        self.hash.clone()
     }
 }
 
@@ -317,12 +323,6 @@ pub struct Staged {
     pub rows: [Vec<Encoded>; 4],
     pub views: [Option<CommittedObservation>; 4],
     pub ready_observations: [Option<CommittedObservation>; 4],
-}
-impl Staged {
-    /// Publication hashes per seat for the worker record.
-    pub(crate) fn hashes(&self) -> [Vec<String>; 4] {
-        std::array::from_fn(|seat| self.rows[seat].iter().map(Encoded::hash).collect())
-    }
 }
 
 fn turn(view: &Map<String, Value>) -> Option<&Value> {

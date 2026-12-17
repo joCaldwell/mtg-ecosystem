@@ -1,6 +1,6 @@
 //! CR 601.2b/f-h, 700.2, 702.41, 702.42, 702.96, 702.114, 702.120, 702.138, 707.10: escalate, entwine, overload, devoid, escape.
 use super::*;
-use mtg_witness::{check, exec, run_cases, setup};
+use mtg_witness::{exec, run_cases, setup};
 
 const RAIN: &str = record!("074e467e-f574-4b44-b5a3-798b592a5a87");
 const DOZEN_EYES: &str = record!("b1fbf818-6699-4f05-9a91-19aa296526bf");
@@ -55,14 +55,14 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "escape exiles only other own graveyard cards (W)",
             &[SENTINELS_EYES],
             "any; 0G Sentinel's Eyes; 0B Grizzly Bears; 0G Forest; 0G Island; 1G Forest; 0B Plains*2; libs Forest*4",
-            "cast 0; t 1; pay 5; chk reason=0:ChosenObjectCost; chk offer_count=2; chk no_offer=4; pickc 2; chk offer_count=1; chk no_offer=4; pickc 3; settle",
+            "cast 0; t 1; pay 5; chk reason=0:ChosenObjectCost; chk offer_count=2; chk no_offer=4; recover; pickc 2,3; settle",
             "zone 0=B; zone 2=E; zone 3=E; zone 4=G1",
         ),
         (
             "escaped creature enters with its escape counters",
             &[STRIDER],
             "any; 0G Woe Strider; 0G Forest*4; 0B Swamp*5; libs Forest*4",
-            "chk can_cast 0=Escape Woe Strider=3+B,B; cast 0; pay 5..=9; chk reason=0:ChosenObjectCost; chk no_offer=0; pickc 1; pickc 2; pickc 3; pickc 4; settle",
+            "chk can_cast 0=Escape Woe Strider=3+B,B; cast 0; pay 5..=9; chk reason=0:ChosenObjectCost; chk no_offer=0; recover; pickc 4,3,2,1; settle",
             "zone 0=B; ctr 0:+1=2; zone 1=E",
         ),
     ]);
@@ -107,12 +107,11 @@ fn escalate_taps_distinct_creatures_copied_entwine_and_devoid_reduction() {
             exec(&mut g, "recover");
         }
         exec(&mut g, "finish_undo");
-        for card in 1..=count {
-            exec(&mut g, "req; chk reason=0:ChosenObjectCost; recover");
-            if card == 2 {
-                check(&g, "no_offer=1");
-            }
-            exec(&mut g, &format!("pickc {card}"));
+        if count > 0 {
+            exec(
+                &mut g,
+                &format!("req; chk reason=0:ChosenObjectCost; recover; pickc 1..={count}"),
+            );
         }
         exec(
             &mut g,

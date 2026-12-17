@@ -75,7 +75,9 @@ impl OperandClass {
             Ref::AttachedTo => Self::Attached,
             Ref::Captured => Self::StepResult,
             Ref::Controller { .. } => Self::Controller,
-            Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => return None,
+            Ref::AttachedPlayer | Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => {
+                return None;
+            }
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
             // CR 400.7f: the source's successor is found through the
@@ -130,7 +132,8 @@ impl OperandClass {
             SetExpr::Result { .. }
             | SetExpr::LiveResult { .. }
             | SetExpr::Captured {}
-            | SetExpr::LinkedExile {} => Some(Self::StepResult),
+            | SetExpr::LinkedExile {}
+            | SetExpr::TappedFor { .. } => Some(Self::StepResult),
             SetExpr::Revealed { .. } => Some(Self::Bound),
             // Each part is classified on its own (`sets`).
             SetExpr::Union { .. } => None,
@@ -218,8 +221,9 @@ impl OperandSlot {
     }
 }
 
-/// CR 603.7c, 701.8: a destruction step can read a checked capture as
-/// well as a singleton, simultaneous targets or a battlefield query.
+/// CR 603.7c, 701.8, 701.26, 702.26: a destroy, tap, untap or phase-out
+/// step can read a checked capture as well as a singleton, simultaneous
+/// targets or a battlefield query; `check/tap.rs` narrows the last three.
 const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     field: "what",
     accepts: &[
@@ -233,20 +237,6 @@ const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     ],
     quantity: None,
     absent: Absent::SkipMember,
-};
-
-/// CR 608.2c, 611.2c: tap and untap also read the set the immediately
-/// preceding continuous step captured ("untap them").
-const TAP_SUBJECTS: OperandSlot = OperandSlot {
-    accepts: &[
-        OperandClass::Source,
-        OperandClass::Attached,
-        OperandClass::Bound,
-        OperandClass::Target,
-        OperandClass::Measure,
-        OperandClass::StepResult,
-    ],
-    ..BATTLEFIELD_SUBJECTS
 };
 
 pub struct VerbSignature {
@@ -541,7 +531,7 @@ const MOVE: VerbSignature = VerbSignature {
 };
 const TAP_STATUS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::TapStatus,
-    slots: &[TAP_SUBJECTS],
+    slots: &[BATTLEFIELD_SUBJECTS],
     distribution: Distribution::EachSimultaneous,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[],
@@ -606,6 +596,18 @@ const SEARCH: VerbSignature = VerbSignature {
     distribution: Distribution::CollectThenSimultaneous,
     ..SHUFFLE
 };
+// CR 400.3, 608.2d: a player returns cards from their own graveyard.
+// audit_selection proves the bound actor is the chosen opponent.
+const GRAVEYARD_RETURN: VerbSignature = VerbSignature {
+    slots: &[
+        OperandSlot {
+            accepts: &[OperandClass::Controller, OperandClass::Bound],
+            ..LIBRARY_ACTOR
+        },
+        quantity(QuantityDomain::Positive),
+    ],
+    ..SEARCH
+};
 const SEARCH_ENTRY: VerbSignature = VerbSignature {
     projections: &[StepRole::Objects],
     object_result_read: ObjectUse::ActOnLiveIncarnation,
@@ -632,6 +634,11 @@ const SEARCH_ENTRY_GROUP: VerbSignature = VerbSignature {
 };
 
 impl SearchSpec {
+    /// CR 400.3: the chosen cards return to their owners' hands.
+    pub(super) fn returns_from_graveyard(&self) -> bool {
+        self.from == SelectionZone::Graveyard && self.to == Destination::OwnerHand
+    }
+
     /// CR 400.7j, 701.23: one public arrival. Hand and graveyard choices,
     /// grouped finds and split destinations have no such projection.
     pub fn battlefield_result(&self) -> bool {
@@ -1064,6 +1071,7 @@ impl Verb {
             Self::Search { player, search } => {
                 let signature = match (search.battlefield_result(), player.is_group()) {
                     (true, false) => &SEARCH_ENTRY,
+                    (false, false) if search.returns_from_graveyard() => &GRAVEYARD_RETURN,
                     (false, false) => &SEARCH,
                     (true, true) => &SEARCH_ENTRY_GROUP,
                     (false, true) => &SEARCH_GROUP,
@@ -1683,6 +1691,18 @@ pub fn optional_feasible(node: &Node) -> bool {
         {
             true
         }
+        // CR 701.20a: a reveal "until" needs only a card to reveal, whatever
+        // it finds.
+        Node::Inspect {
+            source:
+                InspectSource::LibraryTop {
+                    player,
+                    until: Some(_),
+                    ..
+                },
+            visibility: InspectVisibility::Public,
+            ..
+        } => !player.is_group(),
         // CR 701.20a: revealing cards already looked at is possible
         // exactly when what is done with them is.
         Node::Inspect {
@@ -1709,7 +1729,7 @@ pub fn optional_feasible(node: &Node) -> bool {
             changes,
             until: Until::EndOfTurn,
         }) => {
-            matches!(changes.as_slice(), [change] if change.grants_keywords() && !change.possible_keywords().is_empty())
+            matches!(changes.as_slice(), [change] if matches!(change, Change::QualityProtection { .. }) || change.grants_keywords() && !change.possible_keywords().is_empty())
         }
         // CR 608.2d, 701.3: core tests both resolved objects together.
         node if node.attachment_operands().is_some() => true,

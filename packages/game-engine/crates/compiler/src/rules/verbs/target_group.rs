@@ -44,6 +44,7 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
     Some(match step {
         ast::Effect::Destroy(destroy) => &mut destroy.what,
         ast::Effect::Pump(pump) => &mut pump.what,
+        ast::Effect::SwitchPt(switch) => &mut switch.what,
         ast::Effect::GainAbilities(grant) => match grant.what.as_mut() {
             ast::EffectGainAbilitiesWhat::ObjectRef(what) => what,
             ast::EffectGainAbilitiesWhat::Recipient(_) => return None,
@@ -489,6 +490,7 @@ fn verb_kind(step: &ast::Effect) -> Option<bool> {
     let lasting = matches!(
         step,
         ast::Effect::Pump(_)
+            | ast::Effect::SwitchPt(_)
             | ast::Effect::GainAbilities(_)
             | ast::Effect::Become(_)
             | ast::Effect::ModifyCharacteristics(_)

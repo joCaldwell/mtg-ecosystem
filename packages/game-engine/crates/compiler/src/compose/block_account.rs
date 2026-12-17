@@ -141,8 +141,10 @@ mod groups;
 use groups::{SpellMention, spell_mentions};
 mod object_evidence;
 mod related;
+mod trigger_players;
 use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
 use related::{CostObject, cost_object};
+use trigger_players::trigger_player_mentions;
 
 /// The account Rust proves for `card` with each face's typed abilities,
 /// decoded and split once (each face's lines become its split lines), or
@@ -928,6 +930,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::PlayRevealed(_)
             | S::PlayPermission(_)
             | S::PlayerAbilities(_)
+            | S::SkipTime(_)
             | S::PlayerCombatRule(_)
             | S::PlayerRule(_)
             | S::PreventDamage(_)
@@ -1045,6 +1048,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)
+            | C::IsDefendingPlayer(_)
             | C::YourTurn(_)
             | C::ZoneChangeHistory(_)
     )
@@ -1113,7 +1117,12 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
     use ast::Duration as D;
     matches!(
         duration,
-        D::AsLongAs(_) | D::EndOfTurn(_) | D::EndOfCombat(_) | D::ThisTurn(_) | D::YourNextTurn(_)
+        D::RestOfGame(_)
+            | D::AsLongAs(_)
+            | D::EndOfTurn(_)
+            | D::EndOfCombat(_)
+            | D::ThisTurn(_)
+            | D::YourNextTurn(_)
     )
 }
 
@@ -1272,7 +1281,10 @@ fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         // `whose`, which this account reads.
         ("during", "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn")
         | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
-        | ("to", "any" | "any-target" | "each" | "object" | "player" | "your" | "divided")
+        | (
+            "to",
+            "any" | "any-target" | "each" | "object" | "player" | "your" | "their" | "divided",
+        )
         | ("turn", "next")
         | ("whose", "each-player") => Relation::Unrelated,
         // Any other word of a relation field names a player the account
@@ -1775,125 +1787,6 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
     fields
         .iter()
         .map(|(field, role)| (format!("{at}/{field}"), *role))
-        .collect()
-}
-
-/// CR 603.2, 608.2c: the participants the printed event actually names.
-fn trigger_player_mentions(
-    paths: &AbilityPaths<'_>,
-    trigger: &ast::Trigger,
-    at: &str,
-) -> Vec<PlayerRow> {
-    use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
-    use mtg_contracts::kir::EventPlayerRole as Role;
-    let named = |who: &PlayerRef| matches!(who, PlayerRef::APlayer(_) | PlayerRef::AnOpponent(_));
-    if let Trigger::EventGated(gated) = trigger {
-        return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
-    }
-    // CR 603.2c: one alternative occurred, so a participant every branch
-    // names is one player ("whenever an opponent casts or copies …, they").
-    // Each branch's mention names it, and a participant only some branches
-    // name is no mention.
-    if let Trigger::AnyOf(any) = trigger {
-        if any.grouping.is_some() {
-            return Vec::new();
-        }
-        let branches: Vec<_> = any
-            .events
-            .iter()
-            .enumerate()
-            .map(|(index, event)| {
-                trigger_player_mentions(paths, event, &format!("{at}/events/{index}"))
-            })
-            .collect();
-        let common = |named: &Result<Candidate, &'static str>| {
-            named.is_ok()
-                && branches
-                    .iter()
-                    .all(|branch| branch.iter().any(|row| row.named == *named))
-        };
-        return branches
-            .iter()
-            .flatten()
-            .filter(|row| common(&row.named))
-            .cloned()
-            .collect();
-    }
-    let participant = match trigger {
-        Trigger::TapsForMana(tap) if tap.who.as_deref().is_some_and(named) => {
-            Some(("who", Role::ActivatingPlayer))
-        }
-        Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Caster)),
-        Trigger::Copy(copy) if named(&copy.who) => Some(("who", Role::Caster)),
-        // CR 116.2a: the player who played the land.
-        Trigger::Plays(plays) if named(&plays.who) => Some(("who", Role::Caster)),
-        Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
-        Trigger::Activate(activated) if named(&activated.who) => {
-            Some(("who", Role::ActivatingPlayer))
-        }
-        // CR 115.1: "an opponent controls" names the targeting player.
-        Trigger::BecomesTarget(targeted)
-            if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>
-        {
-            Some(("of", Role::TargetingPlayer))
-        }
-        Trigger::PlayerAttacks(attack) if named(&attack.who) => {
-            Some(("who", Role::AttackingPlayer))
-        }
-        // CR 508.1b, 508.5: the player is the direct destination of the
-        // attack. A planeswalker's controller is not that destination.
-        Trigger::Attacks(attack)
-            if matches!(attack.whom.as_deref(), Some([ast::AmountCounterCountOn::PlayerRef(who)])
-                if named(who) && super::events::attack_player(who).is_some()) =>
-        {
-            Some(("whom/0", Role::DefendingPlayer))
-        }
-        Trigger::DealsDamage(damage)
-            if super::events::damage_to_opponent(damage)
-                || (damage.recipients.is_none()
-                    && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any)) =>
-        {
-            Some(("to", Role::DamagedPlayer))
-        }
-        Trigger::Variant37(phase)
-            if matches!(
-                &*phase.whose,
-                TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer | TurnOwner::EachOpponent)
-            ) =>
-        {
-            Some(("whose", Role::ActivePlayer))
-        }
-        _ => None,
-    };
-    // CR 508.3e: only a declaration per attacked player names one
-    // destination. Keep both mentions when the attacker is also named.
-    let attacked = match trigger {
-        Trigger::PlayerAttacks(attack)
-            if attack.per == ast::TriggerPlayerAttacksPer::Declaration
-                && attack.whom_grouping.is_none()
-                && attack.whom_permanents.is_none()
-                && attack.whom.as_deref().is_some_and(named) =>
-        {
-            Some(("whom", Role::DefendingPlayer))
-        }
-        _ => None,
-    };
-    // CR 603.2, 603.10a: the event description itself can name its
-    // object's controller as the event occurred.
-    let controller = (paths
-        .filter(&format!("{at}/what/filter"))
-        .is_some_and(|filter| filter.control == Some(ast::ObjectFilterControl::Opponent))
-        && !trigger.grouped())
-    .then_some(("what", Role::ControllerOfEventObject));
-    participant
-        .into_iter()
-        .chain(attacked)
-        .chain(controller)
-        .map(|(field, role)| PlayerRow {
-            at: format!("{at}/{field}"),
-            named: Ok(Candidate::Named(kernel_player_ref(role))),
-            member: false,
-        })
         .collect()
 }
 
@@ -3825,6 +3718,18 @@ impl<'a> Walker<'a> {
                     let slot = self.target(&format!("{path}/of"))?;
                     self.player_row(path, Ok(Candidate::Related(relation, target_ref(slot))));
                 }
+                // CR 608.2c-d: "choose an opponent" binds the player that the
+                // following instructions name.
+                P::AnOpponent(_)
+                    if path.strip_suffix("/what").is_some_and(|step| {
+                        self.paths
+                            .effect(step)
+                            .is_some_and(admission::opponent_choice)
+                    }) =>
+                {
+                    self.evaluated(path.to_owned());
+                    self.player_row(path, Ok(Candidate::Named(bound_var(path))));
+                }
                 // CR 608.2c: a player chosen or evaluated as the
                 // instruction resolves needs a bound variable; a trigger's
                 // player other than its event's has no accounted role.
@@ -3947,7 +3852,13 @@ impl<'a> Walker<'a> {
                 }
                 // CR 508.3: these complete player filters are read by the
                 // defender matcher, independently of a body player's scope.
-                P::Filtered(_) | P::EnchantedPlayer(_)
+                P::EnchantedPlayer(_)
+                    if in_trigger
+                        || (self.kind == "static" && path.ends_with("/filter/controlledBy")) =>
+                {
+                    self.evaluated(path.to_owned())
+                }
+                P::Filtered(_)
                     if matches!(
                         self.trigger,
                         Some(ast::Trigger::Attacks(_) | ast::Trigger::PlayerAttacks(_))
@@ -5217,9 +5128,10 @@ fn symbol_factor(before_brace: &str) -> Proof<u64> {
     }
 }
 
-/// CR 614.1a: the affected object of the source's proposed move is the
-/// source itself ("if this would die, exile it instead"). The static
-/// lowerer proves the complete replacement.
+/// CR 614.1a: the affected object of the source's proposed move or
+/// destruction is the source itself ("if this would die, exile it instead",
+/// "if this would be destroyed, regenerate it"). The static lowerer proves
+/// the complete replacement.
 fn affected_move(ability: &ast::Ability, path: &str) -> Option<ResolvedRef> {
     if path != "/effect/replacement/replace/effects/0/steps/0/what" {
         return None;
@@ -5230,25 +5142,34 @@ fn affected_move(ability: &ast::Ability, path: &str) -> Option<ResolvedRef> {
     let ast::StaticEffect::Replacement(replacement) = block.effect.as_ref() else {
         return None;
     };
-    let ast::ReplacementEvent::MoveZone(event) = replacement.replacement.event.as_ref() else {
-        return None;
-    };
     let ast::ReplacementInstructionReplace::Effects(effect) =
         replacement.replacement.replace.as_ref()
     else {
         return None;
     };
     let step = effect.effects.first()?.steps.first()?;
-    let ast::Effect::Exile(exile) = step else {
-        return None;
+    let (subject, what) = match (replacement.replacement.event.as_ref(), step) {
+        (ast::ReplacementEvent::MoveZone(event), ast::Effect::Exile(exile)) => {
+            (event.what.as_ref(), exile.what.as_ref())
+        }
+        // Only the source's own destruction has a result here.
+        (ast::ReplacementEvent::Destroy(event), ast::Effect::Regenerate(regenerate))
+            if matches!(
+                &*event.what,
+                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+            ) =>
+        {
+            (event.what.as_ref(), regenerate.what.as_ref())
+        }
+        _ => return None,
     };
-    let ast::ObjectRef::ReplacementEventObject(object) = exile.what.as_ref() else {
+    let ast::ObjectRef::ReplacementEventObject(object) = what else {
         return None;
     };
     if object.role != ast::ObjectRefReplacementEventObjectRole::Affected {
         return None;
     }
-    match event.what.as_ref() {
+    match subject {
         ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
         ast::ObjectRef::Filter(_) => Some(bound_var("/effect/replacement/event/what")),
         _ => None,
@@ -5569,6 +5490,10 @@ mod tests {
             r#"{"kind":"spell","effects":[{"steps":[$E,$T]}]}|amount:quantity:per-member"#,
             r#"{"kind":"spell","effects":[{"steps":[$G,$T]}]}|amount:quantity:unsupported-producer"#,
             r#"{"kind":"spell","effects":[{"steps":[{"effect":"modal","count":{"exactly":1},"options":[{"effects":[{"steps":[$D]}]},{"effects":[{"steps":[$T]}]}]}]}]}|amount:quantity:unproved"#,
+            // CR 614.15: "they" is the replaced "each opponent", not the damaged player.
+            r#"{"kind":"triggered","trigger":{"trigger":"deals-damage","what":{"ref":"this","noun":"creature"},"combat":true,"to":{"player":"an-opponent"}},"effects":[{"steps":[{"effect":"self-replacement","original":{"sequence":[{"steps":[{"effect":"discard","who":{"player":"each-opponent"},"what":{"ref":"filter","filter":{"cls":"card"},"count":{"amount":"fixed","value":1}}},{"effect":"lose-life","who":{"player":"each-opponent"},"amount":{"amount":"fixed","value":1}}]}]},"condition":{"condition":"designation","who":{"player":"you"},"designation":"monarch"},"instead":[{"effect":"discard","who":{"player":"they"},"what":{"ref":"filter","filter":{"cls":"card"},"count":{"amount":"fixed","value":2}}},{"effect":"lose-life","who":{"player":"they"},"amount":{"amount":"fixed","value":2}}],"targetPolicy":"retain-original"}]}]}|ref:evaluated"#,
+            // CR 614.15: not the milled card, so not the exiled target either.
+            r#"{"kind":"spell","effects":[{"steps":[{"effect":"exile","what":{"ref":"target","filter":{"cls":"card","zone":{"zone":"graveyard"}},"selectionId":"line:0:0","count":{"amount":"fixed","value":1}}},{"effect":"self-replacement","original":{"effect":"mill","who":{"player":"you"},"amount":{"amount":"fixed","value":1}},"condition":{"condition":"count","of":{"cls":"card","zone":{"zone":"graveyard","owner":"your"}},"comparison":{"op":"ge","value":{"amount":"fixed","value":7}}},"instead":[{"effect":"move-zone","what":{"ref":"that","filter":{"cls":"card"}},"to":{"zone":"battlefield"}}],"targetPolicy":"retain-original"}]}]}|ref:evaluated"#,
         ] {
             let (s, exp) = row.split_once('|').unwrap();
             let r = s

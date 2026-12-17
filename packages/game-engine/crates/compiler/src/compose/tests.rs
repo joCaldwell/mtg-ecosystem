@@ -426,13 +426,20 @@ fn printed_actions_operands_and_symbols() {
         fx!("a8abd966-de7b-46a3-8ac7-8747ab35653a"), // Wheel of Fortune
         fx!("abc37d6c-6300-47b5-a679-9db5b83eb54f"), // Syphon Mind
         fx!("c724dd2e-c62d-4a20-a1b9-54264d0b811a"), // Indignation
+        fx!("c6f76fa7-095e-4bfe-a38c-5c4531880880"),
     ];
     for c in cards {
         lc(c).unwrap();
     }
+    let mut aura = lc(cards[11]).unwrap();
+    let pacifism = lc(fx!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330")).unwrap();
+    aura.spell.as_mut().unwrap().targets = pacifism.spell.unwrap().targets;
+    assert!(kir::definition_tiers(&aura).is_err());
     let hv = lc(HYMN).unwrap().spell.unwrap();
     assert!(dbg(hv.instructions[0].verb().unwrap()).contains("random: true"));
     for row in [
+        "11|1|/effects/1/steps/0/amount/value|2|printed:action:/effects/1/steps/0",
+        r#"11|1|/effects/1/steps/0/amount|{"amount":"attribute-extremum","extremum":"maximum","attribute":"power","among":{"types":["creature"],"control":"you"}}|printed:action:/effects/1/steps/0"#,
         "0|0|/effects/0/steps/1/amount/value|3|printed:count:/effects/0/steps/1",
         r#"0|0|/effects/0/steps/1/who|{"player":"you"}|printed:recipient:/effects/0/steps/1"#,
         r#"0|0|/effects/0/steps/0/forEach|{"types":["creature"],"control":"you"}|printed:count:/effects/0/steps/0"#,
@@ -499,8 +506,17 @@ fn composed_blocks_integrity_and_null_rejections() {
         let c = [PIE, SPARK, SEAL][p[0].parse::<usize>().unwrap()];
         assert!(lc(&retext(c, p[1], p[2])).is_err());
     }
-    let cs = [PIE, STRIP, SEAL, MARSH];
+    let cs = [
+        PIE,
+        STRIP,
+        SEAL,
+        MARSH,
+        fx!("d9722ec3-aa5e-4c69-8ff0-cef1b1839fa4"),
+        fx!("492e0e6c-8c27-4376-938b-f8a8b6205810"),
+    ];
     for row in [
+        "4|0|/effects/1/steps/0/duration|",
+        r#"5|1|/effect/abilities/0/keyword|{"keyword":"protection","from":[{"scope":"everything"}]}"#,
         "0|0|/effects/1/steps/0/optional|true",
         r#"0|0|/abilityWord|"Delirium""#,
         "1|1|/effects/0/steps/0/unless|true",
@@ -1260,4 +1276,37 @@ fn repeated_time_travel_activation() {
     assert!(
         matches!(&ability.program.instructions[..], [Instruction::Kernel { node: kir::Node::Seq(actions), .. }] if actions.len() == 3 && actions.iter().all(|action| matches!(action, kir::Node::Choose { .. })))
     );
+}
+
+/// CR 106.6, 605.1a, 903.8: a spend rider keeps its boundaries, and an ability whose own effect
+/// draws is no mana ability.
+#[test]
+fn spend_triggers_refuse_other_purchases_counts_and_own_draws() {
+    let mut gilanra =
+        j(fx!("4bda947d-493f-47a0-b0d2-516a6ef6b2c0"))["faces"][0]["result"]["abilities"][0].take();
+    let draw = gilanra["effects"][0]["steps"][0]["riders"][0]["effects"][0].clone();
+    gilanra["effects"].as_array_mut().unwrap().push(draw);
+    assert!(!is_mana_activation(&serde_json::from_value(gilanra).unwrap()).unwrap());
+    for row in [
+        r#"spentOn|[{"use":"cast-commander","whose":{"player":"you"}},{"use":"activate"}]|mana-spent trigger: purchase"#,
+        r#"effects/0/bindings/0/value/from/zone|"hand"|operand:amount:times_cast:scope"#,
+        r#"effects/0/bindings/0/value/what|{"ref":"self"}|ref:self:unbound_source"#,
+    ] {
+        let (edit, want) = row.rsplit_once('|').unwrap();
+        let spec = format!("1|/effects/0/steps/0/riders/0/{edit}");
+        let study_hall = patch(fx!("eb735501-19e7-4910-aa6a-6667fff6f4e5"), &spec);
+        assert_eq!(reject_reason(&study_hall), want);
+    }
+}
+
+/// CR 702.51c: an effect can act on the creatures that convoked a spell, but
+/// a number of them isn't read.
+#[test]
+fn convoking_creatures_are_not_counted() {
+    let count = r#"{"amount":"count","of":{"types":["creature"],"relation":{"relation":"tapped-for-cost","action":"convoke","of":{"ref":"this","noun":"creature"}}}}"#;
+    let loxodon = patch(
+        fx!("d157a9df-59bc-40ad-b62b-43f973f14be1"),
+        &format!("1|/effects/0/steps/0/count|{count}"),
+    );
+    assert_eq!(reject_reason(&loxodon), "operand:filter:relation");
 }

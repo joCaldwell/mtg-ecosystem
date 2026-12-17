@@ -203,7 +203,7 @@ fn grouped_attacks_and_equipped_counts() {
             "two Vehicles produce one Pilot that can crew alone",
             &[PROTOTYPE, FERRY],
             "0B Prodigy's Prototype; 0B Skybox Ferry; 0B Grizzly Bears*2; libs Island*6",
-            "act 0; pickc 2; pick -; settle; act 1; pickc 3; pick -; settle; atk 0->1,1->2; req; recover; settle; act 1; pickc T0; pick -; settle",
+            "act 0; pickc 2; settle; act 1; pickc 3; settle; atk 0->1,1->2; req; recover; settle; act 1; pickc T0; settle",
             "tok 0=1; tap T0=y; pt T0=1/1",
         ),
         (
@@ -298,5 +298,105 @@ fn attacking_whom() {
         declare(&mut g, &[(butcher, whom[i].clone())]);
         exec(&mut g, "to Main2");
         check(&g, &format!("ctr 0:+1=1; life 1={life}"));
+    }
+}
+
+/// CR 506.4c, 608.2b: the attack continues when its destination leaves.
+#[test]
+fn attacking_targets() {
+    const SNARE: &str = record!(witness_only "52bd4331-67b6-4eb8-9566-e00359889fc6");
+    const FORT: &str = record!(witness_only "7709ed84-ed71-4dd2-b002-b257418dd79e");
+    let mut g = setup(
+        &[SNARE, FORT, JACE, RESCUE],
+        "step=BeginCombat; 0B Grizzly Bears*4; 0B Storm Crow; 1B Jace Beleren; 2B Jace Beleren; \
+         1B Snow Fortress; 1B Soul Snare; 1H Rescue; 1B Island; 1B Plains*4; libs Island*6",
+    );
+    let to = |player| Candidate::Player {
+        player: PlayerId(player),
+    };
+    let walker = |i| Candidate::Object { object: g.obj(i) };
+    let attacks = [to(1), walker(5), to(2), walker(6), to(1)];
+    let attacks = [0, 1, 2, 3, 4].map(|i| (g.obj(i), attacks[i as usize].clone()));
+    declare(&mut g, &attacks);
+    exec(
+        &mut g,
+        "pass; act 7.2; chk offer_objs=0; t 0; pay 11,12,13; settle_stack; pass; \
+        act 8; chk offer_objs=0,1,4; t 1; pay 14; play 9 t=5 pay=10 prio; pass 4; req; \
+        chk zone 5=H1; chk stack=1; recover; settle",
+    );
+    check(&g, "dmg 0=1; zone 1=B; stack=0");
+    assert!(g.state.rules.combat.iter().any(|a| a.attacker == g.obj(1)));
+
+    // CR 506.4: type loss removes the destination even while Jace stays in play.
+    const MOON: &str = record!("339a7418-9a29-4eae-a3c2-ea590d175936");
+    const LEYLINE: &str = record!("9dc65ffe-17fc-4280-b4bd-78073ac7e12b");
+    let mut g = setup(
+        &[SNARE, JACE, MOON, LEYLINE],
+        "step=BeginCombat; 0B Grizzly Bears*2; 1B Jace Beleren; 1B Soul Snare; 1B Plains; \
+         0B Leyline of Anticipation; 0H Imprisoned in the Moon; 0B Island*3; libs Island*6",
+    );
+    let [bear, other, jace] = [0, 1, 2].map(|i| g.obj(i));
+    declare(
+        &mut g,
+        &[(bear, Candidate::Object { object: jace }), (other, to(1))],
+    );
+    exec(
+        &mut g,
+        "play 6 t=2 pay=7,8,9; pass; act 3; chk offer_objs=1; t 1; pay 4; settle",
+    );
+    check(&g, "has_type 2=Land; zone 0=B; zone 1=E");
+}
+
+/// CR 118.12a, 508.5, 603.4, 608.2h: the defender is recorded, the deciding controller is measured.
+#[test]
+fn event_controller_decides() {
+    const KAZUUL: &str = record!(witness_only "f8bf3d91-cb50-48ce-88c6-cdcb37b64b57");
+    const EDRIC: &str = record!(witness_only "9a1de7e4-9930-4db3-a8f3-d146d0abf38b");
+    use mtg_witness::run;
+    let attack = "0B Grizzly Bears; 1B Kazuul, Tyrant of the Cliffs; 0B Forest*3; 1B Jace Beleren";
+    for (script, result) in [
+        (
+            "atk 0->1; to_choice; chk reason=0:OptionalEffect; flag n; settle_stack",
+            "tok 1:Ogre Token=1; pt T0=3/3",
+        ),
+        (
+            "to Attackers; pickc 5; to_choice; flag n; settle_stack",
+            "tok 1:Ogre Token=1",
+        ),
+        (
+            "atk 0->1; to_choice; flag y; pay 2..=4; settle_stack",
+            "tok 1=0; tap 4=y",
+        ),
+        ("atk 0->2; req", "stack=0"),
+    ] {
+        run(&[KAZUUL, JACE], attack, script, result);
+    }
+    run(
+        &[KAZUUL, crate::token_controllers::ACT_OF_AGGRESSION],
+        "any; 0B Grizzly Bears; 1B Kazuul, Tyrant of the Cliffs; 2H Act of Aggression; 2B Mountain*8",
+        "atk 0->1; pass 2; cast 2; hyb R,R; t 0; pay 3..=7; to_choice; chk reason=2:OptionalEffect; flag y; restore; pay 8..=10; settle_stack",
+        "tok 1=0; ctrl 0=2; tap 10=y",
+    );
+    // After damage seat 3 can steal the dealer before it dies. Its
+    // owner and event-time controller are both still seat 0.
+    for (response, seat) in [
+        ("", 0),
+        (
+            "to CombatDamage; pass 3; cast 6; hyb R,R; t 0; pay 7..=11; pass 4; req; chk ctrl 0=3; play 2 t=0 pay=3..=5 prio;",
+            3,
+        ),
+    ] {
+        run(
+            &[EDRIC, crate::token_controllers::ACT_OF_AGGRESSION],
+            "any; 0B Grizzly Bears; 1B Edric, Spymaster of Trest; 0H Murder; 0B Swamp*3; 3H Act of Aggression; 3B Mountain*5; libs Island*5",
+            &format!(
+                "atk 0->2; {response} to_choice; chk reason={seat}:OptionalEffect; flag y; settle_stack"
+            ),
+            if seat == 0 {
+                "hand 0=2"
+            } else {
+                "zone 0=G0; hand 3=1"
+            },
+        );
     }
 }

@@ -1,5 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, pickError, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
+import { candidateObject, candidateOption, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
 
 export { seatHandle };
 
@@ -14,10 +14,14 @@ export interface TableOption {
   readonly action?: string;
   /** The full option text, as the decision context words it. */
   readonly label: string;
+  /** The number in `label` that tells it from options core words the same. */
+  readonly ordinal?: number;
   readonly handle: string | null;
   readonly detail: string;
   readonly object: string | null;
   readonly oracle: string | null;
+  /** The choice is which effect changes one hit: the effect, its source while that is seen, and the line it came from. */
+  readonly hit?: { readonly effect: string; readonly source: string | null; readonly line: string | null };
   /** A colour candidate's colour, for its mana symbol. */
   readonly color?: Option['color'];
 }
@@ -86,6 +90,8 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
   if (about == null && shape.slots.some((slot) => slot.subject != null)) return null;
+  const hits = only?.allowed.map((index) => context?.candidates?.[index]?.hit) ?? [];
+  const oneHit = hits.length > 1 && hits.every((hit) => hit && hit.damage === hits[0]!.damage);
   const options: TableOption[] = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const option = candidateOption(request, labels, context, index);
     const label = context?.candidates?.[index];
@@ -96,14 +102,45 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     return { index, slot: i, verb: verb && label?.ordinal ? `${verb} · ${label.ordinal}` : verb ?? option.label, label: option.label,
       ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
-      object: option.object ?? null, oracle: option.oracle ?? null,
+      object: option.object ?? null, oracle: option.oracle ?? null, ...(label?.ordinal ? { ordinal: label.ordinal } : {}),
+      ...(oneHit ? { hit: { effect: label!.hit!.effect, source: label!.hit!.effect_source.current ?? null, line: label!.hit!.label ?? null } } : {}),
       ...(option.color ? { color: option.color } : {}) };
   }));
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
   const subject = about == null ? null
     : { label: candidateOption(request, labels, context, about).label, handle: candidateHandle(request.candidates[about], context, about) };
-  return { options, subject, single: !ordered && only?.max === 1, ordered, pass: pass?.index ?? null };
+  return { options, subject, single: !ordered && only?.max === 1 && !shape.rules.some(rule => rule.rule === 'weight_at_least'), ordered, pass: pass?.index ?? null };
+}
+
+const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}{}+-]+/gu, ' ').trim();
+
+/** Core's `detail`, unless it only repeats the question. */
+export function detailNote({ prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string | null {
+  return detail && plain(detail) !== plain(prompt) ? detail : null;
+}
+
+/** The bar's question. A cost core words at length ("Tap creatures with total
+ * power 10 or greater") moves to its `detail`, under a prompt that only says
+ * a cost is due, so the cost itself is asked. */
+export function askedPrompt(request: Decision, { prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string {
+  return request.reason.reason === 'chosen_object_cost' && detail ? detail : prompt;
+}
+
+/** What a choice does, to read beside its question: for an offer (an accept,
+ * or plays beside a decline) core's `detail`, unless that only repeats the
+ * question; for a choice of player, what its line says after asking for one (Sylvan Offering asks twice). */
+export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
+  const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
+  const offer = flag('accept') || (flag('decline') && request.candidates.some((c) => c.candidate === 'action'));
+  if (offer) return detailNote(context);
+  const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
+  return request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
+}
+
+/** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */
+export function saysName(prompt: string, name: string): boolean {
+  return ` ${plain(prompt)} `.includes(` ${plain(name)} `);
 }
 
 /** The pass a priority decision offers, read from the decision itself: a
@@ -299,6 +336,12 @@ export function promptTableOptions(pick: TablePick, reachable: (handle: string) 
     && (!option.handle || all.findIndex((other) => other.handle === option.handle && other.index === option.index) === i));
 }
 
+/** Whether an offered permanent has left the battlefield: it still takes its
+ * turn (CR 701.44c, 701.50b), but the view holds no object for it. */
+export function hasLeft(request: Decision, option: TableOption, objects: readonly { readonly handle: string }[]): boolean {
+  return request.reason.reason === 'resolve_object_choice' && option.handle !== null && !objects.some((o) => o.handle === option.handle);
+}
+
 /** Whether a draft is a complete answer for the supplied shape; an
  * unfinished draft is never an error, only not yet complete. */
 export function tableDraftComplete(request: Decision, draft: TableDraft): boolean {
@@ -315,13 +358,18 @@ export function tableMost(request: Decision): number {
   return total?.rule === 'total' ? total.max : shape.slots.reduce((n, slot) => n + slot.max, 0);
 }
 
-/** The draft's progress for the bar's reserved slot: filled slots of a
+/** The draft's progress beside the bar's name: filled slots of a
  * joint `filled` rule over every slot (entwine) or of several one-pick
  * slots, else picks of the most the shape takes; "of" only when that many
  * are required, else a plain count ("2 chosen"), so it never reads as a
- * requirement and fits the slot's fixed width. */
+ * requirement. */
 export function tableProgress(request: Decision, draft: TableDraft): string {
   const shape = tableShape(request);
+  const threshold = shape?.rules.find(rule => rule.rule === 'weight_at_least');
+  if (threshold) {
+    const power = request.reason.reason === 'chosen_object_cost' && request.reason.action === 'tap';
+    return `${power ? 'Power ' : ''}${pickedWeight(threshold.weights, draft) ?? '–'} of ${threshold.min}`;
+  }
   const slots = shape?.slots ?? [];
   const filledSlots = (of: readonly number[]) => of.filter((i) => (draft[i]?.length ?? 0) > 0).length;
   const joint = shape?.rules.find((rule) => rule.rule === 'filled' && slots.every((_, i) => rule.slots.includes(i)));
@@ -330,6 +378,16 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
     : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
     : [draft.reduce((n, picks) => n + picks.length, 0), total?.rule === 'total' ? total.min : slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
   return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+}
+
+/** Only mana abilities still pay object costs one at a time (CR 601.2h).
+ * Their object step may ask for a sacrifice. Repeated instructions instead
+ * show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */
+export function stepProgress(request: Decision, progress: DecisionContext['progress'], picked: string | null): string | null {
+  if (!progress) return picked;
+  const { reason } = request.reason, step = `${progress.chosen + 1} of ${progress.total}`;
+  if (reason === 'sacrifice_cost' || reason === 'chosen_object_cost') return step;
+  return [`Round ${step}`, ...picked ? [/^\d+ of \d+$/.test(picked) ? `${picked} chosen` : picked] : []].join(' · ');
 }
 
 /** Each target slot of a pick with several (CR 601.2c), named by core, for the bar's slot buttons; null for fewer than two. */

@@ -18,6 +18,7 @@ use crate::{
 
 mod executes;
 pub use executes::Route as TargetRoute;
+pub(crate) use executes::labels_fit;
 #[doc(hidden)]
 pub fn check_executes_program(
     p: &SpellProgram,
@@ -178,6 +179,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::KeywordCountersV1
         | C::StunCountersV1
         | C::ShieldCountersV1
+        | C::StaticDestructionReplacementV1
         | C::FinalityCountersV1
         | C::SagaV1
         | C::NamedCountersV1 => Tiers::EXECUTES,
@@ -207,6 +209,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::BasicLandwalkV1
         | C::EvasionKeywordsV1
         | C::FixedColorProtectionV1
+        | C::QualityProtectionV1
         | C::CastHistoryV1
         | C::CastManaValueSweepV1
         | C::CastTriggerV1
@@ -433,7 +436,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.cost.chosen_counter_removal().is_some(),
                 false,
                 a.only_in_combat(),
-                false,
+                super::statics::entry_choice(d, false),
             )?;
         }
     }

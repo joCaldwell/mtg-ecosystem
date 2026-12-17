@@ -286,20 +286,7 @@ fn counters_from_proliferate_share_membership_pause_resume_and_hide_draw() {
         exec(&mut g, "play 0 pay=3..=5");
         let (saga, jace) = (g.obj(0), g.obj(1));
         exec(&mut g, "cast 2; pay 6..=7");
-        crate::proliferate(&mut g, 0, &[(jace, true)], None);
-        let choice = (0..24)
-            .find_map(|_| {
-                let d = Driver::request(&mut g, 1);
-                if d.reason == Reason::OptionalEffect {
-                    Some(d)
-                } else {
-                    assert_eq!(d.reason, Reason::Priority);
-                    Driver::pass(&mut g);
-                    None
-                }
-            })
-            .unwrap();
-        assert_eq!(choice.player, PlayerId(0));
+        exec(&mut g, "choice; chk reason=0:ResolveEntityChoice");
         for v in [1, 2, 3] {
             assert!(matches!(
                 g.player_session(PlayerId(v)).decision(Budget::unlimited()),
@@ -308,18 +295,7 @@ fn counters_from_proliferate_share_membership_pause_resume_and_hide_draw() {
         }
         let spell = g.top().unwrap().id;
         g.actual_journal = Some(Box::default());
-        g.reply(
-            &choice,
-            choice
-                .pick_one(&Candidate::Flag {
-                    flag: if include_saga {
-                        Flag::Accept
-                    } else {
-                        Flag::Decline
-                    },
-                })
-                .unwrap(),
-        );
+        crate::proliferate(&mut g, 0, &[(jace, true), (saga, include_saga)], None);
         assert!(
             matches!(g.advance(Budget::new(0)), Advance::Suspended { .. })
                 && g.actual_journal.as_ref().unwrap().actuals.is_empty()

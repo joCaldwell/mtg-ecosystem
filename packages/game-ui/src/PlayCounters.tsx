@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FloatPanel, float } from './FloatPanel.tsx';
 import { amountIsZero, type PlayBadge } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -16,14 +16,16 @@ export interface PlayToggle {
  * Controls the host does not offer stay visible and disabled. It sits beside
  * its anchor on the side of its row with fewer cards, flipping at the
  * window's edge, and never covers it; Escape
- * returns focus to the anchor. */
-export function PlayCounterPanel({ title, keywords, anchor, rows, suggestions, onStep, toggles = [], onToggle, onOther, onClose, readOnly = false }: {
+ * returns focus to its opener. */
+export function PlayCounterPanel({ title, keywords, anchor, opener = anchor, rows, suggestions, onStep, toggles = [], onToggle, onOther, onClose, readOnly = false, children }: {
   title: string;
   keywords?: string;
   /** Totals only, without steppers, such as a defeated seat's. */
   readOnly?: boolean;
-  /** The opener, or the card it edits: the panel sits beside it, and Escape returns focus to it. */
+  /** The opener, or the card it edits: the panel sits beside it. */
   anchor: HTMLElement;
+  /** What opened it, if not the anchor: Escape returns focus to it. */
+  opener?: HTMLElement | undefined;
   rows: readonly PlayBadge[];
   /** Known names for "Other counter"; a typed label is sent as its key. */
   suggestions?: readonly { readonly key: string; readonly label: string }[] | undefined;
@@ -32,6 +34,8 @@ export function PlayCounterPanel({ title, keywords, anchor, rows, suggestions, o
   onToggle?: ((key: string) => void) | undefined;
   onOther?: ((name: string) => void) | undefined;
   onClose: () => void;
+  /** More of what the panel is about, after its counters. */
+  children?: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const escaped = useRef(false);
@@ -55,7 +59,7 @@ export function PlayCounterPanel({ title, keywords, anchor, rows, suggestions, o
     title={title} onDismiss={() => { escaped.current = true; root.current?.hidePopover(); }}
     onToggle={(e) => {
       if (e.newState !== 'closed') return;
-      if (escaped.current && anchor.isConnected) anchor.focus({ preventScroll: true });
+      if (escaped.current && opener.isConnected) opener.focus({ preventScroll: true });
       onClose();
     }}
     onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') escaped.current = true; }}
@@ -79,6 +83,7 @@ export function PlayCounterPanel({ title, keywords, anchor, rows, suggestions, o
         </li>;
       })}
     </ul>
+    {children}
     {onOther && <><hr className={float.rule} /><form className={float.line} onSubmit={(e) => {
       e.preventDefault();
       const input = e.currentTarget.elements.namedItem('name') as HTMLInputElement | null;

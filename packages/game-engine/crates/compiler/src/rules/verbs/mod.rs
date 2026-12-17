@@ -107,8 +107,11 @@ impl StepCx<'_> {
         &mut self,
         what: &ast::ObjectRef,
     ) -> Result<Option<u32>, Failure> {
-        let announced = self.x.is_none();
-        bind_optional_target_group(self.program, self.slots, what, announced)
+        let Ok((printed, ..)) = crate::operands::object_target_occurrence(what) else {
+            return Ok(None);
+        };
+        let reads = target_reads(self, printed, None);
+        bind_optional_target_group(self.program, self.slots, what, &reads)
     }
 
     pub(crate) fn act(&self, verb: Verb) -> Instruction {
@@ -239,15 +242,74 @@ fn printed_target(
         }),
         other => other,
     };
-    let announced = cx.x.is_none();
-    bind_printed_target(
-        cx.program,
-        cx.slots,
-        what,
-        requirement,
-        controller.as_ref(),
-        announced,
-    )
+    let reads = match crate::operands::target_occurrence(what) {
+        Ok((printed, ..)) => target_reads(cx, printed, controller.as_ref()),
+        Err(_) => TargetReads::new(cx.context, cx.x.is_none()),
+    };
+    bind_printed_target(cx.program, cx.slots, what, requirement, &reads)
+}
+
+/// CR 601.2c, 608.2b: what a target's printed description reads. "That
+/// spell" resolves through the block account, so `printed` is the account's
+/// own node; another object's stat is not read when targets are chosen.
+fn target_reads<'a>(
+    cx: &StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    controller: Option<&'a PlayerExpr>,
+) -> TargetReads<'a> {
+    let event_stat = |amount: &ast::Amount| match crate::operands::measured_attribute(amount)? {
+        (object @ (ast::ObjectRef::That(_) | ast::ObjectRef::It(_)), stat) => {
+            match referent::resolve(cx, object).ok()? {
+                object @ Ref::EventObject { .. } => Some(Amount::StatOf { object, stat }),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    TargetReads {
+        controller,
+        measured: printed
+            .properties
+            .iter()
+            .flatten()
+            .map(|property| event_stat(&property.comparison.value))
+            .collect(),
+        ..TargetReads::new(cx.context, cx.x.is_none())
+    }
+}
+
+/// CR 115.2, 601.2c: a printed target card in a graveyard.
+fn graveyard_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    own_only: bool,
+) -> Result<u32, Failure> {
+    let (printed, ..) = crate::operands::target_occurrence(what)?;
+    let reads = target_reads(cx, printed, None);
+    bind_graveyard_target(cx.program, cx.slots, what, own_only, &reads)
+}
+
+/// The zone a target prints, other than the battlefield a permanent is on.
+fn printed_target_zone(what: &ast::ObjectRef) -> Option<&ast::ZoneRef> {
+    match what {
+        ast::ObjectRef::Target(target) => crate::operands::target_zone(&target.filter)
+            .filter(|zone| !crate::operands::battlefield(zone)),
+        _ => None,
+    }
+}
+
+/// CR 115.2: a target is a permanent unless its description names another
+/// zone.
+fn zoned_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    requirement: TargetRequirement,
+) -> Result<SetExpr, Failure> {
+    if printed_target_zone(what).is_some() {
+        graveyard_target(cx, what, false).map(SetExpr::target)
+    } else {
+        printed_set(cx, what, requirement)
+    }
 }
 
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
@@ -259,6 +321,12 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
         });
     }
     match who {
+        // CR 508.3b: the declaring opponent attacking the enchanted player.
+        who if crate::compose::attached_player::attacking_opponent(who) => {
+            referent::player(cx, who)?
+                .filter(|p| *p == PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent))
+                .ok_or_else(|| operand("player", "attacking_opponent"))
+        }
         // CR 608.2c, 608.2h: "that player" or "they" is the player the
         // block account resolved it to.
         ast::PlayerRef::ThatPlayer(_)
@@ -332,13 +400,14 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
     }
 }
 
-/// CR 608.2c: a controller and an announced opponent cannot be the same
-/// player, so the printed occurrences can be lowered as a set.
+/// CR 608.2c: a controller and an opponent cannot be the same player, so
+/// the printed occurrences can be lowered as a set. The block account
+/// proves that "that player" is an opponent (`Walker::player_antecedent`).
 pub(crate) fn listed_player_group(group: &ast::PlayerRefGroup) -> bool {
-    use ast::PlayerRef::{TargetOpponent, You};
+    use ast::PlayerRef::{TargetOpponent, ThatPlayer, You};
     matches!(
         group.members.as_slice(),
-        [You(_), TargetOpponent(_)] | [TargetOpponent(_), You(_)]
+        [You(_), TargetOpponent(_) | ThatPlayer(_)] | [TargetOpponent(_) | ThatPlayer(_), You(_)]
     )
 }
 
@@ -490,8 +559,13 @@ fn printed_controller(
     pilot_player(cx, who).map(Some)
 }
 
+/// Both printed forms require the block account's exact player.
+fn names_controller(filter: &ast::ObjectFilter) -> bool {
+    filter.controlled_by.is_some() || filter.control == Some(ast::ObjectFilterControl::ThatPlayer)
+}
+
 /// CR 608.2h: a board query without its own relative subject may name
-/// only an announced player, an event player, or the enclosing pick's player.
+/// only an announced player, an event player, a chosen opponent or the enclosing pick's player.
 /// Relative actions keep their own member and group bindings.
 fn named_board_filter(cx: &mut StepCx<'_>, printed: &ast::ObjectFilter) -> Result<Pred, Failure> {
     let filter = pilot_filter_relative(cx, printed, None)?;
@@ -499,7 +573,7 @@ fn named_board_filter(cx: &mut StepCx<'_>, printed: &ast::ObjectFilter) -> Resul
         if let Atom::ControlledBy { player } = atom
             && !player.is_target()
             && !player.is_event_player()
-            && !matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if cx.pick_player == Some(*id))
+            && !matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if cx.pick_player == Some(*id) || cx.vars.chosen_opponent(*id))
         {
             return Err(operand("filter", "controlled_by"));
         }
@@ -598,6 +672,9 @@ fn graveyard_filter(
         return Err(operand("set", "graveyard_position"));
     }
     let zone = match zone.owner.as_deref() {
+        // CR 404.1: each player's own graveyard, which the caller proved
+        // ([`referent::each_graveyard`]), is every graveyard.
+        Some(Owner::Their) if mover == Some(PlayerExpr::EachPlayer) => kir::ZoneExpr::Graveyards,
         Some(Owner::Their | Owner::ThatPlayer) if let Some(of) = mover => {
             kir::ZoneExpr::Graveyard { of }
         }
@@ -639,7 +716,7 @@ fn board_for_each(
 ) -> Result<Amount, Failure> {
     if filter.characteristic_relations.is_some() {
         pilot_each_filter(cx, filter, factor, None)
-    } else if filter.controlled_by.is_some() {
+    } else if names_controller(filter) {
         per_count(factor, named_board_count(cx, filter)?)
     } else {
         lower_for_each(filter, factor, cx.context)
@@ -946,6 +1023,22 @@ fn contains_x(amount: &Amount) -> bool {
     }
 }
 
+/// CR 903.8: how many times the spell of the trigger's event has been cast
+/// from the command zone this game.
+fn event_spell_command_casts(
+    cx: &mut StepCx<'_>,
+    cast: &ast::AmountTimesCast,
+) -> Result<Amount, Failure> {
+    let object = super::activations::command_zone_cast_object(cast)
+        .ok_or_else(|| operand("amount", "times_cast:scope"))?;
+    match pilot_object(cx, object)? {
+        Ref::EventObject {
+            role: kir::EventObjectRole::CastSpell,
+        } => Ok(kir::HistoryQuery::event_command_casts().amount()),
+        _ => Err(operand("amount", "times_cast:object")),
+    }
+}
+
 fn pilot_x_binding(
     cx: &mut StepCx<'_>,
     sentence: &ast::Sentence,
@@ -955,6 +1048,17 @@ fn pilot_x_binding(
         Ok(amount) => return Ok(amount),
         Err(failure) => failure,
     };
+    // CR 608.2h, 903.8: the total of one object's casts does not change
+    // while the effect applies, whichever instruction reads it.
+    if let [binding] = bindings
+        && let ast::Amount::TimesCast(cast) = &*binding.value
+        && binding.as_of.is_none()
+    {
+        if cx.result_from.is_some() {
+            return Err(operand("bindings", "linked_result_lifetime"));
+        }
+        return event_spell_command_casts(cx, cast).map(Some);
+    }
     if !sentence.steps.iter().all(|step| {
         is_evaluated(step)
             || matches!(
@@ -1087,8 +1191,7 @@ pub(crate) fn append_spell_effects(
                 slots,
                 object,
                 TargetRequirement::Permanent,
-                None,
-                true,
+                &TargetReads::new(context, true),
             )?;
         }
         if program.has_optional_targets() {
@@ -1509,17 +1612,20 @@ pub(crate) fn append_spell_effects(
                 at += 2;
                 continue;
             }
-            // CR 701.20a, 401.4, 608.2c: a reveal "until" ending the
-            // sentence and the next sentence's put of the found cards and
-            // the rest.
-            if at + 1 == sentence.steps.len()
-                && !reads(at..at + 1)
-                && let Some(next) = sentences.peek().copied()
-                && let Some(instruction) = reveal::until_put(&mut cx, s, next)
+            // CR 701.20a, 401.4, 608.2c: a reveal "until" and the words after
+            // it, in its sentence and the next ones, that move its cards.
+            if !reads(at..sentence.steps.len())
+                && let Some(put) = reveal::until_put(
+                    &mut cx,
+                    s,
+                    &sentence.steps[at + 1..],
+                    &sentences.clone().collect::<Vec<_>>(),
+                )
             {
-                program.instructions.push(instruction?);
-                sentences.next();
-                at += 1;
+                let (instruction, taken) = put?;
+                program.instructions.push(instruction);
+                sentences.by_ref().take(taken).for_each(drop);
+                at = sentence.steps.len();
                 continue;
             }
             // CR 701.20a, 608.2c: a one-card reveal ending the sentence and
@@ -1914,7 +2020,11 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         }
         E::PlayerRule(e) => {
             reads_only(s, &["rule", "duration"])?;
-            install::player_rule(cx, e)
+            install::player_rule(cx, &e.duration, install::PlayerRule::Rule(&e.rule))
+        }
+        E::PlayerGainAbilities(e) => {
+            reads_only(s, &["who", "abilities", "duration"])?;
+            install::player_rule(cx, &e.duration, install::PlayerRule::Grant(e))
         }
         E::Prohibit(e) => {
             reads_only(s, &["prohibition", "duration"])?;
@@ -2076,6 +2186,10 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         E::MultiplyPt(e) => {
             reads_only(s, &["what", "stat", "factor", "times", "duration"])?;
             pump::multiply(cx, e)
+        }
+        E::SwitchPt(e) => {
+            reads_only(s, &["what", "duration"])?;
+            pump::switch(cx, &e.what, required(name, &e.duration)?)
         }
         E::Draw(draw) => draw::lower(cx, draw),
         E::Mill(action) => mill::lower(cx, action),
@@ -2308,8 +2422,6 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         | E::ShufflePile(_)
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
-        | E::SwitchPt(_)
-        | E::PlayerGainAbilities(_)
         | E::LoseUnspentMana(_)
         | E::SetLifeTotal(_)
         | E::DoubleLifeTotal(_)

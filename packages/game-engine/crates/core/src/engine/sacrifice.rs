@@ -29,23 +29,9 @@ impl RulesTxn {
         invocation_sacrifice(self, entry)
     }
 
-    /// CR 601.2h: each step offers every eligible permanent not yet chosen.
     #[inline]
-    fn next_sacrifices(
-        &self,
-        stack: &StackInstance,
-        prefix: &[ObjectId],
-    ) -> Result<Vec<ObjectId>, String> {
-        next_sacrifices(self, stack, prefix)
-    }
-
-    #[inline]
-    pub(super) fn check_sacrifice_payment(
-        &self,
-        stack: &StackInstance,
-        cast: &Casting,
-    ) -> Result<(), String> {
-        check_sacrifice_payment(self, stack, cast)
+    pub(super) fn sacrifice_payable(&self, stack: &StackInstance, cast: &Casting) -> bool {
+        sacrifice_payable(self, stack, cast)
     }
 
     #[inline]
@@ -56,14 +42,6 @@ impl RulesTxn {
     #[inline]
     pub(super) fn sacrifice_step(&mut self, frame: Frame) -> Result<(), String> {
         sacrifice_step(self, frame)
-    }
-
-    // A departure can invalidate a privately selected prefix before payment.
-    // Cancel the unpaid activation when the complete cost is impossible,
-    // otherwise reoffer the whole selection if the old prefix cannot finish.
-    #[inline]
-    pub(super) fn revalidate_sacrifice_departure(&mut self) -> Result<(), String> {
-        revalidate_sacrifice_departure(self)
     }
 }
 
@@ -126,111 +104,43 @@ fn invocation_sacrifice(
         _ => None,
     }
 }
-fn next_sacrifices(
-    txn: &RulesTxn,
-    stack: &StackInstance,
-    prefix: &[ObjectId],
-) -> Result<Vec<ObjectId>, String> {
+fn sacrifice_payable(txn: &RulesTxn, stack: &StackInstance, cast: &Casting) -> bool {
+    let Some((filter, count, another_than)) = txn.invocation_sacrifice(stack) else {
+        return cast.sacrifices.is_empty();
+    };
+    let eligible = txn.sacrifice_cost_candidates(stack.controller, &filter, another_than);
+    u32::try_from(cast.sacrifices.len()) == Ok(count)
+        && chosen_cost::valid_selection(&cast.sacrifices, &eligible)
+}
+fn sacrifice_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
+    if !matches!(txn.state.rules.frame, Frame::SacrificeCost { .. }) {
+        return Ok(None);
+    }
+    let stack = txn.top()?;
     let (filter, count, another_than) = txn
         .invocation_sacrifice(stack)
         .ok_or("missing sacrifice cost")?;
-    let eligible = txn.sacrifice_cost_candidates(stack.controller, &filter, another_than);
-    // Never allocate from a declared count. Only the actual permanents
-    // bound selection work, including on narrower hosts.
-    let Ok(count) = usize::try_from(count) else {
-        return Ok(vec![]);
-    };
-    if count > eligible.len()
-        || prefix.len() >= count
-        || !prefix.windows(2).all(|w| w[0] < w[1])
-        || !prefix.iter().all(|id| eligible.binary_search(id).is_ok())
-    {
-        return Ok(vec![]);
-    }
-    Ok(chosen_cost::remaining_choices(eligible, prefix))
-}
-fn check_sacrifice_payment(
-    txn: &RulesTxn,
-    stack: &StackInstance,
-    cast: &Casting,
-) -> Result<(), String> {
-    if let Some((filter, count, another_than)) = txn.invocation_sacrifice(stack) {
-        let eligible = txn.sacrifice_cost_candidates(stack.controller, &filter, another_than);
-        if u32::try_from(cast.sacrifices.len()) != Ok(count)
-            || !cast.sacrifices.windows(2).all(|w| w[0] < w[1])
-            || !cast
-                .sacrifices
-                .iter()
-                .all(|id| eligible.binary_search(id).is_ok())
-        {
-            return Err("sacrifice cost is not payable".into());
-        }
-    } else if !cast.sacrifices.is_empty() {
-        return Err("unexpected sacrifice cost selection".into());
-    }
-    Ok(())
-}
-fn sacrifice_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
-    Ok(match &txn.state.rules.frame {
-        Frame::SacrificeCost { cast } => {
-            let stack = txn.top()?;
-            let choices = txn.next_sacrifices(stack, &cast.sacrifices)?;
-            (!choices.is_empty())
-                .then(|| txn.pick_objects(stack.controller, Reason::SacrificeCost, choices, 1))
-        }
-        _ => None,
-    })
+    let choices = txn.sacrifice_cost_candidates(stack.controller, &filter, another_than);
+    Ok((choices.len() >= count as usize).then(|| {
+        txn.pick_objects(
+            stack.controller,
+            Reason::SacrificeCost,
+            choices,
+            count as usize,
+        )
+    }))
 }
 fn sacrifice_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
-    match frame {
-        Frame::SacrificeCost { mut cast } => {
-            let stack = txn.top()?.clone();
-            let offered = txn.next_sacrifices(&stack, &cast.sacrifices)?;
-            if offered.is_empty() {
-                let undo = cast.undo_mana;
-                return txn.reverse_cast(cast, "sacrifice no longer payable", undo);
-            }
-            let input = txn
-                .rules_mut()
-                .pending
-                .take()
-                .ok_or("missing sacrifice cost input")?;
-            let object = input.object()?;
-            if !offered.contains(&object) {
-                return Err("sacrifice was not offered".into());
-            }
-            chosen_cost::insert_chosen(&mut cast.sacrifices, object)?;
-            let (_, count, _) = txn.invocation_sacrifice(&stack).ok_or("missing cost")?;
-            if u32::try_from(cast.sacrifices.len()) != Ok(count) {
-                txn.rules_mut().frame = Frame::SacrificeCost { cast };
-                return Ok(());
-            }
-            txn.payment_step(cast)
-        }
-
-        _ => Err("sacrifice frame invariant".into()),
-    }
-}
-fn revalidate_sacrifice_departure(txn: &mut RulesTxn) -> Result<(), String> {
-    let Frame::SacrificeCost { cast } = &txn.state.rules.frame else {
-        return Ok(());
+    let Frame::SacrificeCost { mut cast } = frame else {
+        return Err("sacrifice frame invariant".into());
     };
-    let stack = txn.top()?;
-    let Some((_, count, _)) = txn.invocation_sacrifice(stack) else {
-        return Err("missing sacrifice cost".into());
-    };
-    if count <= 1 || !txn.next_sacrifices(stack, &cast.sacrifices)?.is_empty() {
-        return Ok(());
-    }
-    let mut cast = cast.clone();
-    if txn.next_sacrifices(stack, &[])?.is_empty() {
+    let Some(input) = txn.rules_mut().pending.take() else {
         let undo = cast.undo_mana;
-        return txn.reverse_cast(cast, "departure made artifact sacrifice unpayable", undo);
-    }
-    cast.sacrifices.clear();
-    txn.rules_mut().pending = None;
-    txn.rules_mut().frame = Frame::SacrificeCost { cast };
-    Ok(())
+        return txn.reverse_cast(cast, "sacrifice no longer payable", undo);
+    };
+    cast.sacrifices = input.objects()?;
+    cast.sacrifices.sort_unstable();
+    txn.payment_step(cast)
 }
 
 impl RulesTxn {
@@ -277,12 +187,7 @@ fn validate_sacrificed_fact(
 /// Paid sacrifices are validated with every chosen-object payment.
 fn validate_sacrifice_state(txn: &RulesTxn) -> Result<(), String> {
     if let Frame::SacrificeCost { cast } = &txn.state.rules.frame
-        && (txn.invocation_sacrifice(txn.top()?).is_none()
-            || cast.spending.is_none()
-            || (!cast.sacrifices.is_empty()
-                && txn
-                    .next_sacrifices(txn.top()?, &cast.sacrifices)?
-                    .is_empty()))
+        && (txn.invocation_sacrifice(txn.top()?).is_none() || cast.spending.is_none())
     {
         return Err("snapshot sacrifice cost frame invariant".into());
     }

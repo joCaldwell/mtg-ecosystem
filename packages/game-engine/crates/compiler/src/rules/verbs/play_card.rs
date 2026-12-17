@@ -152,7 +152,7 @@ pub(super) fn lower(
                 depth: None,
                 owner: zone.owner.clone(),
             }));
-            let slot = bind_graveyard_target(cx.program, cx.slots, &printed, true, cx.x.is_none())?;
+            let slot = graveyard_target(cx, &printed, true)?;
             (
                 SetExpr::One {
                     object: Ref::Target { slot },

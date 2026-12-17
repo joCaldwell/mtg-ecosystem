@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
     ChangeOp, CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination,
-    HistoryZone, MoveSubject, PlayAction, PlayZone, PlayerAction, Pred, SpellRuleGift,
+    HistoryZone, MoveSubject, Node, PlayAction, PlayZone, PlayerAction, Pred, SpellRuleGift,
     SubtypeFamily, ZoneExpr,
 };
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
@@ -24,8 +24,13 @@ pub enum ResolvedChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toughness: Option<Quantity>,
     },
+    /// Layer 7d (CR 613.4d): each target's power and toughness trade values
+    /// after every other layer-7 effect and counter, so two switches cancel.
+    SwitchPowerToughness,
     /// Layer 6.
     AddKeywords { keywords: Vec<KeywordAbility> },
+    /// CR 702.16a,g: independent protection abilities.
+    QualityProtection { qualities: Vec<Pred> },
     /// Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.
     RemoveKeywords { keywords: Vec<KeywordAbility> },
     /// Layer 6 (CR 113.11): the object loses these keywords and cannot gain them.
@@ -118,6 +123,7 @@ pub enum DamageEffectKind {
     RedirectDamage,
     ProtectionFromEverything,
     ProtectionFromColor,
+    ProtectionFromQuality,
     /// CR 122.1c: a shield counter's prevention effect.
     ShieldCounter,
 }
@@ -149,6 +155,10 @@ pub struct VisibleDamageEffectCandidate {
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleEffectSource<O = ObjectHandle> {
     pub source: VisibleTarget<O>,
+    /// CR 113.7a: for a resolved effect, the card whose printed ability or
+    /// spell made it, even while `source` is a copy of another card. A granted
+    /// ability's effect, a static ability and a shield counter name `source` as
+    /// it is now. Empty when no card may be named (CR 708.2a, 111.4).
     pub oracle_id: String,
     pub controller: PlayerId,
 }
@@ -250,7 +260,8 @@ visible_effects! {
         duration: VisibleDuration,
     },
     // CR 707.2, 613.2a, 400.7: the incarnation's copiable values are the
-    // card `copied_oracle_id` names, or face-down values with none.
+    // card `copied_oracle_id` names; none for face-down or recipe-token
+    // values, or while the incarnation is face down to this seat.
     Copy(handle) {
         origin: VisibleEffectSource<O> => nested,
         target: VisibleTarget<O> => nested,
@@ -299,6 +310,9 @@ visible_effects! {
         by_filter: Option<Pred>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining: Option<Quantity>,
+        /// CR 615.5. Additional instructions for the damage actually prevented.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Box<Node>>,
         duration: VisibleDuration,
     },
     AdditionalLandPlays(handle) {
@@ -313,6 +327,18 @@ visible_effects! {
         origin: VisibleEffectSource<O> => nested,
         players: Vec<PlayerId>,
         action: PlayerAction,
+        duration: VisibleDuration,
+    },
+    PlayerKeywords(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        players: Vec<PlayerId>,
+        keywords: Vec<KeywordAbility>,
+        duration: VisibleDuration,
+    },
+    MaximumHandSize(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        players: Vec<PlayerId>,
+        change: mtg_contracts::kir::HandSizeChange,
         duration: VisibleDuration,
     },
     // CR 615.12: a resolved rule; damage of `kind` can't be prevented.

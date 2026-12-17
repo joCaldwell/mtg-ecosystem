@@ -216,7 +216,7 @@ fn resolution_moves_privacy_commander_aura_and_random_selection() {
         if enc["task"]["stage"]["progress"] == "random_choice" {
             let orig = g.state.rules.frame.clone();
             let pool = enc["task"]["stage"]["pool"]["objects"].clone();
-            enc["task"]["stage"] = serde_json::json!({"stage": "choose", "chooser": PlayerId(0), "remaining": pool, "selected": [], "minimum": 1, "maximum": 1});
+            enc["task"]["stage"] = serde_json::json!({"stage": "choose", "chooser": PlayerId(0), "remaining": pool, "minimum": 1, "maximum": 1});
             g.state.rules.frame = serde_json::from_value(enc).unwrap();
             assert_eq!(g.validate_state().unwrap_err(), "invalid kernel suspension");
             g.state.rules.frame = orig;

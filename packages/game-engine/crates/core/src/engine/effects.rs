@@ -44,12 +44,15 @@ pub enum EffectKey {
     IntrinsicProtectionFromEverything {
         source: ObjectId,
     },
+    IntrinsicProtectionFromQuality {
+        source: ObjectId,
+    },
     IntrinsicProtectionFromColor {
         source: ObjectId,
         color: Color,
     },
-    /// CR 615.1, 614.1a: the static damage ability at `ability` of the
-    /// battlefield permanent `source`'s static abilities.
+    /// CR 615.1, 614.1a: the static damage or destruction replacement at
+    /// `ability` of the battlefield permanent `source`'s static abilities.
     StaticAbility {
         source: ObjectId,
         ability: u32,
@@ -177,6 +180,12 @@ pub(super) enum EffectObjects<'a> {
     None,
 }
 impl ResolvedEffectKind {
+    /// CR 702.16e,j: only the grant protecting this hit's player prevents damage.
+    fn protects_player(&self, recipient: &DamageRecipient) -> bool {
+        matches!((self, recipient), (Self::PlayerKeywords { players, keywords }, DamageRecipient::Player { player })
+            if players.contains(player) && keywords.contains(&KeywordAbility::ProtectionFromEverything))
+    }
+
     /// CR 611.2c, 400.7: the incarnations this effect binds as it is created;
     /// their handles are captured with it.
     pub(super) fn bound_objects(&self) -> EffectObjects<'_> {
@@ -215,6 +224,8 @@ impl ResolvedEffectKind {
             }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
             | Self::DamageCantBePrevented { .. } => EffectObjects::None,
         }
@@ -242,6 +253,8 @@ impl ResolvedEffectKind {
             }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
             | Self::DamageCantBePrevented { .. } => EffectObjects::None,
         }
@@ -259,6 +272,8 @@ impl ResolvedEffectKind {
             | Self::PreventDamage { .. }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::SpellRule { .. }
@@ -278,6 +293,8 @@ impl ResolvedEffectKind {
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
             Self::CombatProhibition { .. } => matches!(verb, Verb::RestrictCombat { .. }),
             Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::UntapSkip { .. }
@@ -358,6 +375,14 @@ pub enum ResolvedEffectKind {
     PlayerRestriction {
         players: Vec<PlayerId>,
         action: mtg_contracts::kir::PlayerAction,
+    },
+    PlayerKeywords {
+        players: Vec<PlayerId>,
+        keywords: Vec<KeywordAbility>,
+    },
+    MaximumHandSize {
+        players: Vec<PlayerId>,
+        change: mtg_contracts::kir::HandSizeChange,
     },
     /// CR 615.12: damage of `kind` can't be prevented
     /// (`Verb::InstallRule`; the checker admits no source or recipient).
@@ -450,6 +475,8 @@ pub struct DamageApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DamageReplacementQualification {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<Pred>,
     pub effect_source: ObjectBefore,
     pub damage_source: ObjectBefore,
 }

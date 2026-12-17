@@ -81,7 +81,10 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         frame @ Frame::RevealAsDrawn { .. } => txn.reveal_as_drawn_step(frame)?,
         Frame::UntapStep { choice } => txn.untap_step_answer(choice)?,
         frame @ Frame::SacrificeCost { .. } => txn.sacrifice_step(frame)?,
-        Frame::ChosenObjectCost { cast, selected } => txn.chosen_cost_step(cast, selected)?,
+        Frame::ChosenObjectCost {
+            cast,
+            counter_source,
+        } => txn.chosen_cost_step(cast, counter_source)?,
         Frame::Setup => txn.setup_step()?,
 
         Frame::AdditionalCosts { cast } => txn.bind_additional_costs(cast)?,

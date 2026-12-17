@@ -74,9 +74,42 @@ pub fn turn_history(
         .map(|row| &row.fact)
 }
 
+/// A validated, digested catalog shared immutably across test scenarios.
+/// Construction validates and hashes once; callers can only read or clone the
+/// inner `Catalog`, so one test can never mutate a shared catalog.
+#[derive(Clone)]
+pub struct PreparedCatalog {
+    catalog: std::sync::Arc<Catalog>,
+    digest: String,
+}
+
+impl PreparedCatalog {
+    pub fn new(catalog: Catalog) -> Self {
+        catalog.validate().expect("valid witness catalog");
+        let digest = digest(&catalog).unwrap();
+        Self {
+            catalog: std::sync::Arc::new(catalog),
+            digest,
+        }
+    }
+
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+}
+
+impl From<Catalog> for PreparedCatalog {
+    fn from(catalog: Catalog) -> Self {
+        Self::new(catalog)
+    }
+}
+
 /// Construct a private rules witness from validated definitions and an explicit board.
-pub fn witness_scenario(catalog: Catalog, config: ScenarioConfig) -> Prepared {
-    catalog.validate().expect("valid witness catalog");
+pub fn witness_scenario(catalog: impl Into<PreparedCatalog>, config: ScenarioConfig) -> Prepared {
+    let PreparedCatalog {
+        catalog,
+        digest: catalog_digest,
+    } = catalog.into();
     for card in &config.cards {
         assert!(
             catalog.definition_by_oracle_id(&card.oracle_id).is_some(),
@@ -85,9 +118,9 @@ pub fn witness_scenario(catalog: Catalog, config: ScenarioConfig) -> Prepared {
         );
     }
     Prepared {
-        catalog_digest: digest(&catalog).unwrap(),
+        catalog_digest,
         profile_digest: digest(&config).unwrap(),
-        catalog: std::sync::Arc::new(catalog),
+        catalog,
         config,
         match_source: None,
         stack_limit: None,
@@ -493,8 +526,8 @@ pub trait GameTestkit {
         handle: &TriggerHandle,
     ) -> Result<TriggerId, String>;
 
-    fn retain_source_facts(&mut self, fact: &ObjectBefore);
-    fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String>;
+    fn retain_source_facts(&mut self, fact: &ObjectBefore, departs: bool);
+    fn retain_source_lki(&mut self, object: ObjectId, departs: bool) -> Result<(), String>;
     fn sacrifice_candidates(&self, player: PlayerId, filter: &kir::Pred) -> Vec<ObjectId>;
 
     fn selected_payment_pool(
@@ -989,7 +1022,7 @@ impl GameTestkit for Game {
         player: PlayerId,
         source: &Characteristics,
     ) -> bool {
-        RulesTxn::has_target_domain(self, program, player, source, None, None, None).unwrap()
+        RulesTxn::has_target_domain(self, program, player, source, None, None).unwrap()
     }
     fn history_charge(&self) -> usize {
         RulesTxn::history_charge(self).expect("valid fixture continuation")
@@ -1202,11 +1235,11 @@ impl GameTestkit for Game {
         RulesTxn::resolve_trigger_handle(self, viewer, handle)
     }
 
-    fn retain_source_facts(&mut self, fact: &ObjectBefore) {
-        RulesTxn::retain_source_facts(self, fact)
+    fn retain_source_facts(&mut self, fact: &ObjectBefore, departs: bool) {
+        RulesTxn::retain_source_facts(self, fact, departs)
     }
-    fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String> {
-        RulesTxn::retain_source_lki(self, object)
+    fn retain_source_lki(&mut self, object: ObjectId, departs: bool) -> Result<(), String> {
+        RulesTxn::retain_source_lki(self, object, departs)
     }
     fn sacrifice_candidates(&self, player: PlayerId, filter: &kir::Pred) -> Vec<ObjectId> {
         RulesTxn::sacrifice_candidates(self, player, filter)

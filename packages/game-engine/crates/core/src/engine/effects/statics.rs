@@ -456,6 +456,17 @@ impl RulesTxn {
         static_hand_size(self, player)
     }
 
+    /// CR 614.10: whether `player` skips this step if their turn proceeds
+    /// into it now.
+    #[inline]
+    pub(in crate::engine) fn static_step_skip(
+        &self,
+        player: PlayerId,
+        step: BeginningStep,
+    ) -> Result<bool, String> {
+        static_step_skip(self, player, step)
+    }
+
     /// The battlefield's static rules plus `target`'s own stack statics,
     /// read from `definition`: the spell's values at the moment the caller
     /// asks about (a live spell, or a proposal's face or face-down values).
@@ -694,6 +705,7 @@ pub(in crate::engine) struct Holder<'a> {
     source: Option<ObjectId>,
     selection: Option<EntrySelection>,
     attached_to: Option<ObjectId>,
+    enchanted_player: Option<PlayerId>,
     /// CR 509.1b: the creature a declaration rule affects (`Ref::Recipient`).
     recipient: Option<ObjectId>,
     /// CR 202.3e: the X announced for the spell the filter reads.
@@ -703,6 +715,7 @@ pub(in crate::engine) struct Holder<'a> {
 impl<'a> Holder<'a> {
     pub(in crate::engine) fn of(source: &Object) -> Self {
         Self {
+            enchanted_player: source.attached_to.and_then(AttachmentHost::player),
             attached_to: source.attached_to.and_then(AttachmentHost::object),
             // CR 108.4a, 109.5: a graveyard card has no controller.
             ..Self::permission(
@@ -725,6 +738,7 @@ impl<'a> Holder<'a> {
             you,
             source: Some(source),
             selection,
+            enchanted_player: None,
             attached_to: None,
             recipient: None,
             spell_x: None,
@@ -736,6 +750,7 @@ impl<'a> Holder<'a> {
             you,
             source: None,
             selection: None,
+            enchanted_player: None,
             attached_to: None,
             recipient: None,
             spell_x: None,
@@ -811,6 +826,7 @@ fn static_atom(
         // A resolution choice is bound before any filter is read; a
         // static reading never sees one.
         Atom::ChosenValue { .. } => false,
+        Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::AttachedPlayer } } => holder.enchanted_player == Some(controller),
         Atom::ControlledBy { player } => txn.static_player(player, holder.you, controller),
         Atom::OwnedBy { player } => txn
             .state
@@ -1378,6 +1394,15 @@ fn cost_amount(
 ) -> Result<Option<Quantity>, String> {
     use mtg_contracts::kir::Stat;
     let (set, stat) = match amount {
+        // CR 601.2f, 602.2b: use current colors when locking the cost.
+        Amount::Distinct {
+            set,
+            characteristic: characteristic @ mtg_contracts::kir::DistinctCharacteristic::Color,
+        } => {
+            let members = txn.characteristic_set(source, set)?;
+            return effects::distinct_values(*characteristic, members.iter().map(|(_, c)| c))
+                .map(Some);
+        }
         Amount::CountPlayers { players } if players.is_opponents_of_you() => {
             return Ok(Some(Quantity::from(
                 txn.opponents(source.controller).len() as i64
@@ -2057,32 +2082,38 @@ fn player_keywords(
 ) -> Result<Vec<KeywordAbility>, String> {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     let summary = txn.static_summary();
-    if !summary.unresolved && !summary.player_keywords {
-        return Ok(vec![]);
+    let mut abilities = Vec::new();
+    for effect in txn.state.rules.effects.iter() {
+        if let ResolvedEffectKind::PlayerKeywords { players, keywords } = &effect.kind
+            && players.contains(&player)
+        {
+            abilities.extend_from_slice(keywords);
+        }
     }
-    let objects = live_battlefield_rules(txn, sources, |r| {
-        matches!(r, StaticRule::PlayerKeywords { .. })
-    })?
-    .into_iter()
-    .map(|(source, rule)| (source.controller, rule));
-    // CR 114.4: an emblem's rule applies with no condition
-    // (`kir::emblem_static_supported`); its owner is "you".
-    let emblems =
-        txn.emblem_statics()?
+    if summary.unresolved || summary.player_keywords {
+        let objects = live_battlefield_rules(txn, sources, |r| {
+            matches!(r, StaticRule::PlayerKeywords { .. })
+        })?
+        .into_iter()
+        .map(|(source, rule)| (source.controller, rule));
+        // CR 114.4: an emblem's rule applies with no condition
+        // (`kir::emblem_static_supported`); its owner is "you".
+        let emblems = txn
+            .emblem_statics()?
             .into_iter()
             .filter_map(|(emblem, _, effect)| match effect {
                 StaticEffect::Rule { rule, .. } => Some((emblem.owner, rule)),
                 _ => None,
             });
-    let mut abilities = Vec::new();
-    for (you, rule) in objects.chain(emblems) {
-        if let StaticRule::PlayerKeywords {
-            player: who,
-            keywords,
-        } = rule
-            && txn.static_player(who, you, player)
-        {
-            abilities.extend_from_slice(keywords);
+        for (you, rule) in objects.chain(emblems) {
+            if let StaticRule::PlayerKeywords {
+                player: who,
+                keywords,
+            } = rule
+                && txn.static_player(who, you, player)
+            {
+                abilities.extend_from_slice(keywords);
+            }
         }
     }
     abilities.sort_unstable();
@@ -2141,6 +2172,16 @@ fn static_land_allowance(
     Ok(false)
 }
 
+fn static_step_skip(txn: &RulesTxn, player: PlayerId, step: BeginningStep) -> Result<bool, String> {
+    let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
+        matches!(r, StaticRule::SkipStep { .. })
+    })?;
+    Ok(rules.into_iter().any(|(source, rule)| {
+        matches!(rule, StaticRule::SkipStep { player: who, step: skipped }
+            if *skipped == step && txn.static_player(who, source.controller, player))
+    }))
+}
+
 fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>, String> {
     let mut changes: Vec<_> = txn
         .live_static_rules(txn.battlefield_statics(None)?, |r| {
@@ -2162,6 +2203,13 @@ fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>
                 ))
         })
         .collect();
+    for effect in txn.state.rules.effects.iter() {
+        if let ResolvedEffectKind::MaximumHandSize { players, change } = &effect.kind
+            && players.contains(&player)
+        {
+            changes.push(((effect.timestamp, 0), change));
+        }
+    }
     changes.sort_by_key(|(timestamp, _)| *timestamp);
     let mut size = Some(Quantity::from(7));
     for group in changes.chunk_by(|a, b| a.0 == b.0) {

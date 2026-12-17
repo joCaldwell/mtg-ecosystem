@@ -244,6 +244,10 @@ mod autopilot {
                 let passed = pilot.status(Some(&observation)).unwrap().passed;
                 assert_eq!(passed.len(), 1, "{name}");
                 assert_eq!(passed[0].times, 1, "{name}");
+                let top = (observation.view.stack.last()).and_then(|e| e.ability.as_ref());
+                let token = top.map(|a| (&a.source_name, &a.creator_oracle_id));
+                let kept = (&passed[0].source_name, &passed[0].creator_oracle_id);
+                assert_eq!(kept, token.unwrap_or((&None, &None)), "{name}");
             }
             // The same pilot at a later view of the turn.
             if let Some(then) = case.get("then") {
@@ -1185,13 +1189,45 @@ mod policy {
             repeat: false,
         };
         let shape = Shape::Pick {
-            slots: vec![slot.clone(), slot],
+            slots: vec![slot.clone(), slot.clone()],
             rules: vec![JointRule::Distinct { slots: vec![0, 1] }],
         };
         assert_eq!(
             alternatives(&shape)[0],
             Answer::Pick {
                 picks: vec![vec![0], vec![1]]
+            }
+        );
+
+        let opening = include_str!("../../../game/fixtures/foundations-opening/opening-seat0.json");
+        let fixture: serde_json::Value = serde_json::from_str(opening).unwrap();
+        let mut obs: mtg_core::Observation =
+            serde_json::from_value(fixture["resume"]["state"]["observation"].clone()).unwrap();
+        let d = obs.decision.as_mut().unwrap();
+        d.reason = mtg_core::Reason::ChosenObjectCost {
+            action: mtg_core::CostChoiceAction::Tap,
+        };
+        d.candidates = (0..4)
+            .map(|player| mtg_core::Candidate::Player {
+                player: mtg_core::PlayerId(player),
+            })
+            .collect();
+        d.shape = Shape::Pick {
+            slots: vec![Slot {
+                allowed: vec![0, 1, 2, 3],
+                max: 4,
+                ..slot
+            }],
+            rules: vec![JointRule::WeightAtLeast {
+                weights: [0, 2, 4, 1].map(Into::into).to_vec(),
+                min: 7.into(),
+            }],
+        };
+        let mut seats = Seats::scripted(Automation::parse("0@0").unwrap());
+        assert_eq!(
+            seats.decide(0, &obs, 0).unwrap(),
+            Answer::Pick {
+                picks: vec![vec![1, 2, 3]]
             }
         );
     }
@@ -1993,6 +2029,23 @@ mod worker {
 
     use mtg_server::worker::*;
 
+    #[test]
+    fn cause_markers_do_not_count_toward_the_table_event_limit() {
+        use mtg_core::{VisibleBatchCause, VisibleTableEvent::*};
+        let events = |n| {
+            let cause = VisibleBatchCause::Turn;
+            let drawn = Drawn {
+                player: PlayerId(0),
+                count: 1.into(),
+            };
+            let pair = vec![Batch { cause }, drawn];
+            std::array::from_fn(|_| vec![pair.clone(); n].concat())
+        };
+        let full = buffer_table_events(events(1000), events(24)).unwrap();
+        assert_eq!(full[0].len(), 2048);
+        assert!(buffer_table_events(full, events(1)).is_none());
+    }
+
     use std::{
         fs::OpenOptions,
         io::Write,
@@ -2042,6 +2095,22 @@ mod worker {
             }
         }
         panic!("no ready request")
+    }
+    /// Scripted answer for `seat`'s open decision.
+    fn scripted_answer(
+        seat: u8,
+        observation: &mtg_core::Observation,
+        policy: &mut mtg_server::policy::Scripted,
+        seed: u64,
+    ) -> Answer {
+        use mtg_server::policy::{PolicyInput, SeatPolicy};
+        let input = PolicyInput {
+            seat,
+            observation,
+            seed,
+            deadline: Instant::now(),
+        };
+        policy.decide(&input).unwrap()
     }
     fn request(worker: &Worker, seat: u8, id: u64, body: CommandBody) -> CommandEnvelope {
         CommandEnvelope {
@@ -2117,16 +2186,17 @@ mod worker {
                 )
                 .with_policy(2, Box::new(Broken), Duration::from_millis(50)),
         );
-        // Seat 0 follows its stream as a client does: each change rebuilds
-        // the digest it names, within one turn; each turn starts full.
-        let (mut cursor, mut view, mut changed, mut turns) = (0, None, 0, vec![]);
-        let mut follow = |worker: &Worker| loop {
-            let page = worker.stream_page(0, cursor, 32).unwrap().decode().unwrap();
+        // Seat 0 and automated seat 3 follow their streams: each change rebuilds
+        // its digest within one turn; each turn starts full.
+        let mut s = [(0, None, 0, vec![]), (0, None, 0, vec![])];
+        let mut follow = |w: &Worker, seat: u8, i: usize| loop {
+            let (cursor, view, changed, turns) = &mut s[i];
+            let page = w.stream_page(seat, *cursor, 32).unwrap().decode().unwrap();
             for entry in page.entries {
                 match entry.publication {
                     Publication::ViewReplaced { observation, .. } => {
                         turns.push(observation.view.turn.number);
-                        view = Some(serde_json::to_value(observation).unwrap());
+                        *view = Some(serde_json::to_value(observation).unwrap());
                     }
                     Publication::ViewChanged {
                         changes, digest, ..
@@ -2135,12 +2205,12 @@ mod worker {
                         super::views::apply(view, &changes);
                         assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
                         assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
-                        changed += 1;
+                        *changed += 1;
                     }
                     _ => {}
                 }
             }
-            cursor = page.next.get();
+            *cursor = page.next.get();
             if !page.has_more {
                 return view.clone().unwrap();
             }
@@ -2151,19 +2221,14 @@ mod worker {
             while matches!(status, ExecutionStatus::Running) {
                 status = worker.step(Instant::now(), Worker::advance).unwrap();
             }
-            follow(&worker);
+            follow(&worker, 0, 0);
+            follow(&worker, 3, 1);
             // Only the human seat is ever left to act.
             assert!(matches!(status, ExecutionStatus::Waiting));
             assert_eq!(worker.host.ready, [true, false, false, false]);
-            let observation = observe(&worker.game, 0).unwrap();
-            let token = observation.decision.as_ref().unwrap().id.clone();
-            let input = PolicyInput {
-                seat: 0,
-                observation: &observation,
-                seed: 0,
-                deadline: Instant::now(),
-            };
-            let answer = human.decide(&input).unwrap();
+            let obs = observe(&worker.game, 0).unwrap();
+            let token = obs.decision.as_ref().unwrap().id.clone();
+            let answer = scripted_answer(0, &obs, &mut human, 0);
             let request = request(&worker, 0, id, CommandBody::Decision { token, answer });
             assert!(matches!(
                 worker.submit(0, request, Instant::now()).unwrap(),
@@ -2171,13 +2236,15 @@ mod worker {
             ));
             status = ExecutionStatus::Running;
         }
-        let mtg_server::protocol::ResumeState::Available { observation } =
-            worker.resume(0).unwrap().state
-        else {
-            panic!("committed view")
-        };
-        assert_eq!(follow(&worker), serde_json::to_value(observation).unwrap());
-        assert!(changed > 0 && turns.windows(2).any(|pair| pair[0] < pair[1]));
+        for (seat, i, got) in [(0, 0, follow(&worker, 0, 0)), (3, 1, follow(&worker, 3, 1))] {
+            let mtg_server::protocol::ResumeState::Available { observation } =
+                worker.resume(seat).unwrap().state
+            else {
+                panic!("committed view")
+            };
+            assert_eq!(got, serde_json::to_value(observation).unwrap());
+            assert!(s[i].2 > 0 && s[i].3.windows(2).any(|p| p[0] < p[1]));
+        }
         // The scripted seat plays: lands reach its battlefield.
         assert!(
             observe(&worker.game, 3)
@@ -2300,7 +2367,7 @@ mod worker {
     fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
         use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
         use mtg_core::{Reason, TurnStep};
-        use mtg_server::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats};
+        use mtg_server::policy::{Automation, Scripted, Seats};
         use mtg_server::protocol::AutoPay;
         let (_temp, mut worker) = create();
         worker.set_automation(Seats::scripted(Automation {
@@ -2395,25 +2462,12 @@ mod worker {
                 );
                 return;
             }
-            let input = PolicyInput {
-                seat: 0,
-                observation: &observation,
-                seed: 0,
-                deadline: Instant::now(),
-            };
             // The human passes turn 1, so bot turns run before it pays.
             let pass = mtg_server::autopilot::offered_pass(&decision);
             let pass = pass.filter(|_| observation.view.turn.number == 1);
-            let answer = pass.unwrap_or_else(|| human.decide(&input).unwrap());
-            let request = request(
-                &worker,
-                0,
-                id,
-                CommandBody::Decision {
-                    token: decision.id.clone(),
-                    answer,
-                },
-            );
+            let answer = pass.unwrap_or_else(|| scripted_answer(0, &observation, &mut human, 0));
+            let token = decision.id;
+            let request = request(&worker, 0, id, CommandBody::Decision { token, answer });
             assert!(matches!(
                 worker.submit(0, request, Instant::now()).unwrap(),
                 SubmissionResult::Accepted { .. }
@@ -2748,7 +2802,8 @@ mod worker {
     }
     #[test]
     fn snapshot_and_tail_recovery_matches_a_full_replay() {
-        use mtg_server::policy::{Automation, Seats};
+        use mtg_core::PayAnswer::Finish;
+        use mtg_server::policy::{Automation, Scripted, Seats};
         let (temp, mut worker) = create();
         worker.set_automation(Seats::scripted(Automation {
             seats: [true; 4],
@@ -2762,9 +2817,36 @@ mod worker {
                 })
                 .unwrap();
         }
-        // Records outside a step form the replayed tail.
-        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-        worker.clock(ClockControl::Resume, now(&worker)).unwrap();
+        // Snapshot at Pay::Finish, then replay an advance with unchanged views.
+        worker.set_automation(Seats::scripted(Default::default()));
+        let (mut policy, mut id) = (Scripted::default(), 1u64);
+        let (seat, body) = loop {
+            let (seat, dec) = decision(&worker);
+            let obs = observe(&worker.game, seat).unwrap();
+            let answer = scripted_answer(seat, &obs, &mut policy, id);
+            let finish = matches!(answer, Answer::Pay { pay: Finish { .. } });
+            let body = CommandBody::Decision {
+                token: dec.id,
+                answer,
+            };
+            if worker.head.sequence >= worker.snapshot_sequence + 64 && finish {
+                break (seat, body);
+            }
+            let req = request(&worker, seat, id, body);
+            worker.submit(seat, req, now(&worker)).unwrap();
+            worker.advance(now(&worker)).unwrap();
+            id += 1;
+        };
+        let snap = |w: &mut Worker, t| {
+            w.clock(ClockControl::Pause, t)?;
+            w.clock(ClockControl::Resume, now(w))
+        };
+        worker.step(now(&worker), snap).unwrap();
+        let req = request(&worker, seat, id, body);
+        worker.submit(seat, req, now(&worker)).unwrap();
+        let before = worker.host.viewer_cursors;
+        worker.advance(now(&worker)).unwrap();
+        assert!((0..4).any(|s| worker.host.viewer_cursors[s] == before[s]));
         drop(worker);
         let state = |w: Worker| {
             let latest: Vec<_> = (0..4)
@@ -2774,7 +2856,7 @@ mod worker {
         };
         let recover = || Worker::recover(&temp.pod(), catalog(), "a1", Instant::now());
         let snapshot = recover().unwrap();
-        assert!(snapshot.snapshot_sequence + 2 == snapshot.head.sequence);
+        assert_eq!(snapshot.snapshot_sequence + 2, snapshot.head.sequence);
         let snapshot = state(snapshot);
         let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
         db.execute("UPDATE snapshot SET sequence=sequence-1", [])

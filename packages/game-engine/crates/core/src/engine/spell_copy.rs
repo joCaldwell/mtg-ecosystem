@@ -11,6 +11,12 @@ pub(super) use retarget::{
     valid_target_update, validate_live_target_update, validate_target_occurrence,
 };
 
+/// CR 707.10: whether a trigger copies the spell of its event, so its
+/// witness freezes that spell's announcement.
+pub(super) fn freezes_announcement(definition: &TriggeredAbility) -> bool {
+    definition.programs().any(copies_event_spell)
+}
+
 pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
     program
         .instructions
@@ -42,6 +48,9 @@ pub struct SpellAnnouncement {
     hybrid: Vec<HybridPayment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     paid: Vec<chosen_cost::PaidObject>,
+    /// CR 702.51c: a copy was convoked by the original's creatures.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) convoked_by: Vec<PaidPermanent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) bound: Option<Box<publish::BoundReads>>,
     pub targets: Vec<AnnouncedTarget>,
@@ -315,6 +324,7 @@ pub fn freeze_spell_announcement(
         hybrid: entry.hybrid_colors.clone(),
         // CR 707.10: a copy refers to the object the original paid.
         paid: txn.copied_payment(entry)?,
+        convoked_by: entry.convoked_by.clone(),
         bound: entry.bound.clone(),
         targets,
         target_players: entry.target_players.clone(),
@@ -517,6 +527,7 @@ fn validate_frozen_announcement(
         _ => None,
     };
     publish::BoundReads::validate(txn, announcement.bound.as_deref(), expected)?;
+    last_known::validate_paid(txn, &announcement.convoked_by)?;
     let objects = announcement
         .targets
         .iter()
@@ -992,18 +1003,21 @@ fn target_alternatives(
                         TargetingSpell::Live(entry) => {
                             txn.object_target_legal_for(entry, row.id, spec, pick)?
                         }
-                        TargetingSpell::Copy(copy) => txn.object_target_legal_by(
-                            row.id,
-                            controller,
-                            copy.characteristics(),
-                            None,
-                            spec,
-                            XBound::Entry(copy.announcement.x.as_ref()),
-                            removal::TargetBinding {
-                                event: copy.event(),
-                                pick,
-                            },
-                        )?,
+                        TargetingSpell::Copy(copy) => {
+                            let ability = copy.ability();
+                            txn.object_target_legal_by(
+                                row.id,
+                                controller,
+                                copy.characteristics(),
+                                ability.and_then(|entry| entry.source),
+                                spec,
+                                XBound::Entry(copy.announcement.x.as_ref()),
+                                removal::TargetBinding {
+                                    entry: ability,
+                                    pick,
+                                },
+                            )?
+                        }
                     };
                     if legal {
                         candidates.push(Candidate::Object { object: row.id });
@@ -1270,6 +1284,7 @@ fn place_spell_copies(
                     tokens::TokenIdentity {
                         source: *original,
                         origin: None,
+                        replaced_by: None,
                         spec: TokenTemplate::SpellCopy {
                             original: *original,
                             stack_id: id,
@@ -1313,6 +1328,7 @@ fn place_spell_copies(
         entry.x.clone_from(&announcement.x);
         entry.divided.clone_from(&announcement.divided);
         entry.chosen_payment.clone_from(&announcement.paid);
+        entry.convoked_by.clone_from(&announcement.convoked_by);
         entry.bound.clone_from(&announcement.bound);
         let targets = if selected.is_empty() {
             announcement.targets.as_slice()
@@ -1327,7 +1343,7 @@ fn place_spell_copies(
             .clone_from(&announcement.target_players);
         txn.rules_mut().stack.push(entry);
         if let Some(events) = &mut txn.table_events {
-            events.pending.push(publish::table_events::Beat::Push(id));
+            events.push(publish::table_events::Beat::Push(id));
         }
         txn.stage_target_triggers()?;
         txn.finish_target_triggers(id)?;
@@ -1366,6 +1382,7 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
         chosen_payment: vec![],
         bound: None,
         paid_costs: None,
+        convoked_by: vec![],
         effect_source_handles: vec![],
         source_facts: None,
         entity_targets: vec![],
@@ -1436,12 +1453,13 @@ impl Copies<'_> {
         }
     }
 
-    /// CR 707.10: a triggered ability's copy has its event, so its targets
-    /// read the same bound players.
-    fn event(&self) -> Option<&triggers::EventBinding> {
+    /// CR 113.7a, 707.10: an ability's copy has its source and event, so its
+    /// targets read the same ones. A copied spell is its own source, which
+    /// has no identity yet.
+    fn ability(&self) -> Option<&StackInstance> {
         match &self.copied {
             Copied::Spell { .. } => None,
-            Copied::Ability { entry, .. } => entry.kind.event_binding().ok(),
+            Copied::Ability { entry, .. } => Some(entry),
         }
     }
 }

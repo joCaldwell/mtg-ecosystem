@@ -161,6 +161,11 @@ fn public_candidate_order(
         Candidate::Object { object } => Some(*object),
         _ => None,
     };
+    // CR 608.2d, 701.20a: the kernel already ordered this offer by
+    // reveal position or viewer handle. Entry timestamps must not reorder it.
+    if matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_public_object_choice()) {
+        return (candidates, shape);
+    }
     // These choices already present the sequence of cards the viewer
     // looked at (CR 701.20e, 701.22a, 701.25a). Searching a library
     // does not grant that positional information (CR 701.23a).
@@ -168,7 +173,10 @@ fn public_candidate_order(
     // case present the usual viewer-handle order, never physical IDs.
     if matches!(
         reason,
-        Reason::ChooseInspected | Reason::LibraryPartition { .. } | Reason::OrderLibraryBottom
+        Reason::ChooseInspected
+            | Reason::SeparatePiles
+            | Reason::LibraryPartition { .. }
+            | Reason::OrderLibraryBottom
     ) || (matches!(reason, Reason::OrderLibraryTop)
         && candidates.iter().filter_map(object).all(|id| {
             txn.current(id)
@@ -265,6 +273,16 @@ fn public_candidate_order(
                 rules: rules
                     .into_iter()
                     .map(|rule| match rule {
+                        JointRule::WeightAtLeast { weights, min } => {
+                            let mut ordered = weights.clone();
+                            for (old, weight) in weights.into_iter().enumerate() {
+                                ordered[map[old] as usize] = weight;
+                            }
+                            JointRule::WeightAtLeast {
+                                weights: ordered,
+                                min,
+                            }
+                        }
                         JointRule::PickedAtLeast { candidates, count } => {
                             let mut candidates: Vec<u32> = candidates.iter().map(m).collect();
                             candidates.sort_unstable();

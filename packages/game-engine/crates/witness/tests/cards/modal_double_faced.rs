@@ -201,7 +201,7 @@ fn modal_double_faced_land_spell_and_permanent_choices() {
     assert_eq!(
         query::matches_atom(
             &facts,
-            PlayerId(0),
+            PlayerId(0).into(),
             &kir::Atom::Named {
                 name: "Infest".into()
             }

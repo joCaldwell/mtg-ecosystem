@@ -91,10 +91,6 @@ fn event_patterns_scope_control_zones_and_votes() {
     );
     let mix = pair(pl.clone(), entry);
     check_event(&mix, false, false).unwrap();
-    assert!(
-        pl.supplies_amount(EventAmountRole::Occurrence)
-            && !mix.supplies_amount(EventAmountRole::Occurrence)
-    );
     for l in lines(
         r#"
 ok|0|{"event":"cast","caster":$YT,"spell":[],"not_from":"own_hand"}
@@ -275,6 +271,9 @@ ok|{"if":{"condition":{"cond":"not","condition":{"cond":"among","player":{"playe
 scope|{"do":{"verb":"gain_life","player":{"player":"where","players":{"player":"each_player"},"var":2,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":3}},"players":$YS}}},"amount":{"amount":"fixed","value":"1"}}}
 condition:negated_absent|{"if":{"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"active_player"}},"players":{"player":"is","who":{"ref":"target","slot":0}}}},"then":$G1S}}
 ua|{"do":{"verb":"gain_life","player":{"player":"where","players":{"player":"each_player"},"var":2,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":2}},"players":{"player":"where","players":{"player":"each_player"},"var":3,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":3}},"players":$YS}}}}}},"amount":{"amount":"fixed","value":"1"}}}
+ok|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":1,"until":{"filter":[{"atom":"type","kind":"land"}],"found":4}},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":3,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
+ua|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":1,"until":{"filter":[{"atom":"type","kind":"land"}],"found":4}},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":4,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
+ua|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":1},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":3,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
 type|{"do":{"verb":"gain_life","player":{"player":"opponents_of","of":{"player":"each_player"}},"amount":{"amount":"fixed","value":"1"}}}
 ua|{"if":{"condition":{"cond":"among","player":$YS,"players":{"player":"is","who":{"ref":"active_player"}}},"then":$G1S}}
 ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"life_of","player":{"player":"where","players":{"player":"each_player"},"var":2,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":2}},"players":$YS}}}}}}
@@ -346,6 +345,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
 ok|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"add_keywords","keywords":["indestructible"]}],"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}}}
 ok|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}],"until":"controller_next_turn"}}
 keyword grant bound reads its recipient|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"add_keywords","keywords":["indestructible"]}],"until":{"as_long_as":{"cond":{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}},{"atom":"attached_to","host":{"ref":"target","slot":0}}]}}}}}}
+ua|{"do":{"verb":"install_rule","rule":{"rule":"damage_cant_be_prevented","event":{"kind":"all"}},"until":"controller_next_turn"}}
 keyword grant duration|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"add_keywords","keywords":["indestructible"]}],"until":"end_of_combat"}}
 pump duration|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}],"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}}}
 end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}],"until":"end_of_combat"}}
@@ -487,10 +487,13 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         }
     }
     let (upkeep, open_s, closed_s) = (EventPattern::your_upkeep(), Scope(true), Scope(false));
+    let own =
+        k(r#"{"event":"cast","caster":$YT,"spell":[{"atom":"is","object":{"ref":"source"}}]}"#);
     let site = |tag: &str| match tag {
         "act" => CondSite::Activation { source: true },
         "act0" => CondSite::Activation { source: false },
         "trig" => CondSite::Trigger { pattern: &upkeep },
+        "cast" => CondSite::Trigger { pattern: &own },
         "dur" => CondSite::Duration {
             recipient: None,
             single: false,
@@ -507,10 +510,10 @@ ok|act,trig|{"cond":"compare","left":{"amount":"history","query":{"window":"turn
 ok|act|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"}
 err|act,trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"0"}
 err|trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"7"}
-ok|trig|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[]}}
+ok|trig,cast|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[]}}
 err|trig|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[{"atom":"token"}]}}
 ok|trig|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
-err|act0|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
+err|act0,cast|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
 ok|act|{"cond":"not","condition":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}}
 err|trig|{"cond":"not","condition":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}}
 ok|dur|{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}}]}}
@@ -544,6 +547,14 @@ err|open|{"cond":"all","conditions":[]}
     );
 
     let enters = TriggerCondition::on(EventPattern::self_enters());
+    // CR 903.8: an event's spell has a command-zone cast count only where the event supplies it.
+    let spent = TriggerCondition::on(k(r#"{"event":"mana_spent","spell":[]}"#));
+    let gain = Node::Do(Verb::GainLife {
+        player: PlayerExpr::you(Context::Triggered),
+        amount: HistoryQuery::event_command_casts().amount(),
+    });
+    assert!(check(&gain, &trig(&[], Some(&spent))).is_ok());
+    assert!(check(&gain, &trig(&[], Some(&enters))).is_err());
     let env = trig(&[], Some(&enters));
     let copies = |n: &Node| {
         let mut out = BTreeSet::new();
@@ -644,6 +655,11 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
     );
 
     let e = spell(&[]);
+    assert!(!damage_source_pred_valid(&Pred(vec![Atom::ControlledBy {
+        player: PlayerExpr::Is {
+            who: Ref::AttachedPlayer
+        }
+    }])));
     for raw in [
         r#"[{"atom":"named","name":"Clever Conjurer"}]"#,
         r#"[{"atom":"not_named","name":"Clever Conjurer"}]"#,

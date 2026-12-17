@@ -105,7 +105,14 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     // under your control, tapped when the move specifies it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if library::zone_is(to, ast::Zone::Battlefield, None, None) {
-        if order.is_some() || who.is_some() || *tapped == Some(false) {
+        if order.is_some() || *tapped == Some(false) {
+            return Err(step("move-zone", "battlefield_entry_modifier"));
+        }
+        if let Some(set) = owners_set(cx, who.as_deref(), what, controller.as_ref())? {
+            uncountered()?;
+            return Ok(owner_return(cx, set, *tapped == Some(true), attacking));
+        }
+        if who.is_some() {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
         if let Some(set) = card_result::counted_group(cx, what) {
@@ -173,7 +180,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             }
             uncountered()?;
             if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
-                return Ok(owner_return(cx, false, None));
+                return Ok(owner_return(cx, SetExpr::Captured {}, false, None));
             }
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::Captured {},
@@ -195,7 +202,12 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 return Err(step("move-zone", "captured_entry_operand"));
             }
             uncountered()?;
-            return Ok(owner_return(cx, *tapped == Some(true), attacking));
+            return Ok(owner_return(
+                cx,
+                SetExpr::Captured {},
+                *tapped == Some(true),
+                attacking,
+            ));
         }
         if let Some((what, slot)) = card_result::step_result(cx, what)? {
             let controller = match controller {
@@ -257,7 +269,10 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             attacking,
         };
         if let Some(set) = graveyard_set(cx, what)? {
-            if !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
+            // CR 110.2a: your graveyard's cards, or every graveyard's.
+            if !matches!(&set, SetExpr::Matching { zone, .. }
+                if *zone == kir::ZoneExpr::Graveyards
+                    || matches!(zone, kir::ZoneExpr::Graveyard { of } if of.is_you()))
             {
                 return Err(operand("set", "graveyard_entry_owner"));
             }
@@ -267,7 +282,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 to: entry,
             }));
         }
-        if let Some(choice) = chosen(cx, what, entry.clone())? {
+        if let Some(choice) = chosen(cx, what, entry.clone(), None)? {
             uncountered()?;
             return Ok(choice);
         }
@@ -283,7 +298,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             uncountered()?;
             return Ok(Instruction::move_target(slot, entry, cx.source_block));
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, what, false, cx.x.is_none())?;
+        let slot = graveyard_target(cx, what, false)?;
         if controller.is_none()
             && matches!(
                 cx.program.targets[slot as usize].domain,
@@ -337,7 +352,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         && entry.is_none()
         && who.is_none()
         && controller.is_none()
-        && let Some(choice) = chosen(cx, what, Destination::OwnerLibraryTop)?
+        && let Some(choice) = chosen(cx, what, Destination::OwnerLibraryTop, None)?
     {
         return Ok(choice);
     }
@@ -347,19 +362,13 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if who.is_some() || controller.is_some() {
         return Err(step("move-zone", "mover"));
     }
-    if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.as_deref().is_some_and(|zone| zone.zone == ast::Zone::Graveyard))
+    if let Some(from) = printed_target_zone(what)
+        && from.zone == ast::Zone::Graveyard
     {
         // CR 400.3, 401.4: "your library" denotes the owner’s library
         // only when the target is restricted to your graveyard, and "their
         // library" only when it is restricted to an opponent's.
-        let ast::ObjectRef::Target(target) = what else {
-            unreachable!("graveyard target");
-        };
-        let graveyard_owner = target
-            .filter
-            .zone
-            .as_deref()
-            .and_then(|zone| zone.owner.as_deref());
+        let graveyard_owner = from.owner.as_deref();
         let (destination, own_library) = match to.as_ref() {
             ast::ZoneRef {
                 zone: ast::Zone::Library,
@@ -384,7 +393,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         ) {
             return Err(step("move-zone", "graveyard_target_destination"));
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, what, own_library, cx.x.is_none())?;
+        let slot = graveyard_target(cx, what, own_library)?;
         return Ok(Instruction::move_target(slot, destination, cx.source_block));
     }
     let to = lower_zone_destination(to)?;
@@ -415,10 +424,39 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     Ok(cx.act(Verb::Move { what, to }))
 }
 
-/// CR 110.2a, 608.2f: each captured member returns under its owner's
+/// CR 110.2a, 608.2f: the cards of every graveyard, or the ones "each
+/// player" exiled this way, that this move puts onto the battlefield under
+/// their owners' control: "under their owners' control", or each player
+/// moving the cards they own. `None` for every other move.
+fn owners_set(
+    cx: &mut StepCx<'_>,
+    who: Option<&ast::PlayerRef>,
+    what: &ast::ObjectRef,
+    controller: Option<&ast::EffectMoveZoneController>,
+) -> Result<Option<SetExpr>, Failure> {
+    use ast::EffectMoveZoneController::Owner as OwnerControl;
+    match (who, what, controller) {
+        (Some(who), ast::ObjectRef::All(set), None) => {
+            if let Some(exiled) = card_result::exiled_by_each(cx, who, &set.filter)? {
+                return Ok(Some(exiled));
+            }
+            if !referent::each_graveyard(who, what) {
+                return Ok(None);
+            }
+            graveyard_filter(cx, &set.filter, Some(PlayerExpr::EachPlayer))
+        }
+        (None, _, Some(OwnerControl)) => Ok(graveyard_set(cx, what)?.filter(|set| {
+            matches!(set, SetExpr::Matching { zone, .. } if *zone == kir::ZoneExpr::Graveyards)
+        })),
+        _ => Ok(None),
+    }
+}
+
+/// CR 110.2a, 608.2f: each member of `set` enters under its owner's
 /// control, all in one entry event.
 fn owner_return(
     cx: &mut StepCx<'_>,
+    set: SetExpr,
     tapped: bool,
     attacking: Option<kir::AttackEntry>,
 ) -> Instruction {
@@ -427,9 +465,7 @@ fn owner_return(
     Instruction::Kernel {
         node: kir::Node::ForEach {
             var: member.id(),
-            over: kir::Domain::Objects {
-                set: SetExpr::Captured {},
-            },
+            over: kir::Domain::Objects { set },
             body: Box::new(kir::Node::Do(Verb::Move {
                 what: SetExpr::One { object },
                 to: Destination::Battlefield {
@@ -515,23 +551,32 @@ pub(super) fn own_zone_card(
     })
 }
 
-/// CR 608.2c-d, 110.2: move cards of your hand or graveyard chosen as the
+/// CR 608.2c-d, 110.2: move cards of the acting player’s hand or graveyard chosen as the
 /// instruction resolves. `None` when `what` names no such cards.
 pub(super) fn chosen(
     cx: &StepCx<'_>,
     what: &ast::ObjectRef,
     to: Destination,
+    mover: Option<PlayerExpr>,
 ) -> Result<Option<Instruction>, Failure> {
+    let owner = if mover.is_some() {
+        &Owner::Their
+    } else {
+        &Owner::Your
+    };
     let Some(ChosenCards {
         from,
         filter,
         count,
         up_to,
         random,
-    }) = chosen_cards(what, &Owner::Your)?
+    }) = chosen_cards(what, owner)?
     else {
         return Ok(None);
     };
+    if mover.is_some() && (from != kir::SelectionZone::Graveyard || random || up_to) {
+        return Err(operand("chosen_cards", "mover"));
+    }
     if to == Destination::OwnerLibraryTop {
         if from != kir::SelectionZone::Hand || up_to || !filter.is_empty() {
             return Err(operand("chosen_cards", "library_top"));
@@ -569,7 +614,7 @@ pub(super) fn chosen(
         }));
     }
     Ok(Some(cx.act(Verb::Search {
-        player: PlayerExpr::you(cx.context),
+        player: mover.unwrap_or_else(|| PlayerExpr::you(cx.context)),
         search: kir::SearchSpec {
             group: None,
             filter,

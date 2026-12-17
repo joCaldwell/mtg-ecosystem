@@ -66,19 +66,13 @@ fn crew(g: &mut Game, turn: u64, dragster: ObjectId, member: ObjectId) {
             && g.turn().number == turn
             && g.turn().step == TurnStep::BeginningCombat
     });
-    exec(g, &format!("act {}", dragster.card.0));
-    while matches!(g.req().reason, Reason::ChosenObjectCost { .. }) {
-        let d = g.req();
-        let ans = if d.objects_offered().contains(&member) {
-            d.pick_one(&Candidate::Object { object: member }).unwrap()
-        } else {
-            Answer::Pick {
-                picks: vec![vec![]],
-            }
-        };
-        g.reply(&d, ans);
-    }
-    exec(g, "settle_stack");
+    exec(
+        g,
+        &format!(
+            "act {}; pickc {}; settle_stack",
+            dragster.card.0, member.card.0
+        ),
+    );
     check(g, "tap 1=y; has_type 0=Creature");
 }
 

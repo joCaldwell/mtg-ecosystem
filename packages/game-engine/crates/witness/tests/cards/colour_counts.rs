@@ -5,7 +5,7 @@ use mtg_witness::{check, exec, record, setup};
 const RAMOS: &str = record!("3ed41d2d-211b-4013-8562-8c64d54cc43a");
 const HEROES: &str = record!("9f2f12cc-0adb-482d-bbce-05e4ce8850c4");
 const BOROS_RECRUIT: &str = record!("00abb43b-550f-42d2-9049-61ac56ff5d8d");
-const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
+pub(super) const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
 const SOUL: &str = record!("eb014442-5935-4333-8078-ee4896dce653");
 
 fn ramos_board() -> Game {

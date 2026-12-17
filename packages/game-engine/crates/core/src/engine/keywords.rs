@@ -129,17 +129,27 @@ fn protected_from(
     target: ObjectId,
     source: &Characteristics,
 ) -> Result<bool, String> {
-    // CR 702.16b–f,j. Printed protection from everything functions on
-    // the battlefield. Only the separate each-color grant tests color.
-    Ok(txn
+    // CR 702.16b–f,j: use current types and colors, or the retained LKI.
+    if !txn
         .current(target)
         .is_ok_and(|o| o.present_on_battlefield())
-        && (txn.printed_protection_from_everything(target)?
-            || txn
-                .effective_protection_colors(target)?
-                .any(|color| source.colors.contains(&color))))
+    {
+        return Ok(false);
+    }
+    let held = attachments::current_abilities(txn, target, None)?;
+    Ok(held
+        .keywords
+        .contains(&KeywordAbility::ProtectionFromEverything)
+        || held
+            .keywords
+            .into_iter()
+            .filter_map(KeywordAbility::fixed_protection_color)
+            .any(|color| source.colors.contains(&color))
+        || held
+            .qualities
+            .iter()
+            .any(|q| q.matches_characteristics(source) == Some(true)))
 }
-/// Protection needs only the source's color layer (CR 702.16).
 fn targeting_characteristics<'a>(
     txn: &'a RulesTxn,
     entry: &'a StackInstance,

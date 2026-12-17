@@ -476,7 +476,7 @@ fn validate_program(
     if let Some(division) = &p.division {
         validate_division(p, division)?;
     }
-    validate_target_bindings(p, Some(context), modal, event)?;
+    validate_target_bindings(p, Some(context), modal, event, linked_type)?;
     let env = kir::Env {
         linked_costs,
         in_combat,
@@ -720,7 +720,8 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
                 [Change::PowerToughness { power, toughness }] => {
                     normalize_group_amount(power) && normalize_group_amount(toughness)
                 }
-                [change] if change.grants_keywords() => true,
+                [Change::SwitchPowerToughness] => true,
+                [change] if change.grants_unquoted() => true,
                 _ => false,
             };
             if !independent {
@@ -769,7 +770,7 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
         return cell("target", "resolution_trigger_announcement");
     }
     reject_unannounced_search_x(p)?;
-    validate_target_bindings(p, None, false, None)
+    validate_target_bindings(p, None, false, None, false)
 }
 
 /// One verb consumes the occurrence as a set. Later steps can read its
@@ -791,14 +792,8 @@ fn batch_group_node(node: &kir::Node, count: usize) -> bool {
         } if chooser.is_you() => {
             matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
         }
-        kir::Node::Seq(nodes) => {
-            let mut consumers = nodes
-                .iter()
-                .filter(|child| !kir::target_slots(child).is_empty());
-            consumers
-                .next()
-                .is_some_and(|child| batch_group_node(child, count))
-                && consumers.next().is_none()
+        kir::Node::Seq(steps) => {
+            kir::Node::sole_target_reader(steps).is_some_and(|step| batch_group_node(step, count))
         }
         kir::Node::IfPays {
             payer,
@@ -822,6 +817,7 @@ fn validate_target_bindings(
     context: Option<Context>,
     modal: bool,
     event: Option<&TriggerCondition>,
+    linked_type: bool,
 ) -> Result<(), String> {
     if p.targets
         .iter()
@@ -1120,8 +1116,11 @@ fn validate_target_bindings(
                                     | TargetDomain::OwnGraveyardCard
                                     | TargetDomain::OwnGraveyardCreatureCard
                             ),
-                            event,
-                            p.per_player_targets().is_some(),
+                            kir::TargetSite {
+                                event,
+                                per_player: p.per_player_targets().is_some(),
+                                linked_type,
+                            },
                         )
                         .is_err()
                 })
@@ -1282,7 +1281,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     {
         return cell("activated", "announced_mana");
     }
-    let crew = a
+    // CR 702.122a: the keyword alone makes an activation a crew ability.
+    let crew = a.keyword == Some(crate::ActivationKeyword::Crew);
+    let total_power = a
         .cost
         .chosen()
         .is_some_and(|cost| cost.minimum_power.is_some());
@@ -1301,19 +1302,22 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             && !changes.iter().any(|c| matches!(c, kir::Change::SetPowerToughness { power: Some(_), .. })))
         })
     });
-    if crew != (a.keyword == Some(crate::ActivationKeyword::Crew))
+    // The payment of a total-power cost is settled alone.
+    if total_power && a.cost.0.len() != 1 {
+        return cell("activated", "total_power_beside_another_cost");
+    }
+    if crew && !total_power
         || a.keyword == Some(crate::ActivationKeyword::Saddle)
         || crew != statless_animation
         || crew
             && (d.characteristics.subtypes != ["Vehicle"]
                 || a.modal.is_some()
                 || a.restriction.is_some()
-                || a.cost.0.len() != 1
                 || a.program.timing != SpellTiming::Instant
                 || !a.program.targets.is_empty()
                 || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {
             node: kir::Node::Do(kir::Verb::Continuous { changes, until: kir::Until::EndOfTurn, .. }), ..
-        }] if !changes.iter().any(|c| c.grants_keywords() || matches!(c, kir::Change::Colors { .. }))))
+        }] if !changes.iter().any(|c| c.grants_unquoted() || matches!(c, kir::Change::Colors { .. }))))
     {
         return cell("activated", "crew_shape");
     }
@@ -1454,7 +1458,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 false,
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
-                false,
+                kir::statics::entry_choice(d, false),
                 false,
             )?;
         }
@@ -1474,7 +1478,12 @@ fn equip_filter(filter: &PermanentFilter) -> bool {
             .predicate
             .as_ref()
             .is_none_or(|pred| match pred.0.as_slice() {
-                [kir::Atom::Legendary] => true,
+                [kir::Atom::Legendary]
+                | [
+                    kir::Atom::CommanderOf {
+                        player: kir::PlayerExpr::EachPlayer,
+                    },
+                ] => true,
                 [kir::Atom::Subtype { subtype }] => kir::is_creature_subtype(subtype),
                 _ => false,
             })
@@ -1594,19 +1603,8 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         kir::statics::entry_choice(d, false),
     )
     .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
-    if pattern
-        .alternatives()
-        .filter_map(kir::EventPattern::attack_defender)
-        .any(|defender| defender.player == Some(kir::AttackPlayerTest::AttachedPlayer))
-        && !(d.characteristics.has_supported_aura_subtypes()
-            && d.spell.as_ref().is_some_and(|spell| {
-                spell
-                    .targets
-                    .first()
-                    .is_some_and(|target| target.domain == TargetDomain::AnyPlayer)
-            }))
-    {
-        return cell("trigger", "attached_player_attacked:aura_host");
+    if pattern.names_enchanted_player() && !kir::statics::enchants_player(d) {
+        return cell("trigger", "enchanted_player:aura_host");
     }
     if let Some(chapter) = a.chapter
         && (d.characteristics.subtypes != ["Saga"]
@@ -2010,6 +2008,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                 && back.mana_abilities.is_empty()
                 && back.static_abilities.is_empty()
                 && back.keywords.is_empty()
+                && back.protection_qualities.is_empty()
         }
         // CR 709.3–4: both parts must be complete spell programs.
         // Permanent splits and fused casts each need distinct rules.
@@ -2028,6 +2027,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                         && half.static_abilities.is_empty()
                         && half.mana_abilities.is_empty()
                         && half.keywords.is_empty()
+                        && half.protection_qualities.is_empty()
                 })
         }
         FaceLayout::Single => false,
@@ -2065,32 +2065,39 @@ fn validate_face(d: &Definition, source: Option<&serde_json::Value>) -> Result<(
     if let Some(labels) = &d.source_labels
         && (source
             .is_some_and(|source| source["oracle_text"].as_str() != Some(labels.text.as_str()))
-            || labels.blocks.iter().any(|s| s.is_empty())
-            || labels
-                .activated
-                .iter()
-                .chain(&labels.triggered)
-                .chain(&labels.mana)
-                .chain(&labels.statics)
-                .any(|b| *b as usize >= labels.blocks.len())
-            || labels.activated.len() != d.activated.len()
-            || labels.triggered.len() != d.triggered.len()
-            || labels.mana.len() != d.mana_abilities.len()
-            || labels.statics.len() != d.static_abilities.len()
-            || d.spell_programs()
-                .chain(d.activated.iter().flat_map(ActivatedAbility::programs))
-                .chain(d.triggered.iter().flat_map(TriggeredAbility::programs))
-                .flat_map(|program| &program.instructions)
-                .any(|instruction| instruction.source_block() as usize >= labels.blocks.len())
-            || !labels.clauses.is_sorted_by(|a, b| a.at < b.at)
-            || labels
-                .clauses
-                .iter()
-                .any(|clause| clause.text.is_empty() || !clause_in_range(d, labels, clause.at)))
+            || !labels_fit(d, labels))
     {
         return Err("invalid source label provenance".into());
     }
     surfaces(d)
+}
+
+/// Whether `labels` names one printed block for each ability of `d` and one
+/// for each block its programs read: a printed face's, or a token's.
+pub(crate) fn labels_fit(d: &Definition, labels: &crate::SourceLabels) -> bool {
+    let blocks = labels.blocks.len();
+    labels.blocks.iter().all(|s| !s.is_empty())
+        && labels
+            .activated
+            .iter()
+            .chain(&labels.triggered)
+            .chain(&labels.mana)
+            .chain(&labels.statics)
+            .all(|b| (*b as usize) < blocks)
+        && labels.activated.len() == d.activated.len()
+        && labels.triggered.len() == d.triggered.len()
+        && labels.mana.len() == d.mana_abilities.len()
+        && labels.statics.len() == d.static_abilities.len()
+        && d.spell_programs()
+            .chain(d.activated.iter().flat_map(ActivatedAbility::programs))
+            .chain(d.triggered.iter().flat_map(TriggeredAbility::programs))
+            .flat_map(|program| &program.instructions)
+            .all(|instruction| (instruction.source_block() as usize) < blocks)
+        && labels.clauses.is_sorted_by(|a, b| a.at < b.at)
+        && labels
+            .clauses
+            .iter()
+            .all(|clause| !clause.text.is_empty() && clause_in_range(d, labels, clause.at))
 }
 
 /// Whether a clause key names a block, or a grant change, of `d`.
@@ -2248,11 +2255,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             linked_reads += 1;
         }
         if ability.condition.pattern().casts_source()
-            && (ability.condition.once_each_turn()
-                || ability.condition.your_turn()
-                || ability.condition.intervening_if().is_some()
-                || ability.modal.is_some()
-                || !ability.program.targets.is_empty())
+            && (ability.condition.once_each_turn() || ability.condition.your_turn())
         {
             return cell("trigger", "self-cast-announcement");
         }
@@ -2307,7 +2310,6 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         || !c.hybrid_mana.iter().all(hybrid_symbol)
         || (c.kind == CardKind::Planeswalker) != c.loyalty.is_some()
         || c.loyalty.as_ref().is_some_and(Quantity::is_negative)
-        || c.snow
         || (c.basic && c.kind != CardKind::Land)
         || c.subtypes.iter().any(|s| {
             // CR 716.2: only an instant or sorcery Adventure; `validate`
@@ -2340,6 +2342,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         }
     {
         return cell("shell", "characteristics");
+    }
+    if !d.protection_qualities.is_empty()
+        && (c.kind != CardKind::Creature || !kir::Pred::valid_protection(&d.protection_qualities))
+    {
+        return cell("keyword", "protection quality");
     }
     if let Some(k) = d.keywords.iter().find(|k| !keyword(d, **k)) {
         return cell("keyword", format!("{}:{}", name(k), name(&c.kind)));
@@ -2396,6 +2403,18 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                             } | kir::StaticEffect::EnterAsCopy { .. }
                         )
                     }) {
+                        return true;
+                    }
+                    // CR 611.3c, 613.4c, 704.5f: a continuous self-bonus
+                    // applies before state-based actions. A zero bonus
+                    // can still leave the creature with lethal toughness.
+                    if d.static_abilities.iter().any(|a| matches!(
+                        &a.effect,
+                        kir::StaticEffect::Continuous { affects: kir::Scope::Source, changes, condition: None }
+                            if changes.iter().any(|change| matches!(change,
+                                kir::Change::PowerToughness { toughness, .. }
+                                if toughness.as_fixed().is_none_or(|v| *v > Quantity::zero())))
+                    )) {
                         return true;
                     }
                     // CR 122.6 and 704.5f: entry counters contribute before
