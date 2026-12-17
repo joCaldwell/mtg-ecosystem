@@ -189,12 +189,16 @@ pub(super) fn colour(color: &Color) -> &'static str {
     }
 }
 
-/// CR 115.1: the target's whole description, or the domain's words when it
-/// has no further condition; "Target" when a condition has no words.
+/// CR 115.1: the target's whole description in at most 36 characters, or
+/// the domain's words when it has no further condition; "Target" when a
+/// condition has no words or the whole description is longer.
 fn target_name(spec: &TargetSpec) -> String {
     use TargetDomain::*;
-    if let Some(noun) = nouns::target_noun(spec) {
-        return noun.label();
+    if let Some(label) = nouns::target_noun(spec)
+        .map(|noun| noun.label())
+        .filter(|label| label.chars().count() <= 36)
+    {
+        return label;
     }
     if spec.filter.as_ref().is_some_and(|f| f.predicate.is_some())
         || matches!(

@@ -3,7 +3,7 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ColorsValue, CombatRequirement, DestroyedInstead, FaceChange, PlayAction,
-    PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacementRule,
+    PlayerCounterKind, PlayerResult, ReplacementRule,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -13,15 +13,6 @@ pub(super) fn loyalty(change: &Quantity) -> String {
     } else {
         change.to_string()
     }
-}
-
-fn yours(player: &PlayerExpr) -> bool {
-    matches!(
-        player,
-        PlayerExpr::Is {
-            who: Ref::Controller { .. }
-        }
-    )
 }
 
 fn and_list(words: &[String]) -> String {
@@ -100,16 +91,16 @@ pub(super) fn verb_words(verb: &Verb) -> Option<String> {
         Verb::Draw { amount, .. } if one(amount) => "Draw a card".into(),
         Verb::Draw { .. } => "Draw cards".into(),
         Verb::GainLife { .. } => "Gain life".into(),
-        Verb::LoseLife { player, .. } if yours(player) => "Lose life".into(),
+        Verb::LoseLife { player, .. } if player.is_you() => "Lose life".into(),
         Verb::LoseLife { .. } => "Make a player lose life".into(),
         Verb::GameResult {
             player,
             result: PlayerResult::Wins,
-        } if yours(player) => "Win the game".into(),
+        } if player.is_you() => "Win the game".into(),
         Verb::GameResult {
             player,
             result: PlayerResult::Loses,
-        } if !yours(player) => "Make a player lose".into(),
+        } if !player.is_you() => "Make a player lose".into(),
         Verb::CreateEmblem { .. } => "Create emblem".into(),
         Verb::AddPhases { .. } => "Add phases".into(),
         Verb::Fight { .. } => "Fight".into(),

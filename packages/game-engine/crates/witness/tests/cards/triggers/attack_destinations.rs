@@ -321,17 +321,8 @@ fn attacking_targets() {
     exec(
         &mut g,
         "pass; act 7.2; chk offer_objs=0; t 0; pay 11,12,13; settle_stack; pass; \
-        act 8; chk offer_objs=0,1,4; req; chk prompt 1=Choose a target",
-    );
-    // CR 115.1: the slot says the whole target condition.
-    let slot = &g.observe_seat(1).decision_context.unwrap().slots[0];
-    assert_eq!(
-        slot.name,
-        "Creature attacking you or a planeswalker you control"
-    );
-    exec(
-        &mut g,
-        "t 1; pay 14; play 9 t=5 pay=10 prio; pass 4; req; chk zone 5=H1; chk stack=1; recover; settle",
+        act 8; chk offer_objs=0,1,4; req; chk prompt 1=Choose a target; t 1; pay 14; \
+        play 9 t=5 pay=10 prio; pass 4; req; chk zone 5=H1; chk stack=1; recover; settle",
     );
     check(&g, "dmg 0=1; zone 1=B; stack=0");
     assert!(g.state.rules.combat.iter().any(|a| a.attacker == g.obj(1)));

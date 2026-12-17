@@ -1327,9 +1327,11 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
             label.mana = Some(cost);
             parts.push("Pay".into());
         }
+        let mut extras = Some(extras);
         for effect in option.effects {
             if effect == ManaEffect::Other {
-                parts.extend(extras.clone());
+                // Every other cost and rider, said once.
+                parts.extend(extras.take().into_iter().flatten());
                 continue;
             }
             parts.push(match effect {
