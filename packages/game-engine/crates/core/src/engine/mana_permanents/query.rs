@@ -40,7 +40,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn mana_ability_at(
+    pub(in crate::engine) fn mana_ability_at(
         &self,
         source: ObjectId,
         slot: ManaSlot,

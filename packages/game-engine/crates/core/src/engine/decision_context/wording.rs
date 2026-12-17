@@ -5,6 +5,8 @@ use mtg_contracts::kir::{
     Pred, SetExpr, ValueKind, Verb,
 };
 mod events;
+mod menu;
+mod nouns;
 mod offers;
 pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
@@ -151,10 +153,28 @@ fn kept_kinds(node: Option<&Node>) -> String {
 fn counter_name(counter: &CounterKind) -> String {
     match counter {
         CounterKind::Named { name } => name.clone(),
-        CounterKind::Keyword { keyword } => format!("{keyword:?}").to_lowercase(),
+        CounterKind::Keyword { keyword } => keyword_name(keyword),
         CounterKind::PlusOnePlusOne => "+1/+1".into(),
         CounterKind::MinusOneMinusOne => "−1/−1".into(),
         _ => format!("{counter:?}").to_lowercase(),
+    }
+}
+
+/// CR 702: a keyword as printed in rules text ("first strike", "protection from red").
+pub(super) fn keyword_name(keyword: &KeywordAbility) -> String {
+    use KeywordAbility::*;
+    let protection = |color| format!("protection from {color}");
+    match keyword {
+        FirstStrike => "first strike".into(),
+        DoubleStrike => "double strike".into(),
+        ProtectionFromWhite => protection("white"),
+        ProtectionFromBlue => protection("blue"),
+        ProtectionFromBlack => protection("black"),
+        ProtectionFromRed => protection("red"),
+        ProtectionFromGreen => protection("green"),
+        ProtectionFromEverything => protection("everything"),
+        // Every other keyword is one word.
+        _ => format!("{keyword:?}").to_lowercase(),
     }
 }
 
@@ -169,8 +189,24 @@ pub(super) fn colour(color: &Color) -> &'static str {
     }
 }
 
+/// CR 115.1: the target's whole description, or the domain's words when it
+/// has no further condition; "Target" when a condition has no words.
 fn target_name(spec: &TargetSpec) -> String {
     use TargetDomain::*;
+    if let Some(noun) = nouns::target_noun(spec) {
+        return noun.label();
+    }
+    if spec.filter.as_ref().is_some_and(|f| f.predicate.is_some())
+        || matches!(
+            &spec.domain,
+            Stack {
+                predicate: Some(_),
+                ..
+            }
+        )
+    {
+        return "Target".into();
+    }
     let mut role = match &spec.domain {
         OpponentPlayer => "Opponent",
         AnyPlayer => "Player",
@@ -796,7 +832,13 @@ pub(super) fn describe(
             {
                 "Choose an opponent".into()
             } else if n == 1 {
-                "Choose a target".into()
+                // CR 115.1: the whole description or none, never a candidate.
+                specs
+                    .first()
+                    .and_then(nouns::target_noun)
+                    .map(|noun| format!("Choose {}", noun.one(false)))
+                    .filter(|prompt| prompt.chars().count() <= 36)
+                    .unwrap_or_else(|| "Choose a target".into())
             } else {
                 counted("Choose", n, "target")
             };

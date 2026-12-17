@@ -261,7 +261,7 @@ fn mana_outputs(
 
 /// CR 605.1a: an admitted rider (`kir::mana_rider`) deals fixed damage to
 /// its controller or gains them life.
-fn rider_effect(node: &Node) -> ManaEffect {
+pub(in crate::engine) fn rider_effect(node: &Node) -> ManaEffect {
     match node {
         Node::Do(Verb::Damage { hits, .. }) => match hits.as_slice() {
             [DamageHit { to, amount }] if matches!(to.as_slice(), [DamageTo::Ref { .. }]) => {
