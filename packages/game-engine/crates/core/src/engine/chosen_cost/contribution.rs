@@ -293,7 +293,7 @@ pub(super) fn validate_receipt(
 #[serde(deny_unknown_fields)]
 pub struct TapWitness {
     activation: StackId,
-    member: EventId,
+    pub(in crate::engine) member: EventId,
     pub(in crate::engine) keyword: ActivationKeyword,
     pub(in crate::engine) source: ObjectBefore,
 }
