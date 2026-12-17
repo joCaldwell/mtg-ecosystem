@@ -32,6 +32,13 @@ fn token_copy_exceptions_and_referenced_originals() {
         "use 0 t=1 pay=2,3,4,5,6,7; settle; restore",
         "tok 0:Sol Ring=1; subtypes T0=Soldier; has_type T0=Artifact; pt T0=3/3; no_pt 1=y",
     );
+    // CR 707.8a: the copy enters with its modified back face up.
+    run(
+        &[URZA, record!("9b5cf592-8385-4115-b27a-98f42bdf6329")],
+        "0B Urza, Prince of Kroog; 0B Thraben Gargoyle; 0B Island*12",
+        "use 1 pay=2..=7; settle; use 0 t=1 pay=8..=13; settle; restore",
+        "tok 0:Stonewing Antagonizer=1; pt T0=3/3; subtypes T0=Gargoyle,Horror,Soldier; pt 1=6/4",
+    );
     let g = run(
         &[URZA, JUGGERNAUT],
         "0B Urza, Prince of Kroog; 0B Darksteel Juggernaut; 0B Island*6",

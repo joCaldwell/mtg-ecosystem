@@ -277,11 +277,24 @@ impl<'d> CopiableValues<'d, '_> {
     }
 }
 
-/// CR 707.9a, 707.9b, 707.9d: `definition` with copy exceptions applied:
+/// CR 707.8a, 707.9b: a double-faced token keeps the modified copiable
+/// values of both faces, regardless of which face enters face up.
+pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyException]) {
+    change_face(definition, changes);
+    if matches!(
+        definition.layout,
+        FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+    ) && let Some(back) = definition.back_face.as_deref_mut()
+    {
+        change_face(back, changes);
+    }
+}
+
+/// CR 707.9a, 707.9b, 707.9d: one face with copy exceptions applied:
 /// its characteristics and keywords changed, and a characteristic-defining
 /// ability that defines the power and toughness an exception sets is not
 /// copied.
-pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyException]) {
+fn change_face(definition: &mut Definition, changes: &[CopyException]) {
     change_characteristics(&mut definition.characteristics, changes);
     change_keywords(&mut definition.keywords, changes);
     if changes.iter().any(CopyException::sets_power_toughness) {
