@@ -90,7 +90,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    a library, graveyard or exile under 5 cards, in
    both clients (playtester Look, Scry, Surveil), open `CenterStage` over the
    blurred table: View table or Esc hides the stage with its draft kept, one
-   card submits from the bar, more than 3 rows pick from a menu. Core's
+   card submits from the bar, more than 3 rows (or 3 too wide) pick from a menu. Core's
    follow-up order is answered from the arrangement only on an exact candidate match. Pile browsing, searches and picks among five or more off-table
    cards open the shared `Gallery` on the stage: grown from its pile,
    eligibility only from core's decision (the playtester's from the recorded

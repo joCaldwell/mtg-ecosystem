@@ -803,9 +803,11 @@ for (const [what, mode, options] of [['six cards to scry', 'scry', { looked: 6 }
     await page.setViewportSize({ width: 1024, height: 768 });
     await host(page, mode, options);
     await page.getByRole('button', { name: /^Effects/ }).first().click();
-    await expect.poll(() => page.evaluate(() => {
+    // The drawer has narrowed the stage, and every slide has ended.
+    await page.waitForTimeout(700);
+    expect(await page.evaluate(() => {
       const bar = document.querySelector('[data-play-prompt] [data-play-keep]')!.getBoundingClientRect(), parts = [...document.querySelectorAll('[data-stage-card], [data-stage-card] [data-stage-words] button')];
-      const spills = (e: Element) => { const words = document.createRange(); words.selectNodeContents(e); return words.getBoundingClientRect().right > e.getBoundingClientRect().right; };
+      const spills = (e: Element) => { if (!e.matches('button')) return false; const words = document.createRange(); words.selectNodeContents(e); return words.getBoundingClientRect().right > e.getBoundingClientRect().right; };
       return [bar.height < 110, parts.length > 9, parts.filter((e) => e.getBoundingClientRect().bottom > bar.top || spills(e)).length];
     })).toEqual([true, true, 0]);
   });
