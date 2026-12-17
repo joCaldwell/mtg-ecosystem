@@ -2246,11 +2246,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             linked_reads += 1;
         }
         if ability.condition.pattern().casts_source()
-            && (ability.condition.once_each_turn()
-                || ability.condition.your_turn()
-                || ability.condition.intervening_if().is_some()
-                || ability.modal.is_some()
-                || !ability.program.targets.is_empty())
+            && (ability.condition.once_each_turn() || ability.condition.your_turn())
         {
             return cell("trigger", "self-cast-announcement");
         }

@@ -492,7 +492,13 @@ fn quoted_trigger(
     let modifiers = ast::TriggerModifiers::default();
     let lower = |sentences: &[ast::Sentence]| {
         trigger(
-            site.card, event, &modifiers, sentences, None, site.block, site.vars,
+            site.card,
+            (event, None),
+            &modifiers,
+            sentences,
+            None,
+            site.block,
+            site.vars,
         )
     };
     let mut lowered = lower(&peeled.sentences)?;
@@ -902,7 +908,7 @@ fn activation_header(
 /// name.
 fn trigger(
     card: &Card<'_>,
-    event: &ast::Trigger,
+    event: (&ast::Trigger, Option<FunctioningZone>),
     modifiers: &ast::TriggerModifiers,
     effects: &[ast::Sentence],
     condition: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
@@ -972,13 +978,32 @@ fn trigger(
     Ok(ability)
 }
 
-/// The base event ([`events::pattern`]), its intervening clause
-/// ([`events::intervening`]) and the ability's effects, lowered once
-/// against that event (CR 603.2, 603.4). A discard of this card triggers
-/// from the graveyard (CR 702.29c).
-fn trigger_event(
+/// The zones one printed triggered ability lowers for, an ability each
+/// ([`events::zones`], CR 113.6): `None` alone when one ability holds the
+/// whole event. The abilities of a split line would each count a printed
+/// limit apart, so such a line rejects by name.
+fn trigger_zones(
     card: &Card<'_>,
     trigger: &ast::Trigger,
+    limited: bool,
+) -> Result<Vec<Option<FunctioningZone>>, Failure> {
+    let zones = events::zones(card, trigger);
+    if zones.len() < 2 {
+        return Ok(vec![None]);
+    }
+    if limited {
+        return Err(unsupported("compose.block", "trigger:split_zones:limit"));
+    }
+    Ok(zones.into_iter().map(Some).collect())
+}
+
+/// The base event ([`events::pattern`]), or its alternatives that function
+/// from the given zone, its intervening clause ([`events::intervening`]) and
+/// the ability's effects, lowered once against that event (CR 603.2, 603.4).
+/// A discard of this card triggers from the graveyard (CR 702.29c).
+fn trigger_event(
+    card: &Card<'_>,
+    (trigger, zone): (&ast::Trigger, Option<FunctioningZone>),
     effects: &[ast::Sentence],
     condition: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
     block: usize,
@@ -995,7 +1020,11 @@ fn trigger_event(
         Some(trigger) => (trigger, None),
         None => (trigger, condition),
     };
-    let (pattern, match_if) = events::pattern(card, trigger)?;
+    let (mut pattern, match_if) = events::pattern(card, trigger)?;
+    if let Some(zone) = zone {
+        pattern = events::in_zone(&pattern, zone)
+            .ok_or_else(|| invalid("abilities.trigger", "no alternative in this zone"))?;
+    }
     if pattern.casts_source() && crate::references::effects_read_cast_source() {
         return Err(trigger_field("cast", "source_read"));
     }
@@ -2639,48 +2668,6 @@ fn compose_face(
                         &segments,
                     )?;
                     let condition = condition.as_deref().map(|clause| (clause, refs));
-                    // CR 603.3c, 700.2: modes are chosen as the trigger is
-                    // put on the stack.
-                    if modal::declared(effects) {
-                        let line = &result.lines[block];
-                        let site = control::Site {
-                            resolution,
-                            index: block,
-                            typed: &typed_blocks[block],
-                            context: Context::Triggered,
-                            optional_placement: None,
-                            vars: &vars,
-                            trigger: None,
-                        };
-                        let (mut ability, modal) = modal::lower_ability(
-                            effects,
-                            line,
-                            modal::Header::Triggered,
-                            &site,
-                            |sentences| {
-                                direct_sentences(sentences)?;
-                                trigger(
-                                    &card, event, &modifiers, sentences, condition, block, &vars,
-                                )
-                            },
-                            |a: &mut TriggeredAbility| &mut a.program,
-                        )?;
-                        ability.modal = Some(modal);
-                        finish_printed_trigger(
-                            &mut ability,
-                            (once_each_turn, action_once),
-                            modifiers.grouped,
-                            spell_kind,
-                        )?;
-                        labels.triggered.push(label);
-                        definition.triggered.push(ability);
-                        return printed::choices_printed(
-                            &line.text,
-                            &typed_blocks[block],
-                            &segments,
-                            &result.lines[block].node_starts,
-                        );
-                    }
                     let site = control::Site {
                         resolution,
                         index: block,
@@ -2690,53 +2677,84 @@ fn compose_face(
                         vars: &vars,
                         trigger: None,
                     };
-                    // Read the original payment and body before peeling control.
-                    let ability = {
-                        let peeled = control::peel(effects)?;
+                    let modal = modal::declared(effects);
+                    let limited = once_each_turn || action_once || modifiers.occurrence.is_some();
+                    for zone in trigger_zones(&card, event, limited)? {
+                        let event = (&**event, zone);
                         let lower = |sentences: &[ast::Sentence]| {
                             trigger(&card, event, &modifiers, sentences, condition, block, &vars)
                         };
-                        let mut ability = lower(&peeled.sentences)?;
-                        // CR 603.2, 608.2c: a resolving "if" may read the
-                        // source this lowered event proves.
-                        let site = control::Site {
-                            trigger: Some(control::Trigger {
-                                roles: crate::operands::EventRoles::of(ability.condition.pattern()),
-                                zone: ability.functioning_zone,
-                            }),
-                            ..site
+                        // CR 603.3c, 700.2: modes are chosen as the trigger is
+                        // put on the stack.
+                        let mut ability = if modal {
+                            let (mut ability, modal) = modal::lower_ability(
+                                effects,
+                                &result.lines[block],
+                                modal::Header::Triggered,
+                                &site,
+                                |sentences| {
+                                    direct_sentences(sentences)?;
+                                    lower(sentences)
+                                },
+                                |a: &mut TriggeredAbility| &mut a.program,
+                            )?;
+                            ability.modal = Some(modal);
+                            ability
+                        } else {
+                            // Read the original payment and body before peeling
+                            // control.
+                            let peeled = control::peel(effects)?;
+                            let mut ability = lower(&peeled.sentences)?;
+                            // CR 603.2, 608.2c: a resolving "if" may read the
+                            // source this lowered event proves.
+                            let site = control::Site {
+                                trigger: Some(control::Trigger {
+                                    roles: crate::operands::EventRoles::of(
+                                        ability.condition.pattern(),
+                                    ),
+                                    zone: ability.functioning_zone,
+                                }),
+                                ..site
+                            };
+                            control::apply(
+                                &peeled,
+                                &site,
+                                (&mut ability.program.instructions, &ability.program.targets),
+                                0,
+                                |prefix| Ok(lower(prefix)?.program.instructions),
+                            )?;
+                            control::admitted(
+                                &peeled,
+                                &ability.program.instructions,
+                                &control_env(
+                                    Context::Triggered,
+                                    ability.functioning_zone,
+                                    &ability.program.targets,
+                                    Some(&ability.condition),
+                                ),
+                            )?;
+                            if producer {
+                                linked_exile::mark_producer(&mut ability.program.instructions)?;
+                            }
+                            ability
                         };
-                        control::apply(
-                            &peeled,
-                            &site,
-                            (&mut ability.program.instructions, &ability.program.targets),
-                            0,
-                            |prefix| Ok(lower(prefix)?.program.instructions),
+                        finish_printed_trigger(
+                            &mut ability,
+                            (once_each_turn, action_once),
+                            modifiers.grouped,
+                            spell_kind,
                         )?;
-                        control::admitted(
-                            &peeled,
-                            &ability.program.instructions,
-                            &control_env(
-                                Context::Triggered,
-                                ability.functioning_zone,
-                                &ability.program.targets,
-                                Some(&ability.condition),
-                            ),
-                        )?;
-                        ability
-                    };
-                    let mut ability = ability;
-                    if producer {
-                        linked_exile::mark_producer(&mut ability.program.instructions)?;
+                        labels.triggered.push(label);
+                        definition.triggered.push(ability);
                     }
-                    finish_printed_trigger(
-                        &mut ability,
-                        (once_each_turn, action_once),
-                        modifiers.grouped,
-                        spell_kind,
-                    )?;
-                    labels.triggered.push(label);
-                    definition.triggered.push(ability);
+                    if modal {
+                        return printed::choices_printed(
+                            &result.lines[block].text,
+                            &typed_blocks[block],
+                            &segments,
+                            &result.lines[block].node_starts,
+                        );
+                    }
                 }
                 // CR 614.12c: the choice block of an anchor-word split.
                 ast::Ability::AnchorWords(_) => {

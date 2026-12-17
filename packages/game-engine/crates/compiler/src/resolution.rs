@@ -1048,9 +1048,9 @@ impl<'a> Members<'a> {
     }
 }
 
-/// CR 113.10: whether `path` lies inside an ability a static grants in
-/// quotes.
-fn in_quoted(path: &str) -> bool {
+/// CR 113.10: whether `path` lies inside an ability a static or an effect
+/// grants in quotes.
+pub(crate) fn in_quoted(path: &str) -> bool {
     path.match_indices("/abilities/").any(|(at, list)| {
         let rest = &path[at + list.len()..];
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
