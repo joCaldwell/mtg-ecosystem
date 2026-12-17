@@ -308,7 +308,7 @@ fn facts(
                 .filter(|effect| {
                     events.iter().any(|event| {
                             matches!(effect.kind, ResolvedEffectKind::RegenerationShield { target }
-                                if regeneration::destruction_object(event) == Some(target)) ||
+                                if destruction::destruction_object(event) == Some(target)) ||
                             matches!(event, ProposedEvent::LandPlayed { player }
                                 if effect.additional_land_plays(*player, txn.state.rules.turn.number).is_some())
                         })
@@ -1150,7 +1150,7 @@ fn commit_batch_inner(
             BatchAuthority::RemoveCounters
         } else if events
             .iter()
-            .any(|event| regeneration::creates_shield(event))
+            .any(|event| destruction::creates_shield(event))
         {
             let Frame::Resolve { frame } = &txn.state.rules.frame else {
                 return Err("regeneration shield requires a resolving instruction".into());
