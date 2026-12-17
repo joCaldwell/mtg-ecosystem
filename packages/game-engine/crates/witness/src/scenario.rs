@@ -1421,6 +1421,7 @@ fn check_one(g: &Game, raw: &str) {
                 "SearchLibrary" => matches!(d.reason, Reason::SearchLibrary),
                 "SearchSplitBattlefield" => matches!(d.reason, Reason::SearchSplitBattlefield),
                 "ChooseInspected" => matches!(d.reason, Reason::ChooseInspected),
+                "SeparatePiles" => matches!(d.reason, Reason::SeparatePiles),
                 "ResolveCardChoice" => matches!(d.reason, Reason::ResolveCardChoice),
                 "ResolveObjectChoice" => matches!(d.reason, Reason::ResolveObjectChoice),
                 "ResolveEntityChoice" => matches!(d.reason, Reason::ResolveEntityChoice),

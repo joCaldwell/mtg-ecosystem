@@ -28371,6 +28371,16 @@
               }
             ]
           },
+          "objects": {
+            "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "ordinal": {
             "format": "uint32",
             "maximum": 9007199254740991,
@@ -39288,6 +39298,20 @@
             "properties": {
               "reason": {
                 "const": "choose_inspected",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 700.3a,d: pick the first pile, leaving the rest in the second.",
+            "properties": {
+              "reason": {
+                "const": "separate_piles",
                 "type": "string"
               }
             },
@@ -50428,6 +50452,16 @@
               }
             ]
           },
+          "objects": {
+            "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "ordinal": {
             "format": "uint32",
             "maximum": 9007199254740991,
@@ -61450,6 +61484,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.3a,d: pick the first pile, leaving the rest in the second.",
+            "properties": {
+              "reason": {
+                "const": "separate_piles",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 608.2c-d: choose cards of the decider's own hand or graveyard while\napplying an instruction. The shape's bounds say how many must be chosen.",
             "properties": {
               "reason": {
@@ -69203,6 +69251,29 @@
         ],
         "type": "object"
       },
+      "VisiblePile": {
+        "additionalProperties": false,
+        "description": "CR 700.3: each seat sees the size, only seats shown the pool see oracle ids.",
+        "properties": {
+          "cards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "count": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "cards"
+        ],
+        "type": "object"
+      },
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
@@ -70208,6 +70279,62 @@
               "from",
               "cards",
               "looked"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 700.3a,d: selected pile first, then the remainder, each in look order.",
+            "properties": {
+              "kind": {
+                "const": "piles_separated",
+                "type": "string"
+              },
+              "piles": {
+                "items": {
+                  "$ref": "#/definitions/VisiblePile"
+                },
+                "type": "array"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "piles"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Zero-based index into the separated piles.",
+            "properties": {
+              "kind": {
+                "const": "pile_chosen",
+                "type": "string"
+              },
+              "pile": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "pile"
             ],
             "type": "object"
           },

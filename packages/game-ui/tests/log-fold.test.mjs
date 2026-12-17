@@ -16,4 +16,6 @@ test('a stretch of one line, or of one pair, reads once with a count; another li
   const made = [1, 2, 3].map((i) => ({ ...line(`c${i}`, 'Created ', { key: 'tt', name: 'Treasure Token' }, ' ×2'), adds: true }));
   const hit = [1, 2, 3].map((i) => line(`d${i}`, 'Dealt 1 damage each to ', { key: 'tt', name: 'Treasure Token' }, ' ×2'));
   assert.deepEqual(text([...made, ...hit]), ['Created Treasure Token ×6', 'Dealt 1 damage each to Treasure Token ×2 (×3)']);
+  const grew = (key, ...on) => ({ ...line(key, { key: 'bear', name: 'Bears' }, ' got 1 +1/+1 counter'), on });
+  assert.deepEqual(text([grew('a', 'x'), grew('b', 'x'), grew('c', 'y')]), ['Bears got 1 +1/+1 counter (×2)', 'Bears got 1 +1/+1 counter']);
 });

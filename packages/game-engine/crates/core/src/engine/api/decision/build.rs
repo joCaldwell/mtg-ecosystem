@@ -168,7 +168,10 @@ fn public_candidate_order(
     // case present the usual viewer-handle order, never physical IDs.
     if matches!(
         reason,
-        Reason::ChooseInspected | Reason::LibraryPartition { .. } | Reason::OrderLibraryBottom
+        Reason::ChooseInspected
+            | Reason::SeparatePiles
+            | Reason::LibraryPartition { .. }
+            | Reason::OrderLibraryBottom
     ) || (matches!(reason, Reason::OrderLibraryTop)
         && candidates.iter().filter_map(object).all(|id| {
             txn.current(id)
