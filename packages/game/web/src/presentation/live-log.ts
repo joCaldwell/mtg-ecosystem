@@ -105,6 +105,8 @@ class Lines {
   at: number | undefined;
   /** Where each of core's stack departures falls: a group never spans one. */
   readonly #departures: readonly number[];
+  /** The events whose order core hides, as a hand or library is hidden (CR 401.4, 402.3). */
+  readonly #unordered: ReadonlySet<number>;
   readonly #apnap: (player: number) => number;
   readonly #apnapEarlier: (player: number) => number;
   constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = [], before: View | null = null) {
@@ -113,6 +115,8 @@ class Lines {
     this.#apnap = apnap(view);
     this.#apnapEarlier = before && earlier !== now ? apnap(before) : this.#apnap;
     this.#departures = events.flatMap((e, i) => (e.kind === 'departed' ? [i] : []));
+    const hidden = ({ zone }: { readonly zone: ZoneName }) => zone === 'hand' || zone === 'library';
+    this.#unordered = new Set(events.flatMap((e, i) => (e.kind === 'moved' && (hidden(e.from) || hidden(e.to)) ? [i] : [])));
   }
   add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.earlier): Draft {
     const draft = { player, turn, parts, extra, at: this.at };
@@ -153,9 +157,10 @@ class Lines {
     let rank = -1;
     const sorted = entries.map((entry, i) => [entry, i, rank = this.drafts[i]!.at ?? rank] as const)
       .sort(([a, i, r], [b, j, q]) => a.turn - b.turn || r - q || i - j);
-    // CR 101.4: like results for several players in one resolution (before
-    // the same stack departure) read in APNAP order, whatever core's order.
-    const within = (i: number) => { const at = this.drafts[i]!.at; return at === undefined ? undefined : this.#departures.find((d) => d > at); };
+    // CR 101.4: like moves by several players in one resolution (before the
+    // same stack departure) read in APNAP order where core hides theirs.
+    // Every other line keeps core's order: a later instruction reads later.
+    const within = (i: number) => { const at = this.drafts[i]!.at; return at === undefined || !this.#unordered.has(at) ? undefined : this.#departures.find((d) => d > at); };
     for (let i = 0, j = 1; i < sorted.length; i = j, j = i + 1) {
       const [first, f] = sorted[i]!, end = within(f);
       while (end !== undefined && j < sorted.length && within(sorted[j]![1]) === end && sorted[j]![0].turn === first.turn && shape(sorted[j]![0]) === shape(first)) j++;

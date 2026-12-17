@@ -309,7 +309,7 @@ test('a gap (a resume or a skipped stretch: no events) names no move, says once 
   assert.deepEqual(lines(observeLog(null, 'match', [a!, b!])), ['Seat 2: Discarded [Bear]', 'Seat 2: Lost 3 life (37)']);
 });
 
-test('one resolution\'s like results for several players read in APNAP order and their shuffles as one line', () => {
+test('one resolution\'s like moves from hidden zones read in APNAP order, its tokens in core\'s, and its shuffles as one line', () => {
   const order = { active: 1, live_turn_order: [0, 1, 2], players: [seat(0), seat(1), seat(2)] };
   const a = view({ ...order, stack: [spell('', 1, { handle: 'k', spell: null, ability: { handle: 'k', oracle_id: 'relic', ability: { ability: 'printed', index: 0 }, source: { announced: 'r', current: 'r' } } })], objects: [card('r', 'relic', field, 1)] });
   const lands = [card('l0', 'land', field, 0), card('l1', 'land', field, 1), card('l2', 'land', field, 2)];
@@ -320,6 +320,11 @@ test('one resolution\'s like results for several players read in APNAP order and
     { kind: 'departed', handle: 'k', outcome: { result: 'resolved' }, destination: null }] }])), ['Seat 2: Put [Plain Land] onto the battlefield from the library',
     'Seat 3: Put [Plain Land] onto the battlefield from the library', 'You: Put [Plain Land] onto the battlefield from the library',
     'Seat 2: Each player shuffled their library', 'Seat 2: [Relic] ability resolved']);
+  // The active player's tokens for each player who made one (a later instruction) read after theirs.
+  const made = [card('t2', 'bear', field, 2, { token: true }), card('t1', 'bear', field, 1, { token: true })];
+  const [, third] = steps(a, view({ ...order, objects: [card('r', 'relic', field, 1), ...made] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...third!, events: [...made.map((t) => ({ kind: 'token_created' as const, object: t.handle, creator: t.controller })),
+    { kind: 'departed', handle: 'k', outcome: { result: 'resolved' }, destination: null }] }])).map((l) => l.split(':')[0]), ['Seat 3', 'Seat 2', 'Seat 2']);
 });
 const exile: Zone = { zone: 'exile' };
 test('face-down cards pair by a shared identity, or as a face-down spell resolving', () => {
