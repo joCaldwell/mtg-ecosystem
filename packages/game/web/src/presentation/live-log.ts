@@ -697,8 +697,8 @@ function departures(lines: Lines, prior: PreviousStack, events: readonly Visible
     const by = e.outcome.result === 'countered'
       ? [' by ', nameOf(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry) ?? 'An ability'] : [];
     const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
-    // A card's ability reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
-    const kind = name && typeof name !== 'string' ? (entry.ability ? ' ability' : entry.triggered ? ' trigger' : '') : '';
+    // A card's ability or copy reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
+    const kind = name && typeof name !== 'string' ? (entry.ability ? ' ability' : entry.triggered ? ' trigger' : entry.copy ? ' copy' : '') : '';
     const what = e.outcome.result === 'countered' ? { did: { what: 'countered' as const, cards: name && typeof name !== 'string' && 'object' in name ? [name.object] : [] } } : {};
     lines.add(entry.controller, [name ?? 'An ability', `${kind} `, word, ...by, ...to], { ...(lights.length ? { lights } : {}), ...what }).departs = e.handle;
   }

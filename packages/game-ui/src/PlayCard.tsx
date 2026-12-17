@@ -183,7 +183,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   size?: PlayCardSize;
   /** Every handle in this card's stack, this card last. */
   group?: readonly string[] | undefined;
-  /** The stack's attackers by seat, when they attack more than one. */
+  /** The stack's attackers by what they attack, when that is more than one. */
   attacks?: readonly PlayAttackCount[];
   /** Held over its own row during a drag: its place closes up. */
   lifted?: boolean;
@@ -314,7 +314,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const enchanting = attack ? null : card.enchanting;
   const aim = attacks && attacks.length > 1
     ? <span className={styles.attack} data-aim="" data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
-      {attacks.map(({ attack: a, count }) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
+      {attacks.map(({ attack: a, count }) => <span key={a.label} data-tone={a.tone} aria-hidden="true">
         {a.short.replace(/\s+/g, '')} ×{count}
       </span>)}
     </span>
