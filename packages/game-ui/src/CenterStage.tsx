@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
 import { FLOW_EASE, FLOW_MS } from './bar-flow.ts';
 import { PlayFaceView, useTextFace } from './PlayCard.tsx';
 import { PlayManaText } from './PlayMana.tsx';
@@ -116,7 +116,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
   readonly choose?: undefined;
   readonly grouped?: boolean | undefined;
 } | { readonly choose: StageChoose; readonly rows?: readonly LibraryRow[]; readonly placement?: LibraryPlacement; readonly onChange?: undefined; readonly grouped?: undefined })) {
-  const play = usePlay();
+  const play = usePlay(), notes = useId();
   const listed = rows.map((row) => [row, placement[row.id] ?? []] as const);
   // Groups chosen whole, or ones cards move between.
   const whole = !!choose && rows.length > 0, grouped = whole || moved;
@@ -299,12 +299,13 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
 
   const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
     const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && !whole && rows.length > 1;
-    const chosen = !!choose?.chosen.includes(whole ? row!.id : id), line = noted ? stackLine(shown) : null;
+    const chosen = !!choose?.chosen.includes(whole ? row!.id : id), line = noted ? stackLine(shown) : null, describedBy = choose && noted ? `${notes}${id}` : undefined;
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined}>
       {row && !fixed && !grouped && <span className={styles.place}>{place(row, index)}</span>}
       <button type="button" className={styles.card} data-face="" data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
         aria-label={!row || fixed ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
+        aria-describedby={describedBy}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
         aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
         onPointerEnter={(e) => { if (!drag) play.hover(shown, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
@@ -318,7 +319,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
         }} onKeyDown={(e) => key(e, id)}>
         <PlayFaceView face={shown.face} textOnly={textOnly(shown)} priority="high" onFail={onFail} />
       </button>
-      {noted && <span className={styles.note} data-stage-note="">
+      {noted && <span id={`${notes}${id}`} className={styles.note} data-stage-note="">
         {!textOnly(shown) && <span>{shown.face.typeLine}</span>}
         {line && <span className={styles.line}>{line}</span>}
       </span>}
@@ -329,7 +330,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
           onClick={() => { if (to !== row) put(id, to); }}>{to.short}</button>)}
       </span>}
       {choose && !whole && <span className={styles.pick}>
-        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`}
+        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`} aria-describedby={describedBy}
           disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}>Choose</button>
       </span>}
     </div>;

@@ -113,6 +113,13 @@ export function detailNote({ prompt, detail }: Pick<DecisionContext, 'prompt' | 
   return detail && plain(detail) !== plain(prompt) ? detail : null;
 }
 
+/** The bar's question. A cost core words at length ("Tap creatures with total
+ * power 10 or greater") moves to its `detail`, under a prompt that only says
+ * a cost is due, so the cost itself is asked. */
+export function askedPrompt(request: Decision, { prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string {
+  return request.reason.reason === 'chosen_object_cost' && detail ? detail : prompt;
+}
+
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays beside a decline) core's `detail`, unless that only repeats the
  * question; for a choice of player, what its line says after asking for one (Sylvan Offering asks twice). */
