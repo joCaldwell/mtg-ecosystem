@@ -39,7 +39,8 @@ export function usePlainSeats(band: RefObject<HTMLElement | null>, layoutKey: st
         return taken;
       };
       const word = width(button.dataset['playWord']!);
-      return word > line.clientWidth - taken && width(PLAIN) < word;
+      // The cell's width: the line itself may shrink to the word it shows now.
+      return word > line.parentElement!.clientWidth - taken && width(PLAIN) < word;
     }));
     measure();
     void seats.ownerDocument.fonts?.ready.then(measure);
@@ -175,13 +176,15 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   // A narrow seat gives its life steps' room to its name (beside the peek),
   // choices and keywords. The total still edits on click.
   // A name beside the peek may still be cut short: its title holds it whole.
-  const cut = peeking && width !== undefined && width < FIT.seatNamed;
+  const narrow = width !== undefined && width < FIT.seatNamed;
+  const cut = peeking && narrow;
   const whole = seat.commander ? `${seat.name} (${seat.commander})` : cut ? seat.name : undefined;
   const keywordRoom = keywords.length > 1 ? FIT.seatTwoKeywords : FIT.seatOneKeyword;
   const tight = width !== undefined && (cut || (width < FIT.seatSteps && (candidate !== null || choices > 0))
     || (keywords.length > 0 && width < keywordRoom));
   // Beside the seat's own choice a narrow seat counts its board's below the name, so neither is cut.
-  const below = candidate !== null && width !== undefined && width < FIT.seatNamed;
+  // Its row there always stands, so the name and choice hold still as the count comes and goes.
+  const below = candidate !== null && narrow;
   const count = choices > 0 && <button type="button" className={styles.choices} title={`${choices} to choose on this board: show it`}
     aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={showChoices}>
     <PlayIcon name="target" />{choices}
@@ -272,7 +275,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
       {keywords.length > 0 && <div className={styles.keywords} role="group" aria-label={`${seat.name}: keywords`}>
         {keywords.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.counter} />)}
       </div>}
-      {(marks || (below && count)) && <div className={styles.line}>{marks && <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
+      {(marks || narrow) && <div className={styles.line}>{marks && <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
         {/* The viewer's own step on hover and toggle off with a click; every
             counter and designation is also in the panel, by keyboard too. */}
         {/* An icon stands for its counter's name, which stays its label. */}

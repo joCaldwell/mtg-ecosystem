@@ -738,7 +738,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
   const grantor = entry.permission_oracle_id ? printed.cards.get(entry.permission_oracle_id)?.faces.map((f) => f.name).join(' // ') : null;
   const bound = entry.bound?.objects.map(({ current }) =>
-    current ? faceOf(byHandle.get(current), printed, images).name : 'a card that left its zone').join(', ');
+    current ? faceOf(byHandle.get(current), printed, images).name : entry.bound?.action ? 'a card' : 'a card that left its zone').join(', ');
   const amount = entry.bound?.amount;
   // Modes, X and costs, as the stack section shows them.
   const lines = [

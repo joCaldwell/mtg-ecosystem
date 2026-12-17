@@ -183,7 +183,7 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   background: radial-gradient(circle, #ffc26e 0 3px, rgb(255 165 0 / .28) 3.6px, transparent 6px);
   pointer-events: none;
 }
-.line { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; }
+.line { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; min-block-size: 1.25rem; }
 .seat .line > .choices { min-block-size: 0; margin-inline-start: auto; }
 /* A mark that does not fit wraps whole onto a hidden second line rather
    than showing a sliver. */
