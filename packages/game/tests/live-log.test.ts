@@ -152,14 +152,14 @@ test('a land played from the graveyard reads as a land play from there', () => {
   const both = read(view({ objects: [card('g2', 'land', yard()), card('h2', 'land', hand())] }), view({ lands: 1, objects: [card('b2', 'land', field), card('b3', 'land', field)] }));
   assert.deepEqual(lines(both).sort(), ['You: Played [Plain Land]', 'You: Put [Plain Land] onto the battlefield from the graveyard']);
 });
-test('core\'s phasing reads where it happened: out before the spell resolves, in under the new turn', () => {
-  const bear = (extra = {}) => card('b1', 'bear', field, 1, extra), zap = card('g3', 'bolt', yard());
+test('core\'s phasing reads where it happened: out before the spell resolves, in under the new turn, as is an upkeep trigger', () => {
+  const bear = (extra = {}) => card('b1', 'bear', field, 1, extra), zap = card('g3', 'bolt', yard()), triggered = { ability: { origin: 'intrinsic' as const, index: 0 }, handle: 't', oracle_id: 'alpha', source: null };
   const [a, b, c] = steps(view({ objects: [bear(), card('s3', 'bolt', stack)], stack: [spell('s3', 0, { handle: 'k3' })] }),
-    view({ objects: [bear({ phased_out: true }), zap] }), view({ turn: 4, step: 'upkeep', objects: [bear(), zap] }));
+    view({ objects: [bear({ phased_out: true }), zap] }), view({ turn: 4, step: 'upkeep', objects: [bear(), zap], stack: [spell('', 0, { spell: null, handle: 't', triggered })] }));
   const log = observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'phased_out', objects: ['b1'] }, { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }] },
-    { ...c!, events: [{ kind: 'phased_in', objects: ['b1'] }] }]);
-  assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out', 'You: [Zap] resolved', 'Seat 2: [Bear] phased in']);
-  assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4]);
+    { ...c!, events: [{ kind: 'phased_in', objects: ['b1'] }, { kind: 'pushed', handle: 't', controller: 0, triggered }] }]);
+  assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out', 'You: [Zap] resolved', 'Seat 2: [Bear] phased in', 'You: [Alpha] triggered']);
+  assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4]);
 });
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
   const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }] });

@@ -80,9 +80,9 @@ class Lines {
   readonly #groups = new Map<string, Draft>();
   /** The view's turn, and the turn of the view before it. One diff can span
    * cleanup and the next turn's untap, upkeep and draw; then a line belongs
-   * to the earlier turn unless it is a draw, a land, a spell or combat, which
-   * pass `now`. An upkeep trigger seen only across that boundary files under
-   * the earlier turn: the views carry no time for it. */
+   * to the earlier turn unless it is a draw, a land, a spell, combat or an
+   * ability still on the stack, which pass `now`: no turn ends while the
+   * stack holds anything (CR 500.2). */
   readonly now: number;
   readonly earlier: number;
   /** The index of core's event the next lines report, if one does. */
@@ -648,13 +648,13 @@ function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<string, Vi
 /** A row's name from the one view it was in. */
 const rowName = (row: StackIdentity, view: View) => { const objects = new Map(view.objects.map((o) => [o.handle, o])); return stackName(row, objects, objects); };
 
-function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefined): void {
+function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefined, turn = lines.earlier): void {
   const trigger = entry.triggered?.ability;
   if (entry.handle && name) lines.called.set(entry.handle, name);
-  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry)]).pushes = entry.handle ?? undefined;
-  else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`]);
-  else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`]);
-  else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered']);
+  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry)], {}, turn).pushes = entry.handle ?? undefined;
+  else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`], {}, turn);
+  else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`], {}, turn);
+  else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered'], {}, turn);
 }
 
 /** CR 608.2a–b, 701.6a. A push and its departure can both fall between
@@ -714,7 +714,7 @@ function abilities(lines: Lines, prior: PreviousStack, view: View, was: Readonly
   for (const entry of view.stack) {
     if (!entry.handle || entry.spell || !entry.cast_complete || prior.get(entry.handle)?.cast_complete) continue;
     lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle) ?? -1;
-    abilityLine(lines, entry, stackName(entry, was, now));
+    abilityLine(lines, entry, stackName(entry, was, now), lines.now);
   }
 }
 
