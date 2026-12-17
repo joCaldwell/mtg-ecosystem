@@ -50,7 +50,8 @@ export function causesOf(events: readonly VisibleTableEvent[], open: Resolving |
 
 /** `Resolving.latest` once these events have passed. */
 export function latest(events: readonly VisibleTableEvent[], causes: readonly (Under | null)[], open: Resolving): boolean {
-  const at = events.findLastIndex((e) => e.kind !== 'batch' && e.kind !== 'resolving' && e.kind !== 'optional_answered');
+  let at = events.length - 1;
+  while (events[at]?.kind === 'batch' || events[at]?.kind === 'resolving' || events[at]?.kind === 'optional_answered') at--;
   return at < 0 ? open.latest : !ALONE.has(events[at]!.kind) && causes[at] === `r:${open.handle}`;
 }
 
