@@ -226,11 +226,13 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     e.stopPropagation();
   }
 
-  /** A group's key chooses it from anywhere on the stage. */
+  /** A group's key chooses it. Like a click, it leaves focus on the row, so
+   * the next Space is the bar's and the next key still the stage's. */
   function groupKey(e: KeyEvent<HTMLElement>) {
     const to = e.ctrlKey || e.metaKey || e.altKey ? undefined : rows.find((r) => r.key === e.key.toLowerCase());
     if (!to) return;
     if (!choose!.chosen.includes(to.id)) toggle(to.id);
+    e.currentTarget.focus({ preventScroll: true });
     e.preventDefault();
     e.stopPropagation();
   }
@@ -335,10 +337,10 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
   return <div ref={box} className={styles.stage} data-single={single || undefined} data-stacked={stacked || undefined} data-grouped={grouped || undefined} aria-busy={busy || undefined}
     style={{ '--game-stage-n': slots } as CSSProperties}>
     <h2 className={styles.title}><b>{title}</b>{source && <span>{source}</span>}</h2>
-    {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="" onKeyDown={whole ? groupKey : undefined}>
+    {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="" {...(whole ? { tabIndex: -1, onKeyDown: groupKey } : {})}>
       {listed.map(([row, ids], r) => <div key={row.id} className={styles.group} role="group" aria-label={`${row.label}, ${ids.length} card${ids.length === 1 ? '' : 's'}`}
         data-lower={r > 0 || undefined} data-split={r > 0 || undefined} data-whole={whole || undefined} data-chosen={choose?.chosen.includes(row.id) || undefined}
-        onClick={whole ? () => toggle(row.id) : undefined}>
+        onClick={whole ? (e) => { toggle(row.id); e.currentTarget.parentElement!.focus({ preventScroll: true }); } : undefined}>
         <span className={styles.groupTitle} aria-hidden="true">{row.label}<span>{ids.length}</span></span>
         <div className={styles.groupCards}>
           {ids.length ? ids.map((id, i) => item(id, row, i, r > 0, false)) : <span className={styles.empty}>Empty</span>}

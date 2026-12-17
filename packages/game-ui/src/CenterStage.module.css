@@ -139,6 +139,7 @@
 }
 /* A pile chosen whole: any of it lifts all its cards, and the chosen one's
    wear the gold ring. */
+.row:has(> [data-whole]) { outline: none; }
 .group[data-whole] { cursor: pointer; }
 .group[data-whole] .card { cursor: inherit; }
 .group[data-whole]:hover .card { transform: translateY(-4px); }
@@ -150,6 +151,6 @@
 .said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .card { transition: none; }
-  .card:hover, .group[data-whole]:hover :is(.card, .empty) { transform: none; }
+  .card:hover, .group[data-whole]:not([data-chosen]):hover :is(.card, .empty) { transform: none; }
   .chevron { transition: none; }
 }
