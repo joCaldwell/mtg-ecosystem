@@ -377,20 +377,26 @@ fn event_controller_decides() {
         "atk 0->1; pass 2; cast 2; hyb R,R; t 0; pay 3..=7; to_choice; chk reason=2:OptionalEffect; flag y; restore; pay 8..=10; settle_stack",
         "tok 1=0; ctrl 0=2; tap 10=y",
     );
-    for (response, result) in [
-        ("", "hand 0=2"),
+    // After damage seat 3 can steal the dealer before it dies. Its
+    // owner and event-time controller are both still seat 0.
+    for (response, seat) in [
+        ("", 0),
         (
-            "to CombatDamage; play 2 t=0 pay=3..=5 prio;",
-            "zone 0=G0; hand 0=1",
+            "to CombatDamage; pass 3; cast 6; hyb R,R; t 0; pay 7..=11; pass 4; req; chk ctrl 0=3; play 2 t=0 pay=3..=5 prio;",
+            3,
         ),
     ] {
         run(
-            &[EDRIC],
-            "0B Grizzly Bears; 1B Edric, Spymaster of Trest; 0H Murder; 0B Swamp*3; libs Island*5",
+            &[EDRIC, crate::token_controllers::ACT_OF_AGGRESSION],
+            "any; 0B Grizzly Bears; 1B Edric, Spymaster of Trest; 0H Murder; 0B Swamp*3; 3H Act of Aggression; 3B Mountain*5; libs Island*5",
             &format!(
-                "atk 0->2; {response} to_choice; chk reason=0:OptionalEffect; flag y; settle_stack"
+                "atk 0->2; {response} to_choice; chk reason={seat}:OptionalEffect; flag y; settle_stack"
             ),
-            result,
+            if seat == 0 {
+                "hand 0=2"
+            } else {
+                "zone 0=G0; hand 3=1"
+            },
         );
     }
 }

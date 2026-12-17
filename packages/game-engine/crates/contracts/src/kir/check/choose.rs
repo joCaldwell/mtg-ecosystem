@@ -7,10 +7,15 @@ impl Walk<'_, '_> {
     /// CR 608.2d, 608.2h: one measured controller or the very set
     /// proved by chosen_opponent_action, never an arbitrary player set.
     pub(super) fn at_most_one_member(&self, over: &Domain) -> bool {
-        over.event_controller()
-            || matches!(over, Domain::Players {
-            players: PlayerExpr::Is { who: Ref::BoundVar { id } }
-        } if self.chosen_opponent.is_some_and(|(set, _)| set == *id))
+        match over {
+            Domain::Players {
+                players:
+                    PlayerExpr::Is {
+                        who: Ref::BoundVar { id },
+                    },
+            } => self.chosen_opponent.is_some_and(|(set, _)| set == *id),
+            _ => over.event_controller(),
+        }
     }
 
     pub(super) fn you_or_chosen_opponent(&self, player: &PlayerExpr) -> bool {
@@ -641,15 +646,12 @@ impl Walk<'_, '_> {
 }
 
 impl Domain {
-    pub(in crate::kir) fn event_controller(&self) -> bool {
-        matches!(
-            self,
-            Self::Players {
-                players: PlayerExpr::ControllerOf {
-                    object: Ref::EventObject { .. }
-                }
-            }
-        )
+    // CR 109.4, 608.2h: use the event appearance, never the successor
+    // card, which can be in a graveyard or exile and have no controller.
+    pub(super) fn event_controller(&self) -> bool {
+        matches!(self, Self::Players {
+            players: PlayerExpr::ControllerOf { object: Ref::EventObject { role } }
+        } if *role != EventObjectRole::ZoneChangeSuccessor)
     }
 }
 
