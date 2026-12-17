@@ -5,7 +5,6 @@
 //! members who said yes then act together, once (`ChoiceBy::Each` over a
 //! `ChoiceDomain::Players` of the one member, bound as the accepted set).
 use super::*;
-use serde_json::Value;
 
 /// The printed group that decides a resolving "may", if it is one.
 pub(super) fn chooser(site: &Site<'_>, path: &str) -> Option<PlayerExpr> {
@@ -17,52 +16,42 @@ pub(super) fn chooser(site: &Site<'_>, path: &str) -> Option<PlayerExpr> {
 }
 
 /// `body`, whose steps each act as `group`, performed by the members who
-/// accept. Every acting-player slot (`player`, `controller`) that names the
-/// group names the accepting members instead; any other read of the group
-/// in `body` (a count, a comparison) is not the acting member and rejects.
+/// accept.
 pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node, Failure> {
-    let steps = match &body {
-        Node::Seq(steps) => steps.as_slice(),
-        step => std::slice::from_ref(step),
-    };
-    if !steps.iter().all(|step| matches!(step, Node::Do(_))) {
-        return reject("optional_group_shape");
-    }
-    let mut value = serde_json::to_value(&body).map_err(|e| invalid("compose.control", e.to_string()))?;
-    // Ids above every id the lowered body binds or reads.
-    let guard = vars.bind();
-    let base = guard.id().max(highest_id(&value).map_or(0, |id| id + 1));
-    let (member, accepted, filter) = (base, base + 1, base + 2);
+    let (member, accepted, filter) = (vars.bind(), vars.bind(), vars.bind());
     let bound = |id| PlayerExpr::Is {
         who: Ref::BoundVar { id },
     };
     let acting = PlayerExpr::Where {
         players: Box::new(group.clone()),
-        var: filter,
+        var: filter.id(),
         condition: Box::new(Cond::Among {
-            player: bound(filter),
-            players: bound(accepted),
+            player: bound(filter.id()),
+            players: bound(accepted.id()),
         }),
     };
-    let group_value =
-        serde_json::to_value(&group).map_err(|e| invalid("compose.control", e.to_string()))?;
-    let acting_value =
-        serde_json::to_value(&acting).map_err(|e| invalid("compose.control", e.to_string()))?;
-    let reads = occurrences(&value, &group_value);
-    if reads == 0 || replace_actors(&mut value, &group_value, &acting_value) != reads {
-        return reject("optional_group_member_read");
+    let mut body = body;
+    let steps = match &mut body {
+        Node::Seq(steps) => steps.as_mut_slice(),
+        step => std::slice::from_mut(step),
+    };
+    for step in steps {
+        let Node::Do(verb) = step else {
+            return reject("optional_group_shape");
+        };
+        if !act(verb, &group, &acting) {
+            return reject("optional_group_member_read");
+        }
     }
-    let body: Node =
-        serde_json::from_value(value).map_err(|e| invalid("compose.control", e.to_string()))?;
     Ok(Node::Choose {
-        var: accepted,
+        var: accepted.id(),
         chooser: kir::ChoiceBy::Each {
-            member,
+            member: member.id(),
             players: group,
             decider: None,
         },
         domain: kir::ChoiceDomain::Players {
-            players: bound(member),
+            players: bound(member.id()),
             minimum: kir::Amount::fixed(0),
             maximum: kir::Amount::fixed(1),
         },
@@ -70,52 +59,92 @@ pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node
     })
 }
 
-/// The greatest bound-variable id `value` binds (`var`, `member`) or reads
-/// (`BoundVar { id }`).
-fn highest_id(value: &Value) -> Option<u32> {
-    match value {
-        Value::Object(map) => map
-            .iter()
-            .filter_map(|(key, value)| match (key.as_str(), value) {
-                ("var" | "member" | "id", Value::Number(n)) => {
-                    n.as_u64().and_then(|n| u32::try_from(n).ok())
-                }
-                (_, value) => highest_id(value),
-            })
-            .max(),
-        Value::Array(items) => items.iter().filter_map(highest_id).max(),
-        _ => None,
+/// Make `acting` the player who performs `verb`, which `group` performs as
+/// printed. False when another player performs it, or when an operand this
+/// match does not prove independent of the group could read a member: a
+/// verb or field not listed here is refused, never passed through.
+fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
+    let actor = match verb {
+        Verb::Draw { player, amount }
+        | Verb::GainLife { player, amount }
+        | Verb::LoseLife { player, amount }
+        | Verb::Mill { player, amount }
+        | Verb::GiveCounters {
+            player,
+            counter: _,
+            amount,
+        } if same_for_all(amount) => player,
+        Verb::Discard {
+            player,
+            amount,
+            random: _,
+            what: None,
+        } if amount.as_ref().is_none_or(same_for_all) => player,
+        Verb::Shuffle { player } => player,
+        Verb::CreateTokens {
+            controller,
+            parts,
+            tapped: _,
+            attacking: None,
+        } if parts.iter().all(|part| {
+            let kir::TokenSpec::Recipe(recipe) = &part.token else {
+                return false;
+            };
+            [&recipe.power, &recipe.toughness]
+                .into_iter()
+                .flatten()
+                .chain([&part.count])
+                .all(same_for_all)
+        }) =>
+        {
+            controller
+        }
+        Verb::Search { player, search } => {
+            let kir::SearchSpec {
+                filter,
+                maximum,
+                to,
+                group: None,
+                reveal: _,
+                from: _,
+                optional: _,
+            } = search
+            else {
+                return false;
+            };
+            if !filter.characteristics_only() || !same_for_all(maximum) {
+                return false;
+            }
+            match to {
+                kir::Destination::Battlefield {
+                    controller,
+                    tapped: _,
+                    counters,
+                    attacking: None,
+                    face_down: false,
+                } if counters.is_empty() && controller == group => *controller = acting.clone(),
+                kir::Destination::OwnerHand | kir::Destination::OwnerGraveyard => {}
+                _ => return false,
+            }
+            player
+        }
+        _ => return false,
+    };
+    let performs = actor == group;
+    if performs {
+        *actor = acting.clone();
     }
+    performs
 }
 
-/// Replace each `player` or `controller` field equal to `group` with
-/// `acting`; how many were replaced.
-fn replace_actors(value: &mut Value, group: &Value, acting: &Value) -> usize {
-    match value {
-        Value::Object(map) => map
-            .iter_mut()
-            .map(|(key, field)| {
-                if matches!(key.as_str(), "player" | "controller") && field == group {
-                    *field = acting.clone();
-                    1
-                } else {
-                    replace_actors(field, group, acting)
-                }
-            })
-            .sum(),
-        Value::Array(items) => items.iter_mut().map(|item| replace_actors(item, group, acting)).sum(),
-        _ => 0,
-    }
-}
-
-/// How many subtrees of `value` equal `needle`.
-fn occurrences(value: &Value, needle: &Value) -> usize {
-    if value == needle {
-        return 1;
-    }
-    match value {
-        Value::Object(map) => map.values().map(|field| occurrences(field, needle)).sum(),
-        Value::Array(items) => items.iter().map(|item| occurrences(item, needle)).sum(),
-        _ => 0,
-    }
+/// An amount that names no player and no earlier step, so it is one number
+/// for every member.
+fn same_for_all(amount: &kir::Amount) -> bool {
+    matches!(
+        amount,
+        kir::Amount::Fixed { .. }
+            | kir::Amount::Var {
+                of: Ref::AnnouncedX
+            }
+    )
 }
