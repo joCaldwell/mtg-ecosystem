@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { effectsPanel, effectsPanelAfter } from '../web/src/features/live/effects-panel.ts';
 import { loadEffectMarks, loadEffectsPanel, loadCardMarks, loadRows, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveRows } from '../web/src/session/effects/table-display.ts';
-import { changeText, condition, effectMark, fallback, liveEffect, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
+import { changeText, condition, effectMark, fallback, liveEffect, liveEffects, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
 // Synthetic structural samples: handles and names are placeholders, not card
 // facts. Each test pins the phrase the renderer says for one shape.
@@ -327,6 +327,14 @@ test('review cases: next-turn durations, spent permissions and object-only preve
   const two = say(effect('continuous', { targets: [target('a'), target('b')], changes: [{ change: 'add_keywords', keywords: ['flying'] }] }));
   assert.deepEqual([two.text, two.affects], ['Gain flying', '2 permanents']);
   assert.equal(say(effect('continuous', { targets: [target('a')], changes: [{ change: 'controller', player: 0 }] })).text, 'Under your control');
+
+  // A granted keyword core does not list on a target now is said plainly; a
+  // cause only when another effect there forbids that keyword.
+  const grant = effect('continuous', { targets: [target('a'), target('b'), target('c')], changes: [{ change: 'add_keywords', keywords: ['hexproof', 'flying'] }] });
+  const forbid = effect('continuous', { targets: [target('a')], changes: [{ change: 'forbid_keywords', keywords: ['hexproof'] }] });
+  const keywords = (handle: string) => ({ a: ['flying'], b: ['hexproof', 'flying'] })[handle] ?? null;
+  assert.deepEqual([[grant], [grant, forbid]].map((all) => liveEffects(all, { ...names, keywords })[0]!.unmet),
+    ['Alpha: no hexproof now', 'Alpha: no hexproof now (Source Card)']);
 
   // A continuous effect's object is not an announced target, so a
   // condition on target slot 0 is not named from it.

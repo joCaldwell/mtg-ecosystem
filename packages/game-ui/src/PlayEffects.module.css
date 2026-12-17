@@ -26,6 +26,8 @@
   font-weight: 600;
   white-space: nowrap;
 }
+/* What it gives that a card lacks now, on its own line. */
+.unmet { display: block; color: var(--game-muted); }
 /* A line the host lets the player end: the end control sits after it. */
 .removable { display: flex; align-items: start; gap: .25rem; }
 .removable > .effect { flex: 1; inline-size: auto; }

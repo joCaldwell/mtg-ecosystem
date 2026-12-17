@@ -58,6 +58,7 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
               {effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
               <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
               {effect.affects && <> → <PlayPanelWords text={effect.affects} names={names} /></>}
+              {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}
             </button>
             {onRemove && <button type="button" className={styles.remove} aria-label={`End ${effect.text}`} title="End"
               onClick={() => { onHover?.(null); onRemove(effect); }}><PlayIcon name="close" /></button>}
