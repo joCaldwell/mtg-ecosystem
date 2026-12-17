@@ -279,16 +279,16 @@ fn mana_abilities_composed_definitions_and_target_groups_validate() {
     assert!(mana(r#"{"costs":[{"term":"tap_source"}],"production":{"mana":"each_color_among","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"untapped"}]}},"source_block":0}"#).validate().is_err());
 
     let ab_raw = r#"{"functioning_zone":"battlefield","cost":[{"term":"tap_source"}],"program":{"timing":"instant","resolution":"instructions","functioning_zone":"stack","targets":[],"instructions":[]}}"#;
-    let ab = |cost: ActivationCost, program: SpellProgram| {
+    let ab = |cost: ActivationCost<kir::Amount>, program: SpellProgram| {
         let mut a: ActivatedAbility = j(ab_raw);
         (a.cost, a.program) = (cost, program);
         a
     };
-    let add_ab = |c: ActivationCost, i: Vec<Instruction>, t: Vec<TargetSpec>| {
+    let add_ab = |c: ActivationCost<kir::Amount>, i: Vec<Instruction>, t: Vec<TargetSpec>| {
         with(&|d| d.activated.push(ab(c.clone(), prog(i.clone(), t.clone()))))
     };
     let tap = || ActivationCost(vec![CostTerm::TapSource]);
-    let pay1: ActivationCost = j(r#"[{"term":"mana","cost":{"generic":"1","colored":[]}}]"#);
+    let pay1: ActivationCost<kir::Amount> = j(r#"[{"term":"mana","cost":{"generic":"1","colored":[]}}]"#);
     let gain_op = r#"{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"2"}}"#;
     let valid = add_ab(tap(), vec![inst(gain_op)], vec![]);
     valid.validate().unwrap();
