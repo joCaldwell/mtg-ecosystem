@@ -806,7 +806,7 @@ pub(super) fn pattern(
             let typed = if combat_any || source_damage || to_opponent {
                 what.and_then(|what| {
                     Ok(EventPattern::DealsDamage {
-                        source: lower_damage_subject(card, &what)?,
+                        source: lower_damage_subject(card, &what, to_opponent && damage.combat == Some(true))?,
                         combat: damage.combat == Some(true),
                         recipient: Some(if to_opponent {
                             PlayerExpr::opponents(Context::Triggered)

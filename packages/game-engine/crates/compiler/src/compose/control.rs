@@ -1324,15 +1324,19 @@ impl Site<'_> {
                 }
             }
             // CR 118.12a: the named player's refusal applies the body.
-            Kind::UnlessPays { path, condition } => Node::UnlessPays {
-                payer: self.payer(path, &condition.who, &node, targets)?,
-                payment: self.condition_payment(
+            Kind::UnlessPays { path, condition } => {
+                let payer = self.payer(path, &condition.who, &node, targets)?;
+                let payment = self.condition_payment(
                     condition,
                     path.strip_suffix("/condition")
                         .and_then(crate::references::payment_x),
-                )?,
-                node,
-            },
+                )?;
+                with_decider(self.vars, payer, |payer| Node::UnlessPays {
+                    payer,
+                    payment,
+                    node,
+                })
+            }
             Kind::Condition {
                 path,
                 condition,
@@ -1450,26 +1454,27 @@ impl Site<'_> {
     ) -> Result<PlayerExpr, Failure> {
         let who = format!("{path}/who");
         let implicit = format!("{path}/cost/0/payer");
-        // The printed payer is an evaluated selection of the
-        // controller of a separately bound target. Keep both references
-        // tied to the counter's own target (CR 118.12a, 608.2h): the
-        // account's slot announcing the program target's selection, which
-        // a mode's occurrence numbers past earlier ones (CR 700.2d).
-        if let Node::Do(Verb::Counter {
-            what: object @ Ref::Target { slot },
-        }) = node
-            && matches!(player, ast::PlayerRef::Controller(_))
-            && let Some(account) = targets
-                .get(*slot as usize)
-                .and_then(|target| crate::references::slot_of_selection(&target.selection_id))
-            && self
-                .resolution
-                .binds_target_player_selection(self.index, &who, &implicit, account)?
-        {
-            return Ok(PlayerExpr::ControllerOf { object: *object });
-        }
         let payer = self.player(&who)?;
         self.implicit_payer(&who, &implicit, &payer)?;
+        // CR 700.2d: the account numbers a mode's target past earlier
+        // occurrences. Translate only the counter's own target.
+        if let PlayerExpr::ControllerOf {
+            object: Ref::Target { slot: account },
+        } = payer
+            && matches!(player, ast::PlayerRef::Controller(_))
+            && let Node::Do(Verb::Counter {
+                what: object @ Ref::Target { slot },
+            }) = node
+        {
+            if targets
+                .get(*slot as usize)
+                .and_then(|target| crate::references::slot_of_selection(&target.selection_id))
+                != Some(i64::from(account))
+            {
+                return reject("payer_disagrees");
+            }
+            return Ok(PlayerExpr::ControllerOf { object: *object });
+        }
         Ok(payer)
     }
 
@@ -3063,6 +3068,32 @@ pub(super) fn optional_or(
         otherwise: None,
     };
     Ok(Node::Seq(vec![chosen, declined]))
+}
+
+/// CR 608.2h, 605.3a: measure the event object's controller once,
+/// before asking or activating mana abilities. The task saves the member.
+pub(crate) fn with_decider(
+    vars: &VarIds,
+    player: PlayerExpr,
+    body: impl FnOnce(PlayerExpr) -> Node,
+) -> Node {
+    if !matches!(
+        player,
+        PlayerExpr::ControllerOf {
+            object: Ref::EventObject { .. }
+        }
+    ) {
+        return body(player);
+    }
+    let member = vars.bind();
+    let var = member.id();
+    Node::ForEach {
+        var,
+        over: kir::Domain::Players { players: player },
+        body: Box::new(body(PlayerExpr::Is {
+            who: Ref::BoundVar { id: var },
+        })),
+    }
 }
 
 /// CR 608.2d: `chooser`'s optional `node`, or the one choice of hidden

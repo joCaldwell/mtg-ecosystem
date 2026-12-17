@@ -1048,6 +1048,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)
+            | C::IsDefendingPlayer(_)
             | C::YourTurn(_)
             | C::ZoneChangeHistory(_)
     )
