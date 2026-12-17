@@ -218,8 +218,9 @@ impl OperandSlot {
     }
 }
 
-/// CR 603.7c, 701.8: a destruction step can read a checked capture as
-/// well as a singleton, simultaneous targets or a battlefield query.
+/// CR 603.7c, 701.8, 701.26, 702.26: a destroy, tap, untap or phase-out
+/// step can read a checked capture as well as a singleton, simultaneous
+/// targets or a battlefield query; `check/tap.rs` narrows the last three.
 const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     field: "what",
     accepts: &[
