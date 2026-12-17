@@ -1014,16 +1014,22 @@ fn complete_stack_payment(
         .filter(|(_, pay)| pay.via == mtg_contracts::kir::TapKeyword::Convoke)
         .map(|&(object, _)| object)
         .collect::<BTreeSet<_>>();
-    let sacrifices = payment.terms.iter().any(|bound| match &bound.term {
+    let names_permanent = |action| {
+        matches!(
+            action,
+            ChosenCostAction::Sacrifice | ChosenCostAction::ReturnToHand
+        )
+    };
+    let departures = payment.terms.iter().any(|bound| match &bound.term {
         CostTerm::Object {
             cost: ObjectCost::Source { action },
-        } => *action == ChosenCostAction::Sacrifice,
+        } => names_permanent(*action),
         CostTerm::Object {
             cost: ObjectCost::Chosen(cost),
-        } => cost.action == ChosenCostAction::Sacrifice,
+        } => names_permanent(cost.action),
         _ => false,
     });
-    let before = (!convokers.is_empty() || sacrifices).then(|| txn.pre_event());
+    let before = (!convokers.is_empty() || departures).then(|| txn.pre_event());
     let occurrences = payment.settle(txn, order)?;
     if let Some(before) = before {
         let mut receipt = StackPaymentReceipt::default();
@@ -1039,6 +1045,12 @@ fn complete_stack_payment(
                 {
                     (object, &mut receipt.sacrificed)
                 }
+                // CR 903.9b, 702.84a: replacing the destination does not
+                // change which cost the battlefield permanent paid.
+                ProposedEvent::Move {
+                    object,
+                    destination: Zone::Hand { .. },
+                } => (object, &mut receipt.returned),
                 _ => continue,
             };
             // CR 400.7, 708.2a. Use public names before the move so even a
@@ -1050,7 +1062,7 @@ fn complete_stack_payment(
                 name: (!names.is_empty()).then(|| names.join(" // ")),
             });
         }
-        if !receipt.convoked_by.is_empty() || !receipt.sacrificed.is_empty() {
+        if !receipt.is_empty() {
             txn.rules_mut()
                 .stack
                 .last_mut()

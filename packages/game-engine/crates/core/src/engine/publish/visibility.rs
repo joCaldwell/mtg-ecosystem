@@ -2780,6 +2780,7 @@ fn project_stack_entry<
                     .iter()
                     .map(paid)
                     .collect::<Result<_, _>>()?,
+                returned: costs.returned.iter().map(paid).collect::<Result<_, _>>()?,
                 sacrificed: costs
                     .sacrificed
                     .iter()

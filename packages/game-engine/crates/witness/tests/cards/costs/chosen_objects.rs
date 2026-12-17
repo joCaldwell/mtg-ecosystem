@@ -147,25 +147,56 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     reject_forged(&g, unexile, "chosen-object cost outcome");
     exec(&mut g, "settle; recover; chk tok 0=2");
 
+    let g = run(
+        &[record!("79b56cf8-d573-40cf-b797-6b4eef2bed23")],
+        "any; 0B Sigarda, Heron's Grace; 0G Grizzly Bears; 0B Island*2; libs Forest*8",
+        "act 0; pay 2,3; req; pickc 1; req",
+        "zone 1=E",
+    );
+    let view = g.observe_seat(1).view;
+    let bound = view.stack[0].bound.as_ref().unwrap();
+    let exile = ChosenCostAction::EXILE_FROM_GRAVEYARD;
+    assert_eq!(bound.action, Some(exile.into()));
+    let bears = g.handle_for(PlayerId(1), g.obj(1)).unwrap();
+    assert_eq!(bound.objects[0].current, Some(bears));
+
     // CR 111.7: the returned Treasure is gone when the pending activation is restored.
-    run(
+    let mut g = run(
         &[
             record!("da46786e-28df-4638-ab3d-121011d2f150"),
             RAPACIOUS_DRAGON,
         ],
         "0B Master Transmuter; 0H Rapacious Dragon; 0H Sol Ring; 0B Island; 0B Mountain*5; libs Island*6",
         "play 1 pay=4,5,6,7,8 check; act 0; pay 3; req; chk reason=0:ChosenObjectCost; pickc T0; req; \
-         chk reason=0:Priority; chk tok 0:Treasure Token=1; recover; choice; chk reason=0:ResolveCardChoice; pickc 2; settle",
-        "zone 2=B",
+         chk reason=0:Priority; chk tok 0:Treasure Token=1",
+        "zone 2=H0",
     );
+    for step in ["", "restore"] {
+        exec(&mut g, step);
+        let view = g.observe_seat(1).view;
+        let paid = view.stack[0].paid_costs.as_ref().unwrap();
+        assert!(matches!(&paid.returned[..], [t] if t.name.as_deref() == Some("Treasure Token")));
+        assert!(view.stack[0].bound.is_none());
+    }
+    exec(
+        &mut g,
+        "choice; chk reason=0:ResolveCardChoice; pickc 2; settle",
+    );
+    check(&g, "zone 2=B");
     // Both moves are costs. The targeted card returns only on resolution.
-    run(
+    let mut g = run(
         &[record!("a6708b11-1bcd-4208-a967-fe91f2e3313c")],
         "0B Recurring Nightmare; 0B Grizzly Bears; 0G Colossal Dreadmaw; libs Island*6",
         "act 0; t 2; req; chk reason=0:SacrificeCost; pickc 1; req; chk reason=0:Priority; \
-         chk zone 0=H0; chk zone 1=G0; chk zone 2=G0; settle",
-        "zone 2=B",
+         chk zone 0=H0; chk zone 1=G0",
+        "zone 2=G0",
     );
+    let view = g.observe_seat(1).view;
+    let paid = view.stack[0].paid_costs.as_ref().unwrap();
+    let returned = &paid.returned[0];
+    assert_eq!(returned.name.as_deref(), Some("Recurring Nightmare"));
+    assert_eq!(paid.sacrificed[0].name.as_deref(), Some("Grizzly Bears"));
+    exec(&mut g, "settle; chk zone 2=B");
 }
 
 #[test]

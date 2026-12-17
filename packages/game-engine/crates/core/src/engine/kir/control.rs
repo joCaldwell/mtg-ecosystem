@@ -656,12 +656,36 @@ impl Task {
 
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
     pub(in crate::engine) fn repeat_progress(&self, txn: &RulesTxn) -> Option<DecisionProgress> {
-        if self.iterations.is_empty()
-            || matches!(
-                self.stage,
-                Stage::Ask(AskKind::ScalarPayment { .. } | AskKind::ObjectPayment { .. })
-            )
-        {
+        if matches!(
+            self.stage,
+            Stage::Ask(AskKind::ScalarPayment { .. } | AskKind::ObjectPayment { .. })
+        ) {
+            return None;
+        }
+        // A fixed repetition is a run of complete, identical instructions.
+        // Walk outwards so an inner run wins over a surrounding Repeat and
+        // an inner Repeat (even one with unknown total) hides an outer run.
+        let mut path = self.path();
+        while let Some((&index, parent)) = path.split_last() {
+            path = parent;
+            match queries::node_at_path(txn, parent).ok()?.0 {
+                Node::Seq(children) => {
+                    let (before, rest) = children.split_at_checked(index as usize)?;
+                    let (current, after) = rest.split_first()?;
+                    let chosen = before.iter().rev().take_while(|n| *n == current).count();
+                    let remaining = after.iter().take_while(|n| *n == current).count();
+                    if chosen + remaining > 0 {
+                        return Some(DecisionProgress {
+                            chosen: chosen.try_into().ok()?,
+                            total: (chosen + 1 + remaining).try_into().ok()?,
+                        });
+                    }
+                }
+                Node::Repeat { .. } => break,
+                _ => {}
+            }
+        }
+        if self.iterations.is_empty() {
             return None;
         }
         let mut resume = self.resume;

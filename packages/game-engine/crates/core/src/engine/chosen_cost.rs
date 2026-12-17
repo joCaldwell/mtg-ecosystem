@@ -1040,6 +1040,7 @@ fn record_chosen_payment(
     mut tap_facts: Vec<ObjectBefore>,
     attacks: &[(ObjectId, PaidAttack)],
 ) -> Result<(), String> {
+    let mut visible = Vec::new();
     let paid = occurrences
         .into_iter()
         .map(|event| {
@@ -1077,6 +1078,20 @@ fn record_chosen_payment(
                 ),
                 _ => return Err("unexpected chosen-object payment outcome"),
             };
+            // CR 406.3, 701.20a: reserve aliases before binding reads.
+            // A sacrifice or return redirected to exile is still paid
+            // with the old permanent, never with its successor.
+            match (&event.proposed, &outcome) {
+                (_, CostOutcome::Revealed) => visible.push(id),
+                (
+                    ProposedEvent::Move {
+                        destination: Zone::Exile,
+                        ..
+                    },
+                    CostOutcome::Moved(movement),
+                ) if movement.destination == Zone::Exile => visible.push(movement.successor),
+                _ => {}
+            }
             let before = tap_facts
                 .iter()
                 .position(|facts| facts.object == id)
@@ -1094,19 +1109,14 @@ fn record_chosen_payment(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let revealed: Vec<_> = paid
-        .iter()
-        .filter(|p| p.outcome == CostOutcome::Revealed)
-        .map(|p| p.before.object)
-        .collect();
     txn.rules_mut()
         .stack
         .last_mut()
         .ok_or("missing chosen-cost activation")?
         .chosen_payment = paid;
-    // CR 701.20a: a cost-revealed card is revealed from announcement, so
-    // each seat that sees it gets now the alias publish keeps for it.
-    for object in revealed {
+    // The reveal must already be recorded for visible_to. Reserve in
+    // public order so an unordered cost cannot disclose selection order.
+    for object in actuals::unordered_visibility_order(txn, visible.into_iter()) {
         for seat in 0..4 {
             let viewer = PlayerId(seat);
             if txn
@@ -1119,6 +1129,31 @@ fn record_chosen_payment(
     }
     Ok(())
 }
+/// CR 601.2h: the announced return subjects, excluding a reserved source
+/// tap. A replacement may have changed any of the actual destinations.
+pub(super) fn returned_permanents(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<BTreeSet<ObjectId>, String> {
+    let mut returned = BTreeSet::new();
+    if !entry.chosen_payment.is_empty()
+        && txn
+            .invocation_chosen_cost(entry)?
+            .is_some_and(|cost| cost.action == ReturnToHand)
+    {
+        returned.extend(entry.chosen_payment.iter().filter_map(|paid| {
+            matches!(paid.outcome, CostOutcome::Moved(_)).then_some(paid.before.object)
+        }));
+    }
+    if txn
+        .stack_cost_terms(entry)
+        .is_some_and(|cost| cost.has_source_object_cost(ReturnToHand))
+    {
+        returned.insert(entry.source_id()?);
+    }
+    Ok(returned)
+}
+
 fn cost_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
     let rules = &txn.state.rules;
     rules.stack.iter().chain(rules.detached.values()).any(|e| {
@@ -1587,12 +1622,7 @@ impl PaidObject {
             Some(Some(CostRead::Stat(stat))) => Some(txn.stat_of(&self.before, stat)),
             _ => None,
         };
-        Ok(publish::BoundReads::payment(
-            txn,
-            object,
-            action == Sacrifice,
-            stat,
-        ))
+        Ok(publish::BoundReads::payment(txn, object, action, stat))
     }
 }
 

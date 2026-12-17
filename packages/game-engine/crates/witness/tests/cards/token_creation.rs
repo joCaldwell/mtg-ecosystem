@@ -388,14 +388,24 @@ fn ninjutsu_swaps_in_for_an_unblocked_attacker() {
             "zone 0=E; hand 0=1",
         ),
     ] {
-        run(
+        let mut g = run(
             &[card, NINJA_OF_THE_DEEP_HOURS],
             &format!("any; {attacker}; 0H Ninja of the Deep Hours; 0B Island*2; 0B Swamp"),
             &format!(
-                "{prepare} atk 0->1; blk -; act 1; pay 2,3; req; pickc 0; {redirect} req; chk stack=1; restore; settle; chk tap 1=y; to_choice; opt y; to PostcombatMain"
+                "{prepare} atk 0->1; blk -; act 1; pay 2,3; req; pickc 0; {redirect} req; chk stack=1; restore"
             ),
-            &format!("{result}; zone 1=B; life 1=38"),
+            result,
         );
+        let view = g.observe_seat(1).view;
+        let paid = view.stack[0].paid_costs.as_ref().unwrap();
+        let (_, name) = attacker.split_once(' ').unwrap();
+        assert_eq!(paid.returned[0].name.as_deref(), Some(name));
+        assert!(view.stack[0].bound.is_none());
+        exec(
+            &mut g,
+            "settle; chk tap 1=y; to_choice; opt y; to PostcombatMain",
+        );
+        check(&g, "zone 1=B; life 1=38");
     }
 }
 
