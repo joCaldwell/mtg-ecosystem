@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import type { PlayCard } from '@multiverse/game-ui';
 import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
-import { departedToken, faceOf, livePlayModel, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-play.ts';
+import { departedCard, departedToken, faceOf, livePlayModel, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
@@ -163,6 +163,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     return { id, player, looked, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
   },
     [shownReveal, snapshot.metadata, tokens, images]);
+  const departed = useCallback((handle: string) => departedCard(snapshot.trail.map((step) => step.observation.view), handle, printedCards(snapshot.metadata, tokens), images),
+    [snapshot.trail, snapshot.metadata, tokens, images]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
   const connected = interactive && snapshot.connection === 'ready';
@@ -203,7 +205,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
         gallery={gallery} onGalleryChange={(next) => { setGallery(next); saveGallery(account, next); }}
         checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} menuNote={menuNote} over={over} ended={ended} winner={winner}
-        beats={beats}
+        beats={beats} departed={departed}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={session.getSnapshot().connection === 'idle' ? [] : [
           ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const, { kind: 'separator', id: 'concede-rule' } as const] : []),

@@ -274,8 +274,9 @@ function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[]
   const acted = new Set(caused.flatMap((e) => (e.did?.what === 'keyword' ? e.did.cards!.flatMap((c) => (seen(c) ? [c.handle] : [])) : [])));
   const dead = caused.flatMap((e) => (e.did?.what === 'died' ? e.did.cards! : [])), struck = [...hurt].flatMap((to) => (typeof to === 'number' ? [] : [to]));
   const fatal = struck.length === hurt.size && struck.length <= dead.length && struck.every((o) => dead.some((d) => sameCard(d, o)));
-  // What a yes led to says it; only answers alone read in full.
-  const only = caused.every((e) => e.did?.what === 'accepted' || e.did?.what === 'declined');
+  // What an answer led its player to do says it, a yes or a no ("create 2 Servos"); only answers alone read in full.
+  // A card that moved tells nothing of who moved it.
+  const answer = (e: LogEntry) => e.did?.what === 'accepted' || e.did?.what === 'declined', only = caused.every(answer);
   const out: Phrase[] = [];
   // After another player's act the line's own player is named too: "you lost 1 life, Seat 1 gained 1 life".
   let other = false;
@@ -284,7 +285,8 @@ function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[]
     if (did?.what === 'accepted' && !only) continue;
     if (did?.what === 'damage' && fatal) continue;
     const kept = did?.what === 'life' ? group.filter((e) => !(leads && e.player !== by) && !(did.n! < 0 && hurt.has(e.player)))
-      : did?.what === 'counters' ? group.filter((e) => !e.did!.cards?.every((c) => seen(c) && acted.has(c.handle))) : group;
+      : did?.what === 'counters' ? group.filter((e) => !e.did!.cards?.every((c) => seen(c) && acted.has(c.handle)))
+      : did?.what === 'declined' ? group.filter((e) => !caused.slice(caused.indexOf(e)).some((next) => next.player === e.player && next.did && !answer(next) && !LEADS.has(next.did.what))) : group;
     if (!kept.length) continue;
     const said: Phrase[] = did?.what === 'damage' ? hitPhrases(hits, view, ' damage') : [phrase(kept, other ? null : by, view, !out.length)];
     const actor = typeof said[0]?.[0] === 'string' ? /^(you|Seat \d+|\d+ players) /.exec(said[0][0])?.[1] : undefined;
@@ -324,8 +326,8 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
     case 'milled': return acted((x, each) => [`milled ${plural(x, 'card')}${each}`], 'milled cards');
     case 'binned': return acted((x, each) => ['put ', card('card', x, each), ' into the graveyard'], 'put cards into the graveyard');
     case 'hand': return acted((x, each) => ['put ', x === 1 && !cards.length ? `a card${each}` : card('card', x, each), ' into hand'], 'put cards into hand');
-    case 'accepted': return acted(() => ['said yes'], 'said yes');
-    case 'declined': return acted(() => ['declined'], 'declined');
+    case 'accepted': case 'declined': return did.phrase && group.length === 1 ? [who(player), ...did.phrase]
+      : acted(() => [did.what === 'declined' ? 'declined' : 'said yes'], did.what === 'declined' ? 'declined' : 'said yes');
     case 'counters': {
       const got = (x: number, each: string) => `${did.n! > 0 ? 'got' : 'lost'} ${plural(x, `${did.counter} counter`)}${each}`;
       if (!did.cards) return acted((x, each) => [got(x, each)], got(Math.abs(n), ''));

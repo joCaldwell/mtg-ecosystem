@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
@@ -256,6 +256,13 @@ test('an offer or a choice of player shows what it does unless that repeats its 
 // ---- Priority stops and yields ----
 
 const FULL = STOP_PRESETS.full, STANDARD = STOP_PRESETS.standard, MINIMAL = STOP_PRESETS.minimal;
+
+test('only a creature with no object in the view is told apart as having left the battlefield', () => {
+  const request = (reason: string) => ({ reason: { reason }, player: 0, token: 'n', candidates: ['h-a', 'h-b'].map((object) => ({ candidate: 'object', object })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } }) as unknown as Decision;
+  const gone = (asked: Decision) => tablePick(asked, labels, null)!.options.filter((option) => hasLeft(asked, option, [{ handle: 'h-a' }])).map((option) => option.handle);
+  assert.deepEqual([gone(request('resolve_object_choice')), gone(request('resolve_card_choice'))], [['h-b'], []]);
+});
 
 test('modes count repeats and exclude entwine; a required cost starts locked in the draft', () => {
   const choice = (allowed: number[], min: number, max: number, repeat = false) => ({ role: { role: 'choice' as const }, subject: null, allowed, min, max, repeat });

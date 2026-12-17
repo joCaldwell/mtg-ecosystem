@@ -672,6 +672,15 @@ export function decisionImage(card: Pick<PlayCard, 'face'> | undefined, printed:
   return card ? card.face.image ?? null : printed?.image ?? null;
 }
 
+/** An object that has left every view, as the last of `views` to hold it
+ * showed it, its own player's face-down card by the face they could see. */
+export function departedCard(views: readonly View[], handle: string, printed: Printings, images: CardImages): PlayCard | undefined {
+  const object = views.findLast((view) => view.objects.some((o) => o.handle === handle))?.objects.find((o) => o.handle === handle);
+  if (!object) return undefined;
+  const { face, otherFace = null, hiddenFace } = facesOf(object, printed, images);
+  return { id: `left:${handle}`, face: hiddenFace ?? face, otherFace };
+}
+
 /** The table card that stands for an object on the stack: a spell's object
  * handle maps to its stack entry's card when the entry has its own handle,
  * so a decision naming the spell's object (an X announcement's source)

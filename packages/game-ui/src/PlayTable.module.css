@@ -323,7 +323,7 @@
   padding-block-end: 1.25rem;
   /* Room at the sides for the void's ends, so a bar as wide as the slot
      still keeps its first and last items clear of the rim. */
-  padding-inline: max(min(3rem, 5%), 1rem);
+  padding-inline: 1rem;
   position: relative;
   z-index: 9;
 }
