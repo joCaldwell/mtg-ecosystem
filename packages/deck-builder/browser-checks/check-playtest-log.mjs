@@ -194,13 +194,24 @@ assert.equal(follow.stuck, 0, 'header stuck');
 // Every line is a whole number of 24px lines; chips sit inside them.
 const lines = await feed.evaluate((el) => [...el.querySelectorAll('li')].filter((li) => li.offsetParent).map((li) => ({
   h: li.getBoundingClientRect().height, chips: [...li.querySelectorAll('img')].map((img) => img.parentElement.getBoundingClientRect().height),
-  left: Math.round(li.getBoundingClientRect().left + parseFloat(getComputedStyle(li).paddingLeft)), text: li.textContent,
+  left: Math.round(li.getBoundingClientRect().left + parseFloat(getComputedStyle(li.querySelector(':scope > button') ?? li).paddingLeft)), text: li.textContent,
 })));
 assert.ok(lines.length > 20);
 for (const line of lines) {
   assert.equal(line.h % 24, 0, `${line.text}: ${line.h}px`);
   for (const chip of line.chips) assert.ok(chip <= 20, `${line.text}: chip ${chip}px`);
 }
+// A line of several cards opens to them on the same 24px rhythm, and closes again.
+const cardsId = await feed.locator('li > button[aria-expanded="false"]').last().getAttribute('aria-controls');
+const several = feed.locator(`[aria-controls="${cardsId}"]`), cards = feed.locator(`[id="${cardsId}"]`);
+assert.equal(await cards.isVisible(), false);
+await several.focus();
+await page.keyboard.press('Enter');
+assert.equal(await cards.isVisible(), true);
+assert.equal(await cards.evaluate((el) => el.querySelector('li').getBoundingClientRect().height % 24), 0);
+await shoot('log-line-open');
+await page.keyboard.press('Space');
+assert.equal(await cards.isVisible(), false);
 assert.equal(new Set(lines.map((l) => l.left)).size, 1, 'lines share the header text edge');
 assert.equal(new Set(lines.map((l) => l.left)).values().next().value, rows[0].label, 'and the label column');
 // Grouping is display only: one line for nine draws, an opponent's run named once.
