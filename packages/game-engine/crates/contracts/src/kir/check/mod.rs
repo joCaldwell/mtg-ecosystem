@@ -3429,9 +3429,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     (Domain::Players { .. }, _) => {
                         // CR 608.2d: a single chosen opponent makes one
                         // decision. No action is distributed across players.
-                        distributable = self.chosen_opponent == Some(*var)
-                            && (body.pile_partition().is_some() || body.pile_pair().is_some());
-                        self.nested(body, true)
+                        let chosen = self.chosen_opponent == Some(*var);
+                        let creates = chosen && body.creates_chosen_recipes();
+                        distributable = creates
+                            || chosen
+                                && (body.pile_partition().is_some() || body.pile_pair().is_some());
+                        self.nested_with(body, true, !creates)
                     }
                     // CR 120.3, 608.2f, 608.2h: every member deals its damage,
                     // or is copied, in the one simultaneous event; a copied

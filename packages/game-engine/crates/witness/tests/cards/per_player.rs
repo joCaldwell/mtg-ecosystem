@@ -192,7 +192,7 @@ fn you_and_each_chosen_opponent_create_tokens() {
     run(
         &[SYLVAN_OFFERING],
         "any; 0H Sylvan Offering; 0B Forest*3; libs Forest*8",
-        "play 0 x=2 pay=1,2,3 prio; to_choice; pickp 2; to_choice; pickp 3; settle; recover",
+        "play 0 x=2 pay=1,2,3 prio; to_choice; recover; pickp 2; to_choice; pickp 3; settle; recover",
         "tok 0=3; tok 1=0; tok 2=1; tok 3=2; pt T0=2/2",
     );
 }

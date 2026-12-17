@@ -562,7 +562,7 @@ impl Walk<'_, '_> {
                 let result = if !in_control && node.distributes_selection() {
                     self.node(body, false)
                 } else {
-                    self.nested(body, true)
+                    self.nested_with(body, true, !node.creates_for_chosen_opponent())
                 };
                 self.chosen_opponent = outer;
                 self.bound.pop();
@@ -667,6 +667,59 @@ impl Node {
             && *minimum == Amount::fixed(1)
             && minimum == maximum)
             .then_some((*member, body))
+    }
+
+    /// CR 608.2d, 104.2a: a choice of exactly one opponent performs its body
+    /// once, and that body only creates tokens from recipes the choice
+    /// doesn't change ([`Self::creates_chosen_recipes`]), so each creation
+    /// has one durable address ([`Self::performed_once_at`]).
+    pub(in crate::kir) fn creates_for_chosen_opponent(&self) -> bool {
+        self.chosen_opponent_action()
+            .is_some_and(|(_, action)| action.creates_chosen_recipes())
+    }
+
+    /// CR 111.1, 608.2h: one token creation, or a sequence of only those,
+    /// whose counts and characteristics read nothing but printed numbers and
+    /// the announced X (CR 107.3). A player bound around it is read only as
+    /// who creates the tokens. The fields are listed in full, so a new one
+    /// that could read that player must be considered here.
+    pub(super) fn creates_chosen_recipes(&self) -> bool {
+        let unbound = |amount: &Amount| amount.as_fixed().is_some() || amount.is_announced_x();
+        let recipe = |part: &TokenPart| {
+            let TokenPart { count, token } = part;
+            let TokenSpec::Recipe(TokenRecipe {
+                name: _,
+                legendary: _,
+                snow: _,
+                kind: _,
+                additional_types: _,
+                subtypes: _,
+                all_creature_types: _,
+                colors: _,
+                power,
+                toughness,
+                abilities: _,
+            }) = token
+            else {
+                return false;
+            };
+            unbound(count) && [power, toughness].into_iter().flatten().all(unbound)
+        };
+        match self {
+            Node::Do(Verb::CreateTokens {
+                controller: _,
+                parts,
+                tapped: _,
+                attacking: None,
+            }) => parts.iter().all(recipe),
+            Node::Seq(steps) => {
+                !steps.is_empty()
+                    && steps
+                        .iter()
+                        .all(|step| matches!(step, Node::Do(_)) && step.creates_chosen_recipes())
+            }
+            _ => false,
+        }
     }
 
     /// The pool to be divided, including when its separator is a chosen opponent.
