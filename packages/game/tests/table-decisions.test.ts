@@ -222,6 +222,8 @@ test('an offer or a choice of player shows what it does unless that repeats its 
   assert.equal(offerNote(offer(['accept', 'decline']), { prompt, detail }), detail);
   assert.equal(offerNote(offer(['accept', 'decline']), { prompt: 'Draw a card?', detail: 'Draw a card.' }), null);
   assert.equal(offerNote(offer(['decline']), { prompt, detail }), null);
+  const cast = { candidates: [...offer(['decline']).candidates, { candidate: 'action', action: { action: 'cast', card: 'c' } }] } as unknown as Decision;
+  assert.equal(offerNote(cast, { prompt: 'Cast this card?', detail: 'Cast Beckett Mariner, Impetuous Ensign?' }), 'Cast Beckett Mariner, Impetuous Ensign?');
   const seats = { candidates: [{ candidate: 'player', player: 1 }] } as unknown as Decision, text = 'Choose an opponent. You and that player each draw a card.';
   assert.deepEqual(['Choose an opponent', 'Choose a target'].map((prompt) => offerNote(seats, { prompt, instruction: { source_block: 0, text } })), ['You and that player each draw a card.', null]);
   assert.deepEqual([saysName(prompt, "Agent's Toolkit"), saysName('Choose an option', 'Opt')], [true, false]);

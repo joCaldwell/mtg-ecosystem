@@ -393,6 +393,17 @@ impl BoundCostTerm {
         )
     }
 
+    /// The same proposals identify the chosen term at settlement and in its receipt.
+    fn chosen_events<'a>(
+        &'a self,
+        txn: &'a RulesTxn,
+        action: ChosenCostAction,
+    ) -> impl Iterator<Item = Result<ProposedEvent, String>> + 'a {
+        self.selected.iter().map(move |&object| {
+            object_cost_event(txn, self.player, object, action, Some(self.source))
+        })
+    }
+
     fn group(&self, txn: &RulesTxn) -> Result<EventGroup, String> {
         let player = self.player;
         let source = self.source;
@@ -406,9 +417,7 @@ impl BoundCostTerm {
             } => {
                 return Ok(EventGroup::Simultaneous {
                     occurrences: self
-                        .selected
-                        .iter()
-                        .map(|&o| object_cost_event(txn, player, o, cost.action, Some(source)))
+                        .chosen_events(txn, cost.action)
                         .collect::<Result<_, _>>()?,
                 });
             }
@@ -1031,7 +1040,7 @@ fn complete_stack_payment(
     });
     let before = (!convokers.is_empty() || departures).then(|| txn.pre_event());
     let occurrences = payment.settle(txn, order)?;
-    if let Some(before) = before {
+    if let Some(before) = &before {
         let mut receipt = StackPaymentReceipt::default();
         for paid in &occurrences {
             let (object, rows) = match paid.proposed {
@@ -1091,7 +1100,7 @@ fn complete_stack_payment(
             .ok_or("missing counter removal announcement")?
             .paid = Some(fact.clone());
     }
-    if let Some((chosen, _)) = chosen {
+    if let Some((chosen, cost)) = chosen {
         let mut receipts = vec![];
         if payment.terms.iter().any(|t| t.term == CostTerm::TapSource) {
             let source = stack.source_id()?;
@@ -1104,20 +1113,16 @@ fn complete_stack_payment(
                     .cloned(),
             );
         }
-        for subject in &chosen.selected {
-            receipts.extend(
-                occurrences
-                    .iter()
-                    .filter(|o| match o.proposed {
-                        ProposedEvent::Tap { object }
-                        | ProposedEvent::Sacrifice { object, .. }
-                        | ProposedEvent::DiscardCard { object, .. }
-                        | ProposedEvent::Move { object, .. } => object == *subject,
-                        ProposedEvent::RevealFound { ref objects, .. } => objects == &[*subject],
-                        _ => false,
-                    })
-                    .cloned(),
-            );
+        // CR 601.2h, 602.2b: a source or convoke tap may name the same
+        // permanent as a later sacrifice or return. Match the proposal,
+        // not the destination after replacement.
+        for proposed in chosen.chosen_events(before.as_deref().unwrap_or(txn), cost.action) {
+            let proposed = proposed?;
+            let paid = occurrences
+                .iter()
+                .find(|o| o.proposed == proposed)
+                .ok_or("missing chosen-object payment occurrence")?;
+            receipts.push(paid.clone());
         }
         txn.record_chosen_payment(receipts, tap_facts, &attacks)?;
     }

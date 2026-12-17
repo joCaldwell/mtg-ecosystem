@@ -348,6 +348,7 @@ type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 struct ObjectCore {
     faces: Option<VisibleFaces>,
     keywords: Vec<KeywordAbility>,
+    protection_qualities: Vec<mtg_contracts::kir::Pred>,
     keyword_changes: Option<mtg_view::VisibleKeywordChanges>,
     granted: Vec<(
         ability_layers::GrantKey,
@@ -2019,6 +2020,7 @@ fn project_or_reuse_stored_object(
             .all(|(a, b)| a.kind == b.kind && a.count == b.count)
         && row.mana_ability_used == core.mana_ability_used
         && row.keywords == core.keywords
+        && row.protection_qualities == core.protection_qualities
         && row.keyword_changes == core.keyword_changes
         && row.statics == core.statics
         && row.restrictions == core.restrictions
@@ -2159,6 +2161,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             mana_ability_used: None,
             token: None,
             keywords: vec![],
+            protection_qualities: vec![],
             keyword_changes: None,
             granted_abilities: vec![],
             statics: vec![],
@@ -2213,6 +2216,7 @@ fn project_visible_object<H: Clone + Ord, E>(
     let ObjectCore {
         faces,
         keywords,
+        protection_qualities,
         keyword_changes,
         granted,
         statics,
@@ -2271,6 +2275,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         attached_player: object.attached_to.and_then(AttachmentHost::player),
         attachments,
         keywords,
+        protection_qualities,
         keyword_changes,
         granted_abilities: offered
             .into_iter()
@@ -2427,16 +2432,25 @@ fn object_core(
     };
     // CR 708.2a, 707.9a: both reads use the face-down values or the
     // copied face with its exceptions, even for a viewer who knows the card.
-    let (keywords, keyword_changes) = if object.zone == Zone::Battlefield {
-        let current = txn.current_keywords_with_sources(object.id, static_sources)?;
+    let (keywords, protection_qualities, keyword_changes) = if object.zone == Zone::Battlefield {
+        let held = attachments::current_abilities(txn, object.id, static_sources)?;
+        let current = held.keywords;
         let copiable = txn.copiable_keywords(object.id)?;
         let gained = keyword_difference(&current, &copiable);
         let lost = keyword_difference(&copiable, &current);
         let changes = (!gained.is_empty() || !lost.is_empty())
             .then_some(mtg_view::VisibleKeywordChanges { gained, lost });
-        (current, changes)
+        (
+            current,
+            if object.face_down.is_some() {
+                vec![]
+            } else {
+                held.qualities
+            },
+            changes,
+        )
     } else {
-        (vec![], None)
+        (vec![], vec![], None)
     };
     Ok(ObjectCore {
         copy_exceptions,
@@ -2447,6 +2461,7 @@ fn object_core(
             .collect(),
         faces: txn.visible_faces(object)?,
         keywords,
+        protection_qualities,
         keyword_changes,
         restrictions: if object.present_on_battlefield() {
             let current: Vec<_> = txn
@@ -3059,6 +3074,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         mana_ability_used: _,
         attached_player: _,
         keywords: _,
+        protection_qualities: _,
         keyword_changes: _,
         statics: _,
         gained_abilities: _,

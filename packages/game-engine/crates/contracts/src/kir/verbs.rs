@@ -579,6 +579,8 @@ pub enum Change {
     /// separate quality per colour. A chosen colour is named as the effect
     /// is applied and saved with it (CR 608.2d, 105.4).
     ColorProtection { colors: ColorsValue },
+    /// CR 702.16a,g: protection from fixed characteristic predicates.
+    QualityProtection { qualities: Vec<Pred> },
     /// Layer 6 (CR 113.10b): every instance of each listed keyword the
     /// recipient has when the change applies.
     RemoveKeywords { keywords: Vec<KeywordAbility> },
@@ -782,8 +784,12 @@ impl Change {
         }
     }
 
-    /// CR 613.1f: a keyword grant, fixed or a colour's protection. Every
-    /// site that reads grant semantics asks this, never a variant.
+    /// CR 613.1f: unquoted grants precede any quoted abilities.
+    pub fn grants_unquoted(&self) -> bool {
+        self.grants_keywords() || matches!(self, Self::QualityProtection { .. })
+    }
+
+    /// Grants representable by KeywordAbility only.
     pub fn grants_keywords(&self) -> bool {
         matches!(
             self,
@@ -817,6 +823,7 @@ impl Change {
             Self::SetPowerToughness { .. } => Layer::PowerToughnessSet,
             Self::AddKeywords { .. }
             | Self::ColorProtection { .. }
+            | Self::QualityProtection { .. }
             | Self::RemoveKeywords { .. }
             | Self::RemoveAllAbilities { .. }
             | Self::ForbidKeywords { .. }
@@ -900,7 +907,7 @@ impl Verb {
         match self {
             Self::Continuous { what, changes, .. } => match changes.as_slice() {
                 [change]
-                    if change.grants_keywords()
+                    if change.grants_unquoted()
                         || matches!(
                             change,
                             Change::PowerToughness { .. } | Change::SwitchPowerToughness
@@ -1130,7 +1137,7 @@ impl ContinuousKind {
 
     /// CR 113.10a, 613.1f: keywords first, if any, then quoted abilities.
     pub fn grants(changes: &[Change]) -> bool {
-        let keywords = changes.iter().take_while(|c| c.grants_keywords()).count();
+        let keywords = changes.iter().take_while(|c| c.grants_unquoted()).count();
         let quotes = &changes[keywords..];
         !changes.is_empty()
             && quotes
@@ -1204,7 +1211,7 @@ impl ContinuousKind {
                     }
                 }
             )
-            && matches!(changes, [change] if change.grants_keywords())
+            && matches!(changes, [change] if change.grants_unquoted())
         {
             return None;
         }

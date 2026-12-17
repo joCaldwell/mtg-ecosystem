@@ -181,10 +181,15 @@ fn historical_chosen_colors(txn: &RulesTxn, colors: &[mtg_contracts::Color]) -> 
 }
 
 fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
-    // CR 611.2c: a granted keyword can also come from a nested step,
+    historical_grant(txn, |change| {
+        change.grants_keywords() && change.possible_keywords().contains(&keyword)
+    })
+}
+
+fn historical_grant(txn: &RulesTxn, grants: impl Fn(&Change) -> bool + Copy) -> bool {
+    // CR 611.2c: a grant can also come from a nested step,
     // including a grant on a player action's creation result.
-    let grants =
-        |change: &Change| change.grants_keywords() && change.possible_keywords().contains(&keyword);
+
     txn.static_change_vocabulary().any(grants)
         || catalog_programs(txn).flat_map(|p| &p.instructions).any(
             |Instruction::Kernel { node, .. }| {
@@ -567,6 +572,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             || (applications > existing_limit && tx.applications.iter().filter(|a|
                 !matches!(a.effect, EffectKey::IntrinsicProtectionFromEverything { .. }
                     | EffectKey::IntrinsicProtectionFromColor { .. }
+                    | EffectKey::IntrinsicProtectionFromQuality { .. }
                     | EffectKey::ShieldCounter { .. }
                     | EffectKey::StaticAbility { .. })
             ).count() > existing_limit)
@@ -704,6 +710,13 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         d.recipient = *recipient;
         d.amount = before.clone();
         let mut redirected = None;
+        if a.qualification
+            .as_ref()
+            .is_some_and(|q| q.quality.is_some())
+            != matches!(a.effect, EffectKey::IntrinsicProtectionFromQuality { .. })
+        {
+            return Err("inconsistent damage protection qualification".into());
+        }
         let (after, prevented) = match &a.effect {
             EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
             EffectKey::IntrinsicProtectionFromEverything { source } => {
@@ -738,6 +751,37 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         .contains(&KeywordAbility::ProtectionFromEverything)
                 {
                     return Err("invalid intrinsic prevention prefix".into());
+                }
+                (Quantity::zero(), a.before.clone())
+            }
+            EffectKey::IntrinsicProtectionFromQuality { source } => {
+                let qualification = a
+                    .qualification
+                    .as_deref()
+                    .ok_or("missing protection facts")?;
+                let quality = qualification
+                    .quality
+                    .as_ref()
+                    .ok_or("missing protection quality")?;
+                let protector = &qualification.effect_source;
+                txn.validate_fact_identity(protector)?;
+                txn.validate_source_appearance(&d, &qualification.damage_source)?;
+                // Like historical keyword grants, the game's vocabulary proves the
+                // quality was possible, not that it was still held at that moment.
+                if !kept_protector(txn, &d, *source, protector)
+                    || !Pred::valid_protection(std::slice::from_ref(quality))
+                    || quality.matches_characteristics(&qualification.damage_source.characteristics)
+                        != Some(true)
+                    || !(txn
+                        .fact_definition(protector)?
+                        .protection_qualities
+                        .contains(quality)
+                        || historical_grant(
+                            txn,
+                            |c| matches!(c, Change::QualityProtection { qualities } if qualities.contains(quality)),
+                        ))
+                {
+                    return Err("invalid quality prevention prefix".into());
                 }
                 (Quantity::zero(), a.before.clone())
             }

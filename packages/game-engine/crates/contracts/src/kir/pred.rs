@@ -190,7 +190,45 @@ pub(super) fn counter_test_valid(kind: Option<&CounterKind>, value: &Quantity) -
     !value.is_negative() && kind.is_none_or(CounterKind::admitted)
 }
 
+const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 impl Atom {
+    /// CR 105.2a: exactly one of the five colors.
+    pub fn monocolored() -> Self {
+        Atom::AnyOf {
+            alternatives: COLORS
+                .map(|only| {
+                    Pred(
+                        COLORS
+                            .map(|color| {
+                                if color == only {
+                                    Atom::Color { color }
+                                } else {
+                                    Atom::NotColor { color }
+                                }
+                            })
+                            .into(),
+                    )
+                })
+                .into(),
+        }
+    }
+    /// CR 105.2b: at least one pair of distinct colors.
+    pub fn multicolored() -> Atom {
+        let alternatives = COLORS
+            .iter()
+            .enumerate()
+            .flat_map(|(index, &first)| {
+                COLORS[index + 1..].iter().map(move |&second| {
+                    Pred(vec![
+                        Atom::Color { color: first },
+                        Atom::Color { color: second },
+                    ])
+                })
+            })
+            .collect();
+        Atom::AnyOf { alternatives }
+    }
+
     /// An attacking test no object reader answers
     /// ([`AttackDefenderTest::filter_readable`]); every admission rejects it.
     pub fn unreadable_attack(&self) -> bool {
@@ -287,6 +325,65 @@ impl Atom {
 pub struct Pred(pub Vec<Atom>);
 
 impl Pred {
+    /// CR 702.16a: the quality as printed and shown in prevention choices.
+    pub fn protection_name(&self) -> Option<String> {
+        let mut words = vec![];
+        let mut atoms = self.0.as_slice();
+        if let [Atom::Type { kind }, rest @ ..] = atoms {
+            let noun = match kind {
+                CardKind::Land => "lands",
+                CardKind::Creature => "creatures",
+                CardKind::Instant => "instants",
+                CardKind::Sorcery => "sorceries",
+                CardKind::Enchantment => "enchantments",
+                CardKind::Artifact => "artifacts",
+                CardKind::Planeswalker => "planeswalkers",
+                CardKind::Kindred => "kindreds",
+            };
+            words.push(noun.to_owned());
+            atoms = rest;
+        }
+        for atom in atoms.iter().rev() {
+            words.push(match atom {
+                Atom::Legendary => "legendary".into(),
+                Atom::Basic => "basic".into(),
+                Atom::Subtype { subtype } if words.is_empty() => match subtype.as_str() {
+                    "Elf" => "Elves".into(),
+                    "Dwarf" => "Dwarves".into(),
+                    "Plains" | "Fish" | "Sheep" => subtype.clone(),
+                    _ => format!("{subtype}s"),
+                },
+                Atom::Subtype { subtype } => subtype.clone(),
+                Atom::NotSubtype { subtype } if !words.is_empty() => format!("non-{subtype}"),
+                Atom::AnyOf { .. } if *atom == Atom::multicolored() => "multicolored".into(),
+                Atom::AnyOf { .. } if *atom == Atom::monocolored() => "monocolored".into(),
+                _ => return None,
+            });
+        }
+        words.reverse();
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+
+    /// CR 702.16a,g: fixed characteristic qualities. A lone color has
+    /// its own keyword. Even inside an alternative, X is outside this surface.
+    pub fn valid_protection(qualities: &[Self]) -> bool {
+        fn fixed(pred: &Pred) -> bool {
+            !pred.is_empty()
+                && pred.0.iter().all(|atom| match atom {
+                    Atom::ManaCostX {} => false,
+                    Atom::AnyOf { alternatives } => alternatives.iter().all(fixed),
+                    _ => true,
+                })
+        }
+        !qualities.is_empty()
+            && qualities.iter().enumerate().all(|(i, q)| {
+                q.characteristics_only()
+                    && fixed(q)
+                    && !matches!(q.0.as_slice(), [Atom::Color { .. }])
+                    && !qualities[..i].contains(q)
+            })
+    }
+
     /// True when the predicate has no atoms and admits every object.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()

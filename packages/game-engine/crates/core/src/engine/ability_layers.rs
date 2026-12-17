@@ -244,6 +244,7 @@ pub(in crate::engine) struct Removal<'a> {
 /// One layer-6 change to an object's abilities (CR 613.1f).
 pub(in crate::engine) enum AbilityRow<'a> {
     Grant(&'a [KeywordAbility]),
+    Qualities(&'a [mtg_contracts::kir::Pred]),
     Remove(&'a [KeywordAbility]),
     RemoveAll,
     /// A quoted ability and its grant (CR 113.10a).
@@ -1391,6 +1392,9 @@ fn ability_rows<'a>(
                     rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
                 }
                 // CR 702.16a: a static names its colours (`kir::statics`).
+                Change::QualityProtection { qualities } => {
+                    rows.push(((timestamp, 0, rank | 1), AbilityRow::Qualities(qualities)))
+                }
                 Change::ColorProtection { colors } => {
                     for color in colors.listed().ok_or("static chosen colour protection")? {
                         let keyword =
@@ -1447,6 +1451,9 @@ fn ability_rows<'a>(
     for (effect, index, change) in txn.resolved_effect_changes(object) {
         let order = (effect.timestamp, 1, 0);
         match change {
+            ResolvedChange::QualityProtection { qualities } => {
+                rows.push((order, AbilityRow::Qualities(qualities)))
+            }
             ResolvedChange::AddKeywords { keywords } => {
                 rows.push((order, AbilityRow::Grant(keywords)))
             }

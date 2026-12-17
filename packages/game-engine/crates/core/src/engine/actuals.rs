@@ -1883,6 +1883,7 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
                     &chars.power,
                     &chars.toughness,
                     &definition.keywords,
+                    &definition.protection_qualities,
                 )
             });
             let key = (

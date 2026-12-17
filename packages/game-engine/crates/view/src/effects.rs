@@ -29,6 +29,8 @@ pub enum ResolvedChange {
     SwitchPowerToughness,
     /// Layer 6.
     AddKeywords { keywords: Vec<KeywordAbility> },
+    /// CR 702.16a,g: independent protection abilities.
+    QualityProtection { qualities: Vec<Pred> },
     /// Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.
     RemoveKeywords { keywords: Vec<KeywordAbility> },
     /// Layer 6 (CR 113.11): the object loses these keywords and cannot gain them.
@@ -121,6 +123,7 @@ pub enum DamageEffectKind {
     RedirectDamage,
     ProtectionFromEverything,
     ProtectionFromColor,
+    ProtectionFromQuality,
     /// CR 122.1c: a shield counter's prevention effect.
     ShieldCounter,
 }

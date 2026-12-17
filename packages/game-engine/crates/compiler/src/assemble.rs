@@ -121,6 +121,7 @@ pub(crate) fn shell(
         triggered: vec![],
         static_abilities: vec![],
         keywords: vec![],
+        protection_qualities: vec![],
         capabilities: BTreeSet::new(),
         provenance: SourceProvenance {
             printing_id: card.source.id.clone(),

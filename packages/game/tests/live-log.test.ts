@@ -152,14 +152,14 @@ test('a land played from the graveyard reads as a land play from there', () => {
   const both = read(view({ objects: [card('g2', 'land', yard()), card('h2', 'land', hand())] }), view({ lands: 1, objects: [card('b2', 'land', field), card('b3', 'land', field)] }));
   assert.deepEqual(lines(both).sort(), ['You: Played [Plain Land]', 'You: Put [Plain Land] onto the battlefield from the graveyard']);
 });
-test('core\'s phasing reads where it happened: out before the spell resolves, in under the new turn', () => {
-  const bear = (extra = {}) => card('b1', 'bear', field, 1, extra), zap = card('g3', 'bolt', yard());
+test('core\'s phasing reads where it happened: out before the spell resolves, in under the new turn, as is an upkeep trigger', () => {
+  const bear = (extra = {}) => card('b1', 'bear', field, 1, extra), zap = card('g3', 'bolt', yard()), triggered = { ability: { origin: 'intrinsic' as const, index: 0 }, handle: 't', oracle_id: 'alpha', source: null };
   const [a, b, c] = steps(view({ objects: [bear(), card('s3', 'bolt', stack)], stack: [spell('s3', 0, { handle: 'k3' })] }),
-    view({ objects: [bear({ phased_out: true }), zap] }), view({ turn: 4, step: 'upkeep', objects: [bear(), zap] }));
+    view({ objects: [bear({ phased_out: true }), zap] }), view({ turn: 4, step: 'upkeep', objects: [bear(), zap], stack: [spell('', 0, { spell: null, handle: 't', triggered })] }));
   const log = observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'phased_out', objects: ['b1'] }, { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }] },
-    { ...c!, events: [{ kind: 'phased_in', objects: ['b1'] }] }]);
-  assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out', 'You: [Zap] resolved', 'Seat 2: [Bear] phased in']);
-  assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4]);
+    { ...c!, events: [{ kind: 'phased_in', objects: ['b1'] }, { kind: 'pushed', handle: 't', controller: 0, triggered }] }]);
+  assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out', 'You: [Zap] resolved', 'Seat 2: [Bear] phased in', 'You: [Alpha] triggered']);
+  assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4]);
 });
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
   const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }] });
@@ -366,6 +366,14 @@ test('one resolution reads its replaced exiles as one line, its permanent and pl
     { kind: 'departed', handle: 'k', outcome: { result: 'resolved' }, destination: yard() }] }]);
   assert.deepEqual(lines(log), ['Seat 2: [Bear] ×2, [Alpha] were exiled instead of going to the graveyard ([Relic])', 'You: Put [Relic] onto the battlefield',
     'You: [Bravo] got 2 +1/+1 counters', 'You: Chose Khans for [Relic]', 'You: Got 3 energy counters', 'You: [Zap] resolved']);
+});
+test('a resolution that gives counters twice sums what each card and player got in all', () => {
+  const objects = [card('b1', 'bear', field, 1), card('e1', 'elf', field, 1)], stacked = { objects: [...objects, card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k' })] };
+  const got = (holder: object): Event => ({ kind: 'counters_changed', counter: { counter: 'named', name: 'poison' }, holder, previous: '0', current: '1' }) as Event;
+  const on = (object: string) => got({ entity: 'object', object }), seat2 = got({ entity: 'player', player: 1 });
+  const [a, b, c] = steps(view(stacked), view(stacked), view({ objects: [...objects, card('g', 'bolt', yard())] }));
+  assert.equal(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), on('b1'), on('e1'), seat2] }, { ...c!, events: [by('resolution'), on('b1'), seat2, ended()] }]))[0],
+    'You: [Zap] resolved · 2 creatures got 3 poison counters, Seat 2 got 2 poison counters');
 });
 test('attacks, blocks, life and dice', () => {
   const objects = [card('x', 'alpha', field), card('y', 'bravo', field), card('z', 'bear', field, 1)];

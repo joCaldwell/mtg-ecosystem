@@ -1,6 +1,7 @@
 /* An effect in the side panel: its line, lit when the table lights it. The
    highlight reaches 4px past the text, inside the open group's tile. */
 .effect {
+  --game-mana-size: 1em;
   display: block;
   inline-size: calc(100% + 8px);
   margin-inline: -4px;
@@ -70,6 +71,7 @@
   vertical-align: .0625rem;
 }
 .line {
+  --game-mana-size: 1em;
   display: grid;
   grid-template-columns: 1.75rem minmax(0, 1fr);
   gap: .5rem;
@@ -107,6 +109,7 @@
 .markCount { font: 700 .625rem/1 var(--game-sans); font-variant-numeric: tabular-nums; }
 .mark:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 1px; }
 .tip {
+  --game-mana-size: 1em;
   inline-size: max-content;
   max-inline-size: 15rem;
   padding: .5rem .625rem;

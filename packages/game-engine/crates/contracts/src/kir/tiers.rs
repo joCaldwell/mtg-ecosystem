@@ -209,6 +209,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::BasicLandwalkV1
         | C::EvasionKeywordsV1
         | C::FixedColorProtectionV1
+        | C::QualityProtectionV1
         | C::CastHistoryV1
         | C::CastManaValueSweepV1
         | C::CastTriggerV1

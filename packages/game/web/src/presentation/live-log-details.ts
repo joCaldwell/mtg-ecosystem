@@ -244,7 +244,7 @@ const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted', 'ac
 function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[] {
   const groups = new Map<string, LogEntry[]>();
   for (const e of caused) {
-    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.words ? shape(e.did.words) : e.key}` : e.did.what;
+    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what;
     groups.set(key, [...groups.get(key) ?? [], e]);
   }
   const rank = ([first]: LogEntry[]) => (!first!.did ? 1 : LEADS.has(first!.did.what) ? 0 : LAST.has(first!.did.what) ? 2 : 1);
@@ -261,8 +261,9 @@ function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[]
   for (const group of ordered) {
     const did = group[0]!.did;
     if (did?.what === 'accepted' && !only) continue;
-    if ((did?.what === 'damage' && fatal) || (did?.what === 'counters' && group.every((e) => e.did!.cards?.every((c) => seen(c) && acted.has(c.handle))))) continue;
-    const kept = did?.what === 'life' ? group.filter((e) => !(leads && e.player !== by) && !(did.n! < 0 && hurt.has(e.player))) : group;
+    if (did?.what === 'damage' && fatal) continue;
+    const kept = did?.what === 'life' ? group.filter((e) => !(leads && e.player !== by) && !(did.n! < 0 && hurt.has(e.player)))
+      : did?.what === 'counters' ? group.filter((e) => !e.did!.cards?.every((c) => seen(c) && acted.has(c.handle))) : group;
     if (kept.length) out.push(...(did?.what === 'damage' ? hitPhrases(hits, view, ' damage') : [phrase(kept, by, view, !out.length)]));
   }
   return phrases(out);
@@ -300,10 +301,23 @@ function phrase(group: readonly LogEntry[], by: number, view: View, first: boole
     case 'hand': return acted((x, each) => ['put ', x === 1 && !cards.length ? `a card${each}` : card('card', x, each), ' into hand'], 'put cards into hand');
     case 'accepted': return acted(() => ['said yes'], 'said yes');
     case 'declined': return acted(() => ['declined'], 'declined');
+    case 'counters': {
+      const got = (x: number, each: string) => `${did.n! > 0 ? 'got' : 'lost'} ${plural(x, `${did.counter} counter`)}${each}`;
+      if (!did.cards) return acted((x, each) => [got(x, each)], got(Math.abs(n), ''));
+      // A card that got some twice (proliferate twice) counts once, with all it got.
+      const on = new Map<string, { readonly card: Card; n: number }>();
+      for (const { did: d } of group) for (const c of d!.cards!) {
+        const key = seen(c) ? c.handle : c.oracle_id, at = on.get(key) ?? { card: c, n: 0 };
+        on.set(key, { ...at, n: at.n + Math.abs(d!.n!) / d!.cards!.length });
+      }
+      const each = [...on.values()], same = each.every((o) => o.n === each[0]!.n);
+      if (each.length === 1) return [cardPart(each[0]!.card), ` ${got(each[0]!.n, '')}`];
+      return [`${plural(each.length, noun(cards, 'permanent'))} ${same ? got(each[0]!.n, ' each') : got(Math.abs(n), '')}`];
+    }
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
     case 'keyword': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;
     case 'revealed': case 'piles': return did.phrase ? [who(player), ...did.phrase] : own();
-    default: return did.words ? [cards.length === 1 ? cardPart(cards[0]!) : plural(cards.length, did.what === 'died' ? 'creature' : noun(cards, 'permanent')), ...led(did.words, cards.length, did.what === 'counters').slice(0, 1)] : own();
+    default: return did.words ? [cards.length === 1 ? cardPart(cards[0]!) : plural(cards.length, did.what === 'died' ? 'creature' : noun(cards, 'permanent')), ...led(did.words, cards.length, false).slice(0, 1)] : own();
   }
 }
 

@@ -7891,6 +7891,7 @@
               "basic_landwalk_v1",
               "evasion_keywords_v1",
               "fixed_color_protection_v1",
+              "quality_protection_v1",
               "cast_history_v1",
               "cast_mana_value_sweep_v1",
               "cast_trigger_v1",
@@ -8434,6 +8435,27 @@
             "required": [
               "change",
               "colors"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.16a,g: protection from fixed characteristic predicates.",
+            "properties": {
+              "change": {
+                "const": "quality_protection",
+                "type": "string"
+              },
+              "qualities": {
+                "items": {
+                  "$ref": "#/definitions/Pred"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "qualities"
             ],
             "type": "object"
           },
@@ -11272,6 +11294,13 @@
           },
           "oracle_id": {
             "type": "string"
+          },
+          "protection_qualities": {
+            "description": "CR 702.16a,g: one predicate per non-color protection ability.",
+            "items": {
+              "$ref": "#/definitions/Pred"
+            },
+            "type": "array"
           },
           "provenance": {
             "$ref": "#/definitions/SourceProvenance"
@@ -28594,6 +28623,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.16a,g: protection from fixed characteristic predicates.",
+            "properties": {
+              "change": {
+                "const": "quality_protection",
+                "type": "string"
+              },
+              "qualities": {
+                "items": {
+                  "$ref": "#/definitions/Pred"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "qualities"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6 (CR 113.10b): every instance of each listed keyword the\nrecipient has when the change applies.",
             "properties": {
               "change": {
@@ -31399,7 +31449,8 @@
               "modify_damage",
               "redirect_damage",
               "protection_from_everything",
-              "protection_from_color"
+              "protection_from_color",
+              "protection_from_quality"
             ],
             "type": "string"
           },
@@ -45037,6 +45088,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.16a,g: independent protection abilities.",
+            "properties": {
+              "change": {
+                "const": "quality_protection",
+                "type": "string"
+              },
+              "qualities": {
+                "items": {
+                  "$ref": "#/definitions/Pred"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "qualities"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.",
             "properties": {
               "change": {
@@ -46723,6 +46795,13 @@
           },
           "plus_one_counters": {
             "$ref": "#/definitions/ExactQuantity"
+          },
+          "protection_qualities": {
+            "description": "CR 702.16a: non-color protection abilities on face-up battlefield objects.",
+            "items": {
+              "$ref": "#/definitions/Pred"
+            },
+            "type": "array"
           },
           "restrictions": {
             "items": {
@@ -50774,6 +50853,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.16a,g: protection from fixed characteristic predicates.",
+            "properties": {
+              "change": {
+                "const": "quality_protection",
+                "type": "string"
+              },
+              "qualities": {
+                "items": {
+                  "$ref": "#/definitions/Pred"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "qualities"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6 (CR 113.10b): every instance of each listed keyword the\nrecipient has when the change applies.",
             "properties": {
               "change": {
@@ -53579,7 +53679,8 @@
               "modify_damage",
               "redirect_damage",
               "protection_from_everything",
-              "protection_from_color"
+              "protection_from_color",
+              "protection_from_quality"
             ],
             "type": "string"
           },
@@ -67787,6 +67888,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.16a,g: independent protection abilities.",
+            "properties": {
+              "change": {
+                "const": "quality_protection",
+                "type": "string"
+              },
+              "qualities": {
+                "items": {
+                  "$ref": "#/definitions/Pred"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "change",
+              "qualities"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.",
             "properties": {
               "change": {
@@ -69556,6 +69678,13 @@
           },
           "plus_one_counters": {
             "$ref": "#/definitions/ExactQuantity"
+          },
+          "protection_qualities": {
+            "description": "CR 702.16a: non-color protection abilities on face-up battlefield objects.",
+            "items": {
+              "$ref": "#/definitions/Pred"
+            },
+            "type": "array"
           },
           "restrictions": {
             "items": {

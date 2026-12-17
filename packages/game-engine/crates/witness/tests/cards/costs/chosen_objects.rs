@@ -161,28 +161,29 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     assert_eq!(bound.objects[0].current, Some(bears));
 
     // CR 111.7: the returned Treasure is gone when the pending activation is restored.
-    let mut g = run(
-        &[
-            record!("da46786e-28df-4638-ab3d-121011d2f150"),
-            RAPACIOUS_DRAGON,
-        ],
-        "0B Master Transmuter; 0H Rapacious Dragon; 0H Sol Ring; 0B Island; 0B Mountain*5; libs Island*6",
-        "play 1 pay=4,5,6,7,8 check; act 0; pay 3; req; chk reason=0:ChosenObjectCost; pickc T0; req; \
-         chk reason=0:Priority; chk tok 0:Treasure Token=1",
-        "zone 2=H0",
-    );
-    for step in ["", "restore"] {
-        exec(&mut g, step);
-        let view = g.observe_seat(1).view;
-        let paid = view.stack[0].paid_costs.as_ref().unwrap();
-        assert!(matches!(&paid.returned[..], [t] if t.name.as_deref() == Some("Treasure Token")));
-        assert!(view.stack[0].bound.is_none());
+    let transmuter = record!("da46786e-28df-4638-ab3d-121011d2f150");
+    for (returned, name, put, treasures) in [
+        ("T0", "Treasure Token", 2, 1),
+        ("0", "Master Transmuter", 0, 2),
+    ] {
+        let mut g = run(
+            &[transmuter, RAPACIOUS_DRAGON],
+            "0B Master Transmuter; 0H Rapacious Dragon; 0H Sol Ring; 0B Island; 0B Mountain*5; libs Island*6",
+            &format!(
+                "play 1 pay=4,5,6,7,8 check; act 0; pay 3; req; chk reason=0:ChosenObjectCost; pickc {returned}; req; chk reason=0:Priority"
+            ),
+            &format!("tok 0:Treasure Token={treasures}; zone {put}=H0"),
+        );
+        for step in ["", "restore"] {
+            exec(&mut g, step);
+            let view = g.observe_seat(1).view;
+            let paid = view.stack[0].paid_costs.as_ref().unwrap();
+            assert!(matches!(&paid.returned[..], [t] if t.name.as_deref() == Some(name)));
+            assert!(view.stack[0].bound.is_none());
+        }
+        exec(&mut g, "choice; chk reason=0:ResolveCardChoice");
+        exec(&mut g, &format!("pickc {put}; settle; chk zone {put}=B"));
     }
-    exec(
-        &mut g,
-        "choice; chk reason=0:ResolveCardChoice; pickc 2; settle",
-    );
-    check(&g, "zone 2=B");
     // Both moves are costs. The targeted card returns only on resolution.
     let mut g = run(
         &[record!("a6708b11-1bcd-4208-a967-fe91f2e3313c")],

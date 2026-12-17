@@ -721,7 +721,7 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
                     normalize_group_amount(power) && normalize_group_amount(toughness)
                 }
                 [Change::SwitchPowerToughness] => true,
-                [change] if change.grants_keywords() => true,
+                [change] if change.grants_unquoted() => true,
                 _ => false,
             };
             if !independent {
@@ -1319,7 +1319,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 || !a.program.targets.is_empty()
                 || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {
             node: kir::Node::Do(kir::Verb::Continuous { changes, until: kir::Until::EndOfTurn, .. }), ..
-        }] if !changes.iter().any(|c| c.grants_keywords() || matches!(c, kir::Change::Colors { .. }))))
+        }] if !changes.iter().any(|c| c.grants_unquoted() || matches!(c, kir::Change::Colors { .. }))))
     {
         return cell("activated", "crew_shape");
     }
@@ -2016,6 +2016,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                 && back.mana_abilities.is_empty()
                 && back.static_abilities.is_empty()
                 && back.keywords.is_empty()
+                && back.protection_qualities.is_empty()
         }
         // CR 709.3–4: both parts must be complete spell programs.
         // Permanent splits and fused casts each need distinct rules.
@@ -2034,6 +2035,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                         && half.static_abilities.is_empty()
                         && half.mana_abilities.is_empty()
                         && half.keywords.is_empty()
+                        && half.protection_qualities.is_empty()
                 })
         }
         FaceLayout::Single => false,
@@ -2352,6 +2354,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         }
     {
         return cell("shell", "characteristics");
+    }
+    if !d.protection_qualities.is_empty()
+        && (c.kind != CardKind::Creature || !kir::Pred::valid_protection(&d.protection_qualities))
+    {
+        return cell("keyword", "protection quality");
     }
     if let Some(k) = d.keywords.iter().find(|k| !keyword(d, **k)) {
         return cell("keyword", format!("{}:{}", name(k), name(&c.kind)));

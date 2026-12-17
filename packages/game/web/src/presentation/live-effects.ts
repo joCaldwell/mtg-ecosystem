@@ -45,6 +45,7 @@ export interface EffectNames {
   zone(handle: string): string | null;
   /** A battlefield permanent's current keywords, or null elsewhere or unseen. */
   keywords?(handle: string): readonly string[] | null;
+  qualities?(handle: string): readonly Pred[] | null;
   /** A printed card's name by `oracle_id`, or null when it is unknown. */
   oracle(oracleId: string): string | null;
   /** An effect's source as the table shows it. */
@@ -93,6 +94,7 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, all: reado
  * target says it can't have the keyword. */
 function unmetKeywords(effect: Arm<'continuous'>, names: EffectNames, all: readonly VisibleEffect[]): string | null {
   const given = effect.changes.flatMap((change) => change.change === 'add_keywords' ? change.keywords : []);
+  const qualities = effect.changes.flatMap((change) => change.change === 'quality_protection' ? change.qualities : []);
   const shown = effect.targets.flatMap((target) => target.current ? [target.current] : []);
   const says = new Map<string, string[]>();
   for (const handle of given.length ? shown : []) {
@@ -103,6 +105,14 @@ function unmetKeywords(effect: Arm<'continuous'>, names: EffectNames, all: reado
       && other.changes.some((change) => change.change === 'forbid_keywords' && missing.every((word) => change.keywords.includes(word)))
       ? [names.source(other.origin).name] : []);
     const text = `no ${alternatives(granted(missing))} now${causes.length ? ` (${list([...new Set(causes)])})` : ''}`;
+    says.set(text, [...says.get(text) ?? [], handle]);
+  }
+  for (const handle of qualities.length ? shown : []) {
+    const held = names.qualities?.(handle);
+    if (!held) continue;
+    const missing = qualities.filter((q) => !held.some((current) => JSON.stringify(current) === JSON.stringify(q)));
+    if (!missing.length) continue;
+    const text = `no ${protectionText(missing)} now`;
     says.set(text, [...says.get(text) ?? [], handle]);
   }
   const lines = [...says].map(([text, on]) => on.length === shown.length ? capital(text)
@@ -204,6 +214,7 @@ function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
       const [only] = ways;
       return ways.size === 1 && only ? only : 'other';
     }
+    case 'quality_protection': return 'up';
     case 'add_keywords': return change.keywords.length ? 'up' : 'other';
     case 'grant_ability': return 'up';
     case 'remove_keywords':
@@ -515,6 +526,8 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
       return p != null && t != null ? `base power and toughness ${p}/${t}` : p != null ? `base power ${p}` : t != null ? `base toughness ${t}` : null;
     }
     case 'switch_power_toughness': return 'power and toughness switched';
+    case 'quality_protection':
+      return `${verb('gains', 'gain')} ${protectionText(change.qualities)}`;
     case 'add_keywords':
       return change.keywords.length ? `${verb('gains', 'gain')} ${list(granted(change.keywords))}` : null;
     case 'remove_keywords':
@@ -525,7 +538,7 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
       return `${verb('gains', 'gain')} an ability`;
     case 'remove_all_abilities':
       // Abilities this same effect grants stay (CR 613.1f).
-      return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords' || c.change === 'grant_ability') ? 'other ' : ''}abilities`;
+      return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords' || c.change === 'quality_protection' || c.change === 'grant_ability') ? 'other ' : ''}abilities`;
     case 'colors':
       if (change.op === 'add') {
         return change.colors.length && !change.colors.includes('C') ? `${verb('is', 'are')} also ${list(change.colors.map(color))}` : null;
@@ -580,18 +593,43 @@ const PLURAL: Record<CardKind, string> = {
   enchantment: 'enchantments', artifact: 'artifacts', planeswalker: 'planeswalkers', kindred: 'kindreds',
 };
 
+/** CR 105.2a-b: recognize only the complete five single-color or ten pair alternatives. */
+function cardinality(groups: readonly Pred[]): string | null {
+  const colors = ['W', 'U', 'B', 'R', 'G'];
+  const expected = new Set(groups.length === 5 ? colors : colors.flatMap((a, i) => colors.slice(i + 1).map((b) => a + b)));
+  for (const group of groups) {
+    const yes = group.flatMap((a) => a.atom === 'color' ? [a.color] : []);
+    const no = group.flatMap((a) => a.atom === 'not_color' ? [a.color] : []);
+    if (groups.length === 5) {
+      if (group.length !== 5 || yes.length !== 1 || !colors.every((c) => c === yes[0] || no.some((n) => n === c))) return null;
+    } else if (group.length !== 2 || yes.length !== 2) return null;
+    if (!expected.delete(yes.join(''))) return null;
+  }
+  return expected.size ? null : groups.length === 5 ? 'monocolored' : 'multicolored';
+}
+
+export function protectionText(qualities: readonly Pred[]): string {
+  const parts = qualities.map((q) => nounPhrase(q, 'quality', null, 0));
+  if (!parts.length || parts.some((part) => !part)) return 'protection from a quality';
+  return `protection ${list(parts.map((part) => `from ${part}`))}`;
+}
+
 /** A plural noun phrase for a simple predicate ("green creatures", "instant
  * or sorcery spells"), or null for any atom it cannot say exactly. `base`
  * is the noun when no card type is named. */
-export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'permanents' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
+export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'permanents' | 'spells' | 'spell' | 'cards' | 'quality', names: EffectNames | null, controller: number): string | null {
   const before: string[] = [], subtypes: string[] = [], after: string[] = [], kinds: CardKind[] = [];
   let either: readonly CardKind[] | null = null, token = false;
   for (const atom of pred) {
+    if (base === 'quality' && !['type', 'subtype', 'not_subtype', 'basic', 'legendary', 'any_of'].includes(atom.atom)) return null;
     switch (atom.atom) {
       case 'type': kinds.push(atom.kind); break;
       case 'any_type': if (either !== null || !atom.kinds.length) return null; either = atom.kinds; break;
       case 'any_of': {
-        // "artifacts, creatures, or enchantments": each alternative one type.
+        const count = cardinality(atom.alternatives);
+        if (count) { before.push(count); break; }
+        if (base === 'quality') return null;
+        // "artifacts, creatures, or enchantments" : each alternative one type.
         const alternatives = atom.alternatives.map((alternative) => alternative.length === 1 && alternative[0]!.atom === 'type' ? alternative[0]!.kind : null);
         if (either !== null || !alternatives.length || alternatives.includes(null)) return null;
         either = alternatives as CardKind[];
@@ -611,6 +649,7 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'permanen
       case 'not_keyword': after.push(`without ${keyword(atom.keyword)}`); break;
       case 'named': after.push(`named ${atom.name}`); break;
       case 'controlled_by': {
+        if (!names) return null;
         // CR 102.2: "your opponents" are every other player in the game.
         const player = atom.player;
         const who = controllerOf(player.player === 'opponents_of' ? player.of : player, { controller });
@@ -626,8 +665,13 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'permanen
   if (either !== null && kinds.length) return null;
   const head = [...subtypes, ...(either !== null ? [alternatives(either)] : []), ...kinds];
   const last = kinds.at(-1);
+  if (base === 'quality' && !last) {
+    const irregular: Record<string, string> = { Elf: 'Elves', Dwarf: 'Dwarves', Sheep: 'Sheep', Fish: 'Fish', Plains: 'Plains' };
+    const noun = subtypes.pop();
+    return [...before, ...subtypes, ...(noun ? [irregular[noun] ?? `${noun}s`] : [])].join(' ') || null;
+  }
   const noun = token ? [...head, 'tokens'].join(' ')
-    : (base === 'sources' || base === 'creatures' || base === 'permanents') && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
+    : (base === 'sources' || base === 'creatures' || base === 'permanents' || base === 'quality') && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
     : (base === 'sources' || base === 'permanents') && either !== null && !kinds.length && !subtypes.length ? alternatives(either.map((kind) => PLURAL[kind]))
     : [...head, base].join(' ');
   return [...before, noun, ...after].join(' ');

@@ -3,7 +3,7 @@ import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, da
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { counterName } from './counter-name.ts';
-import { byOther, liveEffects, type EffectNames } from './live-effects.ts';
+import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
@@ -276,7 +276,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         ...(tax ? [tax] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
-      ...(facts.length ? { facts } : {}),
+      ...(facts.length ? { facts } : {}), ...(object.granted_abilities?.length ? { rules: grantLines(object) ?? [] } : {}),
       ...(now && shown.face.image && object.copy_exceptions?.length ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
@@ -417,6 +417,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
     zone: (handle) => byHandle.get(handle)?.zone.zone ?? null,
+    qualities: (handle) => {
+      const object = byHandle.get(handle);
+      return object?.zone.zone === 'battlefield' && !object.phased_out && !object.face_down ? object.protection_qualities ?? [] : null;
+    },
     keywords: (handle) => {
       const object = byHandle.get(handle);
       return object?.zone.zone === 'battlefield' && !object.phased_out ? object.keywords ?? [] : null;
@@ -488,23 +492,27 @@ const RESTRICTION_WORDS: Record<string, string> = {
   cant_attack: "Can't attack", cant_block: "Can't block", cant_be_blocked: "Can't be blocked", cant_attack_or_block: "Can't attack or block",
 };
 
+/** Core's lines for the abilities an object was granted (CR 113.10a); null
+ * while any lacks one. Identical lines (two grantors of one name) show once, counted. */
+function grantLines({ granted_abilities: grants = [] }: VisibleObject): string[] | null {
+  const said = new Map<string, number>();
+  for (const { text } of grants) { if (!text) return null; said.set(text, (said.get(text) ?? 0) + 1); }
+  return [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
+}
+
 /** What core states about a permanent now and its printed card cannot show:
  * gained keywords (CR 613.1f, 707.2; lost ones are struck marks), granted
  * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered. */
 function objectState(object: VisibleObject, name: (player: number) => string): string[] {
   const gained = keywordText(object.keyword_changes?.gained ?? []);
-  // Core's granting lines (CR 113.10a); a count by kind while any lacks one.
-  const grants = object.granted_abilities ?? [];
-  // Identical lines (two grantors of one name) show once, counted.
-  const said = new Map<string, number>();
-  for (const grant of grants) if (grant.text) said.set(grant.text, (said.get(grant.text) ?? 0) + 1);
-  const lines = [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
-  const granted = new Map<string, number>();
-  if ([...said.values()].reduce((a, n) => a + n, 0) < grants.length) for (const grant of grants) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
+  // Core's granting lines; a count by kind while any lacks one.
+  const lines = grantLines(object), granted = new Map<string, number>();
+  if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
+    object.protection_qualities?.length ? words(protectionText(object.protection_qualities)) : null,
     gained ? `Gained: ${gained}` : null,
-    ...(granted.size ? [] : lines),
+    ...(lines ?? []),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
     object.activation_ban === 'all' ? "Its activated abilities can't be activated"
@@ -725,8 +733,8 @@ function manaText(cost: { readonly generic: string; readonly colored: readonly s
 const eventRole = {
   caster: 'Caster', activating_player: 'Activating player', damaged_player: 'Damaged player',
   drawing_player: 'Drawing player', defending_player: 'Defending player', attacking_player: 'Attacking player',
-  attacking_opponent: 'Attacking opponent', active_player: 'Active player', targeting_player: 'Targeting player',
-  controller_of_event_object: 'Object controller',
+  attacking_opponent: 'Attacking player', active_player: 'Active player', targeting_player: 'Targeting player',
+  controller_of_event_object: 'Its controller',
 };
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,

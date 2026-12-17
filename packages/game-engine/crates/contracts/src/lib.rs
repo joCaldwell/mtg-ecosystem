@@ -386,6 +386,7 @@ pub enum Capability {
     BasicLandwalkV1,
     EvasionKeywordsV1,
     FixedColorProtectionV1,
+    QualityProtectionV1,
 
     CastHistoryV1,
     CastManaValueSweepV1,
@@ -2746,6 +2747,9 @@ pub struct Definition {
     pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
+    /// CR 702.16a,g: one predicate per non-color protection ability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protection_qualities: Vec<kir::Pred>,
     pub capabilities: BTreeSet<Capability>,
     pub provenance: SourceProvenance,
 }
@@ -3307,11 +3311,19 @@ impl Definition {
                 add_program_requirements(&mut set, program);
             }
         }
+        if !self.protection_qualities.is_empty() {
+            set.insert(Capability::QualityProtectionV1);
+        }
         for keyword in &self.keywords {
             set.extend(intrinsic_keyword_capability(*keyword));
         }
         for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
             set.insert(ability.effect.capability(self.characteristics.kind));
+            if matches!(&ability.effect, StaticEffect::Continuous { changes, .. }
+                if changes.iter().any(|c| matches!(c, kir::Change::QualityProtection { .. })))
+            {
+                set.insert(Capability::QualityProtectionV1);
+            }
         }
         for ability in self.granted_activated() {
             set.insert(Capability::ActivatedAbilityV1);
