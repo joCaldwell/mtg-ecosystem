@@ -634,6 +634,13 @@ pub enum Stat {
 }
 
 impl Pred {
+    /// CR 608.2h: a controller read from the resolving frame must remain
+    /// at the top level of its own set. AnyOf tests only candidate facts.
+    pub fn needs_controller_binding(&self) -> bool {
+        self.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player }
+            if !player.is_you() && !player.is_opponents_of_you() && *player != PlayerExpr::EachPlayer))
+    }
+
     /// "Lands you control" (CR 205.2a, 109.5).
     pub fn lands_you_control(context: Context) -> Self {
         Self(vec![

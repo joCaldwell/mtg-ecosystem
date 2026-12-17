@@ -592,7 +592,21 @@ const SHUFFLE: VerbSignature = VerbSignature {
 };
 const SEARCH: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Search,
-    slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
+    // CR 608.2d: resolution choices can also name an event or bound
+    // player. audit_selection checks that role against the source and destination.
+    slots: &[
+        OperandSlot {
+            accepts: &[
+                OperandClass::Controller,
+                OperandClass::Target,
+                OperandClass::TargetRelation,
+                OperandClass::EventPlayer,
+                OperandClass::Bound,
+            ],
+            ..LIBRARY_ACTOR
+        },
+        quantity(QuantityDomain::Positive),
+    ],
     distribution: Distribution::CollectThenSimultaneous,
     ..SHUFFLE
 };
@@ -634,7 +648,7 @@ impl SearchSpec {
 
 const PARTITION_LIBRARY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::PartitionLibrary,
-    slots: SEARCH.slots,
+    slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
     ..SEARCH
 };
 const LAND_PLAYS: VerbSignature = VerbSignature {

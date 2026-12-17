@@ -755,8 +755,8 @@ struct Walk<'a, 'e> {
     /// CR 700.3: public prefix and the partition in scope (pool, subset).
     public_prefix: Option<(u32, u32)>,
     partition: Option<(u32, u32)>,
-    /// CR 608.2d: single member bound by a choice of one opponent.
-    chosen_opponent: Option<u32>,
+    /// CR 608.2d: set and member bound by a choice of one opponent.
+    chosen_opponent: Option<(u32, u32)>,
     /// CR 701.40a, 701.40e: the member variables of an unshown library
     /// prefix being manifested one at a time, with the manifesting player.
     manifested: Vec<(u32, PlayerExpr)>,
@@ -979,7 +979,7 @@ fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
 
 /// CR 608.2c, 700.1: a union holds two or more distinct, non-union parts
 /// that no simpler set denotes: announced parts are one `Targets` part and
-/// filters of one zone are one `Matching` part with `AnyOf`.
+/// filters of one zone without controller bindings share one `AnyOf`.
 fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
     if parts.len() < 2
         || parts
@@ -1007,7 +1007,7 @@ fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
     let zones: Vec<_> = parts
         .iter()
         .filter_map(|part| match part {
-            SetExpr::Matching { zone, .. } => Some(zone),
+            SetExpr::Matching { zone, filter } if !filter.needs_controller_binding() => Some(zone),
             _ => None,
         })
         .collect();
@@ -3342,13 +3342,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                         self.player_member_body(body, false)
                     }
                     (Domain::Players { .. }, _) => {
-                        // CR 608.2d: a single chosen opponent makes one
-                        // decision. No action is distributed across players.
-                        let chosen = self.chosen_opponent == Some(*var);
-                        let creates = chosen && body.creates_chosen_recipes();
-                        distributable = creates
-                            || chosen
-                                && (body.pile_partition().is_some() || body.pile_pair().is_some());
+                        // CR 608.2d: one member needs no distribution. Only
+                        // the proved recipes have a durable address here.
+                        distributable = self.at_most_one_member(over);
+                        let creates = self
+                            .chosen_opponent
+                            .is_some_and(|(_, member)| member == *var)
+                            && body.creates_chosen_recipes();
                         self.nested_with(body, true, !creates)
                     }
                     // CR 120.3, 608.2f, 608.2h: every member deals its damage,

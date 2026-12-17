@@ -67,12 +67,12 @@ pub(super) fn combine(operands: Vec<SetExpr>) -> Option<SetExpr> {
                 slots.extend(each);
                 announced.get_or_insert(parts.len());
             }
-            SetExpr::Matching { zone, filter } => {
+            SetExpr::Matching { zone, filter } if !filter.needs_controller_binding() => {
                 if let Some(SetExpr::Matching {
                     filter: Pred(atoms),
                     ..
                 }) = parts.iter_mut().find(
-                    |part| matches!(part, SetExpr::Matching { zone: other, .. } if *other == zone),
+                    |part| matches!(part, SetExpr::Matching { zone: other, filter } if *other == zone && !filter.needs_controller_binding()),
                 ) {
                     match atoms.as_mut_slice() {
                         [Atom::AnyOf { alternatives }] => alternatives.push(filter),
@@ -237,10 +237,5 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     }
     let action = action.expect("two members");
     let what = combine(operands).ok_or_else(|| step("simultaneous", "unlowered"))?;
-    // CR 701.26: the tap status audit reads one shape; a union of shapes is
-    // not admitted there.
-    if matches!(what, SetExpr::Union { .. }) && matches!(action, Action::Tap | Action::Untap) {
-        return Err(step("simultaneous", "status_union"));
-    }
     Ok(cx.act(action.verb(what)))
 }

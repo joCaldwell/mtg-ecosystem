@@ -267,7 +267,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 to: entry,
             }));
         }
-        if let Some(choice) = chosen(cx, what, entry.clone())? {
+        if let Some(choice) = chosen(cx, what, entry.clone(), None)? {
             uncountered()?;
             return Ok(choice);
         }
@@ -337,7 +337,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         && entry.is_none()
         && who.is_none()
         && controller.is_none()
-        && let Some(choice) = chosen(cx, what, Destination::OwnerLibraryTop)?
+        && let Some(choice) = chosen(cx, what, Destination::OwnerLibraryTop, None)?
     {
         return Ok(choice);
     }
@@ -515,23 +515,32 @@ pub(super) fn own_zone_card(
     })
 }
 
-/// CR 608.2c-d, 110.2: move cards of your hand or graveyard chosen as the
+/// CR 608.2c-d, 110.2: move cards of the acting player’s hand or graveyard chosen as the
 /// instruction resolves. `None` when `what` names no such cards.
 pub(super) fn chosen(
     cx: &StepCx<'_>,
     what: &ast::ObjectRef,
     to: Destination,
+    mover: Option<PlayerExpr>,
 ) -> Result<Option<Instruction>, Failure> {
+    let owner = if mover.is_some() {
+        &Owner::Their
+    } else {
+        &Owner::Your
+    };
     let Some(ChosenCards {
         from,
         filter,
         count,
         up_to,
         random,
-    }) = chosen_cards(what, &Owner::Your)?
+    }) = chosen_cards(what, owner)?
     else {
         return Ok(None);
     };
+    if mover.is_some() && (from != kir::SelectionZone::Graveyard || random || up_to) {
+        return Err(operand("chosen_cards", "mover"));
+    }
     if to == Destination::OwnerLibraryTop {
         if from != kir::SelectionZone::Hand || up_to || !filter.is_empty() {
             return Err(operand("chosen_cards", "library_top"));
@@ -569,7 +578,7 @@ pub(super) fn chosen(
         }));
     }
     Ok(Some(cx.act(Verb::Search {
-        player: PlayerExpr::you(cx.context),
+        player: mover.unwrap_or_else(|| PlayerExpr::you(cx.context)),
         search: kir::SearchSpec {
             group: None,
             filter,

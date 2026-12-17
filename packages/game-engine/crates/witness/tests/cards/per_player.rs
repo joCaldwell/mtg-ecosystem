@@ -216,3 +216,46 @@ fn you_and_that_player_share_the_effect() {
     exec(&mut g, "to PostcombatMain");
     check(&g, "life 2=38; hand 0=2; hand 1=0; hand 2=2; hand 3=0");
 }
+
+/// CR 400.3, 608.2c-d,h: resolve each choice and set for the player named there.
+#[test]
+fn named_player_cards_and_permanents() {
+    let skullwinder = record!(witness_only "d3d8dd6e-a80b-4063-a542-ff67ef8dad4f");
+    mtg_witness::run_cases(&[
+        (
+            "the chosen opponent picks after the target returns",
+            &[skullwinder],
+            "0H Skullwinder; 0B Forest*3; 0G Plains; 1G Island; 2G Mountain; 2G Forest",
+            "cast 0; pay 1,2,3; choice; t 4; choice; chk zone 4=H0; pickp 2; choice; recover; chk reason=2:ResolveCardChoice; chk offer_objs=6,7; pickc 7; settle",
+            "zone 7=H2; zone 6=G2; zone 5=G1",
+        ),
+        (
+            "empty graveyard needs no answer",
+            &[skullwinder],
+            "0H Skullwinder; 0B Forest*3; 0G Plains; 1G Island",
+            "cast 0; pay 1,2,3; choice; t 4; choice; pickp 2; settle",
+            "zone 4=H0; zone 5=G1; hand 2=0",
+        ),
+        (
+            "all matching cards go to their owners",
+            &[record!(witness_only "49e0af9d-eb76-4ad6-b60a-430ae353728c")],
+            "0H Empty the Catacombs; 0B Swamp*4; 0G Grizzly Bears; 2G Grizzly Bears*2; 2G Island",
+            "play 0 pay=1..=4",
+            "zone 5=H0; zone 6=H2; zone 7=H2; zone 8=G2",
+        ),
+        (
+            "only artifacts controlled by the damaged player",
+            &[record!(witness_only "d9b066ff-9519-415c-ae17-bfea703c9889")],
+            "0B Hellkite Tyrant; 1B Sol Ring; 1>2B Sol Ring; 2B Sol Ring; 2B Forest",
+            "atk 0->2; blk -; to PostcombatMain",
+            "ctrl 1=1; ctrl 2=0; ctrl 3=0; ctrl 4=2",
+        ),
+        (
+            "draw with one opponent and untap with another",
+            &[record!(witness_only "73ec7a0b-274a-4a10-a173-ff1625d62fce")],
+            "0H Intellectual Offering; 0B Island*5; 0B! Sol Ring; 1B! Sol Ring; 2B! Sol Ring; 2B! Forest; libs Forest*5",
+            "cast 0; pay 1..=5; choice; pickp 1; choice; pickp 2; settle",
+            "hand 0=3; hand 1=3; hand 2=0; tap 6=n; tap 7=y; tap 8=n; tap 9=y",
+        ),
+    ]);
+}

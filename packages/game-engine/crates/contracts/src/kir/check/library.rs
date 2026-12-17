@@ -297,11 +297,15 @@ impl Walk<'_, '_> {
         let exile = matches!(&search.to, Destination::Exile { counters } if counters.is_empty())
             && search.from == SelectionZone::Graveyard
             && !search.optional;
+        let named = player
+            .target_slot()
+            .is_some_and(|slot| self.target_player(slot))
+            || self.supplies_event_player(player);
         let admitted = if exile {
-            player
-                .target_slot()
-                .is_some_and(|slot| self.target_player(slot))
-                || self.supplies_event_player(player)
+            named
+        } else if search.from == SelectionZone::Graveyard && search.to == Destination::OwnerHand {
+            // CR 400.3, 608.2d: the named player chooses from their own graveyard.
+            named || self.you_or_chosen_opponent(player)
         } else {
             // A group acts only on libraries (CR 101.4).
             !player.is_group() && !self.library_player(player)?
