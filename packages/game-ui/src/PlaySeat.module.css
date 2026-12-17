@@ -292,7 +292,7 @@ button.designation:disabled { cursor: default; }
    FIT.seatSide the total, name and menu stay side by side; narrower, the
    cell stacks three fixed 1.25rem lines (total, name, chips) that fill
    FIT.seatStrip exactly, the menu in its corner, so tags and chips coming
-   and going move nothing. Keywords stay in the panel. */
+   and going move nothing. With keywords the chips share the name row. */
 .seat[data-form] .step { display: none; }
 .seat[data-form] .life { margin-inline-end: .75rem; }
 .seat[data-form='stack'] { flex-direction: column; justify-content: flex-start; padding: 0 .25rem; }
@@ -307,7 +307,11 @@ button.designation:disabled { cursor: default; }
 .seat[data-form='stack'] .id { flex: none; inline-size: 100%; grid-template-rows: 1.25rem 1.25rem; gap: 0; align-content: start; justify-items: center; }
 .seat[data-form='stack'] .top { max-inline-size: 100%; block-size: 1.25rem; gap: .125rem; }
 .seat[data-form='stack'] .name { min-inline-size: 0; font-size: .75rem; line-height: 1rem; }
-.seat[data-form='stack'] .commander, .seat[data-form='stack'] .keywords { display: none; }
+.seat[data-form='stack'] .commander { display: none; }
+.seat[data-form='stack'] .id[data-keywords] { inline-size: calc(100% + .5rem); grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
+.seat[data-form='stack'] .id[data-keywords] .line { grid-area: 1 / 2; max-inline-size: 5rem; }
+.seat[data-form='stack'] .keywords { grid-column: 1 / -1; max-inline-size: 100%; align-self: center; }
+.seat[data-form='stack'] .keywords .counter { font-size: .625rem; letter-spacing: -.02em; }
 .seat[data-form='stack'] .chips { justify-content: center; }
 .seat[data-form='stack'] .line > .choices { align-self: start; block-size: 1.125rem; margin-inline-start: 0; }
 .seat[data-form='stack'] .more { position: absolute; inset-block-start: 0; inset-inline-end: .125rem; inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }
