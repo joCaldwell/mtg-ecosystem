@@ -26,6 +26,11 @@ impl Game {
     pub fn state_digest(&self) -> Result<String, String> {
         self.committed.state_digest()
     }
+    /// On-demand per-seat rolling SHA-256 chain over every distinct published
+    /// permitted view, reconstructed via verified replay from boundary zero.
+    pub fn view_history_sha256(&self) -> Result<[String; 4], String> {
+        work::view_history_sha256(&self.committed)
+    }
     pub fn config(&self) -> &ScenarioConfig {
         self.committed.config()
     }
