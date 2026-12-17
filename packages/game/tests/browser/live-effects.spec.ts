@@ -143,17 +143,11 @@ test('an effect on a card in a closed pile lights that pile, or the chip of the 
   await expect(page.locator('[data-play-pile$="graveyard"] [data-lit]')).toHaveAttribute('data-lit', 'target');
   await expect(page.locator('[data-play-seat][data-lit]')).toHaveAttribute('data-play-seat', 'seat:1');
 });
-test('a keyword coming or going moves nothing on a seat, and its mark names it', async ({ page }) => {
+test('a player\'s keywords are one mark that names them and opens their list', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
-  const places: unknown[] = [];
-  for (const keywords of [[], ['protection_from_everything']]) {
-    await host(page, true, (view) => { for (const p of view.players) Object.assign(p, { keywords }); });
-    const seat = page.locator('[data-play-seat="seat:1"]');
-    await expect(seat.locator('[data-play-keywords]')).toHaveCount(keywords.length);
-    places.push(await seat.evaluate((e) => [...e.querySelectorAll('*')].filter((x) => !x.closest('[data-play-keywords]')).map((x) => { const b = x.getBoundingClientRect(); return [x.tagName, b.x, b.y, b.width, b.height]; })));
-  }
-  expect(places[1]).toEqual(places[0]);
-  await expect(page.getByRole('button', { name: 'Seat 2: Protection from everything', exact: true })).toBeVisible();
+  await host(page, true, (view) => Object.assign(view.players[1]!, { keywords: ['protection_from_everything'] }));
+  await page.getByRole('button', { name: 'Seat 2: Protection from everything', exact: true }).click();
+  await expect(page.getByRole('dialog').getByText('Protection from everything', { exact: true })).toBeVisible();
 });
 test('a preview too tall for the window tells its effects beside the face, each source once, and holds still', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });

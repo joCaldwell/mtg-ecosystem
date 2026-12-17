@@ -1244,7 +1244,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // any board and seats are picked in place; another seat's board shows
     // from its chip's count.
     const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
-      .filter((option) => option.index !== pick.pass && !(galleryOn && option.handle && galleryIds.includes(option.handle)));
+      .filter((option) => option.index !== pick.pass && !(galleryOn && option.handle && galleryIds.includes(option.handle)) && !(stackDecision.view && option.hit));
     // Several targets: a button per slot, named by its spec; the active one
     // takes the next click on a card, and a click on a slot makes it active.
     const slots = pick.single || pick.ordered ? null : targetSlots(asked, explanation);

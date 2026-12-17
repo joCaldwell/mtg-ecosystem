@@ -729,11 +729,10 @@ test('which replacement applies first is chosen on the stage, its words whole, w
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
 
-test('two effects on one hit stand on the stage by their own cards, not the attacker', async ({ page }) => {
+test('two effects on one hit are chosen on the stage, each card saying what its effect does to the hit', async ({ page }) => {
   await host(page, 'replace', { hit: true });
-  const cards = page.locator('[data-stage-card]');
-  await expect(cards).toHaveCount(2);
-  for (const n of [0, 1]) await expect(cards.nth(n)).toContainText(`6 → ${n} to you`);
+  await expect(page.getByRole('button', { name: /^Choose / })).toHaveCount(2);
+  for (const left of [0, 1]) await expect(page.getByText(`Bear · 6 → ${left} to you`).first()).toBeVisible();
 });
 
 test('two effects that replace a destroy say what each does instead, told apart', async ({ page }) => {
