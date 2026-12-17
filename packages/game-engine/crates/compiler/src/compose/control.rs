@@ -237,7 +237,7 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
 /// sentences are read where the static's account certified them.
 pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Peeled<'e>, Failure> {
     let (effects, repeat) = repeat_tail(effects, root)?;
-    if crate::rules::reveal::top_card_pair(effects) {
+    if crate::rules::reveal::top_card_pair(effects) || crate::rules::reveal::until_asks(effects) {
         direct_sentences(effects)?;
         return Ok(Peeled {
             sentences: crate::references::copied_sentences(effects, effects.to_vec()),

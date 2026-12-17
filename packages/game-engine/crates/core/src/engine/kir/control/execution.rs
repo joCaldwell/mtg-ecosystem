@@ -1877,7 +1877,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             .is_empty(),
         Node::Inspect {
             viewer,
-            source: source @ mtg_contracts::kir::InspectSource::LibraryTop { until: None, .. },
+            source: source @ mtg_contracts::kir::InspectSource::LibraryTop { .. },
             visibility: mtg_contracts::kir::InspectVisibility::Public,
             ..
         } if mtg_contracts::kir::optional_feasible(node) => txn
