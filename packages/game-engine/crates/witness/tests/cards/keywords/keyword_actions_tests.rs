@@ -121,7 +121,7 @@ fn object_keyword_actions() {
                 record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
             ],
             "any; 0H Agent's Toolkit; 0H Grizzly Bears*2; 0H Unsummon; 0B Forest*4; 0B Island*4; libs Forest*8",
-            "play 0 pay=4,8,9; cast 1; pay 5,10; choice; recover; flag accept; pick 1; settle; cast 2; pay 6,7; pass 4; req; cast 3; t 2; pay 11; settle",
+            "play 0 pay=4,8,9; cast 1; pay 5,10; choice; chk prompt 0=Use Agent's Toolkit?; recover; flag accept; pick 1; settle; cast 2; pay 6,7; pass 4; req; cast 3; t 2; pay 11; settle",
             "ctr 1:kw:flying=1; ctr 0:kw:flying=0; ctr 0:+1=1; ctr 0:kw:deathtouch=1; zone 2=H0",
         ),
         (

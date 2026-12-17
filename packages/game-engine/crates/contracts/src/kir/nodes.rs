@@ -1031,7 +1031,9 @@ impl Node {
     /// also be a player- or object-distributing `ForEach`, which the kernel
     /// performs as one action across its members (CR 608.2e, 608.2h), or a coin flip's,
     /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
-    /// 608.2d). Other iterating
+    /// 608.2d), or the token creations a choice of exactly one opponent binds
+    /// that player for, through the choice and its `ForEach` together
+    /// (CR 608.2d, 104.2a). Other iterating
     /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
     /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
@@ -1050,9 +1052,14 @@ impl Node {
 
     fn performed_at(&self, path: &[u32], through_repeat: bool) -> Option<&Self> {
         let mut node = self;
+        let mut chosen = false;
         for (depth, &index) in path.iter().enumerate() {
+            let choice = std::mem::replace(&mut chosen, node.creates_for_chosen_opponent());
             let once = match node {
                 Self::Repeat { .. } => through_repeat,
+                // CR 608.2d: one chosen opponent; the next node is its `ForEach`.
+                Self::Choose { .. } if chosen => true,
+                Self::ForEach { .. } if choice => true,
                 Self::Choose { .. } if depth == 0 && self.distributes_selection() => true,
                 Self::Seq(_)
                 | Self::BindObjects { .. }

@@ -1,6 +1,7 @@
 //! CR 700.3a–d: a pile is a subset of the revealed cards, in place.
 //! Its complement includes every other card, even when either pile is empty.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::choose_object::decide;
 use super::*;
 use kir::{ChoiceBy, ChoiceDomain, Node};
 
@@ -97,7 +98,7 @@ pub(super) fn lower(
                 (ast::ObjectRefVariant::Chosen(_), Some(who)) => who,
                 _ => return Err(reject("chooser")),
             };
-            let node = decide(cx, &split.separator, |separator| {
+            let node = decide(cx, &split.separator, None, |separator| {
                 let chosen = cx.vars.bind();
                 let pile = |var, except| SetExpr::Revealed {
                     var,
@@ -119,7 +120,7 @@ pub(super) fn lower(
                         }),
                     ])
                 };
-                let body = decide(cx, chooser, |player| {
+                let body = decide(cx, chooser, None, |player| {
                     Ok(Node::Choose {
                         var: cx.vars.bind().id(),
                         chooser: ChoiceBy::decision(player),
@@ -155,41 +156,5 @@ fn moved(effect: &ast::Effect, zone: ast::Zone) -> Result<&ast::ObjectRef, Failu
     match effect {
         ast::Effect::MoveZone(m) if reveal::own_zone(&m.to, zone) => Ok(&m.what),
         _ => Err(reject("destination")),
-    }
-}
-
-/// CR 608.2d: the controller names an opponent at the point of that decision.
-fn decide(
-    cx: &StepCx<'_>,
-    who: &ast::PlayerRef,
-    body: impl FnOnce(PlayerExpr) -> Result<Node, Failure>,
-) -> Result<Node, Failure> {
-    let you = PlayerExpr::you(cx.context);
-    match who {
-        ast::PlayerRef::You(_) => body(you),
-        ast::PlayerRef::AnOpponent(_) => {
-            let players = cx.vars.bind();
-            let member = cx.vars.bind();
-            let bound = |id| PlayerExpr::Is {
-                who: Ref::BoundVar { id },
-            };
-            Ok(Node::Choose {
-                var: players.id(),
-                chooser: ChoiceBy::decision(you),
-                domain: ChoiceDomain::Players {
-                    players: PlayerExpr::opponents(cx.context),
-                    minimum: Amount::fixed(1),
-                    maximum: Amount::fixed(1),
-                },
-                body: Box::new(Node::ForEach {
-                    var: member.id(),
-                    over: kir::Domain::Players {
-                        players: bound(players.id()),
-                    },
-                    body: Box::new(body(bound(member.id()))?),
-                }),
-            })
-        }
-        _ => Err(reject("player")),
     }
 }

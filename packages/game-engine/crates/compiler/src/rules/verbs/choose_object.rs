@@ -6,7 +6,8 @@
 //! (`compose::inspection`). "Up to N" and "you may choose" lower to a
 //! minimum of zero, carried by the choice itself (CR 608.2d), so no
 //! `Optional` records a decision. A kept set chosen for each player is
-//! [`keep`]'s. Any other chooser, pool or quantity rejects under
+//! [`keep`]'s. "Choose an opponent" binds one player the same way
+//! ([`decide`]). Any other chooser, pool or quantity rejects under
 //! `verb:choose-object:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
@@ -25,8 +26,21 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     if !matches!(choice.who.as_ref(), ast::PlayerRef::You(_)) {
         return Err(reject("chooser"));
     }
-    let ast::AmountCounterCountOn::ObjectRef(what) = choice.what.as_ref() else {
-        return Err(reject("object"));
+    let what = match choice.what.as_ref() {
+        ast::AmountCounterCountOn::ObjectRef(what) => what,
+        // "Choose an opponent.": one public choice of a player, read by the
+        // following instructions as "that player".
+        ast::AmountCounterCountOn::PlayerRef(who)
+            if matches!(**who, ast::PlayerRef::AnOpponent(_)) =>
+        {
+            reads_only(s, &["who", "what"])?;
+            let path = crate::references::player_path(who).ok_or_else(|| reject("player"))?;
+            return Ok(Instruction::Kernel {
+                node: decide(cx, who, Some(&path), |_| Ok(kir::Node::Seq(vec![])))?,
+                source_block: cx.source_block,
+            });
+        }
+        _ => return Err(reject("object")),
     };
     let ast::ObjectRef::Filter(selection) = what.as_ref() else {
         return Err(reject("object"));
@@ -195,4 +209,51 @@ pub(super) fn keep(
         domain,
         pool,
     )))
+}
+
+/// CR 608.2d: you, or an opponent you choose as the effect is applied, for
+/// the instructions of `body`. With `block`, the account's path of `who`,
+/// the body is the rest of the block: its later instructions name the
+/// chosen player by that path, and the inspection fold moves them in
+/// (`compose::inspection`).
+pub(super) fn decide(
+    cx: &StepCx<'_>,
+    who: &ast::PlayerRef,
+    block: Option<&str>,
+    body: impl FnOnce(PlayerExpr) -> Result<kir::Node, Failure>,
+) -> Result<kir::Node, Failure> {
+    let you = PlayerExpr::you(cx.context);
+    match who {
+        ast::PlayerRef::You(_) => body(you),
+        ast::PlayerRef::AnOpponent(_) => {
+            let players = cx.vars.bind();
+            let member = cx.vars.bind();
+            let bound = |id| PlayerExpr::Is {
+                who: Ref::BoundVar { id },
+            };
+            let node = kir::Node::Choose {
+                var: players.id(),
+                chooser: kir::ChoiceBy::decision(you),
+                domain: kir::ChoiceDomain::Players {
+                    players: PlayerExpr::opponents(cx.context),
+                    minimum: kir::Amount::fixed(1),
+                    maximum: kir::Amount::fixed(1),
+                },
+                body: Box::new(kir::Node::ForEach {
+                    var: member.id(),
+                    over: kir::Domain::Players {
+                        players: bound(players.id()),
+                    },
+                    body: Box::new(body(bound(member.id()))?),
+                }),
+            };
+            if let Some(path) = block {
+                member.name(path);
+                member.hold();
+                players.hold();
+            }
+            Ok(node)
+        }
+        _ => Err(reject("player")),
+    }
 }

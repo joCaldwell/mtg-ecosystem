@@ -13,6 +13,7 @@ const DEATH_PIT_OFFERING: &str = record!("d445032b-b243-4203-9c88-a0ac357fb9b5")
 const HELIOD: &str = record!("4ea488b2-5ba0-4565-b928-570c8e03b926");
 const AKROMA: &str = record!("107f204c-9fd3-490d-8887-be63d14fc6a4");
 const GRASP_OF_FATE: &str = record!("1b26a54f-6c27-4940-b77e-2a66175c5eff");
+const SYLVAN_OFFERING: &str = record!("732aaa4b-22ea-49e2-b09f-e6169f726537");
 
 /// CR 108.3, 608.2c/f, 611.2c, 613.1b/4c/7b: Homeward Path and Trostani Discordant return each
 /// creature to its owner in one effect (leaving noncreatures and already-owned creatures unchanged,
@@ -182,4 +183,16 @@ fn filtered_player_instructions() {
             "zone 0=G0; zone 6=B; zone 7=G1; zone 8=B; zone 9=B",
         ),
     ]);
+}
+
+/// CR 608.2d, 608.2f: each "Choose an opponent." names its own "that player",
+/// and "you and that player each" creates the tokens for both in one event.
+#[test]
+fn you_and_each_chosen_opponent_create_tokens() {
+    run(
+        &[SYLVAN_OFFERING],
+        "any; 0H Sylvan Offering; 0B Forest*3; libs Forest*8",
+        "play 0 x=2 pay=1,2,3 prio; to_choice; recover; pickp 2; to_choice; pickp 3; settle; recover",
+        "tok 0=3; tok 1=0; tok 2=1; tok 3=2; pt T0=2/2",
+    );
 }

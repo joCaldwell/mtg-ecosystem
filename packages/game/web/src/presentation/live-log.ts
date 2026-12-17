@@ -105,6 +105,8 @@ class Lines {
   at: number | undefined;
   /** Where each of core's stack departures falls: a group never spans one. */
   readonly #departures: readonly number[];
+  /** Moves from or to a hand or library: core may hide their order (CR 401.4, 402.3). */
+  readonly #unordered: ReadonlySet<number>;
   readonly #apnap: (player: number) => number;
   readonly #apnapEarlier: (player: number) => number;
   constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = [], before: View | null = null) {
@@ -113,6 +115,8 @@ class Lines {
     this.#apnap = apnap(view);
     this.#apnapEarlier = before && earlier !== now ? apnap(before) : this.#apnap;
     this.#departures = events.flatMap((e, i) => (e.kind === 'departed' ? [i] : []));
+    const hidden = ({ zone }: { readonly zone: ZoneName }) => zone === 'hand' || zone === 'library';
+    this.#unordered = new Set(events.flatMap((e, i) => (e.kind === 'moved' && (hidden(e.from) || hidden(e.to)) ? [i] : [])));
   }
   add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.earlier): Draft {
     const draft = { player, turn, parts, extra, at: this.at };
@@ -153,13 +157,19 @@ class Lines {
     let rank = -1;
     const sorted = entries.map((entry, i) => [entry, i, rank = this.drafts[i]!.at ?? rank] as const)
       .sort(([a, i, r], [b, j, q]) => a.turn - b.turn || r - q || i - j);
-    // CR 101.4: like results for several players in one resolution (before
-    // the same stack departure) read in APNAP order, whatever core's order.
+    // One resolution's like lines (before the same stack departure) read player
+    // by player: in APNAP order (CR 101.4) for moves whose order core may hide,
+    // else in core's order of each player's first, so a reward reads after
+    // what earned it.
     const within = (i: number) => { const at = this.drafts[i]!.at; return at === undefined ? undefined : this.#departures.find((d) => d > at); };
+    const unordered = (i: number) => this.#unordered.has(this.drafts[i]!.at ?? -1);
     for (let i = 0, j = 1; i < sorted.length; i = j, j = i + 1) {
-      const [first, f] = sorted[i]!, end = within(f);
-      while (end !== undefined && j < sorted.length && within(sorted[j]![1]) === end && sorted[j]![0].turn === first.turn && shape(sorted[j]![0]) === shape(first)) j++;
-      if (j - i > 1) sorted.splice(i, j - i, ...sorted.slice(i, j).sort(([a], [b]) => { const place = a.turn === this.now ? this.#apnap : this.#apnapEarlier; return place(a.player) - place(b.player); }));
+      const [first, f] = sorted[i]!, end = within(f), hidden = unordered(f);
+      while (end !== undefined && j < sorted.length && within(sorted[j]![1]) === end && unordered(sorted[j]![1]) === hidden && sorted[j]![0].turn === first.turn && shape(sorted[j]![0]) === shape(first)) j++;
+      if (j - i < 2) continue;
+      const run = sorted.slice(i, j), players = run.map(([e]) => e.player);
+      const place = !hidden ? (player: number) => players.indexOf(player) : first.turn === this.now ? this.#apnap : this.#apnapEarlier;
+      sorted.splice(i, j - i, ...run.sort(([a], [b]) => place(a.player) - place(b.player)));
     }
     return sorted.map(([entry]) => entry).reduce(alike, []);
   }
