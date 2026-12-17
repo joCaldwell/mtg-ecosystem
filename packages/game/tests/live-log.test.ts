@@ -368,6 +368,13 @@ test('core\'s damage reads per hit before the life it costs, a line per life cha
     assert.deepEqual(lines(observeLog(null, 'match', [c!, { ...d!, events: [event] }])).map((l) => l.replace(/\[.*\]/, '[card]')), [`${owner ? 'Seat 2' : 'You'}: Exiled [card] from the library`]);
   }
 });
+test('cards core names as they go to another player\'s hand read by name, the rest as a count, a face-down one included', () => {
+  const [a, b] = steps(view({ objects: [card('b1', '', field, 1, { face_down: true })], players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] }), view({ players: [seat(0), seat(1, { library_count: 47 })] }));
+  const moved = (oracle_id: string, from: Zone, previous?: string) => ({ kind: 'moved' as const, from, to: hand(1), oracle_id, ...(previous && { previous }) });
+  const library: Zone = { zone: 'library', owner: 1 };
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [moved('bear', library), moved('alpha', library), moved('elf', field, 'b1')] }])),
+    ['Seat 2: Put 3 into hand from the library: [Bear], [Alpha] and 1 more', 'Seat 2: Returned [Elf] to hand']);
+});
 test('a card that stops showing in another player\'s hand logs nothing', () => {
   const a = view({ objects: [card('r1', 'alpha', hand(1), 1)], players: [seat(0), seat(1, { hand_count: 4 })] });
   const b = view({ players: [seat(0), seat(1, { hand_count: 4 })] });
