@@ -10,10 +10,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-pub(super) fn lower(
-    cx: &mut StepCx<'_>,
-    effect: &ast::EffectPlayCard,
-) -> Result<Instruction, Failure> {
+/// CR 118.9, 608.2g: an optional play by you, free and without riders.
+pub(super) fn free(effect: &ast::EffectPlayCard) -> Result<&ast::CardPlayInstruction, Failure> {
     let ast::EffectPlayCard {
         optional,
         decided_by,
@@ -40,10 +38,10 @@ pub(super) fn lower(
     }
     let ast::CardPlayInstruction {
         who,
-        action,
-        what,
-        from,
-        from_among,
+        action: _,
+        what: _,
+        from: _,
+        from_among: _,
         alternative_cost,
         optional_alternative_cost,
         required_if_able,
@@ -88,8 +86,21 @@ pub(super) fn lower(
         Some(other) => return Err(operand("play_card_cost", variant(other))),
         None => return Err(operand("play_card_cost", "mana_cost")),
     }
+    Ok(instruction)
+}
+
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    effect: &ast::EffectPlayCard,
+) -> Result<Instruction, Failure> {
+    let instruction = free(effect)?;
+    let (what, from, from_among) = (
+        &instruction.what,
+        &instruction.from,
+        &instruction.from_among,
+    );
     // CR 305.2a: "play" also offers a land, played during the resolution.
-    let action = match action {
+    let action = match instruction.action {
         ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
         ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
     };
