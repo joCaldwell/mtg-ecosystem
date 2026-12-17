@@ -1092,12 +1092,21 @@ fn candidate_label(
                 })
             {
                 let mut label = txn.trigger_option_label(viewer, row);
-                if let Some(handle) = label.source.as_ref().and_then(|s| s.object.as_ref())
-                    // CR 603.7d, 603.10: a trigger whose source has departed
-                    // keeps its block line.
-                    && txn.resolve_handle(viewer, handle).is_ok()
-                {
-                    label.text = object_candidate_text(txn, viewer, handle, false);
+                // Name the source only for display, after ordering fixed the indexes.
+                if let Some(source) = &label.source {
+                    if let Some(handle) = &source.object
+                        && txn.resolve_handle(viewer, handle).is_ok()
+                    {
+                        label.text = object_candidate_text(txn, viewer, handle, false);
+                    } else if let Some(object) = row.source
+                        && let Ok(Some(name)) = txn.visible_ability_source_name(
+                            &source.oracle_id,
+                            object,
+                            row.source_facts.as_ref(),
+                        )
+                    {
+                        label.text = name.to_owned();
+                    }
                 }
                 return label;
             }
@@ -1515,7 +1524,10 @@ fn effect_decision_context(
     Some(DecisionContext {
         source: Some(DecisionSource {
             kind: DecisionSourceKind::Effect,
-            oracle_id: txn.visible_ability_oracle_id(object).ok()?.into(),
+            oracle_id: txn
+                .effect_origin_view::<ObjectHandle>(viewer, effect)
+                .ok()?
+                .oracle_id,
             object: txn.handle_for(viewer, object).ok(),
             ability: None,
             text: text.clone(),

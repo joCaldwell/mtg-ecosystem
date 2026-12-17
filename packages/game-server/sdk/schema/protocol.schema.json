@@ -45207,6 +45207,26 @@
         "additionalProperties": false,
         "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for, and `fate`, what the effect that follows does to them\n(CR 101.4c, 400.2), present only with picks. A decision whose existence\nis hidden (CR 702.94a) is absent.",
         "properties": {
+          "answers": {
+            "description": "CR 101.4b: earlier answers to a public optional action, in turn order,\neven if the player has since left. A missing earlier member was not\nasked (could not act or left first) and did not decline. The member\nbeing asked and those after them have no answer yet.",
+            "items": {
+              "items": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
           "chooser": {
             "format": "uint8",
             "maximum": 255,
@@ -67904,6 +67924,26 @@
         "additionalProperties": false,
         "description": "CR 101.4, 101.4b, 608.2d: the seat that owes a non-priority decision whose\nexistence is public, and the player it is made for (itself unless an\nAPNAP choice among public objects is made for another). `picks` are the\nchoices of that APNAP choice already announced, each with the player it\nwas made for, and `fate`, what the effect that follows does to them\n(CR 101.4c, 400.2), present only with picks. A decision whose existence\nis hidden (CR 702.94a) is absent.",
         "properties": {
+          "answers": {
+            "description": "CR 101.4b: earlier answers to a public optional action, in turn order,\neven if the player has since left. A missing earlier member was not\nasked (could not act or left first) and did not decline. The member\nbeing asked and those after them have no answer yet.",
+            "items": {
+              "items": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
           "chooser": {
             "format": "uint8",
             "maximum": 255,
@@ -70112,7 +70152,7 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `departed`, `revealed`, `piles_separated` and\n`pile_chosen` stand on their own: a `batch` says nothing about them and\nthey do not end it. Sent only before a result this seat sees.",
+            "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated` and\n`pile_chosen` stand on their own: a `batch` says nothing about them and\nthey do not end it. Sent only before a result this seat sees.",
             "properties": {
               "cause": {
                 "$ref": "#/definitions/VisibleBatchCause"
@@ -70206,6 +70246,37 @@
               "kind",
               "handle",
               "passed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2d: a player answered an optional effect during resolution.\nA draw count above zero is a yes. Skipped players raise no event.",
+            "properties": {
+              "accepted": {
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "optional_answered",
+                "type": "string"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "accepted"
             ],
             "type": "object"
           },

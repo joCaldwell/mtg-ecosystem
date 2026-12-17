@@ -1032,7 +1032,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     return Err("draw count out of range".into());
                 }
                 count = value.clone();
-                count > Quantity::zero()
+                draw_accepted(&count)
             } else {
                 input.flag(Flag::Accept)?
             }
@@ -1042,6 +1042,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         };
         match std::mem::take(&mut task.stage) {
             Stage::Ask(AskKind::Optional { .. }) => {
+                if offered {
+                    optional_answered(txn, player, perform)?;
+                }
                 return txn.decide(task, &node, offered, perform);
             }
             Stage::Ask(AskKind::OptionalDraws {
@@ -1054,6 +1057,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 }
                 remaining.remove(0);
                 if offered {
+                    optional_answered(txn, player, draw_accepted(&count))?;
                     choices.push((player, count));
                 }
                 if remaining.is_empty() {

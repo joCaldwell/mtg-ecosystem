@@ -125,12 +125,12 @@ fn yes_or_no(domain: &ChoiceDomain) -> bool {
 }
 
 /// The members still to choose, the open slot, the picks so far and the
-/// members who said yes.
+/// answers so far.
 type Progress<'t> = (
     &'t mut Vec<PlayerId>,
     &'t mut usize,
     &'t mut Vec<(PlayerId, ObjectId)>,
-    &'t mut Vec<PlayerId>,
+    &'t mut Vec<(PlayerId, bool)>,
 );
 
 fn progress(task: &mut Task) -> Result<Progress<'_>, String> {
@@ -138,13 +138,13 @@ fn progress(task: &mut Task) -> Result<Progress<'_>, String> {
         remaining,
         slot,
         picks,
-        accepted,
+        answers,
         ..
     }) = &mut task.stage
     else {
         return Err("missing choice for each player".into());
     };
-    Ok((remaining, slot, picks, accepted))
+    Ok((remaining, slot, picks, answers))
 }
 
 /// CR 101.4c: one permanent can fill several slots but is kept only once.
@@ -206,7 +206,7 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
         // together, once; "who does" reads them.
         let accepted: Vec<_> = std::mem::take(progress(&mut task)?.3)
             .into_iter()
-            .filter(|player| txn.is_live(*player))
+            .filter_map(|(player, yes)| (yes && txn.is_live(player)).then_some(player))
             .collect();
         super::evaluated::record_players(txn, &task, accepted.clone())?;
         if accepted.is_empty() {
@@ -281,7 +281,7 @@ fn begin_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<
         remaining,
         slot: 0,
         picks: Vec::new(),
-        accepted: Vec::new(),
+        answers: Vec::new(),
     });
     advance(txn, task, node)
 }
@@ -304,12 +304,11 @@ fn answer_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result
     if !txn.is_live(member) {
         // CR 800.4a: a member who left while asked is skipped.
     } else if yes_or_no(each.domain) {
-        if input
+        let yes = input
             .ok_or("missing choice for each player")?
-            .flag(Flag::Accept)?
-        {
-            progress(&mut task)?.3.push(member);
-        }
+            .flag(Flag::Accept)?;
+        progress(&mut task)?.3.push((member, yes));
+        optional_answered(txn, member, yes)?;
     } else {
         let open = slot(txn, &task, &each, member, at, decider.unwrap_or(member))?;
         if !open.candidates.is_empty() {
@@ -377,13 +376,13 @@ fn validate_each_stage(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
         remaining,
         slot: at,
         picks,
-        accepted,
+        answers,
     }) = &task.stage
     else {
         return Err("missing choice for each player".into());
     };
     let yes_no = yes_or_no(each.domain);
-    if yes_no && !picks.is_empty() || !yes_no && !accepted.is_empty() {
+    if yes_no && !picks.is_empty() || !yes_no && !answers.is_empty() {
         return Err("invalid choice-for-each progress".into());
     }
     let named = match each.decider {
@@ -427,9 +426,9 @@ fn validate_each_stage(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
             _ => return Err("invalid choice-for-each progress".into()),
         }
     }
-    // CR 608.2d: only earlier members said yes, each once, in APNAP order.
+    // CR 608.2d: only earlier members answered, each once, in APNAP order.
     let mut earlier = None;
-    for player in accepted {
+    for (player, _) in answers {
         match position(player) {
             Some(seat) if seat < current && earlier.is_none_or(|earlier| seat > earlier) => {
                 earlier = Some(seat)
