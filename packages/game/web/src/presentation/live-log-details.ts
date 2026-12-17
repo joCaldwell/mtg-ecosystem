@@ -297,7 +297,7 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
     case 'battlefield': return ['put ', some(noun(cards, 'permanent')), ' onto the battlefield'];
     case 'countered': return ['countered ', cards.length === 1 ? cardPart(cards[0]!) : group.length === 1 ? 'an ability' : plural(group.length, 'spell')];
     case 'copied': return cards.length === 1 ? own() : [plural(cards.length, noun(cards, 'permanent')), ' became copies'];
-    case 'created': return [`${first ? 'created ' : ''}${plural(n, 'token')}`];
+    case 'created': return by === null ? acted((x, each) => [`created ${plural(x, 'token')}${each}`], 'created tokens') : [`${first ? 'created ' : ''}${plural(n, 'token')}`];
     case 'life': return acted((x, each) => [`${did.n! > 0 ? 'gained' : 'lost'} ${x} life${each}`], did.n! > 0 ? 'gained life' : 'lost life');
     case 'drew': return acted((x, each) => [`drew ${x === 1 ? 'a card' : `${x} cards`}${each}`], 'drew cards');
     case 'discarded': return acted((x, each) => ['discarded ', card('card', x, each)], 'discarded cards');
@@ -322,6 +322,8 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
     }
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
     case 'keyword': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;
+    // Several players' shuffles lead with their own names.
+    case 'shuffled': return did.phrase ?? own();
     case 'revealed': case 'piles': return did.phrase ? [who(player), ...did.phrase] : own();
     default: return did.words ? [cards.length === 1 ? cardPart(cards[0]!) : plural(cards.length, did.what === 'died' ? 'creature' : noun(cards, 'permanent')), ...led(did.words, cards.length, false).slice(0, 1)] : own();
   }
