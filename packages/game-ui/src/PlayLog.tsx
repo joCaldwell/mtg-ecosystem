@@ -27,6 +27,9 @@ export interface PlayLogLine {
   readonly lights?: { readonly cards?: readonly string[]; readonly seats?: readonly string[] } | undefined;
   /** Its closing " ×N" counts objects new to each line, so repeats add up. */
   readonly adds?: true | undefined;
+  /** The objects or seats its amount lands on, sorted: alike lines about
+   * different copies of a card stay apart. */
+  readonly on?: readonly string[] | undefined;
 }
 /** Called with a line its `lights` while it is pointed at, and null after. */
 type Light = ((line: PlayLogLine | null) => void) | undefined;
