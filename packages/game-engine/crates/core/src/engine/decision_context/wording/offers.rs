@@ -1093,31 +1093,25 @@ fn optional_step(node: &Node) -> Option<&Node> {
 fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> Option<String> {
     let stem = prompt.strip_suffix(" it?")?;
     let verb = optional_step(node)?.verb()?;
-    let set = match verb {
-        Verb::Destroy { what, .. } => Some(what),
-        Verb::PutCounters { .. } => Some(&verb.sole_counter_part()?.on),
+    let target_slot = |set: &SetExpr| match set {
+        SetExpr::One {
+            object: Ref::Target { slot },
+        } => Some(*slot),
+        SetExpr::Targets { slots } if slots.len() == 1 => Some(slots[0]),
         _ => None,
     };
-    let slot = match (verb, set) {
-        (
-            Verb::Attach {
-                what: Ref::Target { slot },
-                ..
-            },
-            _,
-        )
-        | (
-            _,
-            Some(SetExpr::One {
-                object: Ref::Target { slot },
-            }),
-        ) => *slot,
-        (_, Some(SetExpr::Targets { slots })) if slots.len() == 1 => slots[0],
+    let slot = match verb {
+        Verb::Destroy { what, .. } => target_slot(what)?,
+        Verb::PutCounters { .. } => target_slot(&verb.sole_counter_part()?.on)?,
+        Verb::Attach {
+            what: Ref::Target { slot },
+            ..
+        } => *slot,
         _ => return None,
-    };
+    } as usize;
     let frame = txn.kernel_root().ok()?;
     let entry = txn.entry(frame.stack_id).ok()?;
-    if frame.legal_targets.get(slot as usize) != Some(&true)
+    if frame.legal_targets.get(slot) != Some(&true)
         || (txn
             .program_for(entry)
             .ok()?
@@ -1127,7 +1121,7 @@ fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> 
     {
         return None;
     }
-    let id = *txn.bound_object_target(entry, slot as usize)?;
+    let id = *txn.bound_object_target(entry, slot)?;
     if entry.source == Some(id)
         || identified_candidate_object(txn, viewer, id)?.zone != Zone::Battlefield
     {
@@ -1242,17 +1236,15 @@ pub(super) fn optional(
                     play_offer(txn, task, d, ctx, *any_number)
                 } else {
                     let (words, decline) = answer_words(node, task.on_decline(txn));
-                    let (prompt, yes, no) = if let Some((prompt, yes)) = words {
-                        (
-                            named_prompt(txn, d.player, node, prompt)
-                                .unwrap_or_else(|| prompt.into()),
-                            yes.into(),
-                            String::new(),
-                        )
+                    if let (Some((prompt, yes)), Some(no)) = (words, &decline) {
+                        let prompt = named_prompt(txn, d.player, node, prompt)
+                            .unwrap_or_else(|| prompt.into());
+                        (prompt, yes.into(), no.clone())
                     } else {
-                        payment_offer(task, node).unwrap_or_else(|| use_source(txn, d.player, ctx))
-                    };
-                    (prompt, yes, decline.unwrap_or(no))
+                        let (prompt, yes, no) = payment_offer(task, node)
+                            .unwrap_or_else(|| use_source(txn, d.player, ctx));
+                        (prompt, yes, decline.unwrap_or(no))
+                    }
                 }
             }
             _ => match request(frame) {

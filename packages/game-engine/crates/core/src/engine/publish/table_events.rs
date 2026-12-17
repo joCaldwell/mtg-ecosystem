@@ -343,23 +343,18 @@ impl TableEvents {
                         } => {
                             // CR 701.50b, 707.10: read the resolving entry, including
                             // a copy, before it leaves the stack. Never retain handles.
-                            let receipt = match completion.as_deref() {
-                                Some(CompletedAction::Object { binding, .. }) => before
-                                    .entry(binding.origin.stack)
-                                    .ok()
-                                    .and_then(|entry| {
-                                        entry
-                                            .convoked_by
-                                            .iter()
-                                            .find(|row| row.object == binding.participant.object)
-                                    })
-                                    .map(|row| Box::new(row.handles.clone())),
-                                _ => None,
+                            let (named, receipt) = match completion.as_deref() {
+                                Some(CompletedAction::Object { binding, .. }) => {
+                                    let id = binding.participant.object;
+                                    let row =
+                                        before.entry(binding.origin.stack).ok().and_then(|entry| {
+                                            entry.convoked_by.iter().find(|row| row.object == id)
+                                        });
+                                    (Some(id), row.map(|row| Box::new(row.handles.clone())))
+                                }
+                                Some(CompletedAction::Player { chosen, .. }) => (*chosen, None),
+                                None => (None, None),
                             };
-                            let named = completion.as_deref().and_then(|done| {
-                                let participant = done.object().map(|before| before.object);
-                                participant.or_else(|| done.chosen())
-                            });
                             Beat::KeywordAction(
                                 *player,
                                 (*action).into(),

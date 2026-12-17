@@ -141,8 +141,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly winner?: number | undefined;
   /** Resolution beats; without them the stack snaps to each view. */
   readonly beats?: LiveBeats | undefined;
-  /** A permanent that left, as this page last saw it. */
-  readonly departed?: ((handle: string) => PlayCard | undefined) | undefined;
+  /** The last known card supplied with a departed option, also after a resume. */
+  readonly departed?: ((oracle: string) => PlayCard | undefined) | undefined;
 }) {
   const own = seatHandle(view.viewer);
   // The hand's order is the player's own: a drag reorders it here, as in
@@ -1076,10 +1076,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     },
   }), [own, current, pick, pairing, declaring, asked, state, draft, binding, sources, running, advised, payment, edited, follow, view, canYield, rules, onRulesChange, verdict, pilotStatus, printed, handIds.join(' '), pileCards, browse, model.piles, formDraft]);
 
-  /** The card an offered permanent was, once it has left the battlefield. */
-  const left = (option: TableOption) => asked && hasLeft(asked, option, view.objects) ? departed?.(option.handle!) : undefined;
-  const media = (option: Option | TableOption, gone?: PlayCard) => option.color
-    ? <PlayManaSymbol symbol={option.color} /> : gone ? picture(gone.face.image) : thumb(option.object, option.oracle);
+  const media = (option: Option | TableOption) => option.color
+    ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
   // Each card in another seat's graveyard or exile by its owner's colour.
   const pileOwner = useMemo(() => new Map((model.opponents ?? []).flatMap((seat) =>
     (seat.piles ?? []).flatMap((pile) => (pile.ids ?? []).map((id) => [id, seat.tone ?? 1] as const)))), [model.opponents]);
@@ -1237,8 +1235,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
-      const owner = option.handle ? pileOwner.get(option.handle) : undefined, gone = left(option);
-      return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: media(option, gone),
+      const owner = option.handle ? pileOwner.get(option.handle) : undefined;
+      const gone = option.oracle && hasLeft(asked, option, view.objects) ? departed?.(option.oracle) : undefined;
+      return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: gone ? picture(gone.face.image) : media(option),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option]) };
     };
@@ -1627,6 +1626,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     };
     for (const [handle, badge] of pickMarks(view, chipNames, tones, request?.player === view.viewer)) mark(handle, badge);
     if (current && pick && asked && explanation) {
+      if (explanation.about) mark(explanation.about, { key: 'chosen', short: 'Chosen', label: explanation.name, tone: 'accent' });
       for (const { hit, text } of explanation.candidates ?? []) {
         const id = hit?.damage_source.current;
         if (id && hit?.source_ordinal) mark(id, { key: 'hit', short: String(hit.source_ordinal), label: text, tone: 'accent' });

@@ -247,18 +247,19 @@ fn convoking_creatures_connive_in_turn() {
     assert_eq!((ctx.name.as_str(), ctx.about), ("Diregraf Ghoul", None));
     let seats = g.capture_table_events(|g| exec(g, "pick 1; choice"));
     for (events, handle) in seats.iter().zip(ghoul) {
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, VisibleTableEvent::KeywordAction {
-            action: TableKeywordAction::Connive, objects, ..
-        } if objects == &[handle.clone()]))
-        );
+        assert!(events.contains(&VisibleTableEvent::KeywordAction {
+            player: PlayerId(0),
+            action: TableKeywordAction::Connive,
+            objects: vec![handle],
+        }));
     }
     exec(&mut g, "pickc 3; choice; restore");
     let ctx = g.observe_seat(0).decision_context.unwrap();
     assert_eq!(ctx.name, "Grizzly Bears");
-    assert_eq!(ctx.about, g.handle_for(PlayerId(0), g.obj(3)).ok());
+    assert_eq!(
+        ctx.about.unwrap(),
+        g.handle_for(PlayerId(0), g.obj(3)).unwrap()
+    );
     exec(
         &mut g,
         "pick 1; choice; pickc 2; choice; pick 1; choice; pick 1; req",

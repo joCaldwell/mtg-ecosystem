@@ -613,7 +613,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   piled(lines, events);
   answered(lines, view, events, offer);
   combat(lines, before, view, was, now, events);
-  keyworded(lines, view, was, now, events);
+  keyworded(lines, before, view, was, now, events);
   players(lines, before, view, events);
   lines.at = undefined;
   return casting;
@@ -795,7 +795,7 @@ function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: Read
 /** Each keyword action core says was completed (CR 701), at its event, holding
  * the moves it made: "Milled 4 cards: …", "Bears explored, got 1 +1/+1 counter".
  * Surveil and manifest dread say no more than the moves this seat saw. */
-function keyworded(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+function keyworded(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'keyword_action') continue;
     const { player, action } = e, cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []), [object] = cards;
@@ -806,15 +806,19 @@ function keyworded(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObj
       lines.add(player, count === 1 && named[0] ? ['Milled ', { object: named[0] }] : [`Milled ${plural(count, 'card')}`, ...(named.length ? [': ', ...list(named, Math.max(0, count - cards.length))] : [])], { did: { what: 'milled', cards: named, n: count } });
       continue;
     }
+    // A spell copy shows no payment of its own (CR 707.10). The original
+    // can still name a departed participant by this seat's receipt handle.
+    const departed = !object && e.objects.length && (action.keyword === 'connive' || action.keyword === 'explore')
+      ? [...view.stack, ...before.stack].flatMap((entry) => entry.paid_costs?.convoked_by ?? []).find((row) => row.handle === e.objects[0])?.name : null;
     const head: LogPart[] = action.keyword === 'surveil' ? ['Surveiled'] : action.keyword === 'manifest_dread' ? ['Manifested dread']
       : action.keyword === 'tempt' ? (object ? ['Chose ', { object }, ` as ${player === view.viewer ? 'your' : 'their'} Ring-bearer`] : ['Got tempted by the Ring'])
-      : [object ? { object } : 'A permanent', action.keyword === 'explore' ? ' explored' : ' connived'];
+      : [object ? { object } : departed ?? 'A permanent', action.keyword === 'explore' ? ' explored' : ' connived'];
     const held = lines.take(madeBy(events, lines.causes, i)).flatMap(([first, ...rest]): LogPart[] => {
       const own = typeof first === 'object' && 'object' in first && first.object.handle === object?.handle, [lead, ...more] = own ? rest : [first!, ...rest];
       const brief = more.map((p) => (typeof p === 'string' ? p.replace(' from the library', '') : p));
       return typeof lead === 'string' ? [`, ${lower(lead.trimStart().replace(' from the library', ''))}`, ...brief] : [', ', lead!, ...brief];
     });
-    lines.add(player, [...head, ...held], { did: { what: 'keyword', cards, phrase: typeof head[0] === 'string' ? [lower(head[0]), ...head.slice(1)] : head } });
+    lines.add(player, [...head, ...held], { did: { what: 'keyword', cards, phrase: !departed && typeof head[0] === 'string' ? [lower(head[0]), ...head.slice(1)] : head } });
   }
 }
 
@@ -833,14 +837,14 @@ function piled(lines: Lines, events: readonly VisibleTableEvent[]): void {
 }
 
 /** Each answer to a "you may" at core's event for it (CR 608.2d): this seat's
- * by the button it pressed, another's as yes or no. An answer core does not
+ * by its button if no public words are given, others then as yes or no. An answer core does not
  * publish has no event, and no line says it is missing. */
 function answered(lines: Lines, view: View, events: readonly VisibleTableEvent[], offer: Offer): void {
   let asked: Offer = offer;
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'optional_answered') continue;
     lines.at = i;
-    const chose = e.player === view.viewer ? asked[e.accepted ? 'accept' : 'decline'] : undefined;
+    const chose = e.answer ?? (e.player === view.viewer ? asked[e.accepted ? 'accept' : 'decline'] : undefined);
     lines.add(e.player, [chose ? `Chose “${chose}”` : e.accepted ? 'Said yes' : 'Declined'], { did: { what: e.accepted ? 'accepted' : 'declined', ...(chose ? { phrase: [`chose “${chose}”`] } : {}) } });
     if (e.player === view.viewer) asked = {};
   }

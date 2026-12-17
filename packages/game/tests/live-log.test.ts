@@ -344,7 +344,8 @@ test('answers to a "you may" read in turn before what they led to, even to a log
     const [a, b] = steps(view({ players: [seat(0), seat(1), seat(2), seat(3)], stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }), view({ players, objects: [card('g', 'bolt', yard())] }));
     return lines(observeLog(null, 'match', [{ ...a!, observation: { ...a!.observation, ...offer } }, { ...b!, events: [...begun, ...events, ended('k', { successor: 'g' })] }]));
   };
-  const says = (player: number, accepted: boolean): Event => ({ kind: 'optional_answered', player, accepted, source: 'k' });
+  const says = (player: number, accepted: boolean, answer?: string): Event => ({ kind: 'optional_answered', player, accepted, source: 'k', ...(answer ? { answer } : {}) });
+  assert.deepEqual(resolving([says(1, false, 'Create 2 Servos'), says(2, false)]).slice(1), ['  Seat 2 chose “Create 2 Servos”', '  Seat 3 declined']);
   const gains = (player: number): Event => ({ kind: 'life_changed', player, previous: '40', current: '43' });
   assert.deepEqual(resolving([says(1, true), says(2, false), says(3, true), by('resolution'), gains(3), gains(1)], [seat(0), seat(1, { life: '43' }), seat(2), seat(3, { life: '43' })]),
     ['You: [Zap] resolved · 2 players gained 3 life each, Seat 3 declined', '  Seat 2 said yes', '  Seat 3 declined', '  Seat 4 said yes', '  Seat 4 gained 3 life (43)', '  Seat 2 gained 3 life (43)']);

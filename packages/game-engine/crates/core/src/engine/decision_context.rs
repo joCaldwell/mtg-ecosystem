@@ -1060,12 +1060,13 @@ fn candidate_label(
             }
         },
         Candidate::Object { object } => {
-            if let Some(facts) = txn
-                .departed_offers()
-                .unwrap_or_default()
-                .iter()
-                .find(|row| txn.handle_for(viewer, row.object).as_ref() == Ok(object))
-                .and_then(|row| last_known::departed(txn, row.object))
+            if txn.resolve_handle(viewer, object).is_err()
+                && let Some(facts) = txn
+                    .departed_offers()
+                    .unwrap_or_default()
+                    .iter()
+                    .find(|row| txn.handle_for(viewer, row.object).as_ref() == Ok(object))
+                    .and_then(|row| last_known::departed(txn, row.object))
             {
                 return departed_label(txn, facts);
             }
