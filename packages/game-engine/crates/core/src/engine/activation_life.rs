@@ -61,6 +61,9 @@ fn activation_life(
                 },
             ),
         ),
+        Amount::CommanderIdentityColors { .. } => {
+            Err("another player's commander identity colors as a life cost".into())
+        }
         _ => Err("activation life amount not admitted".into()),
     }
 }
@@ -87,6 +90,19 @@ impl RulesTxn {
     ) -> Result<ActivationCost, String> {
         locked_activation_terms(self, entry)
     }
+
+    /// CR 601.2f, 602.2b: whether `player` can still meet `entry`'s source
+    /// terms. Once the total locks, the locked life is checked, never the
+    /// printed amount again. The outer error is a broken lock.
+    #[inline]
+    pub(super) fn stack_source_terms_check(
+        &self,
+        entry: &StackInstance,
+        player: PlayerId,
+        source: ObjectId,
+    ) -> Result<Result<(), String>, String> {
+        stack_source_terms_check(self, entry, player, source)
+    }
 }
 
 fn locked_activation_life(
@@ -109,4 +125,20 @@ fn locked_activation_terms(
     txn.stack_cost_terms(entry)
         .ok_or("missing activation terms")?
         .resolved(life, entry.x.as_ref())
+}
+fn stack_source_terms_check(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    player: PlayerId,
+    source: ObjectId,
+) -> Result<Result<(), String>, String> {
+    let Some(printed) = txn.stack_cost_terms(entry) else {
+        return Ok(Ok(()));
+    };
+    Ok(if entry.cost_lock.is_some() {
+        let locked = txn.locked_activation_terms(entry)?;
+        txn.check_activation_source_terms(player, source, &locked)
+    } else {
+        txn.check_activation_source_terms(player, source, printed)
+    })
 }

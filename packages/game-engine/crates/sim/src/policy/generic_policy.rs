@@ -2318,13 +2318,15 @@ impl Strategy<'_> {
                 v.players
                     .iter()
                     .find(|r| r.player == v.viewer)
-                    .is_none_or(|r| {
-                        r.life
-                            <= match amount {
-                                kir::Amount::Fixed { value } => value.clone(),
-                                kir::Amount::Half { round_up, .. } => r.life.halved(*round_up),
-                                _ => mtg_contracts::Quantity::from(5),
-                            }
+                    .is_none_or(|r| match amount {
+                        kir::Amount::Fixed { value } => r.life <= *value,
+                        kir::Amount::Half { round_up, .. } => r.life <= r.life.halved(*round_up),
+                        // CR 105.1: at most five colors.
+                        kir::Amount::CommanderIdentityColors { .. } => {
+                            r.life <= mtg_contracts::Quantity::from(5)
+                        }
+                        // Not an admitted activation life cost.
+                        _ => true,
                     })
             })
             || (terms.has_source_object_cost(Discard)

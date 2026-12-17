@@ -1393,8 +1393,12 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
                     "Pay half your life, rounded {}",
                     if *round_up { "up" } else { "down" }
                 ),
-                _ => "Pay life equal to the number of colors in your commanders' color identity"
-                    .into(),
+                Amount::CommanderIdentityColors { .. } => {
+                    "Pay life equal to the number of colors in your commanders' color identity"
+                        .into()
+                }
+                // Not an admitted activation life cost.
+                _ => "Pay life".into(),
             },
             CostTerm::RemovePlayerCounters { counter, amount } => match counter {
                 PlayerCounterKind::Energy => format!("Pay {amount} energy"),

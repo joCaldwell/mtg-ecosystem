@@ -1048,7 +1048,7 @@ fn validate_source_exile(
         return Err("snapshot battlefield exile source invariant".into());
     }
     if entry.paid.is_none() {
-        return txn.check_activation_source_terms(activator, source, terms);
+        return txn.stack_source_terms_check(entry, activator, source)?;
     }
 
     let before = history_query::HistoryAppearance::from(fact);
