@@ -1158,7 +1158,9 @@ impl<'a, 'e> Walk<'a, 'e> {
         if !self.direct_sequence_member
             || !producer
                 .signature
-                .map_or(role == producer.control_role, |s| s.projections.contains(&role))
+                .map_or(role == producer.control_role, |s| {
+                    s.projections.contains(&role)
+                })
         {
             return scope(format!("step {step} does not supply {role:?} here"));
         }

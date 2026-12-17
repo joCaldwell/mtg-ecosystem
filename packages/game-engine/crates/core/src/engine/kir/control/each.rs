@@ -304,18 +304,14 @@ fn answer_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result
     if !txn.is_live(member) {
         // CR 800.4a: a member who left while asked is skipped.
     } else if yes_or_no(each.domain) {
-        if input.ok_or("missing choice for each player")?.flag(Flag::Accept)? {
+        if input
+            .ok_or("missing choice for each player")?
+            .flag(Flag::Accept)?
+        {
             progress(&mut task)?.3.push(member);
         }
     } else {
-        let open = slot(
-            txn,
-            &task,
-            &each,
-            member,
-            at,
-            decider.unwrap_or(member),
-        )?;
+        let open = slot(txn, &task, &each, member, at, decider.unwrap_or(member))?;
         if !open.candidates.is_empty() {
             let objects = input.ok_or("missing choice for each player")?.objects()?;
             if !(open.minimum..=open.maximum).contains(&objects.len())
@@ -353,14 +349,7 @@ fn each_request(
             &[Flag::Accept, Flag::Decline],
         )));
     }
-    let open = slot(
-        txn,
-        task,
-        &each,
-        member,
-        *at,
-        player,
-    )?;
+    let open = slot(txn, task, &each, member, *at, player)?;
     if open.candidates.is_empty() {
         return Ok(None);
     }

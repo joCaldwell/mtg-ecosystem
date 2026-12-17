@@ -135,9 +135,10 @@ impl Walk<'_, '_> {
                     },
                 domain:
                     ChoiceDomain::Players {
-                        players: PlayerExpr::Is {
-                            who: Ref::BoundVar { id },
-                        },
+                        players:
+                            PlayerExpr::Is {
+                                who: Ref::BoundVar { id },
+                            },
                         minimum,
                         maximum,
                     },
