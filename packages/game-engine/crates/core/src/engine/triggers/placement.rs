@@ -796,9 +796,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 });
                 placement.changed |= placement.cleanup;
                 if let Some(events) = &mut txn.table_events {
-                    events
-                        .pending
-                        .push(publish::table_events::Beat::Push(stack_id));
+                    events.push(publish::table_events::Beat::Push(stack_id));
                 }
                 txn.rules_mut().passes.clear();
                 if targeted {

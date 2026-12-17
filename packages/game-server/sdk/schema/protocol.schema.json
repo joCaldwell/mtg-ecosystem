@@ -67396,6 +67396,103 @@
         ],
         "type": "object"
       },
+      "VisibleBatchCause": {
+        "description": "What settled the results after a [`VisibleTableEvent::Batch`]. A cause whose\nstack object has no handle for this seat is `other`.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2: an instruction or the completion of the resolving `stack`\nobject, costs paid as it resolves included.",
+            "properties": {
+              "kind": {
+                "const": "resolution",
+                "type": "string"
+              },
+              "stack": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "stack"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2h, 602.2b: a cost of the spell or ability `stack`.",
+            "properties": {
+              "kind": {
+                "const": "cost",
+                "type": "string"
+              },
+              "stack": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "stack"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508-510: combat damage, or a declaration and its costs.",
+            "properties": {
+              "kind": {
+                "const": "combat",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 704.3, 903.9a: state-based actions and a commander's return.",
+            "properties": {
+              "kind": {
+                "const": "state_based",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 502, 504.1, 505.4, 514: a turn-based action or the turn moving on.",
+            "properties": {
+              "kind": {
+                "const": "turn",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "No cause given; never \"caused by what came before\". Land plays, mana\nabilities and casting reversals read so.",
+            "properties": {
+              "kind": {
+                "const": "other",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "VisibleBlock": {
         "additionalProperties": false,
         "description": "One declared blocker and one attacker it blocks (CR 509.1a).",
@@ -69928,6 +70025,24 @@
       "VisibleTableEvent": {
         "description": "Cosmetic events local to one viewer's delta, in rules order.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `departed`, `revealed`, `piles_separated` and\n`pile_chosen` stand on their own: a `batch` says nothing about them and\nthey do not end it. Sent only before a result this seat sees.",
+            "properties": {
+              "cause": {
+                "$ref": "#/definitions/VisibleBatchCause"
+              },
+              "kind": {
+                "const": "batch",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "cause"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "description": "CR 602.2a, 603.3: the viewer's stack identity at announcement.\nTargets and costs may still be undecided.",

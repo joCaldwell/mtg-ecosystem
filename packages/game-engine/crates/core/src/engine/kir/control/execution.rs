@@ -838,9 +838,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             if node.pile_pair().is_some()
                 && let Some(events) = &mut txn.table_events
             {
-                events
-                    .pending
-                    .push(publish::table_events::Beat::PileChosen(chooser, *index));
+                events.push(publish::table_events::Beat::PileChosen(chooser, *index));
             }
             let child = task.child(u32::from(*index) + 1);
             txn.install_kernel(child);
