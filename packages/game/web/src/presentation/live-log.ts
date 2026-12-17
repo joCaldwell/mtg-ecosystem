@@ -6,7 +6,7 @@ import type { PresentationArtifact } from '../../../generated/presentation.d.ts'
 import { revealsIn } from './reveal-feed.ts';
 import { fileLines, lit, missed, type OpenResolution, type Placed } from './live-log-details.ts';
 import { alike, amount, cardKey, cardPart, isType, list, plural, sameCard, seatOwns, seatWords, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
-import { COLOR_WORDS, faceOf, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
+import { COLOR_WORDS, faceOf, namedApart, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
 /* The live table's log, read from the committed views this page saw. The wire
  * carries no event log (PermittedView), so each line is the difference between
@@ -497,13 +497,14 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     if (!to) {
       // A token that left the battlefield ceases to exist where it went (CR 704.5d), so only the host's moves say where.
       const host = went(from!.handle), where = host?.to.zone ?? destination.get(from!);
+      // CR 708.9: a face-down card is shown to every player as it leaves.
+      const left: Card = from!.face_down && host?.oracle_id ? { oracle_id: host.oracle_id } : from!;
       // A token outside the battlefield ceases to exist (CR 704.5d, 111.7): no line.
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!) || (source !== 'battlefield' && from!.token)) continue;
       if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', from!, { after: why, subject: true, what: 'exiled' });
       else if (where === 'graveyard' && source === 'battlefield') buried(from!);
-      // CR 708.9: a face-down card is shown to every player as it leaves.
-      else if (where === 'hand') lines.add(from!.owner, ...returned(from!.face_down && host?.oracle_id ? { oracle_id: host.oracle_id } : from!));
-      else if (where === 'library') leads(from!.owner, 'library', from!, ' was put into the library', ...why);
+      else if (where === 'hand') lines.add(from!.owner, ...returned(left));
+      else if (where === 'library') leads(from!.owner, 'library', left, ' was put into the library', ...why);
       else leads(source === 'battlefield' ? from!.controller : from!.owner, 'left', from!, ` left ${ZONE_WORDS[source!]}`, ...why);
       continue;
     }
@@ -567,6 +568,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   counted(lines, was, now, events);
   damaged(lines, view, was, now, events);
   phased(lines, was, now, events);
+  copied(lines, was, now, events);
   chosen(lines, view, was, events);
   lines.at = undefined;
   revealed(lines, before, view, events);
@@ -592,8 +594,10 @@ function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<string, Vi
   const row = entry?.ability ?? entry?.triggered;
   const handle = entry?.spell ?? row?.source?.current ?? row?.source?.announced;
   const object = handle ? now.get(handle) ?? was.get(handle) : undefined;
-  // A face-down source the row names was revealed as it left (CR 708.9).
-  if (object && !(object.face_down && row?.oracle_id)) return { object };
+  // A printed ability keeps the card it was activated from (CR 113.7a); a
+  // face-down source the row names was revealed as it left (CR 708.9).
+  const apart = object && (object.face_down || entry?.ability?.ability.ability === 'printed') && namedApart(object, row?.oracle_id);
+  if (object && !apart) return { object };
   if (row?.oracle_id) return { oracle_id: row.oracle_id };
   if (row?.source_name) return row.source_name;
   const trigger = entry?.triggered?.ability;
@@ -716,6 +720,18 @@ function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: Read
       const words = [e.kind === 'phased_out' ? ' phased out' : ' phased in'];
       lines.add(object.controller, [{ object }, ...words], { did: { what: 'phased', cards: [object], words } }, e.kind === 'phased_in' ? lines.now : lines.earlier);
     }
+  }
+}
+
+/** Each permanent an effect made a copy (CR 707.2), at its event, by the
+ * card it was before: its own when it already showed another's. */
+function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    const object = e.kind === 'became_copy' ? was.get(e.object) ?? now.get(e.object) : undefined;
+    if (e.kind !== 'became_copy' || !object) continue;
+    lines.at = i;
+    const subject: Card = object.copied_oracle_id && object.oracle_id && !object.face_down ? { oracle_id: object.oracle_id } : object;
+    lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id } : 'another permanent'], subject: true, what: 'copied' });
   }
 }
 

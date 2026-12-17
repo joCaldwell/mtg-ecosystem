@@ -15,7 +15,7 @@ export type LogPart = string | { readonly object: VisibleObject } | { readonly o
   | { readonly more: readonly LogPart[]; readonly count: number; readonly rest: number };
 /** What a line says happened, for its resolution's digest and lists (live-log-details). */
 export interface Did {
-  readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'command' | 'left' | 'countered' | 'phased' | 'created'
+  readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'command' | 'left' | 'countered' | 'phased' | 'copied' | 'created'
     | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'milled' | 'hand' | 'revealed' | 'shuffled' | 'voted' | 'targeted';
   /** The cards it happened to. */
   readonly cards?: readonly Card[];

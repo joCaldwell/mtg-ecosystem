@@ -265,6 +265,7 @@ function phrase(group: readonly LogEntry[], by: number, view: View, first: boole
     case 'library': return ['put ', some(noun(cards, 'card')), ' into the library'];
     case 'battlefield': return ['put ', some(noun(cards, 'permanent')), ' onto the battlefield'];
     case 'countered': return ['countered ', cards.length === 1 ? cardPart(cards[0]!) : group.length === 1 ? 'an ability' : plural(group.length, 'spell')];
+    case 'copied': return cards.length === 1 ? own() : [plural(cards.length, noun(cards, 'permanent')), ' became copies'];
     case 'created': return [`${first ? 'created ' : ''}${plural(n, 'token')}`];
     case 'life': return acted((x) => [`${did.n! > 0 ? 'gained' : 'lost'} ${x} life`], did.n! > 0 ? 'gained life' : 'lost life');
     case 'drew': return acted((x) => [`drew ${x === 1 ? 'a card' : `${x} cards`}`], 'drew cards');
