@@ -23,7 +23,12 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
             _ => return Err(gap()),
         },
         ast::Cost::Reveal(reveal) if reveal.from.is_none() => (Reveal, &*reveal.what),
-        ast::Cost::TapObjects(tap) => (Tap, &*tap.what),
+        ast::Cost::TapObjects(tap) => {
+            if let Some(cost) = total_power(&tap.what) {
+                return Ok(cost);
+            }
+            (Tap, &*tap.what)
+        }
         ast::Cost::Sacrifice(sacrifice) => (Sacrifice, &*sacrifice.what),
         // The exiled card's zone is in its filter; the action names it.
         ast::Cost::Exile(exile) if exile.from.is_none() => (
@@ -101,5 +106,56 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         filter,
         count,
         another,
+    })
+}
+
+/// CR 602.2b, 701.26a: "Tap any number of other untapped creatures you
+/// control with total power N or greater". Any other wording keeps the gap.
+fn total_power(what: &ast::ObjectRef) -> Option<ChosenObjectCost> {
+    let ast::ObjectRef::Filter(what) = what else {
+        return None;
+    };
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to: None,
+        group_constraints: Some(constraints),
+        random: None,
+    } = &**what
+    else {
+        return None;
+    };
+    let [ast::GroupConstraint::AttributeSum(sum)] = constraints.as_slice() else {
+        return None;
+    };
+    let any_number = matches!(
+        &**count,
+        ast::Amount::Chosen(chosen) if chosen.minimum == 0 && chosen.maximum.is_none()
+    );
+    if !any_number
+        || sum.attribute != ast::ObjectFilterImplicitComparisonAttribute::Power
+        || sum.comparison.op != ast::ComparisonOp::Ge
+        || strings(&filter.status) != ["untapped"]
+    {
+        return None;
+    }
+    let minimum = u32::try_from(fixed_count(&sum.comparison.value)?)
+        .ok()
+        .filter(|minimum| *minimum > 0)?;
+    let mut candidates = (**filter).clone();
+    candidates.status = None;
+    let others = matches!(
+        candidates.other_than.take().as_deref(),
+        Some(ast::ObjectFilterOtherThan::ObjectRef(object))
+            if matches!(**object, ast::ObjectRef::This(_))
+    );
+    let yours = candidates.control.take() == Some(ast::ObjectFilterControl::You);
+    let filter = crate::operands::lower_cost_permanent_filter(&candidates).ok()?;
+    (others && yours && filter == Pred::creatures()).then(|| ChosenObjectCost {
+        minimum_power: Some(minimum),
+        action: Tap,
+        filter,
+        count: CostQuantity::fixed(1),
+        another: true,
     })
 }

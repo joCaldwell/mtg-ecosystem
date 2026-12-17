@@ -399,6 +399,7 @@ const NAMED: &[&str] = &[
     "aftermath",
     "rebound",
     "madness",
+    "umbra armor",
     "miracle",
     "jump-start",
     "undaunted",

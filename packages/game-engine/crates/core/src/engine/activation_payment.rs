@@ -347,7 +347,7 @@ impl BoundCostTerm {
         {
             return Err("unbound total power payment".into());
         }
-        let label = program.keyword.ok_or("missing contribution label")?;
+        let label = program.keyword;
         for (&object, event) in self.selected.iter().zip(events) {
             if event.proposed != (ProposedEvent::Tap { object })
                 || event.actual.object != Some(object)

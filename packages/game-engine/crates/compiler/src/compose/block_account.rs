@@ -5230,9 +5230,10 @@ fn symbol_factor(before_brace: &str) -> Proof<u64> {
     }
 }
 
-/// CR 614.1a: the affected object of the source's proposed move is the
-/// source itself ("if this would die, exile it instead"). The static
-/// lowerer proves the complete replacement.
+/// CR 614.1a: the affected object of the source's proposed move or
+/// destruction is the source itself ("if this would die, exile it instead",
+/// "if this would be destroyed, regenerate it"). The static lowerer proves
+/// the complete replacement.
 fn affected_move(ability: &ast::Ability, path: &str) -> Option<ResolvedRef> {
     if path != "/effect/replacement/replace/effects/0/steps/0/what" {
         return None;
@@ -5243,25 +5244,34 @@ fn affected_move(ability: &ast::Ability, path: &str) -> Option<ResolvedRef> {
     let ast::StaticEffect::Replacement(replacement) = block.effect.as_ref() else {
         return None;
     };
-    let ast::ReplacementEvent::MoveZone(event) = replacement.replacement.event.as_ref() else {
-        return None;
-    };
     let ast::ReplacementInstructionReplace::Effects(effect) =
         replacement.replacement.replace.as_ref()
     else {
         return None;
     };
     let step = effect.effects.first()?.steps.first()?;
-    let ast::Effect::Exile(exile) = step else {
-        return None;
+    let (subject, what) = match (replacement.replacement.event.as_ref(), step) {
+        (ast::ReplacementEvent::MoveZone(event), ast::Effect::Exile(exile)) => {
+            (event.what.as_ref(), exile.what.as_ref())
+        }
+        // Only the source's own destruction has a result here.
+        (ast::ReplacementEvent::Destroy(event), ast::Effect::Regenerate(regenerate))
+            if matches!(
+                &*event.what,
+                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+            ) =>
+        {
+            (event.what.as_ref(), regenerate.what.as_ref())
+        }
+        _ => return None,
     };
-    let ast::ObjectRef::ReplacementEventObject(object) = exile.what.as_ref() else {
+    let ast::ObjectRef::ReplacementEventObject(object) = what else {
         return None;
     };
     if object.role != ast::ObjectRefReplacementEventObjectRole::Affected {
         return None;
     }
-    match event.what.as_ref() {
+    match subject {
         ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
         ast::ObjectRef::Filter(_) => Some(bound_var("/effect/replacement/event/what")),
         _ => None,

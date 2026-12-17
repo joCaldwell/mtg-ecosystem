@@ -302,8 +302,13 @@ pub(super) fn chosen(
         _ => None,
     };
     if let Some(cost) = cost.filter(|c| CostChoiceAction::from(c.action) == *action) {
-        if cost.minimum_power.is_some() {
-            return ("Tap creatures to crew".into(), "Crew", "Finish crew");
+        if let Some(power) = cost.minimum_power {
+            let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
+            if program.is_some_and(|p| p.keyword == Some(ActivationKeyword::Crew)) {
+                return ("Tap creatures to crew".into(), "Crew", "Finish crew");
+            }
+            let prompt = format!("Tap creatures with total power {power} or greater");
+            return (prompt, "Tap", "Finish tapping");
         }
         let (verb, _, item) = object_terms(&cost, true);
         let mut prompt = single_object(verb, &item, cost.another);

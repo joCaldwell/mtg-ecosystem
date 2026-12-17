@@ -407,6 +407,7 @@ fn validate_permanent_mana_costs(
             source,
             &a.costs,
             cost,
+            None,
             a.costs.mana().and(quote.as_ref()),
         )?
     {

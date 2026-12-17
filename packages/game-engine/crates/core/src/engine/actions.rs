@@ -678,7 +678,14 @@ fn validate_activation(
         // Let the payment window check a cost that still needs an answer,
         // or one a reduction lowers only once targets are chosen.
         let mana = txn.activation_quote(object, player, ability)?;
-        if !txn.can_choose_cost(player, object, &ability.cost, cost, mana.as_ref())? {
+        if !txn.can_choose_cost(
+            player,
+            object,
+            &ability.cost,
+            cost,
+            ability.keyword,
+            mana.as_ref(),
+        )? {
             return Err("no payable chosen-object cost".into());
         }
     }

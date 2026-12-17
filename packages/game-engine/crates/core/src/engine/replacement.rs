@@ -165,8 +165,9 @@ pub enum ReplacementChoice {
     EntryQuestion {
         question: kir::EntryQuestion,
     },
-    /// CR 616.1: which of a regeneration shield and the permanent's shield
-    /// counters (CR 122.1c) replaces its destruction.
+    /// CR 616.1: which of a regeneration shield, the permanent's shield
+    /// counters (CR 122.1c) and the static rules protecting it (CR 701.19b,
+    /// 702.89a) replaces its destruction.
     Destroy {
         offered: Vec<EffectKey>,
     },
@@ -483,7 +484,7 @@ impl RulesTxn {
 
 /// The functioning unconditional battlefield rules `pick` selects, with
 /// their instance and controller, in instance order (CR 604.1, 611.3a).
-fn live_rules<'t, T>(
+pub(super) fn live_rules<'t, T>(
     txn: &'t RulesTxn,
     pick: impl Fn(&'t StaticRule) -> Option<T>,
 ) -> Result<Vec<(ReplacementKey, PlayerId, T)>, String> {
@@ -1128,6 +1129,7 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
     let live = |key: &ReplacementKey| rules.iter().any(|rule| rule.key == *key);
     order.answers.retain_mut(|answer| {
         let request = &mut answer.request;
+        let holder = request.object();
         txn.is_live(request.chooser)
             && request
                 .shown
@@ -1151,6 +1153,15 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                 (ReplacementChoice::Move { .. }, ReplacementAnswer::Move { .. }) => request
                     .object()
                     .is_some_and(|object| txn.current(object).is_ok()),
+                // CR 616.1: a replacement that left is offered no more. With
+                // one left, the replay applies it without asking.
+                (ReplacementChoice::Destroy { offered }, ReplacementAnswer::Destroy { effect }) => {
+                    holder.is_some_and(|object| {
+                        let live = destruction::live_keys(txn, object).unwrap_or_default();
+                        offered.retain(|key| live.contains(key));
+                        offered.len() > 1 && offered.contains(effect)
+                    })
+                }
                 // CR 303.4g: a chosen host or revealed card that left is
                 // asked about again on the replay.
                 (
@@ -1285,6 +1296,10 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                     && request.shown.is_none()
                     && !matches!(detail, QuantityOrder::GainLife { amount, .. } if *amount <= Quantity::zero())
             }
+            ReplacementChoice::Destroy { offered } => match request.object() {
+                Some(object) => destruction::offer_is_live(txn, object, offered)?,
+                None => false,
+            },
             _ => request.object().is_some(),
         };
         if !valid || requests.contains(&request) {
@@ -1380,6 +1395,9 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                 ReplacementChoice::EntryQuestion { question },
                 ReplacementAnswer::EntryQuestion { given: answer },
             ) => RulesTxn::entry_answer_offered(question, answer),
+            (ReplacementChoice::Destroy { offered }, ReplacementAnswer::Destroy { effect }) => {
+                offered.contains(effect)
+            }
             _ => false,
         };
         if !valid {

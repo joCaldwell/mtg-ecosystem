@@ -1561,6 +1561,9 @@ fn member_lineage(
             resolved_effect: None,
         }));
     }
+    // Only a resolved effect is named. A static regeneration or an Aura's
+    // static rule replaces the destruction with no lineage: the receipt says
+    // what happened to the permanent, and nothing reads which static did it.
     if let EventFacts {
         replacement: Some(effect),
         prevented: true,

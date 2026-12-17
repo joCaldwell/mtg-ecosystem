@@ -1421,6 +1421,40 @@ pub enum ReplacementRule {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<MoveCause>,
     },
+    /// CR 614.1a, 701.8a: "If [a permanent] would be destroyed, [this]
+    /// instead". Only a printed static ability states it.
+    Destroyed {
+        affects: Scope,
+        instead: DestroyedInstead,
+    },
+}
+
+/// What a static ability does instead of a destruction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DestroyedInstead {
+    /// CR 701.19b: "regenerate it".
+    Regenerate,
+    /// CR 702.89a: "instead remove all damage marked on it and destroy this
+    /// Aura".
+    DestroySource,
+}
+
+impl ReplacementRule {
+    /// CR 701.19b, 702.89a: a permanent regenerates itself, and an Aura is
+    /// destroyed in place of the permanent it enchants.
+    pub(crate) fn static_destruction(&self, subtypes: &[String]) -> bool {
+        match self {
+            Self::Destroyed { affects, instead } => match instead {
+                DestroyedInstead::Regenerate => *affects == Scope::Source,
+                DestroyedInstead::DestroySource => {
+                    affects.attachment().is_some_and(<[Atom]>::is_empty)
+                        && subtypes.iter().any(|subtype| subtype == "Aura")
+                }
+            },
+            _ => false,
+        }
+    }
 }
 
 /// The event that must cause a replaced move.

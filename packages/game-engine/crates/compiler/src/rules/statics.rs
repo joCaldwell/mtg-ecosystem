@@ -617,6 +617,9 @@ pub(crate) fn lower_static(
             | ast::ReplacementEvent::Variant4(_) => quantity_replacement(&x.replacement)?,
             ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,
             ast::ReplacementEvent::MoveZone(event) => move_replacement(&x.replacement, event)?,
+            ast::ReplacementEvent::Destroy(event) => {
+                destruction_replacement(&x.replacement, event)?
+            }
             _ => damage_replacement(&x.replacement)?,
         },
         S::SpellAdditionalCost(_) => return Err(gap("spell-additional-cost")),

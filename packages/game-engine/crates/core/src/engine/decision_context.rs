@@ -1146,6 +1146,18 @@ fn candidate_label(
                 source = effect_candidate_source(txn, viewer, &effect);
                 "Remove a shield counter".into()
             }
+            Ok(effect @ EffectKey::StaticAbility { source: holder, .. }) => {
+                source = effect_candidate_source(txn, viewer, &effect);
+                match destruction::static_result(txn, &effect) {
+                    Some(mtg_contracts::kir::DestroyedInstead::DestroySource) => {
+                        let aura = identified_candidate_object(txn, viewer, holder)
+                            .and_then(|o| txn.copiable_definition(o.id).ok())
+                            .map_or("this Aura", |d| d.name.as_str());
+                        format!("Destroy {aura} instead")
+                    }
+                    _ => "Regenerate".into(),
+                }
+            }
             Ok(effect) => {
                 source = effect_candidate_source(txn, viewer, &effect);
                 source_text(&source, "Regenerate")

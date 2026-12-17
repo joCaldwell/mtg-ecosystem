@@ -14,6 +14,10 @@ impl VerbDesc for Modify {
                 ..
             } => walk.set(what),
             Verb::InstallReplacement {
+                rule: ReplacementRule::Destroyed { .. },
+                ..
+            } => unaudited("installed static destruction replacement"),
+            Verb::InstallReplacement {
                 rule: rule @ ReplacementRule::Move { .. },
                 until,
             } => match walk.audit_resolved_move(rule, until)? {
@@ -173,6 +177,9 @@ impl VerbDesc for Modify {
                 ReplacementRule::Destruction { .. } => {
                     unaudited("destruction replacement duration")
                 }
+                ReplacementRule::Destroyed { .. } => {
+                    unaudited("installed static destruction replacement")
+                }
                 ReplacementRule::Move { .. } => walk.audit_resolved_move(rule, until).map(drop),
             },
             Verb::Attach { what, to } => {
@@ -246,6 +253,12 @@ impl VerbDesc for Modify {
                 ..
             } => {
                 out.insert(Capability::RegenerationShieldV1);
+            }
+            Verb::InstallReplacement {
+                rule: ReplacementRule::Destroyed { .. },
+                ..
+            } => {
+                out.insert(Capability::StaticDestructionReplacementV1);
             }
             Verb::InstallReplacement {
                 rule: ReplacementRule::Move { .. },

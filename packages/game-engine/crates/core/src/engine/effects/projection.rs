@@ -162,8 +162,9 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
             }
         }
     }
-    // CR 122.1c: a pending destruction choice names the shield counter's
-    // effect, which has no resolved row, to the affected controller.
+    // CR 122.1c, 701.19b, 702.89a: a pending destruction choice names the
+    // shield counter's effect and static rules, which have no resolved row,
+    // to the affected controller.
     if let Frame::ReplacementOrder { order } = &txn.state.rules.frame
         && let Some(request) = &order.request
         && let replacement::ReplacementChoice::Destroy { offered } = &request.choice
@@ -172,7 +173,11 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
             .get_mut(request.chooser.0 as usize)
             .ok_or("invalid destruction chooser")?;
         for key in offered {
-            if matches!(key, EffectKey::ShieldCounter { .. }) && !handles.contains(key) {
+            if matches!(
+                key,
+                EffectKey::ShieldCounter { .. } | EffectKey::StaticAbility { .. }
+            ) && !handles.contains(key)
+            {
                 handles.push(*key);
             }
         }

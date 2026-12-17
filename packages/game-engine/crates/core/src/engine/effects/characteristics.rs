@@ -828,6 +828,9 @@ fn instruction_replacement(
         ReplacementRule::Destruction { what } => Ok(txn
             .regeneration_target(frame, what)?
             .map(|target| ResolvedEffectKind::RegenerationShield { target })),
+        ReplacementRule::Destroyed { .. } => {
+            Err("only a printed static ability replaces destructions".into())
+        }
         ReplacementRule::Move {
             from, to, instead, ..
         } => {
