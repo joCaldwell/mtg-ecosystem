@@ -827,6 +827,18 @@ fn entry(
 /// The specific words for a step's action, or `None` when it has none.
 fn action_words(step: &Node) -> Option<Selection> {
     use Verb::*;
+    // Choosing which kind to move is part of the same transfer.
+    let step = match step {
+        Node::Choose {
+            domain:
+                ChoiceDomain::Value {
+                    kind: mtg_contracts::kir::ValueDomain::CounterKind,
+                },
+            body,
+            ..
+        } if matches!(body.verb(), Some(TransferCounters { .. })) => body.as_ref(),
+        _ => step,
+    };
     let move_words = |to| ("Move the card?", destination(to), "Skip move");
     Some(match step.verb() {
         Some(Draw { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1i64)) => {
@@ -852,6 +864,10 @@ fn action_words(step: &Node) -> Option<Selection> {
         Some(Shuffle { .. }) => ("Shuffle the library?", "Shuffle", "Keep order"),
         Some(Damage { .. }) => ("Deal damage?", "Deal damage", "Skip damage"),
         Some(Attach { .. }) => ("Attach it?", "Attach", "Skip attachment"),
+        Some(TransferCounters { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1)) => {
+            ("Move a counter?", "Move a counter", "Keep it here")
+        }
+        Some(TransferCounters { .. }) => ("Move counters?", "Move counters", "Keep them here"),
         Some(verb @ PutCounters { .. })
             if verb.sole_counter_part().is_some_and(|part| {
                 matches!(part.on, SetExpr::One { .. })
@@ -994,6 +1010,47 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
     Some(("Pay this cost?", words))
 }
 
+/// CR 109.5, 118.12: name a single alternative the chooser would perform.
+/// An opponent's decline may instead give the controller the effect.
+fn decline_action(choice: &Node, step: &Node) -> Option<String> {
+    use Verb::*;
+    let Node::Optional { chooser, .. } = choice else {
+        return None;
+    };
+    if !chooser.is_you() {
+        return None;
+    }
+    let verb = step.verb()?;
+    match verb {
+        Draw { player, .. }
+        | Discard { player, .. }
+        | GainLife { player, .. }
+        | LoseLife { player, .. }
+        | Mill { player, .. }
+        | Sacrifice { player, .. }
+        | Search { player, .. }
+        | Shuffle { player }
+        | CreateTokens {
+            controller: player, ..
+        }
+        | CopyStackObject { copier: player, .. }
+            if player != chooser =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    if let CreateTokens { parts, .. } = verb
+        && let [part] = parts.as_slice()
+        && let mtg_contracts::kir::TokenSpec::Recipe(recipe) = &part.token
+        && let [subtype] = recipe.subtypes.as_slice()
+        && let Some(n) = part.count.as_fixed().and_then(Quantity::to_u32)
+    {
+        return Some(object_prompt("Create", n, subtype, false));
+    }
+    action_words(step).map(|(_, action, _)| action.to_owned())
+}
+
 /// The specific wording of an optional node, or `None` when it has none.
 fn optional_node(task: &kir::Task, node: &Node) -> Option<Offer> {
     Some(match node {
@@ -1115,7 +1172,12 @@ pub(super) fn optional(
                     }
                     play_offer(txn, task, d, ctx, *any_number)
                 } else {
-                    optional_node(task, node).unwrap_or_else(|| use_source(txn, d.player, ctx))
+                    let (prompt, yes, no) =
+                        optional_node(task, node).unwrap_or_else(|| use_source(txn, d.player, ctx));
+                    let alternative = task
+                        .on_decline(txn)
+                        .and_then(|step| decline_action(node, step));
+                    (prompt, yes, alternative.unwrap_or(no))
                 }
             }
             _ => match request(frame) {
