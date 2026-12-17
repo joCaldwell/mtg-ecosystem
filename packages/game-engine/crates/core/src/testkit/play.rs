@@ -2,6 +2,8 @@
 use super::*;
 use mtg_contracts::kir::CounterKind;
 
+/// `(from, to, previous is set, successor is set, oracle_id)` of a `Moved`.
+pub type Move = (Zone, Zone, bool, bool, Option<String>);
 /// One published `Revealed` table event: `(player, from, cards, source, looked)`.
 pub type Reveal = (PlayerId, Zone, Vec<String>, Option<ObjectHandle>, bool);
 
@@ -124,12 +126,8 @@ impl Game {
                 .collect()
         })
     }
-    /// Each seat's published `Moved` table events from `script`, as
-    /// `(from, to, previous is set, successor is set, oracle_id)`.
-    pub fn capture_moves(
-        &mut self,
-        script: impl FnOnce(&mut Self),
-    ) -> [Vec<(Zone, Zone, bool, bool, Option<String>)>; 4] {
+    /// Each seat's published `Moved` table events from `script`.
+    pub fn capture_moves(&mut self, script: impl FnOnce(&mut Self)) -> [Vec<Move>; 4] {
         self.capture_table_events(script).map(|seat| {
             seat.into_iter()
                 .filter_map(|event| match event {
