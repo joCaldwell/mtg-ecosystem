@@ -865,6 +865,12 @@ impl RulesTxn {
         possible_options(self, task, options)
     }
 
+    /// CR 700.3d: the cards this option puts in hand, even for an empty pile.
+    #[inline]
+    pub(in crate::engine) fn instruction_option_objects(&self, index: u8) -> Option<Vec<ObjectId>> {
+        instruction_option_objects(self, index)
+    }
+
     /// The pending instruction choice's option, named by its verb; options
     /// sharing a verb also name the operands that tell them apart ("Move:
     /// owner library top").
@@ -883,11 +889,33 @@ fn possible_options(txn: &RulesTxn, task: &Task, options: &[Node]) -> Result<Vec
     }
     Ok(possible)
 }
+fn instruction_option_objects(txn: &RulesTxn, index: u8) -> Option<Vec<ObjectId>> {
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return None;
+    };
+    let (node, _) = txn.node_at(task).ok()?;
+    node.pile_pair()?;
+    let Node::Choose {
+        domain: ChoiceDomain::Instructions { options },
+        ..
+    } = node
+    else {
+        return None;
+    };
+    let Node::Seq(steps) = options.get(usize::from(index))? else {
+        return None;
+    };
+    let Verb::Move { what, .. } = steps.first()?.verb()? else {
+        return None;
+    };
+    txn.control_objects(task, what).ok()
+}
+
 fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
-    let (node @ Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
+    let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
     };
     let options = match domain {
@@ -896,23 +924,6 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
         _ => return None,
     };
-    // CR 700.3d: label even an empty pile. Read only the already
-    // revealed cards in the group this option would put in hand.
-    if node.pile_pair().is_some()
-        && let Node::Seq(steps) = options.get(usize::from(index))?
-        && let Verb::Move { what, .. } = steps.first()?.verb()?
-    {
-        let cards = txn.control_objects(task, what).ok()?;
-        let names = cards
-            .iter()
-            .map(|id| Some(txn.card_definition(id.card).ok()?.name.as_str()))
-            .collect::<Option<Vec<_>>>()?;
-        return Some(if names.is_empty() {
-            "Hand: empty pile".into()
-        } else {
-            format!("Hand: {}", names.join(", "))
-        });
-    }
     if let Some(Verb::Move { to, .. }) = options.get(usize::from(index))?.verb() {
         match to {
             mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),

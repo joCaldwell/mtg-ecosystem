@@ -108,18 +108,21 @@ const STEAM_AUGURY: &str = record!("0aa556a6-66aa-42f1-ba41-0001e10c20a4");
 /// seats that saw it. A pile may be empty, so the other holds every card.
 #[test]
 fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
-    for (card, board, script, end, named) in [
+    use VisibleTableEvent::{PileChosen, PilesSeparated};
+    for (card, board, script, split, end, named) in [
         (
             FACT_OR_FICTION,
             "empty; 0H Fact or Fiction; 0B Island*4; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
-            "cast 0; pay 1..=4; choice; pickp 1; choice; chk reason=1:ChooseInspected; chk known 0=0/0:1,0:2,0:3,0:4,0:5; chk known 1=0/0:1,0:2,0:3,0:4,0:5; chk known 2=0/0:1,0:2,0:3,0:4,0:5; chk known 3=0/0:1,0:2,0:3,0:4,0:5; pickc 5,9; choice; chk reason=0:ChooseValue; recover; pick 1; settle",
+            "cast 0; pay 1..=4; choice; pickp 1; choice; chk reason=1:SeparatePiles; chk known 0=0/0:1,0:2,0:3,0:4,0:5; chk known 1=0/0:1,0:2,0:3,0:4,0:5; chk known 2=0/0:1,0:2,0:3,0:4,0:5; chk known 3=0/0:1,0:2,0:3,0:4,0:5; pickc 5,9; choice; chk reason=0:ChooseValue; recover",
+            Some((0, [&[5, 9][..], &[6, 7, 8][..]])),
             "zone 5=G0; zone 6=H0; zone 7=H0; zone 8=H0; zone 9=G0",
             &["Island", "Lightning Bolt", "Forest"][..],
         ),
         (
             STEAM_AUGURY,
             "empty; 0H Steam Augury; 0B Island*3; 0B Mountain; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
-            "cast 0; pay 1..=4; choice; chk reason=0:ChooseInspected; pickc 5..=9; choice; pickp 1; choice; chk reason=1:ChooseValue; pick 1; settle",
+            "cast 0; pay 1..=4; choice; chk reason=0:SeparatePiles; pickc 5..=9; choice; pickp 1; choice; chk reason=1:ChooseValue",
+            Some((1, [&[5, 6, 7, 8, 9][..], &[][..]])),
             "zone 5=G0; zone 6=G0; zone 7=G0; zone 8=G0; zone 9=G0",
             &[],
         ),
@@ -127,17 +130,60 @@ fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
             STOCK_UP,
             "empty; 0H Stock Up; 0B Island*3; 0L Forest*5; 1L Plains",
             "cast 0; pay 1..=3; choice; pickc 5,4; choice; orderc 8,7,6; settle",
+            None,
             "zone 4=H0; zone 5=H0; lib 0=3",
             &[],
         ),
     ] {
         let mut g = setup(&[card], board);
-        let [_, mut seen, ..] = g.capture_moves(|g| exec(g, script));
+        let events = g.capture_table_events(|g| {
+            exec(g, script);
+            if let Some((seat, groups)) = split {
+                let labels = g.observe_seat(seat).decision_context.unwrap().candidates;
+                let handle = |&id| g.handle_for(PlayerId(seat), g.obj(id)).unwrap();
+                let handles = groups.map(|ids| Some(ids.iter().map(handle).collect()));
+                assert!(labels.into_iter().map(|l| l.objects).eq(handles));
+                exec(g, "pick 1; settle");
+            }
+        });
+        if let Some((seat, groups)) = split {
+            let oracle = |id| g.copiable_definition(g.obj(id)).unwrap().oracle_id.clone();
+            let piles = groups
+                .map(|ids| VisiblePile {
+                    count: ids.len() as u32,
+                    cards: ids.iter().copied().map(oracle).collect(),
+                })
+                .to_vec();
+            let separated = PilesSeparated {
+                player: PlayerId(1 - seat),
+                piles,
+            };
+            let chosen = PileChosen {
+                player: PlayerId(seat),
+                pile: 1,
+            };
+            for log in &events {
+                let steps = log
+                    .iter()
+                    .filter(|e| matches!(e, PilesSeparated { .. } | PileChosen { .. }));
+                assert!(steps.eq([&separated, &chosen]), "{log:?}");
+            }
+        }
         check(&g, end);
-        seen.retain(|m| matches!(m.1, Zone::Hand { .. } | Zone::Library { .. }));
         let owner = PlayerId(0);
+        let seen = events[1].iter().filter_map(|event| match event {
+            VisibleTableEvent::Moved {
+                from,
+                to: to @ (Zone::Hand { .. } | Zone::Library { .. }),
+                previous,
+                successor,
+                oracle_id,
+                ..
+            } => Some((*from, *to, previous, successor, oracle_id.clone())),
+            _ => None,
+        });
         let (from, to) = (Zone::Library { owner }, Zone::Hand { owner });
-        let row = |n: &&str| (from, to, false, false, Some(identity(n)));
-        assert_eq!(seen, named.iter().map(row).collect::<Vec<_>>());
+        let row = |n: &&str| (from, to, &None, &None, Some(identity(n)));
+        assert!(seen.eq(named.iter().map(row)));
     }
 }

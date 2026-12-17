@@ -53,7 +53,7 @@ fn pick_route<'a, S: Space>(node: Option<&'a Node>, reason: &Reason<S>) -> Optio
             return split.then_some(PickRoute::TappedRestHand);
         }
         (
-            Reason::ChooseInspected,
+            Reason::ChooseInspected | Reason::SeparatePiles,
             Node::Choose {
                 chooser: ChoiceBy::Decision { player },
                 ..
@@ -876,9 +876,10 @@ pub(super) fn describe(
             };
             ("Selection", format!("Keep {what} for {who}"))
         }
-        ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected => {
+        ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected
+        | SeparatePiles => {
             let (prompt, action, none) =
-                offers::selection(node, matches!(d.reason, ChooseInspected), n);
+                offers::selection(node, matches!(d.reason, ChooseInspected | SeparatePiles), n);
             if let Some(to) = caption {
                 ctx.detail = Some(to.into());
             }
@@ -1135,7 +1136,7 @@ pub(super) fn describe(
     // A pick among cards off the viewer's table (a library, another player's
     // hand, or cards looked at, CR 701.20e) is staged in a panel, so its
     // commit word is published.
-    let library = matches!(d.reason, ChooseInspected)
+    let library = matches!(d.reason, ChooseInspected | SeparatePiles)
         || (!d.candidates.is_empty()
             && d.candidates.iter().all(|c| {
                 matches!(c, Candidate::Object { object } if txn

@@ -892,6 +892,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             if !possible.contains(index) {
                 return Err("instruction option not possible".into());
             }
+            if node.pile_pair().is_some()
+                && let Some(events) = &mut txn.table_events
+            {
+                events
+                    .pending
+                    .push(publish::table_events::Beat::PileChosen(chooser, *index));
+            }
             let child = task.child(u32::from(*index) + 1);
             txn.install_kernel(child);
             return Ok(());
@@ -987,7 +994,8 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }
         // CR 800.4a: when every inspected card has left the game, nothing
         // is asked and nothing is chosen.
-        let chosen = if txn.still_offered(&task)? {
+        let asked = txn.still_offered(&task)?;
+        let chosen = if asked {
             input.ok_or("missing inspected choice")?.objects()?
         } else {
             vec![]
@@ -1016,6 +1024,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         let Some(Binding::Inspected { shown_to, .. }) = task.bindings.get(&pool) else {
             return Err("missing inspected pool binding".into());
         };
+        if asked && node.pile_partition().is_some() {
+            publish::table_events::push_piles(txn, chooser, *shown_to, &offered, &chosen)?;
+        }
         // CR 701.20e: the chosen cards stay shown as their pool was, in
         // the order they were looked at.
         let binding = Binding::Inspected {
