@@ -75,8 +75,11 @@ fn your_prefix(reveal: &ast::EffectReveal) -> Result<u32, Failure> {
         .ok_or_else(|| reject("count"))
 }
 
-fn plain(sentence: &ast::Sentence) -> bool {
-    sentence.condition.is_none()
+pub(super) fn plain(sentence: &ast::Sentence) -> bool {
+    sentence.condition_position.is_none()
+        && sentence.otherwise.is_none()
+        && sentence.after_conditional.is_none()
+        && sentence.condition.is_none()
         && sentence.condition_kind.is_none()
         && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
 }
@@ -408,8 +411,14 @@ fn owner_word(opponents: bool) -> &'static Owner {
 enum Put {
     /// The found cards, into your hand.
     FoundHand,
+    /// Exile the single found card, then offer it after the other moves.
+    FoundExile,
+    CastExiled,
     /// The found cards, onto the battlefield.
-    FoundEnters { may: bool, tapped: bool },
+    FoundEnters {
+        may: bool,
+        tapped: bool,
+    },
     /// Every revealed card, into your hand.
     AllHand,
     /// Every revealed card, into its owner's graveyard.
@@ -431,6 +440,22 @@ fn puts(
         ([all], _) => every_card(all, reveal).map(|put| (vec![put], 0)),
         // With several libraries revealed, "that card" is one per player.
         _ if reveal.opponents => None,
+        // "Exile that card and put the rest ... You may cast the exiled card".
+        ([], [both, cast])
+            if reveal.count == 1
+                && !reveal.may
+                && plain(both)
+                && matches!(both.steps.first(), Some(ast::Effect::Exile(_))) =>
+        {
+            let [exile @ ast::Effect::Exile(hit), rest] = both.steps.as_slice() else {
+                return None;
+            };
+            (exile.first_unread_field(&["what"]).is_none()
+                && exile::found_card(&hit.what)
+                && rest_bottom(rest)
+                && exile::casts_hit(cast))
+            .then(|| (vec![Put::FoundExile, Put::Rest, Put::CastExiled], 2))
+        }
         // "Put that card [somewhere] and the rest on the bottom": one
         // instruction. The rest moves first: no card it names can be affected
         // by a found card entering the battlefield.
@@ -605,6 +630,11 @@ fn found_and_rest(next: &ast::Sentence, count: u32) -> Option<Put> {
 /// the found card, so it is read with the reveal and not peeled off first.
 pub(crate) fn until_asks(effects: &[ast::Sentence]) -> bool {
     effects.iter().enumerate().any(|(at, sentence)| {
+        if matches!(sentence.steps.as_slice(), [ast::Effect::ScanLibrary(scan)]
+            if scan.operation == ast::EffectScanLibraryOperation::Exile)
+        {
+            return true;
+        }
         let next: Vec<_> = effects[at + 1..].iter().collect();
         sentence
             .steps
@@ -613,7 +643,7 @@ pub(crate) fn until_asks(effects: &[ast::Sentence]) -> bool {
             .and_then(|reveal| puts(&reveal, &[], &next))
             .is_some_and(|(puts, _)| {
                 puts.iter()
-                    .any(|put| matches!(put, Put::FoundEnters { may: true, .. }))
+                    .any(|put| matches!(put, Put::FoundEnters { may: true, .. } | Put::CastExiled))
             })
     })
 }
@@ -628,6 +658,17 @@ pub(crate) fn until_put(
     rest: &[ast::Effect],
     next: &[&ast::Sentence],
 ) -> Option<Result<(Instruction, usize), Failure>> {
+    if let ast::Effect::ScanLibrary(scan) = step
+        && scan.operation == ast::EffectScanLibraryOperation::Exile
+    {
+        return Some((|| {
+            reads_only(step, &["who", "operation", "library", "until"])?;
+            if !rest.is_empty() {
+                return Err(super::step("scan-library", "followup"));
+            }
+            Ok((exile::printed_until(cx, scan, next)?, next.len()))
+        })());
+    }
     let reveal = reveal_until(step)?;
     let (puts, sentences) = puts(&reveal, rest, next)?;
     Some((|| {
@@ -657,6 +698,8 @@ pub(crate) fn until_put(
             Ok(match part {
                 // CR 400.7, 608.2c: after a declined or impossible entry the
                 // found card is still in the library; one that left it isn't.
+                Put::FoundExile => put(found.id(), None, Destination::Exile { counters: vec![] }),
+                Put::CastExiled => exile::cast_exiled(kir::Pred::default()),
                 Put::FoundHand => put(found.id(), None, Destination::OwnerHand),
                 Put::FoundEnters { may, tapped } => {
                     let to = Destination::Battlefield {

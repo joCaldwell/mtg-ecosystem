@@ -147,3 +147,60 @@ fn cascade_hit_miss_adventure_chain_and_discover_hand_bottoming() {
             && l[3..].iter().copied().collect::<BTreeSet<_>>() == BTreeSet::from([7, 8])
     );
 }
+
+/// CR 400.7, 401.4, 608.2g, 608.2n: the ability's controller casts the
+/// hit during resolution. The library and graveyard stay the owner's.
+#[test]
+fn printed_free_cast_from_library() {
+    const WAND: &str = r7!(witness_only "0b95c115-6745-4ce1-896b-9021e93c161e");
+    const BOARD: &str =
+        "any; 0B Chaos Wand; 0B Island*4; 1L Forest; 1L Lightning Bolt; 1L Mountain";
+    const START: &str = "use 0 t=p1 pay=1..=4 prio";
+    for (card, board, start, hit, seat, answer, expected) in [
+        (
+            WAND,
+            BOARD,
+            START,
+            6,
+            1,
+            "recover; pick 1; t p2; settle",
+            "zone 5=L1; life 2=37; zone 6=G1",
+        ),
+        (
+            WAND,
+            BOARD,
+            START,
+            6,
+            1,
+            "opt n; settle",
+            "zone 5=L1; zone 6=L1; lib 1=3",
+        ),
+        (
+            r7!(witness_only "00e8b4c9-3a79-4864-a730-c0081d397c5b"),
+            "any; 0B Dazzling Sphinx; 1L Lightning Bolt; 2L Forest; 2L Lightning Bolt; 2L Island",
+            "atk 0->2; blk -",
+            3,
+            2,
+            "pick 1; t p1; settle",
+            "zone 1=L1; inc 1=0; zone 2=L2; zone 3=G2; life 1=37",
+        ),
+        (
+            r7!(witness_only "c336b735-3e6b-471e-be7a-84d7402ae2f5"),
+            "any; seed=17; 0H Creative Technique; 0B Mountain*5; 0L Forest; 0L Grizzly Bears; 0L Island",
+            "play 0 pay=1..=5 prio; choice; opt n",
+            7,
+            0,
+            "chk shuffles 0=1; pick 1; settle",
+            "zone 7=B; zone 6=L0; zone 8=L0; zone 0=G0",
+        ),
+    ] {
+        let mut g = setup(&[card], board);
+        exec(&mut g, start);
+        offer(&mut g, &[hit], Some((hit, false)));
+        check(&g, &format!("zone {hit}=E"));
+        exec(&mut g, answer);
+        check(&g, expected);
+        assert_eq!(g.state.rules.libraries[&PlayerId(seat)][0], CardId(hit + 1));
+        g.checked_recoverable();
+    }
+}
