@@ -713,6 +713,14 @@ impl Walk<'_, '_> {
             ) => self
                 .resolving_board_filter(&self.without_attachment_host(filter), true, &self.bound)
                 .map(|()| Tiers::EXECUTES),
+            // CR 400.3, 608.2f: all matching cards return together.
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyards,
+                    filter,
+                },
+                Destination::OwnerHand,
+            ) => Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES),
             // CR 406.2, 608.2f: every graveyard card, or every one an
             // opponent owns, goes to exile in one event.
             (

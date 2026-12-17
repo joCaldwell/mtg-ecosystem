@@ -498,8 +498,13 @@ fn printed_controller(
     pilot_player(cx, who).map(Some)
 }
 
+/// Both printed forms require the block account's exact player.
+fn names_controller(filter: &ast::ObjectFilter) -> bool {
+    filter.controlled_by.is_some() || filter.control == Some(ast::ObjectFilterControl::ThatPlayer)
+}
+
 /// CR 608.2h: a board query without its own relative subject may name
-/// only an announced player, an event player, or the enclosing pick's player.
+/// only an announced player, an event player, a chosen opponent or the enclosing pick's player.
 /// Relative actions keep their own member and group bindings.
 fn named_board_filter(cx: &mut StepCx<'_>, printed: &ast::ObjectFilter) -> Result<Pred, Failure> {
     let filter = pilot_filter_relative(cx, printed, None)?;
@@ -507,7 +512,7 @@ fn named_board_filter(cx: &mut StepCx<'_>, printed: &ast::ObjectFilter) -> Resul
         if let Atom::ControlledBy { player } = atom
             && !player.is_target()
             && !player.is_event_player()
-            && !matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if cx.pick_player == Some(*id))
+            && !matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if cx.pick_player == Some(*id) || cx.vars.chosen_opponent(*id))
         {
             return Err(operand("filter", "controlled_by"));
         }
@@ -650,7 +655,7 @@ fn board_for_each(
 ) -> Result<Amount, Failure> {
     if filter.characteristic_relations.is_some() {
         pilot_each_filter(cx, filter, factor, None)
-    } else if filter.controlled_by.is_some() {
+    } else if names_controller(filter) {
         per_count(factor, named_board_count(cx, filter)?)
     } else {
         lower_for_each(filter, factor, cx.context)

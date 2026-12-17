@@ -129,7 +129,7 @@ pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Se
         if filter.characteristic_relations.is_some() {
             return super::pilot_board_set(cx, what, None);
         }
-        if filter.controlled_by.is_some() {
+        if super::names_controller(filter) {
             return Ok(SetExpr::battlefield(super::named_board_filter(cx, filter)?));
         }
     }

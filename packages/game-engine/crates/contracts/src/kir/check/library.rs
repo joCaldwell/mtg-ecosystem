@@ -302,6 +302,8 @@ impl Walk<'_, '_> {
                 .target_slot()
                 .is_some_and(|slot| self.target_player(slot))
                 || self.supplies_event_player(player)
+        } else if search.returns_from_graveyard() {
+            self.you_or_chosen_opponent(player)
         } else {
             // A group acts only on libraries (CR 101.4).
             !player.is_group() && !self.library_player(player)?

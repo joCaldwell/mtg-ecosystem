@@ -2,8 +2,7 @@
 use super::*;
 
 /// Every member of an "all"/"each" set, or one announced permanent or
-/// creature, to its owner's hand; or a card from your graveyard to your
-/// hand.
+/// creature, to its owner's hand; or cards from a player's own graveyard.
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectReturnToHand,
@@ -29,8 +28,31 @@ pub(super) fn lower(
     {
         return Err(step("return-to-hand", "qualified"));
     }
-    if who.is_some() || decided_by.is_some() {
+    if decided_by.is_some() {
         return Err(step("return-to-hand", "mover"));
+    }
+    if let Some(who) = who {
+        if optional.is_some() || from.is_some() || to.as_str() != "their" {
+            return Err(step("return-to-hand", "mover"));
+        }
+        let player = pilot_player(cx, who)?;
+        // CR 400.3, 608.2f: each player returns all matching cards
+        // simultaneously. No member makes a selection.
+        if let ast::ObjectRef::All(all) = what.as_ref()
+            && referent::each_graveyard(who, what)
+        {
+            let what = graveyard_filter(cx, &all.filter, Some(player))?
+                .ok_or_else(|| step("return-to-hand", "mover_zone"))?;
+            return Ok(cx.act(Verb::Move {
+                what,
+                to: Destination::OwnerHand,
+            }));
+        }
+        if !referent::mover_matches(cx, who, &player, what)? {
+            return Err(step("return-to-hand", "mover"));
+        }
+        return move_zone::chosen(cx, what, Destination::OwnerHand, Some(player))?
+            .ok_or_else(|| step("return-to-hand", "mover_selection"));
     }
     let optional = optional.is_some().then_some(true);
     let to = to.as_str();
@@ -70,7 +92,7 @@ pub(super) fn lower(
                 to: Destination::OwnerHand,
             }));
         }
-        if let Some(choice) = super::move_zone::chosen(cx, what, Destination::OwnerHand)? {
+        if let Some(choice) = move_zone::chosen(cx, what, Destination::OwnerHand, None)? {
             return match (optional, choice) {
                 (None, choice) => Ok(choice),
                 (
