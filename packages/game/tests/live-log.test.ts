@@ -337,9 +337,9 @@ test('a cost reads under its cast and a death under the damage it follows, even 
   assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...aiming!, events: paid }, { ...paused!, events: [...burned.slice(0, 3), no] }, { ...end!, events: burned.slice(3) }])), asked);
 });
 test('answers to a "you may" read in turn before what they led to, even to a log that began after the question, and none is said for a player core names none for', () => {
-  const resolving = (events: Event[], players = [seat(0), seat(1), seat(2), seat(3)], begun: Event[] = [{ kind: 'resolving', handle: 'k', passed: [0, 1] }]) => {
+  const resolving = (events: Event[], players = [seat(0), seat(1), seat(2), seat(3)], begun: Event[] = [{ kind: 'resolving', handle: 'k', passed: [0, 1] }], offer: object = {}) => {
     const [a, b] = steps(view({ players: [seat(0), seat(1), seat(2), seat(3)], stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }), view({ players, objects: [card('g', 'bolt', yard())] }));
-    return lines(observeLog(null, 'match', [a!, { ...b!, events: [...begun, ...events, ended('k', { successor: 'g' })] }]));
+    return lines(observeLog(null, 'match', [{ ...a!, observation: { ...a!.observation, ...offer } }, { ...b!, events: [...begun, ...events, ended('k', { successor: 'g' })] }]));
   };
   const says = (player: number, accepted: boolean): Event => ({ kind: 'optional_answered', player, accepted, source: 'k' });
   const gains = (player: number): Event => ({ kind: 'life_changed', player, previous: '40', current: '43' });
@@ -349,6 +349,12 @@ test('answers to a "you may" read in turn before what they led to, even to a log
   const drained: Event = { kind: 'life_changed', player: 1, previous: '40', current: '39' };
   assert.equal(resolving([by('resolution'), drained, gains(0)], [seat(0, { life: '43' }), seat(1, { life: '39' }), seat(2), seat(3)])[0], 'You: [Zap] resolved · Seat 2 lost 1 life, you gained 3 life');
   for (const begun of [undefined, []]) assert.deepEqual(resolving([says(0, false)], undefined, begun), ['You: [Zap] resolved · declined', '  Declined']);
+  // This seat's own answer reads by its button, and a no that did something by what it did (fabricate's Servos).
+  const offer = { decision: { candidates: [{ candidate: 'flag', flag: 'accept' }, { candidate: 'flag', flag: 'decline' }] }, decision_context: { candidates: [{ text: 'Put counters' }, { text: 'Create 2 Servos' }] } };
+  assert.deepEqual(resolving([says(0, false)], undefined, undefined, offer), ['You: [Zap] resolved · chose “Create 2 Servos”', '  Chose “Create 2 Servos”']);
+  assert.equal(resolving([says(0, false), by('resolution'), gains(0)], [seat(0, { life: '43' }), seat(1), seat(2), seat(3)], undefined, offer)[0], 'You: [Zap] resolved · gained 3 life');
+  // A no before a yes is not what the yes did.
+  assert.equal(resolving([says(0, false), says(0, true), by('resolution'), gains(0)], [seat(0, { life: '43' }), seat(1), seat(2), seat(3)])[0], 'You: [Zap] resolved · gained 3 life, declined');
 });
 test('a resolution names its keyword actions once, with the cards they put somewhere', () => {
   const library: Zone = { zone: 'library', owner: 1 }, names = ['alpha', 'bear', 'elf'], yarded = names.map((o, i) => card(`m${i}`, o, yard(1), 1));

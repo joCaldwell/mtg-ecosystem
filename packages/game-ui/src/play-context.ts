@@ -37,6 +37,9 @@ export interface PlayContextValue {
   /** How a card takes part in the effect the host lights: its source or a
    * card it applies to. Undefined while no effect is lit. */
   readonly lit?: ((id: string) => 'source' | 'target' | undefined) | undefined;
+  /** Lights these cards, and the chips of boards not shown that hold them,
+   * until the returned call takes it back. */
+  readonly light: (ids: readonly string[]) => () => void;
   /** The effects marked on a card or a seat, while the host shows effect
    * marks (PlaySettings.effectMarks). Table-wide effects are never here. */
   readonly marks?: { readonly card: (id: string) => readonly PlayEffect[]; readonly seat: (id: string) => readonly PlayEffect[] } | undefined;

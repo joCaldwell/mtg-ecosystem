@@ -189,7 +189,7 @@
 }
 
 /* The decision bar (TableDecisionBar): L · C · R in a frame the bar hugs.
-   A prompt wider than the room L is left wraps, and the bar grows upward. */
+   A name or prompt wider than the room L is left wraps, and the bar grows upward. */
 .bar {
   box-sizing: border-box;
   align-items: flex-end;
@@ -229,12 +229,11 @@
 /* Measuring: every zone at its natural width, never painted. */
 .bar[data-probe] { inline-size: max-content; max-inline-size: none; visibility: hidden; }
 .bar[data-probe] > .flow { flex: none; grid-template-columns: max-content max-content max-content; }
-.bar[data-probe] :is(.name, .prompt) { overflow: visible; white-space: nowrap; }
-/* L: the name (only a long card name shortens) and the progress at its
-   own width, the prompt under them. */
+.bar[data-probe] :is(.name, .prompt) { white-space: nowrap; }
+/* L: the name and the progress at its own width, the prompt under them. */
 .zl { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; row-gap: 2px; min-inline-size: 0; }
 .bar[data-probe] .zl { grid-template-columns: max-content auto; }
-.name { grid-column: 1; min-inline-size: 0; overflow: hidden; color: var(--game-muted); font: 500 var(--game-text-body)/1.3 var(--game-sans); white-space: nowrap; text-overflow: ellipsis; }
+.name { grid-column: 1; min-inline-size: 0; color: var(--game-muted); font: 500 var(--game-text-body)/1.3 var(--game-sans); overflow-wrap: break-word; text-wrap: balance; }
 .progress { grid-column: 2; grid-row: 1; color: var(--game-text); font: 600 var(--game-text-body)/1.3 var(--game-sans); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 .prompt { grid-column: 1 / span 2; min-inline-size: 0; font: 600 .875rem/1.3 var(--game-sans); overflow-wrap: break-word; text-wrap: balance; }
 /* What the choice does, whole, however many lines it takes. */
