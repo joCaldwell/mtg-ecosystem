@@ -258,19 +258,25 @@ function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[]
   // What a yes led to says it; only answers alone read in full.
   const only = caused.every((e) => e.did?.what === 'accepted' || e.did?.what === 'declined');
   const out: Phrase[] = [];
+  // After another player's act the line's own player is named too: "you lost 1 life, Seat 1 gained 1 life".
+  let other = false;
   for (const group of ordered) {
     const did = group[0]!.did;
     if (did?.what === 'accepted' && !only) continue;
     if (did?.what === 'damage' && fatal) continue;
     const kept = did?.what === 'life' ? group.filter((e) => !(leads && e.player !== by) && !(did.n! < 0 && hurt.has(e.player)))
       : did?.what === 'counters' ? group.filter((e) => !e.did!.cards?.every((c) => seen(c) && acted.has(c.handle))) : group;
-    if (kept.length) out.push(...(did?.what === 'damage' ? hitPhrases(hits, view, ' damage') : [phrase(kept, by, view, !out.length)]));
+    if (!kept.length) continue;
+    const said: Phrase[] = did?.what === 'damage' ? hitPhrases(hits, view, ' damage') : [phrase(kept, other ? null : by, view, !out.length)];
+    const actor = typeof said[0]?.[0] === 'string' ? /^(you|Seat \d+|\d+ players) /.exec(said[0][0])?.[1] : undefined;
+    if (actor) other = actor !== seatWords(view, by);
+    out.push(...said);
   }
   return phrases(out);
 }
 
-/** One kind of outcome as a phrase: one card by name, several as a count. */
-function phrase(group: readonly LogEntry[], by: number, view: View, first: boolean): Phrase {
+/** One kind of outcome as a phrase: one card by name, several as a count; acts of player `by` go unnamed. */
+function phrase(group: readonly LogEntry[], by: number | null, view: View, first: boolean): Phrase {
   const { did, player, parts } = group[0]!, who = (p: number) => (p === by ? '' : `${seatWords(view, p)} `);
   const own = (): Phrase => (typeof parts[0] === 'string' ? [`${who(player)}${lower(parts[0])}`, ...parts.slice(1)] : parts);
   if (!did) return own();

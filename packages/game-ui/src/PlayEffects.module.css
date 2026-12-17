@@ -17,6 +17,8 @@
 }
 .effect:hover { background: rgb(255 255 255 / .06); }
 .effect:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
+/* The arrow stays with what it points at. */
+.affects { display: inline-block; }
 /* Another player's effect: their seat, as a chip in their colour. */
 .by {
   display: inline-block;

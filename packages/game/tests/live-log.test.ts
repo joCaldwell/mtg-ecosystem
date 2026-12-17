@@ -341,6 +341,9 @@ test('answers to a "you may" read in turn before what they led to, even to a log
   const gains = (player: number): Event => ({ kind: 'life_changed', player, previous: '40', current: '43' });
   assert.deepEqual(resolving([says(1, true), says(2, false), says(3, true), by('resolution'), gains(3), gains(1)], [seat(0), seat(1, { life: '43' }), seat(2), seat(3, { life: '43' })]),
     ['You: [Zap] resolved · 2 players gained 3 life each, Seat 3 declined', '  Seat 2 said yes', '  Seat 3 declined', '  Seat 4 said yes', '  Seat 4 gained 3 life (43)', '  Seat 2 gained 3 life (43)']);
+  // After another player's act, the resolving player's own is named.
+  const drained: Event = { kind: 'life_changed', player: 1, previous: '40', current: '39' };
+  assert.equal(resolving([by('resolution'), drained, gains(0)], [seat(0, { life: '43' }), seat(1, { life: '39' }), seat(2), seat(3)])[0], 'You: [Zap] resolved · Seat 2 lost 1 life, you gained 3 life');
   for (const begun of [undefined, []]) assert.deepEqual(resolving([says(0, false)], undefined, begun), ['You: [Zap] resolved · declined', '  Declined']);
 });
 test('a resolution names its keyword actions once, with the cards they put somewhere', () => {
