@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { effectsPanel, effectsPanelAfter } from '../web/src/features/live/effects-panel.ts';
 import { loadEffectMarks, loadEffectsPanel, loadCardMarks, loadRows, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveRows } from '../web/src/session/effects/table-display.ts';
-import { changeText, condition, effectMark, fallback, liveEffect, liveEffects, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
+import { changeText, condition, effectMark, fallback, gainedProtection, liveEffect, liveEffects, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
 // Synthetic structural samples: handles and names are placeholders, not card
 // facts. Each test pins the phrase the renderer says for one shape.
@@ -345,6 +345,12 @@ test('review cases: next-turn durations, spent permissions and object-only preve
   const keywords = (handle: string) => ({ a: ['flying'], b: ['hexproof', 'flying'] })[handle] ?? null;
   assert.deepEqual([[grant], [grant, forbid]].map((all) => liveEffects(all, { ...names, keywords })[0]!.unmet),
     ['Alpha: no hexproof now', 'Alpha: no hexproof now (Source Card)']);
+
+  // A protection the drawn face's keyword line prints is not said again; one
+  // only a sentence of it grants is gained.
+  const qualities: Parameters<typeof gainedProtection>[0] = [[{ atom: 'subtype', subtype: 'Demon' }], [{ atom: 'type', kind: 'artifact' }]];
+  assert.deepEqual(['Flying, protection from Demons and from artifacts (It can’t be blocked.)', 'Protection from Demons', 'This creature has protection from Demons.', null]
+    .map((text) => gainedProtection(qualities, text)), [null, 'protection from artifacts', 'protection from Demons and from artifacts', 'protection from Demons and from artifacts']);
 
   // A continuous effect's object is not an announced target, so a
   // condition on target slot 0 is not named from it.

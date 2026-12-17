@@ -608,10 +608,25 @@ function cardinality(groups: readonly Pred[]): string | null {
   return expected.size ? null : groups.length === 5 ? 'monocolored' : 'multicolored';
 }
 
-export function protectionText(qualities: readonly Pred[]): string {
+function protectionText(qualities: readonly Pred[]): string {
   const parts = qualities.map((q) => nounPhrase(q, 'quality', null, 0));
   if (!parts.length || parts.some((part) => !part)) return 'protection from a quality';
   return `protection ${list(parts.map((part) => `from ${part}`))}`;
+}
+
+/** The protections an object has that the keyword lines of its drawn face
+ * (`text`) do not already print (CR 702.16a, 702.16g), or null. Core lists printed and
+ * gained qualities as one; a grant in a sentence ("has protection from …")
+ * is no keyword line. */
+export function gainedProtection(qualities: readonly Pred[], text: string | null | undefined): string | null {
+  const printed = (text ?? '').replace(/\([^)]*\)/g, '').split('\n')
+    .flatMap((line) => /^(?:[^.:"—]+[,;] )?protection (from [^.:"]+)$/i.exec(line.trim())?.[1]?.toLowerCase().split(/[,;] (?:and )?| and /) ?? []);
+  const gained = qualities.filter((q) => {
+    const phrase = nounPhrase(q, 'quality', null, 0);
+    // One this table cannot word is left to the card that prints protection.
+    return phrase ? !printed.includes(`from ${phrase.toLowerCase()}`) : !printed.length;
+  });
+  return gained.length ? protectionText(gained) : null;
 }
 
 /** A plural noun phrase for a simple predicate ("green creatures", "instant

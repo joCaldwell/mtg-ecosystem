@@ -76,7 +76,8 @@ export function PlayEffectLines({ effects, className }: { effects: readonly Play
     {effects.map((effect) => <li key={effect.id} className={styles.line}>
       <PlayEffectArt image={effect.source.image} />
       <span className={styles.body}>
-        <span className={styles.text}><PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}</span>
+        <span className={styles.text}><PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
+          {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}</span>
         <span className={styles.sub}>{effect.source.name}, {effect.duration}</span>
       </span>
     </li>)}
@@ -113,6 +114,7 @@ export function PlayEffectTip({ effects, style }: { effects: readonly PlayEffect
       <header className={styles.tipHead}><PlayEffectArt image={first.source.image} />{first.source.name}</header>
       <ul className={styles.tipLines}>{[first, ...rest].map((effect) => <li key={effect.id}>
         <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
+        {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}
       </li>)}</ul>
       <p className={styles.tipEnds}>{capital(first.duration)}</p>
     </section>)}

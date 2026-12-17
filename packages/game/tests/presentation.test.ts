@@ -160,8 +160,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   fd.state.observation.view.objects.push({ ...obj, handle: 'linked', zone: { zone: 'exile' }, exiled_by: obj.handle, face_down: true, gained_abilities: [] });
   obj.keywords = ['haste', 'first strike'];
   obj.keyword_changes = { gained: ['first strike'], lost: ['flying'] };
+  obj.protection_qualities = [[{ atom: 'type', kind: 'artifact' }]];
   const linked = livePlayModel(fd, metadata, route)!, source = findCard(linked), copy = source.face;
-  assert.deepEqual(source.facts?.filter(f => /^(Gained|Lost|Keywords now):/.test(f)), ['Gained: First strike']);
+  assert.deepEqual(source.facts?.filter(f => /^(Gained|Lost|Keywords now):/.test(f)), ['Gained: First strike, protection from artifacts']);
   assert.deepEqual(source.marks?.filter(m => m.struck).map(m => m.short), ['Flying']);
   delete obj.keyword_changes;
   assert.ok(source.facts?.includes(`Gained an activated ability from ${printed.get(obj.oracle_id)?.name}`));

@@ -3,7 +3,7 @@ import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, da
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { counterName } from './counter-name.ts';
-import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
+import { byOther, gainedProtection, liveEffects, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
@@ -239,7 +239,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
       attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
       object.phased_out ? 'Phased out' : null,
-      ...objectState(object, name),
+      ...objectState(object, name, shown.face.text),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
       object.entered_this_turn ? ENTERED : null,
     ].filter((fact): fact is string => fact !== null);
@@ -501,16 +501,16 @@ function grantLines({ granted_abilities: grants = [] }: VisibleObject): string[]
 }
 
 /** What core states about a permanent now and its printed card cannot show:
- * gained keywords (CR 613.1f, 707.2; lost ones are struck marks), granted
+ * gained keywords and protections (CR 613.1f, 707.2; lost keywords are struck marks), granted
  * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered. */
-function objectState(object: VisibleObject, name: (player: number) => string): string[] {
-  const gained = keywordText(object.keyword_changes?.gained ?? []);
+function objectState(object: VisibleObject, name: (player: number) => string, text: string | null | undefined): string[] {
+  const protection = gainedProtection(object.protection_qualities ?? [], text);
+  const gained = keywordText([...object.keyword_changes?.gained ?? [], ...(protection ? [protection] : [])]);
   // Core's granting lines; a count by kind while any lacks one.
   const lines = grantLines(object), granted = new Map<string, number>();
   if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
-    object.protection_qualities?.length ? words(protectionText(object.protection_qualities)) : null,
     gained ? `Gained: ${gained}` : null,
     ...(lines ?? []),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
