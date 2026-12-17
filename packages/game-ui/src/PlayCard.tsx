@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { usePlay } from './play-context.ts';
 import { dragQuiet, LONG_PRESS_MS, useDrop } from './play-drag.tsx';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
@@ -17,15 +17,28 @@ export const ART_GRACE_MS = 250;
 
 type ArtPriority = 'high' | 'auto' | 'low';
 
+/** Whether a face shows as text: text cards are on, it has no image, or its
+ * image failed, which the PlayFaceView given `onFail` reports. A failed image
+ * is asked for again once text cards are switched or a lone card's `image` changes. */
+export function useTextFace(image?: string | null) {
+  const { settings } = usePlay();
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  useEffect(() => setFailed((was) => was.length ? [] : was), [settings.textCards, image]);
+  return {
+    textFace: (face: PlayFace) => settings.textCards || !face.image || failed.includes(face.image),
+    onFail: useCallback((src: string) => setFailed((was) => was.includes(src) ? was : [...was, src]), []),
+  };
+}
+
 /** Prioritise the hand and preview over the board and defer offscreen grid cards. */
-export function PlayFaceView({ face, textOnly = false, className, priority = 'auto' }: {
-  face: PlayFace; textOnly?: boolean; className?: string | undefined; priority?: ArtPriority;
+export function PlayFaceView({ face, textOnly = false, className, priority = 'auto', onFail }: {
+  face: PlayFace; textOnly?: boolean; className?: string | undefined; priority?: ArtPriority; onFail?: ((src: string) => void) | undefined;
 }) {
   const { renderText } = usePlay();
   const text = <span className={styles.text} data-face-text="">{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
   const cls = `${styles.face} ${className ?? ''}`;
   // Over art, the indicator sits where the print has one, at the type line.
-  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority}>{text}
+  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority} onFail={onFail}>{text}
     {face.colors?.length ? <PlayColorIndicator colors={face.colors} className={styles.artIndicator} hidden /> : null}</ArtFace>
     : <span className={cls}>{text}</span>;
 }
@@ -40,7 +53,7 @@ type ArtPhase = 'wait' | 'text' | 'art' | 'failed';
  * answers "busy" in bursts. */
 export const ART_RETRY_MS = [1000, 3000, 8000];
 
-function ArtFace({ src, className, children, priority }: { src: string; className: string; children: ReactNode; priority: ArtPriority }) {
+function ArtFace({ src, className, children, priority, onFail }: { src: string; className: string; children: ReactNode; priority: ArtPriority; onFail?: ((src: string) => void) | undefined }) {
   const [phase, setPhase] = useState<ArtPhase>('wait');
   const [attempt, setAttempt] = useState(0);
   const [refused, setRefused] = useState(false);
@@ -61,6 +74,7 @@ function ArtFace({ src, className, children, priority }: { src: string; classNam
     const timer = setTimeout(() => { setRefused(false); setAttempt((n) => n + 1); }, delay * (0.5 + Math.random()));
     return () => clearTimeout(timer);
   }, [refused, attempt]);
+  useEffect(() => { if (phase === 'failed') onFail?.(src); }, [phase, src, onFail]);
   function loaded() {
     // Decoded before shown, so the art never paints as a blank frame; art
     // that cannot decode falls back to the text.
@@ -212,7 +226,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // A battlefield card takes drops where the host asks for them, such as a
   // blocker dropped on the attacker it blocks.
   const drop = useDrop({ zone, card: card.id }, false, false, size === 'field' && zone === 'battlefield' && !!play.adapter.cardDrops);
-  const showText = play.settings.textCards || !card.face.image;
+  const { textFace, onFail } = useTextFace(card.face.image), showText = textFace(card.face);
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
   // The host's own menu on a stack object replaces the card menu there.
   const stackMenu = zone === play.stackZone && (play.adapter.stackMenu?.has(card.id) ?? false);
@@ -440,7 +454,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       }}
       onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()}
       onPointerMove={(e) => { cancelPress(); if (missed.current) enter(e.currentTarget); }}>
-      {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} />}
+      {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} onFail={onFail} />}
       {card.faceDown && (peek ? <FaceDownMark /> : <span className={styles.back} aria-hidden="true" />)}
       {size === 'hand' && overlays}
     </div>

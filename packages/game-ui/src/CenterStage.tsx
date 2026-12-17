@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
 import { FLOW_EASE, FLOW_MS } from './bar-flow.ts';
-import { PlayFaceView } from './PlayCard.tsx';
+import { PlayFaceView, useTextFace } from './PlayCard.tsx';
 import { stackLine } from './PlayStack.tsx';
 import { usePlay } from './play-context.ts';
 import type { PlayCard } from './play-model.ts';
@@ -273,7 +273,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     return () => removeEventListener('keydown', esc, true);
   }, [moving]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const textOnly = (shown: PlayCard) => play.settings.textCards || !shown.face.image;
+  const { textFace, onFail } = useTextFace(), textOnly = (shown: PlayCard) => textFace(shown.face);
   // Notes that only repeat what every text face already says are left out.
   const told = (shown: PlayCard) => textOnly(shown) && !shown.onStack?.targets?.length && shown.onStack?.lines?.join(' · ') === shown.face.text;
   const noted = stacked && !(choose ? choose.ids : listed.flatMap(([, ids]) => ids)).every((id) => told(card(id)));
@@ -296,7 +296,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
           }
           dragged.current = false;
         }} onKeyDown={(e) => key(e, id)}>
-        <PlayFaceView face={shown.face} textOnly={textOnly(shown)} priority="high" />
+        <PlayFaceView face={shown.face} textOnly={textOnly(shown)} priority="high" onFail={onFail} />
       </button>
       {noted && <span className={styles.note} data-stage-note="">
         {!textOnly(shown) && <span>{shown.face.typeLine}</span>}
