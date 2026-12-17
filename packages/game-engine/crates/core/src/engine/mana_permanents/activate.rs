@@ -746,7 +746,7 @@ fn permanent_mana_request(
         if selection.order.is_some() {
             return Ok(None);
         }
-        let payment = txn.bound_mana_payment(a, selection)?;
+        let payment = a.order_payment(txn)?;
         return Ok(Some(payment.decision(txn, payment.orders(txn))));
     }
     let decision = match a.stage {
