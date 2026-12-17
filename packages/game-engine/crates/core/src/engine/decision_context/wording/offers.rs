@@ -1555,7 +1555,7 @@ pub(in crate::engine::decision_context) fn activation(
     };
     let cost = activation_cost(ability);
     if cost.is_empty() {
-        effect.into()
+        effect
     } else {
         format!("{cost}: {effect}")
     }
