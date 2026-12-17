@@ -246,6 +246,20 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
                 .is_some_and(|group| explicit_recipient(&filtered.base, group));
         }
         _ if each_other_player(who) => &["each", "other", "player"],
+        Filtered(group)
+            if group.random.is_none()
+                && crate::operands::player_filter_fields(&group.filter) == ["attackingPlayer"] =>
+        {
+            let ["each", _, "attacking", target @ ..] = head else {
+                return false;
+            };
+            return explicit_recipient(&group.base, &head[..2])
+                && group
+                    .filter
+                    .attacking_player
+                    .as_deref()
+                    .is_some_and(|p| explicit_recipient(p, target));
+        }
         Filtered(group) if group.random.is_none() => {
             let ["each", _, "who", clause @ ..] = head else {
                 return false;
@@ -733,6 +747,32 @@ fn prove_option(
     Ok(())
 }
 
+/// CR 608.2c: only the actor changes when a sentence repeats the previous
+/// instruction. Compare the entire typed sentence, including computed amounts.
+fn repeats(previous: &ast::Sentence, current: &ast::Sentence, actor: &ast::PlayerRef) -> bool {
+    if previous.condition.is_some()
+        || previous.condition_kind.is_some()
+        || previous.condition_position.is_some()
+        || previous.after_conditional.is_some()
+        || previous.otherwise.is_some()
+        || previous.bindings.is_some()
+    {
+        return false;
+    }
+    let mut expected = previous.clone();
+    let who = match expected.steps.as_mut_slice() {
+        [ast::Effect::Draw(s)] if s.optional.is_none() => &mut s.who,
+        [ast::Effect::Mill(s)] if s.optional.is_none() => &mut s.who,
+        [ast::Effect::Variant99(s)] if s.optional.is_none() => &mut s.who,
+        _ => return false,
+    };
+    if !matches!(**who, ast::PlayerRef::You(_)) {
+        return false;
+    }
+    **who = actor.clone();
+    expected == *current
+}
+
 pub(in crate::compose) fn action_operands(
     ability: &ast::Ability,
     line: &str,
@@ -752,7 +792,11 @@ pub(in crate::compose) fn action_operands(
     let mut actions = Vec::new();
     let mut nested = Vec::new();
     let mut options = BTreeMap::new();
+    let mut sentences = BTreeMap::new();
     ability.visit_nodes(|path, node| match node {
+        ast::AbilityNode::Sentence(sentence) if !path.contains("/options/") => {
+            sentences.insert(path.to_owned(), sentence);
+        }
         // A quoted ability has its own text and proof scope.
         ast::AbilityNode::Ability(_) if !path.is_empty() => nested.push(path.to_owned()),
         ast::AbilityNode::Effect(ast::Effect::Modal(modal)) => {
@@ -797,7 +841,9 @@ pub(in crate::compose) fn action_operands(
             .ok_or_else(|| format!("printed:action-span:{path}"))?;
         owned.push((path.as_str(), *action));
     }
+    let mut proved = None;
     for (segment, actions) in clauses {
+        let prior = proved.take();
         if actions.is_empty() {
             continue;
         }
@@ -807,7 +853,25 @@ pub(in crate::compose) fn action_operands(
             .ok_or("printed:action-span")?;
         match segment.fields.as_slice() {
             [path] if let Some(opt) = options.get(path) => prove_option(path, opt, text, &actions)?,
-            _ => prove_clause(text, &actions)?,
+            _ => {
+                let sentence = match actions.as_slice() {
+                    [(path, action)] => path
+                        .strip_suffix("/steps/0")
+                        .and_then(|at| sentences.get(at).map(|s| (at, *s, action.who))),
+                    _ => None,
+                };
+                if let Some((at, current, actor)) = sentence
+                    && let Some((before, previous)) = prior
+                    && adjacent_steps(before, at)
+                    && let Some(head) = rules_text(text).trim().strip_suffix(" does the same.")
+                    && explicit_recipient(actor, &head.split_whitespace().collect::<Vec<_>>())
+                    && repeats(previous, current, actor)
+                {
+                    continue;
+                }
+                prove_clause(text, &actions)?;
+                proved = sentence.map(|(at, sentence, _)| (at, sentence));
+            }
         }
     }
     Ok(())
