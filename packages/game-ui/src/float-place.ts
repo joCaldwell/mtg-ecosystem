@@ -7,8 +7,8 @@ export type FloatSide = 'right' | 'left' | 'above' | 'below';
  * that fits whole; with none, the preferred side clamped inside the viewport
  * (covering the source only then). Sides keep the source's top; above and
  * below centre on it. Always at least `margin` inside the viewport, and that
- * far above `bar` (the decision bar) when the source starts above it and the
- * panel would cover it, if there is room. */
+ * far above `bar` (the decision bar) when it would cover it and there is room,
+ * unless it opens from the bar itself. */
 export function placeFloat(source: FloatSource, size: { width: number; height: number }, view: { width: number; height: number },
   prefer: FloatSide = 'right', bar?: FloatSource, gap = 8, margin = 8): { left: number; top: number } {
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
@@ -25,7 +25,8 @@ export function placeFloat(source: FloatSource, size: { width: number; height: n
   const order: FloatSide[] = [prefer, opposite[prefer], ...(['above', 'below', 'right', 'left'] as const)];
   const side = order.find((s) => at[s].fits) ?? prefer;
   const place = { left: x(at[side].left), top: y(at[side].top) };
-  const covers = bar && source.top < bar.top && place.top < bar.bottom && place.top + size.height > bar.top &&
+  const inBar = bar && source.top >= bar.top && source.bottom <= bar.bottom && source.left >= bar.left && source.right <= bar.right;
+  const covers = bar && !inBar && place.top < bar.bottom && place.top + size.height > bar.top &&
     place.left < bar.right && place.left + size.width > bar.left;
   return covers && bar.top - size.height >= 2 * margin ? placeFloat(source, size, { width: view.width, height: bar.top }, prefer, undefined, gap, margin) : place;
 }

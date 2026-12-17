@@ -76,7 +76,7 @@
 .row[data-tone='cut'] { color: var(--game-bad, #ff9786); }
 /* The detail and key sit on a wrapped label's first line. */
 .label { flex: 1; align-self: baseline; min-inline-size: 0; padding-block: .0625rem; white-space: normal; overflow-wrap: anywhere; }
-.detail, .kbd { align-self: baseline; }
+.row > :is(.detail, .kbd) { align-self: baseline; }
 .detail { flex: none; color: var(--game-muted, #b8bab6); font-size: .75rem; }
 .kbd { flex: none; color: var(--game-muted, #c5c7c1); font: 500 .75rem var(--game-sans, system-ui, sans-serif); }
 .rule { block-size: 1px; margin: .25rem .375rem; border: 0; background: rgb(255 255 255 / .08); }
@@ -162,5 +162,5 @@
 .go:hover:not(:disabled) { background: #fff; }
 .go:disabled { opacity: .4; cursor: default; }
 
-@media (pointer: coarse) { .row, .chips > button, .stepper > button { min-block-size: 2.75rem; } .stepper > button { inline-size: 2.75rem; block-size: 2.75rem; } }
+@media (pointer: coarse) { .row, .chips > button, .stepper > button { min-block-size: 2.75rem; } .row { padding-block: .75rem; } .stepper > button { inline-size: 2.75rem; block-size: 2.75rem; } }
 @media (forced-colors: active) { .surface, .panel { border: 1px solid CanvasText; } .row:focus-visible { outline: 2px solid Highlight; } }

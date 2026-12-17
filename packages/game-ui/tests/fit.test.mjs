@@ -169,11 +169,11 @@ test("the Gallery's cards shrink until two whole rows fit, and a chosen size sta
   assert.equal(galleryDisplay(null).cardSize, null);
 });
 
-test("a card's menu stays above the decision bar, and one opened below the bar's top stays put", async () => {
+test("a menu from the board or the hand stays above the decision bar, and one from the bar stays put", async () => {
   const { placeFloat } = await import("../src/float-place.ts");
   const size = { width: 300, height: 260 }, view = { width: 1024, height: 768 }, bar = { left: 200, top: 560, right: 820, bottom: 610 };
   const card = { left: 300, top: 420, right: 380, bottom: 530 };
-  assert.deepEqual(placeFloat(card, size, view, "right", bar), { left: 388, top: 292 });
-  const hand = { left: 300, top: 600, right: 380, bottom: 710 };
-  assert.deepEqual(placeFloat(hand, size, view, "right", bar), placeFloat(hand, size, view, "right"));
+  const hand = { ...card, top: 620, bottom: 730 }, button = { ...card, top: 570, bottom: 600 };
+  for (const source of [card, hand]) assert.deepEqual(placeFloat(source, size, view, "right", bar), { left: 388, top: 292 });
+  assert.deepEqual(placeFloat(button, size, view, "above", bar), placeFloat(button, size, view, "above"));
 });

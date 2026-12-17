@@ -2,9 +2,17 @@ import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type RefO
 import { placeFloat, type FloatSide, type FloatSource } from './float-place.ts';
 import styles from './FloatPanel.module.css';
 
+/** The decision bar with the status over it, in play or under an opening hand. */
+function barBox(page: Document): FloatSource | undefined {
+  const boxes = [...page.querySelectorAll('[data-play-prompt] [data-play-keep], [data-play-opening-prompt] [data-play-keep]')]
+    .map((section) => section.getBoundingClientRect()).filter((box) => box.width > 0);
+  return boxes.length ? { left: Math.min(...boxes.map((b) => b.left)), top: Math.min(...boxes.map((b) => b.top)),
+    right: Math.max(...boxes.map((b) => b.right)), bottom: Math.max(...boxes.map((b) => b.bottom)) } : undefined;
+}
+
 /** The table's one contextual panel (design A "Float"): a frosted dark card
  * in the top layer beside its source, never past the viewport, and off the
- * decision bar when it opens above it. Menus,
+ * decision bar unless it opens from it. Menus,
  * counters and other small choosers render in it. A `title` adds the head:
  * Back while drilled in, the title, and × (`onDismiss`). The caller owns
  * dismissal (its `popover` mode, `useDismiss`) through `panelRef`. */
@@ -32,7 +40,7 @@ export function FloatPanel({ panelRef, source, prefer, popover = 'manual', title
     const view = element.ownerDocument.defaultView;
     const place = () => {
       const { width, height } = element.getBoundingClientRect();
-      const bar = element.ownerDocument.querySelector('[data-play-prompt] [data-play-keep]')?.getBoundingClientRect();
+      const bar = barBox(element.ownerDocument);
       const next = placeFloat(read.current(), { width, height }, { width: view?.innerWidth ?? width, height: view?.innerHeight ?? height }, prefer, bar);
       // Written before paint and before the caller's own layout effects run,
       // so the panel is in place (and focusable) when they move focus into it.
