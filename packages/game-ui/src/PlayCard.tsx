@@ -117,6 +117,17 @@ function DefaultText({ face }: { face: PlayFace }) {
   </>;
 }
 
+/** The card a mark names: whole, or not shown where a mark of so many letters is wider than its card. */
+function Named({ name, letters }: { name: string; letters: number }) {
+  return <span className={styles.badgeNamed} style={{ '--game-mark-letters': letters } as CSSProperties}>{`\u00a0${name}`}</span>;
+}
+
+/** An attack's few words: the arrow with its seat, or with the planeswalker's name where it fits. */
+function Aim({ short }: { short: string }) {
+  const name = /^→ (\D.*)$/u.exec(short)?.[1];
+  return name ? <>→<Named name={name} letters={short.length} /></> : <>{short}</>;
+}
+
 /** A counter or mark. `focusable` keeps its +/- steps visible and in the tab
  * order, for badges outside a card such as player counters; `hover` shows
  * them only under the pointer, out of the tab order (a panel steps them by
@@ -136,7 +147,7 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
     <span className={styles.badgeBody} title={badge.label}>
       {badge.icon && <PlayIcon name={badge.icon} className={styles.badgeIcon} />}
-      {badge.short && <span className={styles.badgeShort}>{badge.short}</span>}
+      {badge.short && <span className={styles.badgeShort}>{badge.short}{badge.named && <Named name={badge.named} letters={`${badge.short}${badge.named}${badge.value ?? ''}`.length} />}</span>}
       {badge.value !== undefined && <span className={styles.badgeValue}>{badge.value}</span>}
       {badge.short !== badge.label && <span className={styles.hidden}>{badge.label}</span>}
     </span>
@@ -318,7 +329,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         {a.short.replace(/\s+/g, '')} ×{count}
       </span>)}
     </span>
-    : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true">{attack.short}</span></span>
+    : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true"><Aim short={attack.short} /></span></span>
       : enchanting ? <span className={styles.attack} data-aim="" data-attached="" title={enchanting.label}>
         <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
       </span> : null;

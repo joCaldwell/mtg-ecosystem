@@ -1691,6 +1691,18 @@ pub fn optional_feasible(node: &Node) -> bool {
         {
             true
         }
+        // CR 701.20a: a reveal "until" needs only a card to reveal, whatever
+        // it finds.
+        Node::Inspect {
+            source:
+                InspectSource::LibraryTop {
+                    player,
+                    until: Some(_),
+                    ..
+                },
+            visibility: InspectVisibility::Public,
+            ..
+        } => !player.is_group(),
         // CR 701.20a: revealing cards already looked at is possible
         // exactly when what is done with them is.
         Node::Inspect {

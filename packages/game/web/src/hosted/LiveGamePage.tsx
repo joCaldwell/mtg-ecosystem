@@ -10,7 +10,7 @@ type Grant = { gameId: string; attempt: number; file?: File; opening?: GameOpeni
 type Saved = { gameId: string; attempt: number; game?: GameRecord; error?: string; denied?: boolean };
 function savedStatus(game: GameRecord): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "The game ended in a draw."
-    : game.outcome?.kind === "win" ? game.outcome.winner === 0 ? "You won." : `Automated seat ${game.outcome.winner + 1} won.` : "The game is complete.";
+    : game.outcome?.kind === "win" ? game.outcome.winner === 0 ? "You won." : `Seat ${game.outcome.winner + 1} won.` : "The game is complete.";
   if (game.state === "provisioning") return "";
   if (game.pause === "human_timeout") return "The game stopped after the human decision time limit.";
   if (game.pause === "lifetime_exceeded") return "The game stopped after the game time limit.";
@@ -215,7 +215,8 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   return <div className={styles.page}>
     {current?.file || showShell || final ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
-    {inactive && <section className={current?.file || final ? styles.notice : styles.summary} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
+    {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}
+    {inactive && <section className={!current?.file && !final ? styles.summary : game.state === "completed" ? styles.hidden : styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
       {(game.state === "paused" || !current?.file && endable) && <div className={styles.actions}>
         {game.state === "paused" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}

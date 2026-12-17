@@ -181,6 +181,17 @@ try {
     await dragFromHand(page, hand[0], target.left + 4, (target.top + target.bottom) / 2);
     const order = (await fieldCards(page)).cards.map((s) => s.id);
     assert.equal(order[order.indexOf(hand[0]) + 1], target.id, "a drop on a card's left edge lands before it");
+    // Lands overlapping beside no other permanents, the Log open: none is cut off by the field's edge.
+    await setupLanes(4, 1);
+    const spells = nonLands(), lands = view.session.frame.zones.library.filter((id) => !spells.includes(id));
+    await act({ type: "move", ids: lands.slice(0, 9), zone: "battlefield", row: "lands" });
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await openTable();
+    await page.getByRole("button", { name: "Log", exact: true }).click();
+    await page.getByRole("complementary", { name: "Log", exact: true }).waitFor();
+    await page.waitForTimeout(400);
+    const tight = await fieldCards(page);
+    assert.ok(tight.cards.length > 4 && tight.cards.every((c) => c.bottom <= tight.field.bottom + 1), "a land is cut off");
   }
 
   assert.deepEqual(errors, []);
