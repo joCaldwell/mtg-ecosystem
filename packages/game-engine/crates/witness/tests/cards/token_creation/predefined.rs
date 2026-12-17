@@ -249,8 +249,8 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
     // CR 701.9a, 400.2: a cost discard's move; only the owner gets the hand handle.
     let hand = Zone::Hand { owner: PlayerId(0) };
     let yard = Zone::Graveyard { owner: PlayerId(0) };
-    let own = vec![(hand, yard, true, true)];
-    let other = vec![(hand, yard, false, true)];
+    let own = vec![(hand, yard, true, true, None)];
+    let other = vec![(hand, yard, false, true, None)];
     assert_eq!(moves[..2], [own, other]);
     exec(&mut g, "settle");
     let [food]: [ObjectId; 1] = g.tokens(0, Some("Food Token")).try_into().unwrap();
