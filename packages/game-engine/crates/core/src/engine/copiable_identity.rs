@@ -210,8 +210,8 @@ impl ValuesKey {
 /// `definition.face(face)` is the face that is up. `definition` is the whole
 /// double-faced card when a copy of the object has both faces (a
 /// transforming or modal double-faced permanent, or such a permanent
-/// spell); otherwise it is that one face, and `face` is `Front`. A
-/// face-down object's values are the face-down characteristics, face up.
+/// spell). A copy effect selects only one face, even when its front
+/// definition also stores the back. Face-down values are face up.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CopiableValues<'d, 'c> {
     pub(crate) definition: &'d Definition,
@@ -224,6 +224,8 @@ pub(crate) struct CopiableValues<'d, 'c> {
     /// The card and the face whose printed values these are; `None` with
     /// `card`.
     key: Option<ValuesKey>,
+    /// CR 707.8: the definition comes from a face selected by a copy effect.
+    copied_face: bool,
     /// CR 707.9b: what the copy effect's exceptions change in them.
     pub(crate) changes: &'c [CopyException],
 }
@@ -272,6 +274,19 @@ impl<'d> CopiableValues<'d, '_> {
     /// keeps, its exceptions applied.
     pub(crate) fn changed_definition(&self) -> Definition {
         let mut definition = self.definition.clone();
+        // CR 707.8a: copying a Clone does not give the token the other
+        // face of the card Clone copied. A double-faced copier would
+        // instead give the token two faces with the same copied values,
+        // a transformable status we do not yet model.
+        if self.copied_face
+            && matches!(
+                definition.layout,
+                FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+            )
+        {
+            definition.layout = FaceLayout::Single;
+            definition.back_face = None;
+        }
         change_definition(&mut definition, self.changes);
         definition
     }
@@ -876,6 +891,7 @@ fn copiable_values<'txn: 'c, 'c>(
                 // CR 113.7a: an ability is read from the face it came from.
                 let key = entry.program_key()?;
                 return Ok(CopiableValues {
+                    copied_face: false,
                     definition: txn.face_definition(key)?,
                     face: CardFace::Front,
                     card: Some(source.card),
@@ -900,6 +916,7 @@ fn copiable_values<'txn: 'c, 'c>(
     // face-down values keeps its own (CR 707.9b).
     if face_down || matches!(copy, Some(CopiedValues::FaceDown { .. })) {
         return Ok(CopiableValues {
+            copied_face: false,
             definition: face_down::face_down_definition(),
             face: CardFace::Front,
             card: None,
@@ -915,6 +932,7 @@ fn copiable_values<'txn: 'c, 'c>(
     // (CR 707.8a).
     if let Some(CopiedValues::Card { key, changes, .. }) = copy {
         return Ok(CopiableValues {
+            copied_face: true,
             definition: face_definition(txn, *key)?,
             face: CardFace::Front,
             card: Some(key.card),
@@ -935,6 +953,7 @@ fn copiable_values<'txn: 'c, 'c>(
             .is_some_and(|spell| spell.resolution == SpellResolution::Permanent));
     Ok(if keeps_faces {
         CopiableValues {
+            copied_face: false,
             definition: root,
             face,
             card: Some(card),
@@ -943,6 +962,7 @@ fn copiable_values<'txn: 'c, 'c>(
         }
     } else {
         CopiableValues {
+            copied_face: false,
             definition: selected,
             face: CardFace::Front,
             card: Some(card),
