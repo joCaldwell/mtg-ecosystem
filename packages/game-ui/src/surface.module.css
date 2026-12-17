@@ -59,7 +59,7 @@
   --game-panel-row: 2.5rem;
   --game-panel-line: 1.5rem;
   --game-panel-chip: 1.25rem;
-  --game-panel-label: 3.5rem;
+  --game-panel-label: 3.75rem; /* "Round 12" whole, an open round's bolder one too */
   --game-panel-meta: .78125rem;
   --game-panel-tile: rgb(255 255 255 / .06);
   --game-panel-head: var(--game-dialog);

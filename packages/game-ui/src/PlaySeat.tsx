@@ -114,6 +114,8 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   const [tag, setTag] = useState(false);
   const [, remeasure] = useState(0);
   const settled = useRef('');
+  // What a probe measured holds while the name's font does: probing on every render would lay the table out anew each time.
+  const probed = useRef({ font: '', widths: new Map<string, number>() });
   const fitted = (!!seat.commander || !!seat.acting) && !seat.out;
   useEffect(() => {
     const top = nameRef.current?.parentElement;
@@ -129,14 +131,20 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
     const marked = !!mark && getComputedStyle(mark).display !== 'none';
     const full = seat.commander ?? '', tiers = [full, commanderShort(full)];
     const page = name.ownerDocument;
+    const font = [getComputedStyle(name).font, page.fonts?.status].join('|');
+    if (font !== probed.current.font) probed.current = { font, widths: new Map() };
+    const { widths } = probed.current;
     // Probes in the name's own styles measure what is not shown.
     const span = (className: string, text: string) => {
+      const known = widths.get(`${className}|${text}`);
+      if (known !== undefined) return known;
       const probe = page.createElement('span');
       probe.className = className;
       probe.textContent = text;
       name.append(probe);
       const taken = probe.getBoundingClientRect().width + (parseFloat(getComputedStyle(probe).marginInlineStart) || 0);
       probe.remove();
+      widths.set(`${className}|${text}`, taken);
       return taken;
     };
     // The seat's name, which neither the commander nor the tag changes.
