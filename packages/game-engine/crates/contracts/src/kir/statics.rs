@@ -2089,6 +2089,7 @@ fn action_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
 }
 
 mod scopes;
+pub(super) use scopes::enchants_player;
 use scopes::{declaration_scope_valid, host_bound, scope_valid};
 
 /// CR 613.6, 613.8: a static whose first layer is 4 may read card types in

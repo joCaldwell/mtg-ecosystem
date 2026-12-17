@@ -705,6 +705,7 @@ pub(in crate::engine) struct Holder<'a> {
     source: Option<ObjectId>,
     selection: Option<EntrySelection>,
     attached_to: Option<ObjectId>,
+    enchanted_player: Option<PlayerId>,
     /// CR 509.1b: the creature a declaration rule affects (`Ref::Recipient`).
     recipient: Option<ObjectId>,
     /// CR 202.3e: the X announced for the spell the filter reads.
@@ -714,6 +715,7 @@ pub(in crate::engine) struct Holder<'a> {
 impl<'a> Holder<'a> {
     pub(in crate::engine) fn of(source: &Object) -> Self {
         Self {
+            enchanted_player: source.attached_to.and_then(AttachmentHost::player),
             attached_to: source.attached_to.and_then(AttachmentHost::object),
             // CR 108.4a, 109.5: a graveyard card has no controller.
             ..Self::permission(
@@ -736,6 +738,7 @@ impl<'a> Holder<'a> {
             you,
             source: Some(source),
             selection,
+            enchanted_player: None,
             attached_to: None,
             recipient: None,
             spell_x: None,
@@ -747,6 +750,7 @@ impl<'a> Holder<'a> {
             you,
             source: None,
             selection: None,
+            enchanted_player: None,
             attached_to: None,
             recipient: None,
             spell_x: None,
@@ -822,6 +826,7 @@ fn static_atom(
         // A resolution choice is bound before any filter is read; a
         // static reading never sees one.
         Atom::ChosenValue { .. } => false,
+        Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::AttachedPlayer } } => holder.enchanted_player == Some(controller),
         Atom::ControlledBy { player } => txn.static_player(player, holder.you, controller),
         Atom::OwnedBy { player } => txn
             .state

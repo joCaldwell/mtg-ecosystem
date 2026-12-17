@@ -132,7 +132,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         }
         T::Draws(draw) => {
             reads(&["who"])?;
-            selector(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
+            player_match(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
         }
         T::Variant37(_) => reads(&["phase", "whose"])?,
         T::PutIntoGraveyard(put) => {
@@ -183,7 +183,6 @@ pub(super) fn attack_player(who: &ast::PlayerRef) -> Option<kir::AttackPlayerTes
     use kir::AttackPlayerTest as Test;
     let players = |who| Test::Player { who };
     match who {
-        P::EnchantedPlayer(_) => Some(Test::AttachedPlayer),
         P::Filtered(who) if who.random.is_none() && matches!(*who.base, P::APlayer(_)) => {
             match crate::operands::player_filter_fields(&who.filter).as_slice() {
                 ["otherThan"] if matches!(who.filter.other_than.as_deref(), Some(P::You(_))) => {
@@ -799,6 +798,18 @@ pub(super) fn pattern(
             })
         }
         T::DealsDamage(damage) => {
+            if let Some(ast::TriggerDealsDamageTo::PlayerRef(player)) = damage.to.as_deref()
+                && matches!(**player, ast::PlayerRef::EnchantedPlayer(_))
+                && only(trigger, &["what", "combat", "to"])
+                && damage.combat != Some(false)
+            {
+                return Ok((EventPattern::DealsDamage {
+                    source: subject(card,&damage.what)?,
+                    combat: damage.combat == Some(true),
+                    recipient: player_match(player),
+                    permanent_recipient: None,
+                }, None));
+            }
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
             let to_opponent = damage_to_opponent(damage);
             let to_one_player = to_any && damage.grouping.is_none() && damage.recipients.is_none();
@@ -929,16 +940,7 @@ pub(super) fn pattern(
         T::Copy(copy) => tiers(None, copy_trigger(copy), &none),
         T::Plays(plays) => tiers(None, plays_trigger(plays), &none),
         T::Draws(draw) => {
-            let typed = match selector(&draw.who) {
-                None => Err(trigger_field(name, "who")),
-                Some(_) => match draw.who.as_ref() {
-                    ast::PlayerRef::You(_) => Ok(you()),
-                    ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(Context::Triggered)),
-                    ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
-                    _ => Err(unsupported("trigger.who", "unsupported drawing player")),
-                }
-                .map(|player| EventPattern::Draws { player }),
-            };
+            let typed = player_match(&draw.who).map(|player| EventPattern::Draws { player }).ok_or_else(|| trigger_field(name, "who"));
             tiers(None, typed, &none)
         }
         T::Variant37(phase) => {
@@ -962,6 +964,8 @@ pub(super) fn pattern(
             let typed = step.and_then(|step| {
                 use ast::TriggerVariant37Whose::TurnOwner as Whose;
                 let active = match *phase.whose {
+                    ast::TriggerVariant37Whose::PlayerRef(ref who) if matches!(**who, ast::PlayerRef::EnchantedPlayer(_)) =>
+                        player_match(who).ok_or_else(|| trigger_field(name, "whose"))?,
                     Whose(ast::TurnOwner::Your) => you(),
                     Whose(ast::TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
                     Whose(ast::TurnOwner::EachOpponent) => {
@@ -1630,6 +1634,9 @@ fn blocking_pair(
 /// The event player "you", "an opponent" or "a player" (CR 109.5, 102.3).
 fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
     match who {
+        ast::PlayerRef::EnchantedPlayer(_) => Some(PlayerExpr::Is {
+            who: kir::Ref::AttachedPlayer,
+        }),
         ast::PlayerRef::You(_) => Some(PlayerExpr::you(Context::Triggered)),
         ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents(Context::Triggered)),
         ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),

@@ -106,7 +106,7 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
     assert_eq!(
         query::matches_atom(
             &facts,
-            PlayerId(0),
+            PlayerId(0).into(),
             &kir::Atom::Named {
                 name: "Thelonite Hermit".into()
             }
@@ -116,7 +116,7 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
     assert_eq!(
         query::matches_atom(
             &facts,
-            PlayerId(0),
+            PlayerId(0).into(),
             &kir::Atom::Named {
                 name: String::new()
             }
@@ -126,7 +126,7 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
     assert_eq!(
         query::matches_atom(
             &facts,
-            PlayerId(0),
+            PlayerId(0).into(),
             &kir::Atom::NotNamed {
                 name: "Thelonite Hermit".into()
             }

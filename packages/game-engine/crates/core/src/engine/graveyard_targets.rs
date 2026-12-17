@@ -100,7 +100,7 @@ fn graveyard_target_legal_for(
                         } => event
                             .and_then(|e| e.captured_object_at_match(*role))
                             .is_some_and(|excluded| excluded != object.id),
-                        _ => crate::query::matches_atom(&facts, player, atom).is_yes(),
+                        _ => crate::query::matches_atom(&facts, player.into(), atom).is_yes(),
                     })
                 })
         })

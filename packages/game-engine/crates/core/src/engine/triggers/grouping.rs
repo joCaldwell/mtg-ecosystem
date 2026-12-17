@@ -27,7 +27,7 @@ pub(super) fn move_witness(
     observers: &RulesTxn,
     pattern: &EventPattern,
     witness: &TriggerEventWitness,
-    you: PlayerId,
+    you: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
     let (
@@ -42,8 +42,10 @@ pub(super) fn move_witness(
     else {
         return Ok(None);
     };
-    if !cast_zone_holds(*from, *not_from, change.from, you)
-        || to.is_some_and(|zone| !history_query::zone_matches(zone, Some(change.destination), you))
+    if !cast_zone_holds(*from, *not_from, change.from, you.you)
+        || to.is_some_and(|zone| {
+            !history_query::zone_matches(zone, Some(change.destination), you.you)
+        })
     {
         return Ok(None);
     }
@@ -82,7 +84,7 @@ pub(super) fn damage_holds(
     kind: DamageKind,
     damage: &ActualDamage,
     (source, target): (Option<Frozen<'_>>, Option<Frozen<'_>>),
-    controller: PlayerId,
+    controller: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
     let EventPattern::DealsDamage {
@@ -127,7 +129,7 @@ impl RulesTxn {
         context: &ActualTriggerContext<'_>,
         pattern: &EventPattern,
         by: EventGroupBy,
-        controller: PlayerId,
+        controller: PlayerView,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
         grouped_match(self, context, pattern, by, controller, identity)
@@ -137,7 +139,7 @@ impl RulesTxn {
     pub(super) fn valid_grouped_match(
         &self,
         source: Option<ObjectId>,
-        controller: PlayerId,
+        controller: PlayerView,
         definition: &TriggeredAbility,
         event: &EventPattern,
         player: Option<PlayerId>,
@@ -152,7 +154,7 @@ impl RulesTxn {
         member: &Actual,
         pattern: &EventPattern,
         by: EventGroupBy,
-        controller: PlayerId,
+        controller: PlayerView,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
         grouped_member(self, member, pattern, by, controller, identity)
@@ -164,7 +166,7 @@ impl RulesTxn {
         member: &Actual,
         pattern: &EventPattern,
         by: EventGroupBy,
-        controller: PlayerId,
+        controller: PlayerView,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
         grouped_primitive(self, member, pattern, by, controller, identity)
@@ -190,7 +192,7 @@ fn grouped_match(
     context: &ActualTriggerContext<'_>,
     pattern: &EventPattern,
     by: EventGroupBy,
-    controller: PlayerId,
+    controller: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
     let Some(WitnessMember::Actual(id)) = &context.member else {
@@ -252,7 +254,7 @@ fn grouped_match(
 fn valid_grouped_match(
     txn: &RulesTxn,
     source: Option<ObjectId>,
-    controller: PlayerId,
+    controller: PlayerView,
     definition: &TriggeredAbility,
     event: &EventPattern,
     player: Option<PlayerId>,
@@ -309,7 +311,7 @@ fn grouped_member(
     member: &Actual,
     pattern: &EventPattern,
     by: EventGroupBy,
-    controller: PlayerId,
+    controller: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
     for branch in pattern.alternatives() {
@@ -324,7 +326,7 @@ fn grouped_primitive(
     member: &Actual,
     pattern: &EventPattern,
     by: EventGroupBy,
-    controller: PlayerId,
+    controller: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
     match pattern {
@@ -343,7 +345,7 @@ fn grouped_primitive(
                 return Ok(None);
             };
             let witness = RulesTxn::actual_witness(member).ok_or("missing grouped entry")?;
-            if !witness.entry_from_holds(None, *created, controller) {
+            if !witness.entry_from_holds(None, *created, controller.you) {
                 return Ok(None);
             }
             if !pred.reads_characteristics() {

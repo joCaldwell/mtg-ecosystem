@@ -3843,7 +3843,13 @@ impl<'a> Walker<'a> {
                 }
                 // CR 508.3: these complete player filters are read by the
                 // defender matcher, independently of a body player's scope.
-                P::Filtered(_) | P::EnchantedPlayer(_)
+                P::EnchantedPlayer(_)
+                    if in_trigger
+                        || (self.kind == "static" && path.ends_with("/filter/controlledBy")) =>
+                {
+                    self.evaluated(path.to_owned())
+                }
+                P::Filtered(_)
                     if matches!(
                         self.trigger,
                         Some(ast::Trigger::Attacks(_) | ast::Trigger::PlayerAttacks(_))

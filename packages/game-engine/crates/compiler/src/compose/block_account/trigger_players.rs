@@ -9,7 +9,12 @@ pub(super) fn trigger_player_mentions(
 ) -> Vec<PlayerRow> {
     use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
     use mtg_contracts::kir::EventPlayerRole as Role;
-    let named = |who: &PlayerRef| matches!(who, PlayerRef::APlayer(_) | PlayerRef::AnOpponent(_));
+    let named = |who: &PlayerRef| {
+        matches!(
+            who,
+            PlayerRef::APlayer(_) | PlayerRef::AnOpponent(_) | PlayerRef::EnchantedPlayer(_)
+        )
+    };
     if let Trigger::EventGated(gated) = trigger {
         return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
     }
@@ -73,6 +78,7 @@ pub(super) fn trigger_player_mentions(
         }
         Trigger::DealsDamage(damage)
             if events::damage_to_opponent(damage)
+                || matches!(damage.to.as_deref(), Some(TriggerDealsDamageTo::PlayerRef(who)) if matches!(**who, PlayerRef::EnchantedPlayer(_)))
                 || (damage.recipients.is_none()
                     && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any)) =>
         {
@@ -82,7 +88,7 @@ pub(super) fn trigger_player_mentions(
             if matches!(
                 &*phase.whose,
                 TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer | TurnOwner::EachOpponent)
-            ) =>
+            ) || matches!(&*phase.whose, TriggerVariant37Whose::PlayerRef(who) if matches!(**who, PlayerRef::EnchantedPlayer(_))) =>
         {
             Some(("whose", Role::ActivePlayer))
         }
@@ -105,7 +111,13 @@ pub(super) fn trigger_player_mentions(
     // object's controller as the event occurred.
     let controller = (paths
         .filter(&format!("{at}/what/filter"))
-        .is_some_and(|filter| filter.control == Some(ast::ObjectFilterControl::Opponent))
+        .is_some_and(|filter| {
+            filter.control == Some(ast::ObjectFilterControl::Opponent)
+                || matches!(
+                    filter.controlled_by.as_deref(),
+                    Some(PlayerRef::EnchantedPlayer(_))
+                )
+        })
         && !trigger.grouped())
     .then_some(("what", Role::ControllerOfEventObject));
     participant

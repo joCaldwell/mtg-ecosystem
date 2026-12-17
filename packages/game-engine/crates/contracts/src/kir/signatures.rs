@@ -75,7 +75,9 @@ impl OperandClass {
             Ref::AttachedTo => Self::Attached,
             Ref::Captured => Self::StepResult,
             Ref::Controller { .. } => Self::Controller,
-            Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => return None,
+            Ref::AttachedPlayer | Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => {
+                return None;
+            }
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
             // CR 400.7f: the source's successor is found through the

@@ -289,6 +289,9 @@ impl Checker<'_> {
     /// an event participant the core records for this pattern.
     fn player(&self, player: &PlayerExpr) -> Result<(), KirError> {
         let bound = match player {
+            PlayerExpr::Is {
+                who: Ref::AttachedPlayer,
+            } => return require(false, "enchanted player in condition"),
             _ if player.is_you() => true,
             PlayerExpr::Is {
                 who: Ref::BoundVar { id },

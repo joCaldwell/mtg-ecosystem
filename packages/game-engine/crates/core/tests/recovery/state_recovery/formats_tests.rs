@@ -1803,12 +1803,17 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         ..ch.successor
     };
     let wits = json!([
-        {"event": "attack_declared", "player": 0, "attackers": [m], "per_defender": false, "attached_player": null},
-        {"event": "creature_attacked", "attacker": atk, "defender": {"kind": "planeswalker", "object": ch.previous, "controller": 1}, "alone": false, "outpowered": true, "attached_player": null},
+        {"event": "attack_declared", "player": 0, "attackers": [m], "per_defender": false},
+        {"event": "creature_attacked", "attacker": atk, "defender": {"kind": "planeswalker", "object": ch.previous, "controller": 1}, "alone": false, "outpowered": true},
         {"event": "resolution_performed", "movement": {"previous": ch.successor, "successor": nx, "from": ch.destination, "destination": {"zone": "exile"}, "redirect": null}},
-        {"event": "attack_declared", "player": 0, "attackers": [m], "per_defender": true, "attached_player": 1}
+        {"event": "attack_declared", "player": 0, "attackers": [m], "per_defender": true}
     ]);
     for w in wits.as_array().unwrap() {
+        ts["state"]["pending_triggers"][0]["enchanted_player"] = if w["per_defender"] == true {
+            json!(1)
+        } else {
+            Value::Null
+        };
         let wit: TriggerEventWitness = jval(w.clone());
         ts["state"]["pending_triggers"][0]["witness"] = json!(wit);
         out.push(jstr(&ts));
