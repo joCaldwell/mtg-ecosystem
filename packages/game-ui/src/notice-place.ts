@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { SLIDE } from './play-drag.tsx';
 import { decodeHandles } from './play-model.ts';
 
 const GAP = 8;
@@ -17,6 +18,9 @@ export function useNoticePlacement(frame: RefObject<HTMLElement | null>, panel: 
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   // Once asked, the room stays: the cards it moves would no longer be under it.
   const asked = useRef(false);
+  // The latest place(), for a wait on sliding cards that outlives its render.
+  const again = useRef<(() => void) | null>(null);
+  const waiting = useRef(false);
   useLayoutEffect(() => {
     const parent = frame.current,
       node = panel.current;
@@ -54,8 +58,15 @@ export function useNoticePlacement(frame: RefObject<HTMLElement | null>, panel: 
         top: Math.max(GAP, Math.min(top, bounds.height - height - GAP)),
       };
       let next = dock;
-      const field = parent.querySelector('[data-play-field]')?.getBoundingClientRect();
-      if (room && field) {
+      const board = parent.querySelector<HTMLElement>('[data-play-field]');
+      const field = board?.getBoundingClientRect();
+      if (room && board && field) {
+        // Cards mid-slide are judged again where they come to rest.
+        const sliding = board.getAnimations({ subtree: true }).filter((animation) => animation.id === SLIDE);
+        if (sliding.length && !waiting.current) {
+          waiting.current = true;
+          void Promise.allSettled(sliding.map((animation) => animation.finished)).then(() => { waiting.current = false; again.current?.(); });
+        }
         const cards = [...parent.querySelectorAll('[data-play-field] [data-play-card]')].map((card) => card.getBoundingClientRect()).filter((r) => r.width > 0);
         const clear = (at: { left: number; top: number }) => cards.every((r) => r.right <= bounds.left + at.left || r.left >= bounds.left + at.left + width
           || r.bottom <= bounds.top + at.top || r.top >= bounds.top + at.top + height);
@@ -75,6 +86,7 @@ export function useNoticePlacement(frame: RefObject<HTMLElement | null>, panel: 
       }
       setPosition((before) => (before?.left === next.left && before.top === next.top ? before : next));
     };
+    again.current = place;
     place();
     const observer = new ResizeObserver(place);
     observer.observe(node);
@@ -83,6 +95,7 @@ export function useNoticePlacement(frame: RefObject<HTMLElement | null>, panel: 
     if (field) observer.observe(field);
     parent.addEventListener('scroll', place, true);
     return () => {
+      again.current = null;
       observer.disconnect();
       parent.removeEventListener('scroll', place, true);
     };

@@ -389,12 +389,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // The row eases to a bar's new height (a second row, a tray), so the board
   // above slides and resizes to fit rather than snapping.
   const promptRow = useEase(prompted ? promptHeight : 0);
-  // A reveal over the board's cards: the board makes room under it, easing in and out.
-  const revealShown = revealNotice && !rollNotice && !overlay && !opening ? revealNotice.reveal.id : null;
-  const [revealRoom, setRevealRoom] = useState<{ id: number; px: number } | null>(null);
-  const onRevealRoom = useCallback((id: number, px: number) => setRevealRoom((was) => was?.id === id && was.px === px ? was : { id, px }), []);
-  // Never more than the board can give at its smallest cards (fit.spare, past
-  // the room it already gives), so no card goes under the prompt.
+  // A reveal over the board's cards: the board makes room under it, easing in
+  // and out. The room stays while reveals follow one another, so the board
+  // does not bounce between them.
+  const revealShown = Boolean(revealNotice && !rollNotice && !overlay && !opening);
+  const [revealRoom, setRevealRoom] = useState(0);
+  useLayoutEffect(() => { if (!revealShown) setRevealRoom(0); }, [revealShown]);
+  // Never more than the board can give at its smallest cards (fit.spare, with
+  // the room it gives now), so no card goes under the prompt.
   const [noticeRoom, setNoticeRoom] = useState(0);
   const noticeRow = useEase(noticeRoom, true);
   // Every player has a chip in the band, the viewer's among them, in an order
@@ -445,11 +447,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const split = candidateSplit(adapter);
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
-      prompt: promptRow + noticeRow, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
+      prompt: promptRow, notice: noticeRow, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
   }, [box, model, adapter, opening, seats, shownSeat, promptRow, noticeRow, settings.rows, peeking, tableWidth]);
-  const roomWanted = revealRoom && revealRoom.id === revealShown ? revealRoom.px : 0;
+  const roomWanted = revealShown ? revealRoom : 0;
   const roomCap = fit ? fit.spare + noticeRow : 0;
-  useLayoutEffect(() => setNoticeRoom(Math.min(roomWanted, Math.floor(roomCap))), [roomWanted, roomCap]);
+  useLayoutEffect(() => setNoticeRoom(Math.max(0, Math.min(roomWanted, Math.floor(roomCap)))), [roomWanted, roomCap]);
   const plain = usePlainSeats(band, seats.map(({ seat }, i) => {
     const offer = adapter.candidate?.(seat.id);
     return [seat.id, offer?.short ?? offer?.label ?? '', fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : candidateCount(seat.cards, adapter) + pileCandidates(seat.piles, adapter)].join(':');
@@ -872,7 +874,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           diceLanded={landedDiceId === rollNotice.outcome.id} onLand={rollNotice.onLand} onDone={rollNotice.onDone} />}
         {/* A reveal waits for a roll, and for an open zone chooser it would cover. */}
         {revealNotice && !rollNotice && !overlay && <PlayRevealNotice key={revealNotice.reveal.id} frame={layout} reveal={revealNotice.reveal}
-          announce={announceRoll} onDone={revealNotice.onDone} onRoom={onRevealRoom} />}
+          announce={announceRoll} onDone={revealNotice.onDone} onRoom={setRevealRoom} />}
         {(rollNotice !== undefined || revealNotice !== undefined) && <div className={styles.rollAnnouncement} role="status" aria-live="polite" aria-atomic="true">
           {rollAnnouncement && <span key={rollAnnouncement.id}>{rollAnnouncement.message}</span>}
         </div>}

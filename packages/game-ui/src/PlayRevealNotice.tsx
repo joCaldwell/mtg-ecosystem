@@ -35,7 +35,7 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone, onRoom }: {
   announce: (key: string, message: string) => void;
   onDone: (id: number) => void;
   /** The px the board leaves free at its top, so the notice covers none of its cards. */
-  onRoom: (id: number, px: number) => void;
+  onRoom: (px: number) => void;
 }) {
   const play = usePlay();
   const panel = useRef<HTMLElement>(null);
@@ -44,7 +44,7 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone, onRoom }: {
   const [expired, setExpired] = useState(false);
   const fading = expired && !pointer && !focused;
   const { id, seat, player, looked, zone, source, cards } = reveal;
-  const position = useNoticePlacement(frame, panel, null, seat, true, (px) => onRoom(id, px));
+  const position = useNoticePlacement(frame, panel, null, seat, true, onRoom);
   const who = looked ? 'You' : player;
   const what = looked ? `looked at ${player === 'You' ? 'your' : `${player}'s`} ${zone.toLowerCase()}` : `revealed from ${zone.toLowerCase()}`;
   const from = `${what}${source ? ` · ${source}` : ''}`;
