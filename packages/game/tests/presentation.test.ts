@@ -5,7 +5,7 @@ import type { SeatResume, Decision } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
-import { decisionSurface } from '../web/src/decisions/controls.ts';
+import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
 import { decisionImage, facesOf, livePlayModel, ownOriginImages, printedCards, printedSources, stackAliases, tokenSources } from '../web/src/presentation/live-play.ts';
 
 const resume = opening.resume as SeatResume;
@@ -279,6 +279,10 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     [{ handle: 'entry-1', name: 'Card A' }, { handle: 'object-1', name: 'Card A' }],
     { source: { kind: 'spell', oracle_id: 'synthetic', text: 'Synthetic text', object: 'object-1' } } as unknown as Parameters<typeof decisionSurface>[2]);
   assert.ok(surf.status === 'supported' && surf.control.kind === 'quantity' && surf.control.subject?.label === 'Card A');
+  // X beside its own cost: the spell's, or the ability's (Chatterfang, Squirrel General).
+  const ability = { kind: 'activated', oracle_id: '', text: '{B}, Sacrifice X Squirrels: Target creature gets +X/-X until end of turn.' } as const;
+  assert.deepEqual([xCost({ ...ability, kind: 'spell' }, '{X}{R}'), xCost(ability, '{2}{G}'), xCost({ ...ability, text: 'Cycling {X}{U} ({X}{U}, Discard this card: Draw a card.)' }, null)],
+    ['{X}{R}', '{B}, Sacrifice X Squirrels', null]);
   const imaged = metadata.cards.find(c => c.faces.length === 1 && c.faces[0]!.image_url)!;
   assert.equal(printedSources(metadata).get(imaged.oracle_id)?.image, null);
   const twoFace: (typeof metadata.cards)[number] = { ...imaged, oracle_id: 'synthetic-two-face', faces: [imaged.faces[0]!, { ...imaged.faces[0]!, face_index: 1 }] };
@@ -298,6 +302,11 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const spModel = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] }, route)!;
   const splitCard = spModel.hand.cards.find(c => c.id === inHand.handle)!;
   assert.deepEqual([splitCard.face.name, splitCard.otherFace?.name], ['Left // Right', 'Right']);
+  // Urza, Prince of Kroog copying a transformed card: named by the face that is up, its added type stated beside art that lacks it.
+  Object.assign(inHand, { oracle_id: '', copied_oracle_id: halves.oracle_id, zone: { zone: 'battlefield' }, token: { name: 'Left', keywords: [] }, copy_exceptions: [{ exception: 'subtypes', add: ['Soldier'] }],
+    faces: { layout: 'transforming', front_name: 'Left', back_name: 'Right', active_face: 'back' }, characteristics: { kind: 'creature', subtypes: ['Gargoyle', 'Soldier'], power: '1', toughness: '1' } });
+  const turned = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] }, route)!.battlefield.flat().flatMap(l => l.cards).find(c => c.id === inHand.handle)!;
+  assert.deepEqual([turned.face.name, turned.otherFace?.name, turned.facts?.includes('Now: creature — Gargoyle Soldier')], ['Right', 'Left', true]);
   const privatePrint = printed.get(imaged.oracle_id)!.image!;
   assert.match(privatePrint, /^\/api\/card-images\/private\/grid\//);
   assert.deepEqual([splitCard.face.image, spModel.stack?.cards[0]?.face.image, spModel.effects?.[0]?.source.image], [privatePrint, privatePrint, privatePrint]);

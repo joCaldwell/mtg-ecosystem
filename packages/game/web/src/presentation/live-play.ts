@@ -210,10 +210,12 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const goaders = object.designations?.goaders.map(name) ?? [];
     const shown = facesOf(object, printed, images);
     // The current types, only where they differ from the face's type line
-    // (less its supertypes, which core does not restate here).
+    // (less its supertypes, which core does not restate here). Art prints
+    // the copied card's own line, without what a copy's exceptions changed.
     const types = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
       ? `${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
-    const now = types && types.toLowerCase() !== shown.face.typeLine?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase()
+    const line = shown.face.image && object.copy_exceptions?.length ? faceOf({ ...object, copy_exceptions: [] }, printed, images).typeLine : shown.face.typeLine;
+    const now = types && types.toLowerCase() !== line?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase()
       ? `Now: ${types}` : null;
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
@@ -582,7 +584,8 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const set = object.copy_exceptions?.flatMap((e) => e.exception === 'colors' ? [e.colors] : [])[0];
   const recolored = set ? c?.colors ?? set : [];
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
-    name: own ? object.token?.name ?? f.name : f.name,
+    // A token names its front face; turned over, it is the face shown.
+    name: own && object.token && object.token.name !== faces?.front_name ? object.token.name : f.name,
     image: f.image_url ? images(f.image_url, object.zone.zone) : null,
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them, mana cost included.
