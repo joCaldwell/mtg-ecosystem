@@ -101,12 +101,7 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
     let mut b = if cards.is_empty() {
         Board::witness(profile)
     } else {
-        let catalog = if any_tier {
-            crate::catalog(cards)
-        } else {
-            crate::catalog_executes(cards)
-        };
-        Board::from_catalog(catalog, profile)
+        Board::from_catalog(crate::prepared_catalog(cards, !any_tier), profile)
     }
     .step(step)
     .seed(seed);

@@ -15,6 +15,13 @@ impl SnapshotVerifier {
             digest: None,
         }
     }
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn for_verified_replay(prepared: Prepared, mode: TraceMode) -> Self {
+        Self {
+            replay: Game::for_verified_replay(prepared, mode),
+            digest: None,
+        }
+    }
     pub fn verified_digest(&self) -> Option<&str> {
         self.digest.as_deref()
     }

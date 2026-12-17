@@ -793,6 +793,17 @@ impl Game {
         game.extend_replay(journal, boundary)?;
         Ok(game)
     }
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn replay_to_verified(
+        prepared: Prepared,
+        journal: &ReplayJournal,
+        boundary: Option<u64>,
+        mode: TraceMode,
+    ) -> Result<Self, String> {
+        let mut game = Self::for_verified_replay(prepared, mode);
+        game.extend_replay(journal, boundary)?;
+        Ok(game)
+    }
     fn advance_replay(&mut self, mut remaining: u64) -> Advance {
         loop {
             let before = self.rule_boundary();

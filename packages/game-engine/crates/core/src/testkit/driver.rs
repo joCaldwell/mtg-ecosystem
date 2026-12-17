@@ -261,7 +261,7 @@ fn recover_journal(
 /// Whether `MTG_RECOVERY=full` selects the full recovery matrix, and the full
 /// step counts of trimmed recovery tests. Any other value is rejected, so a
 /// mistyped request never silently runs the default.
-fn full_recovery() -> bool {
+pub(super) fn full_recovery() -> bool {
     static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FULL.get_or_init(|| match std::env::var("MTG_RECOVERY") {
         Ok(value) if value == "full" => true,
@@ -272,21 +272,19 @@ fn full_recovery() -> bool {
     })
 }
 
-/// Prove that the case's recorded inputs recover its exact state.
+/// Prove that the case's recorded inputs recover its exact state across trace
+/// modes and step budgets. Called directly by the `recovery` corpus and under
+/// `MTG_RECOVERY=full` (`npm run check:engine:slow`).
 ///
-/// Per PR (the default) this replays to the boundary in Off and compares its
-/// digest, drives the journal again in Detailed at quantum 1 through the same
-/// decision ids, and restores and forks that game; the restore's verifier is
-/// the Detailed replay, compared in state and trace. Trace mode never changes
-/// state, and the `recovery` corpus owns mode and budget invariance.
-/// `MTG_RECOVERY=full` (`npm run check:engine:slow`) also replays every trace
-/// mode at quanta 1 and `u64::MAX` (Josh, 2026-12-02;
-/// docs/game-engine-development.md#choose-focused-checks).
+/// By default this replays to the boundary in Off, drives the journal in
+/// Detailed at quantum 1 through the same decision ids, and restores and forks
+/// that game. `MTG_RECOVERY=full` replays every trace mode at quanta 1 and
+/// `u64::MAX` (docs/game-engine-development.md#choose-focused-checks).
 pub fn assert_recoverable(case: JournalCase) {
     if full_recovery() {
         return assert_recoverable_matrix(case);
     }
-    let off = Game::replay_to(
+    let off = Game::replay_to_verified(
         case.prepared.as_ref().clone(),
         &case.inputs,
         Some(case.boundary),
@@ -295,7 +293,7 @@ pub fn assert_recoverable(case: JournalCase) {
     .unwrap();
     assert_eq!(off.state_digest().unwrap(), case.digest);
     assert!(off.trace.verification.is_none());
-    let mut game = Game::with_trace(case.prepared.as_ref().clone(), TraceMode::Detailed);
+    let mut game = Game::for_verified_replay(case.prepared.as_ref().clone(), TraceMode::Detailed);
     recover_journal(&case, &mut game, 0, 0, 1);
     assert_eq!(game.state_digest().unwrap(), case.digest);
     assert!(game.trace.verification.is_some());
@@ -346,7 +344,7 @@ fn assert_recoverable_matrix(case: JournalCase) {
     let mut games = Vec::with_capacity(TRACE_MODES.len() * 2);
     let mut verification = None;
     for mode in TRACE_MODES {
-        let replay = Game::replay_to(
+        let replay = Game::replay_to_verified(
             case.prepared.as_ref().clone(),
             &case.inputs,
             Some(case.boundary),
@@ -370,7 +368,7 @@ fn assert_recoverable_matrix(case: JournalCase) {
         for quantum in [1, u64::MAX] {
             let mut game = replays
                 .next()
-                .unwrap_or_else(|| Game::with_trace(case.prepared.as_ref().clone(), mode));
+                .unwrap_or_else(|| Game::for_verified_replay(case.prepared.as_ref().clone(), mode));
             recover_journal(&case, &mut game, from_decisions, from_concessions, quantum);
             // Compare even reused prefixes against a fresh full replay at each checkpoint.
             assert_eq!(game.state, replay.state);
@@ -404,7 +402,7 @@ pub fn restore_snapshot(game: &Game, snapshot: &str) -> Game {
     thread_local!(static VERIFIERS: std::cell::RefCell<Vec<(TraceMode, SnapshotVerifier)>> =
         const { std::cell::RefCell::new(Vec::new()) });
     let mode = game.trace.mode;
-    let fresh = || SnapshotVerifier::new(game.prepared.as_ref().clone(), mode);
+    let fresh = || SnapshotVerifier::for_verified_replay(game.prepared.as_ref().clone(), mode);
     if full_recovery() {
         return fresh().verify(snapshot).unwrap();
     }

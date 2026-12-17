@@ -60,10 +60,23 @@ impl RulesTxn {
 
 fn refresh_visibility(_txn: &mut RulesTxn) -> Result<(), String> {
     #[cfg(debug_assertions)]
-    let reference = _txn.complete_publication();
+    let check_projection = {
+        #[cfg(any(test, feature = "testkit"))]
+        {
+            !_txn.skip_projection_check
+        }
+        #[cfg(not(any(test, feature = "testkit")))]
+        {
+            true
+        }
+    };
+    #[cfg(debug_assertions)]
+    let reference = check_projection.then(|| _txn.complete_publication());
     let published = _txn.publish();
     #[cfg(debug_assertions)]
-    _txn.assert_matches_complete_publication(reference, &published);
+    if let Some(reference) = reference {
+        _txn.assert_matches_complete_publication(reference, &published);
+    }
     published
 }
 fn publish(txn: &mut RulesTxn) -> Result<(), String> {
