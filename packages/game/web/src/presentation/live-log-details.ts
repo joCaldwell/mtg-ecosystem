@@ -274,9 +274,14 @@ function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[]
   const acted = new Set(caused.flatMap((e) => (e.did?.what === 'keyword' ? e.did.cards!.flatMap((c) => (seen(c) ? [c.handle] : [])) : [])));
   const dead = caused.flatMap((e) => (e.did?.what === 'died' ? e.did.cards! : [])), struck = [...hurt].flatMap((to) => (typeof to === 'number' ? [] : [to]));
   const fatal = struck.length === hurt.size && struck.length <= dead.length && struck.every((o) => dead.some((d) => sameCard(d, o)));
+  const aside = (e: LogEntry) => e.did?.what === 'life' && ((leads && e.player !== by) || (e.did.n! < 0 && hurt.has(e.player)));
   // What an answer led its player to do says it, a yes or a no ("create 2 Servos"); only answers alone read in full.
-  // A card that moved tells nothing of who moved it.
   const answer = (e: LogEntry) => e.did?.what === 'accepted' || e.did?.what === 'declined', only = caused.every(answer);
+  // It led to what that player did before their next answer and the digest says; a card that moved tells nothing of who moved it.
+  const told = (e: LogEntry) => {
+    const after = caused.slice(caused.indexOf(e) + 1).filter((next) => next.player === e.player), next = after.findIndex(answer);
+    return after.slice(0, next < 0 ? undefined : next).some((act) => act.did && !LEADS.has(act.did.what) && !aside(act));
+  };
   const out: Phrase[] = [];
   // After another player's act the line's own player is named too: "you lost 1 life, Seat 1 gained 1 life".
   let other = false;
@@ -284,9 +289,9 @@ function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[]
     const did = group[0]!.did;
     if (did?.what === 'accepted' && !only) continue;
     if (did?.what === 'damage' && fatal) continue;
-    const kept = did?.what === 'life' ? group.filter((e) => !(leads && e.player !== by) && !(did.n! < 0 && hurt.has(e.player)))
+    const kept = did?.what === 'life' ? group.filter((e) => !aside(e))
       : did?.what === 'counters' ? group.filter((e) => !e.did!.cards?.every((c) => seen(c) && acted.has(c.handle)))
-      : did?.what === 'declined' ? group.filter((e) => !caused.slice(caused.indexOf(e)).some((next) => next.player === e.player && next.did && !answer(next) && !LEADS.has(next.did.what))) : group;
+      : did?.what === 'declined' ? group.filter((e) => !told(e)) : group;
     if (!kept.length) continue;
     const said: Phrase[] = did?.what === 'damage' ? hitPhrases(hits, view, ' damage') : [phrase(kept, other ? null : by, view, !out.length)];
     const actor = typeof said[0]?.[0] === 'string' ? /^(you|Seat \d+|\d+ players) /.exec(said[0][0])?.[1] : undefined;

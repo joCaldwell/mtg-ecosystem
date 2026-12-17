@@ -353,6 +353,8 @@ test('answers to a "you may" read in turn before what they led to, even to a log
   const offer = { decision: { candidates: [{ candidate: 'flag', flag: 'accept' }, { candidate: 'flag', flag: 'decline' }] }, decision_context: { candidates: [{ text: 'Put counters' }, { text: 'Create 2 Servos' }] } };
   assert.deepEqual(resolving([says(0, false)], undefined, undefined, offer), ['You: [Zap] resolved · chose “Create 2 Servos”', '  Chose “Create 2 Servos”']);
   assert.equal(resolving([says(0, false), by('resolution'), gains(0)], [seat(0, { life: '43' }), seat(1), seat(2), seat(3)], undefined, offer)[0], 'You: [Zap] resolved · gained 3 life');
+  // A no before a yes is not what the yes did.
+  assert.equal(resolving([says(0, false), says(0, true), by('resolution'), gains(0)], [seat(0, { life: '43' }), seat(1), seat(2), seat(3)])[0], 'You: [Zap] resolved · gained 3 life, declined');
 });
 test('a resolution names its keyword actions once, with the cards they put somewhere', () => {
   const library: Zone = { zone: 'library', owner: 1 }, names = ['alpha', 'bear', 'elf'], yarded = names.map((o, i) => card(`m${i}`, o, yard(1), 1));
