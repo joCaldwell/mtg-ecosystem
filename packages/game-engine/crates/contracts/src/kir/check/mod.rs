@@ -3261,7 +3261,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::ForEach { var, over, body } => {
                 let bound = match over {
                     Domain::Players { players } => {
-                        if over.event_controller() {
+                        // Distributed actions re-evaluate their domain instead
+                        // of keeping the controller in a saved member task.
+                        if over.event_controller()
+                            && !signatures::distributes_player_actions(*var, body)
+                        {
                             // reference() proves the role on every trigger alternative.
                             self.player(players)?;
                         } else {

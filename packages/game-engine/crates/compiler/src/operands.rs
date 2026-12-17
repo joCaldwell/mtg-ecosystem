@@ -80,7 +80,7 @@ pub(crate) fn lower_damage_subject(
             if strings(&filter.types).iter().any(|t| t == "creature")
                 && filter.properties.is_none() =>
         {
-            // CR 120.3a: the opponent restriction is on the recipient.
+            // CR 603.2: the opponent restriction is on the recipient.
             if combat_to_opponent
                 && present_fields(filter) == ["types"]
                 && strings(&filter.types) == ["creature"]
