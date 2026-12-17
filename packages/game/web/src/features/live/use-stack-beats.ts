@@ -1,8 +1,9 @@
+import { counterName } from '../../presentation/counter-name.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { decodeHandles, departPeek, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
 import type { TrailStep } from '../../session/read-state.ts';
 import { beatLength, beatPhases, decisionBudget, enqueue, owedBy, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
-import { counterName, seatHandle, type View } from '../../presentation/live-play.ts';
+import { seatHandle, type View } from '../../presentation/live-play.ts';
 import styles from './StackBeats.module.css';
 
 

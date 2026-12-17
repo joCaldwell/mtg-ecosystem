@@ -590,8 +590,9 @@ fn project_effect<
             to,
             by,
             remaining,
-            after: _,
+            after,
         } => VisibleEffect::PreventDamage {
+            after: after.clone(),
             handle,
             origin,
             kind: *kind,

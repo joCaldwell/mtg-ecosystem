@@ -45273,6 +45273,14 @@
           "history": {
             "$ref": "#/definitions/CommanderHistory"
           },
+          "next_tax": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            ],
+            "description": "CR 903.8. Tax alone for the owner's next cast from the command zone,\nexcluding other increases and reductions to the total cost."
+          },
           "oracle_id": {
             "type": "string"
           }
@@ -45280,6 +45288,7 @@
         "required": [
           "designation",
           "oracle_id",
+          "next_tax",
           "history"
         ],
         "type": "object"
@@ -45841,6 +45850,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "after": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Node"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 615.5. Additional instructions for the damage actually prevented."
+              },
               "by_filter": {
                 "anyOf": [
                   {
@@ -67925,6 +67945,14 @@
           "history": {
             "$ref": "#/definitions/CommanderHistory"
           },
+          "next_tax": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            ],
+            "description": "CR 903.8. Tax alone for the owner's next cast from the command zone,\nexcluding other increases and reductions to the total cost."
+          },
           "oracle_id": {
             "type": "string"
           }
@@ -67932,6 +67960,7 @@
         "required": [
           "designation",
           "oracle_id",
+          "next_tax",
           "history"
         ],
         "type": "object"
@@ -68493,6 +68522,17 @@
           {
             "additionalProperties": false,
             "properties": {
+              "after": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Node"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 615.5. Additional instructions for the damage actually prevented."
+              },
               "by_filter": {
                 "anyOf": [
                   {

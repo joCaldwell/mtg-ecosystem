@@ -118,8 +118,8 @@ export function liveStats(
 }
 
 /** The playtester's own tally of casts from the command zone, {2} each (CR 903.8). */
-export function taxMark(obj: TableObject): PlayBadge | null {
-  return obj.role === "commander" ? commanderTaxMark(obj.cast_count * 2) : null;
+export function commanderTax(obj: TableObject): number {
+  return obj.cast_count * 2;
 }
 
 /** Whether a seat's deck has a companion: its companion zone stays a
@@ -218,7 +218,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const bearer = onField && bearers.has(id);
     if (bearer) marks.push(RING_BEARER);
     // Last, so it folds first.
-    const tax = taxMark(obj);
+    const tax = obj.role === "commander" ? commanderTaxMark(commanderTax(obj)) : null;
     if (tax) marks.push(tax);
     const down = onField && obj.face_down;
     const faces = down ? null : facePair(playFaces(tc), obj.face);
