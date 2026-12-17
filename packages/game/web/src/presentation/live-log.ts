@@ -447,8 +447,13 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       }
       let intoLibrary = Math.max(0, fromLibrary + fromDraws - libraryLoss);
       for (const m of departures) if (intoLibrary > 0 && m.from!.zone.zone !== 'stack') { destination.set(m.from!, 'library'); intoLibrary--; }
-      toHand.forEach((o, i) => i < drawing ? lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.now })
-        : lines.group(viewer, 'Put', o, { after: [FROM_LIBRARY], turn: lines.now }));
+      const drawnAt = lines.at;
+      toHand.forEach((o, i) => {
+        if (i < drawing) { lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.now }); return; }
+        lines.at = eventAt(events, (e) => e.kind === 'moved' && e.successor === o.handle) ?? drawnAt;
+        lines.group(viewer, 'Put', o, { after: [FROM_LIBRARY], turn: lines.now });
+      });
+      lines.at = drawnAt;
       // Draws no longer in hand (drawn, then put back or cast) still count.
       drew(lines, viewer, drawing - Math.min(drawing, toHand.length));
       continue;
