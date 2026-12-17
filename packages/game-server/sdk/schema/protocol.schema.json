@@ -46749,6 +46749,13 @@
             },
             "type": "array"
           },
+          "returned": {
+            "description": "Battlefield identities paid as returns, including redirected moves.",
+            "items": {
+              "$ref": "#/definitions/VisiblePaidObject"
+            },
+            "type": "array"
+          },
           "sacrificed": {
             "items": {
               "$ref": "#/definitions/VisiblePaidObject"
@@ -69544,6 +69551,13 @@
         "additionalProperties": false,
         "properties": {
           "convoked_by": {
+            "items": {
+              "$ref": "#/definitions/VisiblePaidObject"
+            },
+            "type": "array"
+          },
+          "returned": {
+            "description": "Battlefield identities paid as returns, including redirected moves.",
             "items": {
               "$ref": "#/definitions/VisiblePaidObject"
             },

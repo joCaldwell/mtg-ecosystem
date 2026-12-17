@@ -246,16 +246,30 @@ impl<'d> CopiableValues<'d, '_> {
             .ok_or_else(|| "card has no selected face".into())
     }
 
+    /// CR 202.3b, 712.6d: only a copy of the back face alone overrides
+    /// the transforming card's front-face mana value.
+    fn mana_value_override(&self) -> Option<Quantity> {
+        (self.copied_face
+            && self
+                .definition
+                .characteristics
+                .front_face_mana_value
+                .is_some())
+        .then(Quantity::zero)
+    }
+
     /// CR 707.9b: the characteristics of the face that is up, as the copy
     /// exceptions changed them.
     pub(crate) fn characteristics(&self) -> Result<std::borrow::Cow<'d, Characteristics>, String> {
         let face = self.current()?;
-        if self.changes.is_empty() {
-            return Ok(std::borrow::Cow::Borrowed(&face.characteristics));
+        let mut characteristics = std::borrow::Cow::Borrowed(&face.characteristics);
+        if let Some(value) = self.mana_value_override() {
+            characteristics.to_mut().front_face_mana_value = Some(value);
         }
-        let mut characteristics = face.characteristics.clone();
-        change_characteristics(&mut characteristics, self.changes);
-        Ok(std::borrow::Cow::Owned(characteristics))
+        if !self.changes.is_empty() {
+            change_characteristics(characteristics.to_mut(), self.changes);
+        }
+        Ok(characteristics)
     }
 
     /// CR 707.9a: the keywords of the face that is up and those the copy
@@ -286,6 +300,9 @@ impl<'d> CopiableValues<'d, '_> {
         {
             definition.layout = FaceLayout::Single;
             definition.back_face = None;
+        }
+        if let Some(value) = self.mana_value_override() {
+            definition.characteristics.front_face_mana_value = Some(value);
         }
         change_definition(&mut definition, self.changes);
         definition
@@ -1041,23 +1058,11 @@ fn copiable_characteristics<'txn>(
 ) -> Result<std::borrow::Cow<'txn, Characteristics>, String> {
     let values = txn.copiable_values(CopiableView::Live(object.id))?;
     let definition = values.current()?;
-    let mut characteristics = values.characteristics()?;
-    // CR 202.3b, 712.6d: a copy of a transforming card's back face has mana
-    // value 0; only that back face carries its front face's mana value.
-    if object.face_down.is_none()
-        && matches!(txn.effective_copy(object), Some(CopiedValues::Card { .. }))
-        && characteristics.front_face_mana_value.is_some()
-    {
-        characteristics.to_mut().front_face_mana_value = Some(Quantity::zero());
-        return Ok(characteristics);
+    if object.zone != Zone::Stack && definition.layout == FaceLayout::Split {
+        Ok(definition.card_characteristics())
+    } else {
+        values.characteristics()
     }
-    Ok(
-        if object.zone != Zone::Stack && definition.layout == FaceLayout::Split {
-            definition.card_characteristics()
-        } else {
-            characteristics
-        },
-    )
 }
 fn copiable_keywords(txn: &RulesTxn, object: ObjectId) -> Result<Vec<KeywordAbility>, String> {
     Ok(txn

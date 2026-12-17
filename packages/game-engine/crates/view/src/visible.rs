@@ -753,6 +753,9 @@ pub struct VisiblePaidCosts<O = ObjectHandle> {
     pub convoked_by: Vec<VisiblePaidObject<O>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sacrificed: Vec<VisiblePaidObject<O>>,
+    /// Battlefield identities paid as returns, including redirected moves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub returned: Vec<VisiblePaidObject<O>>,
 }
 
 /// CR 601.2b: one announced choice, with the same label and mana as the offer.
@@ -887,6 +890,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             paid_costs: self.paid_costs.map(|costs| VisiblePaidCosts {
                 convoked_by: costs.convoked_by.into_iter().map(paid).collect(),
                 sacrificed: costs.sacrificed.into_iter().map(paid).collect(),
+                returned: costs.returned.into_iter().map(paid).collect(),
             }),
             mode_mask: self.mode_mask,
             chosen_modes: self.chosen_modes,

@@ -282,7 +282,7 @@ test('separating five revealed cards into two piles: all start in pile 2, and pi
 test('choosing a separated pile shows each pile\'s cards, an empty one too, and answers its option', () => {
   const take = { reason: { reason: 'choose_value', kind: 'instruction' }, player: 0, token: 't', candidates: [0, 1].map((index) => ({ candidate: 'instruction', index })),
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } } as unknown as Decision;
-  const layout = (...piles: (string[] | undefined)[]) => libraryLayout(take, () => true, () => false, () => true, { candidates: piles.map((objects) => ({ text: 'Hand', objects })) } as never);
+  const layout = (...piles: (string[] | undefined)[]) => libraryLayout(take, () => true, () => false, () => true, { submit: 'Put in hand', candidates: piles.map((objects) => ({ text: 'Hand', objects })) } as never);
   const choice = layout([], ['r1', 'r2'])!;
   assert.ok(choice.mode === 'choose');
   assert.deepEqual(choice.piles?.placement, { pile1: [], pile2: ['r1', 'r2'] });
