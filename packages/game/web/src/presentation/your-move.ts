@@ -10,11 +10,11 @@ export function passLabel(top: string | null | undefined): string {
   return `Resolve ${top.replace(/: (trigger|ability)$/, ' $1')}`;
 }
 
-/** The label in two: what a narrow bar keeps, and what it drops (a legend's
- * title, "trigger"). */
-export function passParts(label: string): [string, string] {
-  const cut = label.search(/, | (trigger|ability)$/);
-  return cut < 0 ? [label, ''] : [label.slice(0, cut), label.slice(cut)];
+/** The label in three: its name, then what a narrow bar drops, a legend's
+ * title and (only short of room) its kind. */
+export function passParts(label: string): { name: string; title: string; kind: string } {
+  const [, name = label, title = '', kind = ''] = /^(.*?)(, .*?)?( trigger| ability)?$/.exec(label) ?? [];
+  return { name, title, kind };
 }
 
 const MARK = '● Your move · ';

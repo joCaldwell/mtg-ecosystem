@@ -248,11 +248,11 @@ export function TableBarPrimary({ keys, cue, tone, children, className, ref, ...
   </button>;
 }
 
-/** The primary's words it can do without, such as "trigger" after a card's
- * name: they and its keys leave the narrow bar, so the rest keeps one line.
- * The button's `aria-label` says them all. */
-export function TableBarPrimaryMinor({ children }: { children: ReactNode }) {
-  return <span className={styles.goMinor}>{children}</span>;
+/** The primary's last words that a narrow bar may drop, so the rest keeps
+ * one line: always, as a legend's title, or with `fit` only when they do not
+ * fit, as "trigger". The button's `aria-label` says them all. */
+export function TableBarPrimaryMinor({ fit, children }: { fit?: boolean | undefined; children: ReactNode }) {
+  return <span className={styles.goMinor} data-fit={fit || undefined}>{children}</span>;
 }
 
 /** The ▾ joined to the primary command's end, opening its options, such as

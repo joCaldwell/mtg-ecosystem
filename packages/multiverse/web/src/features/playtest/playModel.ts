@@ -208,8 +208,6 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const onField = zone === "battlefield";
     const counters = Object.entries(obj.counters).map(([key, value]) => counterBadge(key, value, onField));
     const marks: PlayBadge[] = [];
-    const tax = taxMark(obj);
-    if (tax) marks.push(tax);
     const bottom = openingOf(view, obj.owner)?.bottom.indexOf(id) ?? -1;
     if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
     if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
@@ -219,6 +217,9 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf)));
     const bearer = onField && bearers.has(id);
     if (bearer) marks.push(RING_BEARER);
+    // Last, so it folds first.
+    const tax = taxMark(obj);
+    if (tax) marks.push(tax);
     const down = onField && obj.face_down;
     const faces = down ? null : facePair(playFaces(tc), obj.face);
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;

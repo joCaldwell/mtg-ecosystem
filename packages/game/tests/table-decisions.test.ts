@@ -342,7 +342,7 @@ test('the main button names the top of the stack; the hidden tab title marks a m
   assert.equal(passLabel(null), 'Pass');
   assert.equal(passLabel('Lightning Bolt'), 'Resolve Lightning Bolt');
   assert.equal(passLabel('Impact Tremors: trigger'), 'Resolve Impact Tremors trigger');
-  assert.deepEqual(passParts('Resolve Elesh Norn, Grand Cenobite trigger'), ['Resolve Elesh Norn', ', Grand Cenobite trigger']);
+  assert.deepEqual(passParts('Resolve Elesh Norn, Grand Cenobite trigger'), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger' });
   assert.equal(moveTitle('Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, false), 'Game');
