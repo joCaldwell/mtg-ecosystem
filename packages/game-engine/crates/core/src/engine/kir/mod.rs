@@ -1010,6 +1010,10 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                 }),
             stat,
         } => txn.measured_stat(frame, object, *stat),
+        // CR 903.4f: read only as an activation's locked life cost.
+        Amount::CommanderIdentityColors { .. } => {
+            Err("commander identity colors outside an activation's life cost".into())
+        }
         _ => Err("kernel amount has no audited evaluation".into()),
     }
 }

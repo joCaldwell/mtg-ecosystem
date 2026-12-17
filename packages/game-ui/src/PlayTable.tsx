@@ -104,7 +104,8 @@ export interface PlayTableProps {
 export interface PlayStage {
   readonly content: ReactNode;
   readonly open: boolean;
-  /** Esc: closes an open stage to show the table, or opens it again. */
+  /** Esc: closes an open stage to show the table, or opens it again; a
+   * browse, which only shows a pile, closes whole instead. */
   readonly onToggle: () => void;
   /** The stage's decision bar, for a host with no prompt row (the
    * playtester): it floats where the prompt row sits, the board unchanged. */
@@ -381,7 +382,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const measure = () => setPromptHeight(Math.ceil(element.getBoundingClientRect().height));
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(element);
+    // Its border box: a tray's room is padding.
+    observer.observe(element, { box: 'border-box' });
     return () => observer.disconnect();
   }, [prompted]);
   // Every player has a chip in the band, the viewer's among them, in an order

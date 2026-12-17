@@ -213,9 +213,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   for (const attack of view.combat) for (const blocker of attack.blockers) blocking.set(blocker, [...blocking.get(blocker) ?? [], attack.attacker]);
   // A planeswalker attacked is named; once it has left, core drops it and
   // the creature attacks nothing (CR 506.4).
+  const walkerShort = (attack: View['combat'][number]) => attack.defender_removed || !attack.planeswalker ? undefined
+    : attackedShort(faceOf(byHandle.get(attack.planeswalker), printed, images).typeLine);
   const attackShort = (attack: View['combat'][number]) => attack.defender_removed ? 'none'
-    : (attack.planeswalker && attackedShort(faceOf(byHandle.get(attack.planeswalker), printed, images).typeLine))
-      || (attack.defender === view.viewer ? 'You' : attack.defender + 1);
+    : walkerShort(attack) ?? (attack.defender === view.viewer ? 'You' : attack.defender + 1);
   const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
     : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
       : `Attacking ${name(attack.defender)}`;
@@ -305,7 +306,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       seat: seatHandle(object.controller),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
       ...(attack ? { attack: { seat: seatHandle(attack.defender), short: `→ ${attackShort(attack)}`,
-        label: attackLabel(attack), tone } } : {}),
+        label: attackLabel(attack), tone, ...walkerShort(attack) ? { planeswalker: true } : {} } } : {}),
       ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),
         short: object.attached_player === view.viewer ? 'You' : String(object.attached_player + 1),
         label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0, ...attachedKind(object.characteristics?.subtypes ?? []) } } : {}),

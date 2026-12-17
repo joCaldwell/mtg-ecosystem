@@ -321,6 +321,8 @@
      (TableVoid). The prompt stays above every table card, so its text is
      always readable. */
   padding-block-end: 1.25rem;
+  /* A one-line tray over the bar is its second row (TableDecisionBar). */
+  padding-block-start: var(--game-tray-room, 0px);
   /* Room at the sides for the void's ends, so a bar as wide as the slot
      still keeps its first and last items clear of the rim. */
   padding-inline: 1rem;

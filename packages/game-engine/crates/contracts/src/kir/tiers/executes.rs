@@ -634,6 +634,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         | Amount::UpkeepsInControl { .. }
         | Amount::Votes { .. }
         | Amount::Share { .. }
+        | Amount::CommanderIdentityColors { .. }
         | Amount::SignedStatOf { .. } => return false,
         Amount::Times { of, .. } | Amount::Half { of, .. } => return normalize_group_amount(of),
         Amount::Sum { terms } => return terms.iter_mut().all(normalize_group_amount),
@@ -1208,6 +1209,16 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             ))
     {
         return cell("activated", "equip");
+    }
+    // CR 601.2f, 602.2b: a computed life locks with a battlefield stack
+    // ability's total; a keyword or zone activation has no such lock.
+    if let Some(amount) = a.cost.computed_life() {
+        if let Err(reason) = computed_life_cost(amount) {
+            return cell("cost", format!("computed_life:{reason}"));
+        }
+        if a.keyword.is_some() || a.functioning_zone != FunctioningZone::Battlefield {
+            return cell("cost", "computed_life:keyword_or_zone");
+        }
     }
     if !a.cost.validate_terms(a.functioning_zone, false)
         || a.cost

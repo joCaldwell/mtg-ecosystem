@@ -93,10 +93,10 @@ export function PlayEffectLines({ effects, card, className }: { effects: readonl
     {bySource(effects).map((group) => <li key={group[0].id} className={styles.line}>
       <PlayEffectArt image={group[0].source.image} />
       <span className={styles.body}>
-        {group.map((effect) => <span key={effect.id} className={styles.text}>
-          <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
+        {alike(group).map(({ effect, count }) => <span key={effect.id} className={styles.text}>
+          <PlayManaText text={effect.text} />{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}
         </span>)}
-        {group.map((effect) => <Unmet key={effect.id} effect={effect} cards={[card]} />)}
+        {alike(group).map(({ effect }) => <Unmet key={effect.id} effect={effect} cards={[card]} />)}
         <span className={styles.sub}>{group[0].source.name}, {group[0].duration}</span>
       </span>
     </li>)}
@@ -126,13 +126,24 @@ export function PlayEffectTip({ effects, cards, style }: { effects: readonly Pla
   return <div className={styles.tip} role="tooltip" style={style}>
     {bySource(effects).map((group) => <section key={group[0].id} className={styles.tipGroup}>
       <header className={styles.tipHead}><PlayEffectArt image={group[0].source.image} />{group[0].source.name}</header>
-      <ul className={styles.tipLines}>{group.map((effect) => <li key={effect.id}>
-        <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
+      <ul className={styles.tipLines}>{alike(group).map(({ effect, count }) => <li key={effect.id}>
+        <PlayManaText text={effect.text} />{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}
         <Unmet effect={effect} cards={cards} />
       </li>)}</ul>
       <p className={styles.tipEnds}>{capital(group[0].duration)}</p>
     </section>)}
   </div>;
+}
+
+/** A source's effects that read alike (the same words, both pending or
+ * not), such as one trigger resolved three times: one line with its count. */
+function alike(group: readonly PlayEffect[]): { effect: PlayEffect; count: number }[] {
+  const lines = new Map<string, { effect: PlayEffect; count: number }>();
+  for (const effect of group) {
+    const key = `${effect.text}\u0000${effect.pending ? 1 : 0}`, line = lines.get(key);
+    if (line) line.count += 1; else lines.set(key, { effect, count: 1 });
+  }
+  return [...lines.values()];
 }
 
 function capital(text: string): string {

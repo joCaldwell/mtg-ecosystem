@@ -28,9 +28,10 @@
 .live > :first-child { flex: none; }
 .field { flex: 1; min-block-size: 0; }
 
-/* The band above the hand: one fixed height whether it holds a decision,
-   a status or nothing, so the table's cards never move with it (PlayTable
-   fits the cards to its measured height once). */
+/* The band above the hand: one height whether it holds a one-line
+   decision, a status or nothing, so the table's cards never move with it.
+   A decision bar of two rows grows it, and PlayTable fits the board above
+   its measured height, so no card lies under the bar. */
 .band {
   position: relative;
   display: flex;
@@ -38,13 +39,14 @@
   justify-content: center;
   align-items: center;
   gap: .5rem;
-  block-size: 3.5rem;
+  min-block-size: 3.5rem;
   max-inline-size: 100%;
   min-inline-size: 0;
 }
-/* A decision bar whose prompt wraps grows upward, over the table's edge,
-   never over the hand, and the status pill above it rises with it. */
+/* A decision bar's status pill rises with it, outside the band: a pill
+   that comes and goes never moves a card. */
 .band:has(> section:not(.row)) { justify-content: flex-end; }
+.band:has(> section:not(.row)) > .row.over { position: absolute; inset-block-end: calc(100% + .5rem); }
 .band > section { flex: none; }
 .band > section:not(.row) { margin-block-end: calc((3.5rem - 3.25rem) / 2); }
 .band > section:not(.row)[data-void] { margin-block-end: 0; }

@@ -679,14 +679,12 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
         let no_domain = proposing && !txn.top_has_target_domain()?;
         let source_bad = cast.origin == AnnouncementOrigin::Activated
             && (matches!(txn.state.rules.frame, Frame::EntityTargets { .. })
-                || txn.stack_cost_terms(txn.top()?).is_some_and(|terms| {
-                    txn.top().is_ok_and(|entry| {
-                        entry.source.is_some_and(|source| {
-                            txn.check_activation_source_terms(entry.controller, source, terms)
-                                .is_err()
-                        })
-                    })
-                }))
+                || match txn.top()?.source {
+                    Some(source) => txn
+                        .stack_source_terms_check(txn.top()?, txn.top()?.controller, source)?
+                        .is_err(),
+                    None => false,
+                })
             && txn.current(txn.top()?.source_id()?).is_err();
         // CR 601.2e/601.6: proposal legality is checked before the
         // mana/payment stages (601.2f-h). A prohibition that appears
