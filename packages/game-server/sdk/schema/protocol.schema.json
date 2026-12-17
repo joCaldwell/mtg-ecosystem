@@ -64500,6 +64500,97 @@
         ],
         "type": "string"
       },
+      "TableKeywordAction": {
+        "description": "The keyword action a [`VisibleTableEvent::KeywordAction`] completed\n(CR 701.1).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 701.17a-b: `count` cards actually left the library, which is fewer\nthan instructed when the library ran out.",
+            "properties": {
+              "count": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "keyword": {
+                "const": "mill",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyword": {
+                "const": "surveil",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyword": {
+                "const": "explore",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyword": {
+                "const": "connive",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyword": {
+                "const": "tempt",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyword": {
+                "const": "manifest_dread",
+                "type": "string"
+              }
+            },
+            "required": [
+              "keyword"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TapKeyword": {
         "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
         "enum": [
@@ -70208,6 +70299,38 @@
               "from",
               "cards",
               "looked"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.17a, 701.50a: `player` completed `action`, after the moves it\nmade. `objects` are this seat's handles, in its handle order: the\nmilled cards in whatever public zone they reached (701.17c), the\npermanent that explored or connived, or the chosen Ring-bearer. One\nwithout a handle for this seat is dropped, so a mill's `count` can\nexceed them. A mill that moved no card is not sent.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/TableKeywordAction"
+              },
+              "kind": {
+                "const": "keyword_action",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "player",
+              "action",
+              "objects"
             ],
             "type": "object"
           },
