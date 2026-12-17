@@ -806,8 +806,11 @@ struct StepProducer {
     /// CR 608.2f, 611.2c: a mass return a continuous effect may read
     /// ([`signatures::mass_return`]).
     mass_return: bool,
-    /// Numeric control results have no verb or object projection.
+    /// Control results (a number, or the players who said yes) have no
+    /// verb or object projection.
     signature: Option<&'static VerbSignature>,
+    /// What a control result supplies when `signature` is `None`.
+    control_role: StepRole,
     result_zone: Option<ResultZone>,
     /// CR 701.17c: the player a mill step's cards belong to, the only one
     /// who may pick among them.
@@ -826,11 +829,16 @@ struct StepProducer {
 
 impl StepProducer {
     fn of(node: &Node, earlier: &[Node]) -> Option<Self> {
-        if node.projects_number() {
+        if node.projects_number() || node.projects_players() {
             return Some(Self {
                 battlefield_producer: false,
                 mass_return: false,
                 signature: None,
+                control_role: if node.projects_players() {
+                    StepRole::Player
+                } else {
+                    StepRole::Amount
+                },
                 result_zone: None,
                 miller: None,
                 singleton_move: false,
@@ -849,6 +857,7 @@ impl StepProducer {
             battlefield_producer: battlefield_producer(verb, earlier),
             mass_return: signatures::mass_return(verb),
             signature: Some(signature),
+            control_role: StepRole::Amount,
             result_zone,
             miller: match verb {
                 Verb::Mill { player, .. } => Some(player.clone()),
@@ -1154,7 +1163,9 @@ impl<'a, 'e> Walk<'a, 'e> {
         if !self.direct_sequence_member
             || !producer
                 .signature
-                .map_or(role == StepRole::Amount, |s| s.projections.contains(&role))
+                .map_or(role == producer.control_role, |s| {
+                    s.projections.contains(&role)
+                })
         {
             return scope(format!("step {step} does not supply {role:?} here"));
         }
@@ -4988,6 +4999,8 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }
+                // CR 608.2d: a yes or no for each player is no object choice.
+                (ChoiceBy::Each { .. }, ChoiceDomain::Players { .. }) => {}
                 (ChoiceBy::Each { .. }, _)
                 | (ChoiceBy::Decision { .. }, ChoiceDomain::Division { .. }) => {
                     out.insert(Capability::ResolutionObjectChoiceV1);
