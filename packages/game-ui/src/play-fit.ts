@@ -49,6 +49,9 @@ export interface FitInput {
   /** The prompt's row between the battlefield and the hand, as measured
    * (its clearance over the hand's fan included); 0 or absent, none. */
   readonly prompt?: number;
+  /** Room a notice holds at the board's top, px; it comes out of the board's
+   * rows only, never the hand. */
+  readonly notice?: number;
   /** The rows setting (PlaySettings.rows): 3 keeps `rows` as they are; 2
    * joins every row after the first into one back row; `auto`, the default,
    * picks 2 when an even share of the board per row holds cards narrower
@@ -58,6 +61,9 @@ export interface FitInput {
 
 export interface FitResult {
   readonly card: number;
+  /** What the board's rows could still give at FIT.min, in px, below 0 when
+   * they overflow: room a notice may take (PlayTable). */
+  readonly spare: number;
   readonly hand: number;
   /** Distance from one hand card's start to the next; below the card width the hand overlaps. */
   readonly handStep: number;
@@ -332,17 +338,18 @@ export function fitCards(input: FitInput): FitResult {
   const free = unprompted - nominal * RATIO - band;
   const plain = Math.floor((rowShare(free, input.rows.length) - FIT.laneBlock) / RATIO);
   const rows = setting === 2 || (setting === 'auto' && plain < FIT.readable) ? joinRows(input.rows, 2) : joinRows(input.rows, input.rows.length);
-  if (input.opening) return { card: base, gaps: rows.map((row) => row.map(() => FIT.slotGap)), wraps: rows.map(() => false), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
+  if (input.opening) return { card: base, spare: 0, gaps: rows.map((row) => row.map(() => FIT.slotGap)), wraps: rows.map(() => false), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   // The prompt's row comes out of the board first; once the board's rows
   // at FIT.min are still too tall, out of the hand, by at most the prompt's
   // own height and never under FIT.handMin (a board that overflows without
   // a prompt keeps overflowing; the prompt does not take the hand with it).
-  const board = (h: number) => room - h * RATIO - band;
+  const notice = input.notice ?? 0;
+  const board = (h: number) => room - h * RATIO - band - notice;
   const least = rowsHeight(rows, FIT.min);
-  if (input.prompt && least > board(hand.hand)) {
+  if (input.prompt && least > board(hand.hand) + notice) {
     const floor = Math.max(FIT.handMin, hand.hand - Math.ceil((input.prompt + FIT.rowGap) / RATIO));
     let most = hand.hand;
-    while (most > floor && least > board(most)) most -= 1;
+    while (most > floor && least > board(most) + notice) most -= 1;
     hand = handLayout(input, 0, most);
   }
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
@@ -353,5 +360,5 @@ export function fitCards(input: FitInput): FitResult {
     const smaller = laneGaps(rows, width, size);
     if (!smaller.wraps.some(Boolean)) { card = size; gaps = smaller; }
   }
-  return { card, ...gaps, ...seatResult, rows: rows.length, ...result };
+  return { card, spare: board(hand.hand) - least, ...gaps, ...seatResult, rows: rows.length, ...result };
 }
