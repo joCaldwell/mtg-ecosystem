@@ -199,6 +199,8 @@ impl Walker<'_> {
     /// An opponent you chose (CR 608.2d), or the player the source dealt
     /// combat damage to: a creature attacks only its controller's opponents
     /// and leaves combat when its controller changes (CR 506.2a, 506.4).
+    /// This holds while no redirection can move that damage to the source's
+    /// controller (CR 614.9).
     fn always_opponent(&self, player: &Candidate) -> bool {
         use mtg_contracts::kir::EventPlayerRole::DamagedPlayer;
         match player {
