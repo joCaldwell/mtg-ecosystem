@@ -38,6 +38,8 @@ pub(in crate::engine) enum Beat {
     Draw(PlayerId),
     Life(LifeChange),
     Reveal(Reveal),
+    /// CR 701.1: who completed the action, and the objects it names.
+    KeywordAction(PlayerId, TableKeywordAction, Vec<ObjectId>),
     Attacks(Vec<(ObjectId, PlayerId, Option<ObjectId>)>),
     Blocks(Vec<(ObjectId, ObjectId)>),
     /// CR 800.4a: a player's owned objects outside the stack leave the game
@@ -245,6 +247,39 @@ impl TableEvents {
                         }
                         Facet::Counters(c) if c.previous != c.current => Beat::Counters(c.clone()),
                         Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone()),
+                        // CR 701.17c: a milled card is found in the public zone
+                        // it reached, which a replacement may have changed.
+                        Facet::Mill { player, count } if *count > 0 => {
+                            let milled = occurrence
+                                .iter()
+                                .filter_map(Actual::zone_change)
+                                .filter(|m| m.from == Zone::Library { owner: *player })
+                                .filter(|m| {
+                                    !matches!(
+                                        m.destination,
+                                        Zone::Hand { .. } | Zone::Library { .. }
+                                    )
+                                })
+                                .map(|m| m.successor)
+                                .collect();
+                            let count = *count as u32;
+                            Beat::KeywordAction(*player, TableKeywordAction::Mill { count }, milled)
+                        }
+                        Facet::KeywordAction {
+                            player,
+                            action,
+                            completion,
+                        } => {
+                            let named = completion.as_deref().and_then(|done| {
+                                let participant = done.object().map(|before| before.object);
+                                participant.or_else(|| done.chosen())
+                            });
+                            Beat::KeywordAction(
+                                *player,
+                                (*action).into(),
+                                named.into_iter().collect(),
+                            )
+                        }
                         _ => continue,
                     };
                     self.pending.push(beat);
@@ -300,6 +335,8 @@ impl TableEvents {
                         }) => after.object_handle_id(viewer, *id).ok(),
                         _ => None,
                     });
+                    // CR 701.17a: keyword actions go last, after every move. The sort is stable.
+                    rows.sort_by_key(|row| matches!(row, Beat::KeywordAction(..)));
                     events.extend(
                         rows.into_iter()
                             .filter_map(|row| row.visible(before, after, viewer)),
@@ -531,6 +568,22 @@ impl Beat {
                     cards: r.cards.clone(),
                     source,
                     looked: matches!(r.audience, kir::Shown::Only(_)),
+                }
+            }
+            // CR 701.17a: in this seat's handle order, never the library's.
+            Self::KeywordAction(player, action, ref ids) => {
+                let mut objects: Vec<_> = ids
+                    .iter()
+                    .filter_map(|&id| {
+                        let new = after.object_handle_id(seat, id);
+                        new.or_else(|_| before.object_handle_id(seat, id)).ok()
+                    })
+                    .collect();
+                objects.sort();
+                Event::KeywordAction {
+                    player,
+                    action,
+                    objects: objects.into_iter().map(ObjectHandle::from).collect(),
                 }
             }
             // CR 402.3, 708.9: in this seat's handle order, never the rules
