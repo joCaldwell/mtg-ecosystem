@@ -145,13 +145,7 @@ fn from_graveyard(
                 depth: None,
                 owner: from.owner.clone(),
             }));
-            let slot = bind_graveyard_target(
-                cx.program,
-                cx.slots,
-                &ast::ObjectRef::Target(target),
-                true,
-                cx.x.is_none(),
-            )?;
+            let slot = graveyard_target(cx, &ast::ObjectRef::Target(target), true)?;
             SetExpr::One {
                 object: Ref::Target { slot },
             }

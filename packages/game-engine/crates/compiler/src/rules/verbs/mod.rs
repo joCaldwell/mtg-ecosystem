@@ -107,8 +107,11 @@ impl StepCx<'_> {
         &mut self,
         what: &ast::ObjectRef,
     ) -> Result<Option<u32>, Failure> {
-        let announced = self.x.is_none();
-        bind_optional_target_group(self.program, self.slots, what, self.context, announced)
+        let Ok((printed, ..)) = crate::operands::object_target_occurrence(what) else {
+            return Ok(None);
+        };
+        let reads = target_reads(self, printed, None);
+        bind_optional_target_group(self.program, self.slots, what, &reads)
     }
 
     pub(crate) fn act(&self, verb: Verb) -> Instruction {
@@ -239,16 +242,74 @@ fn printed_target(
         }),
         other => other,
     };
-    let announced = cx.x.is_none();
-    bind_printed_target(
-        cx.program,
-        cx.slots,
-        what,
-        requirement,
-        controller.as_ref(),
-        cx.context,
-        announced,
-    )
+    let reads = match crate::operands::target_occurrence(what) {
+        Ok((printed, ..)) => target_reads(cx, printed, controller.as_ref()),
+        Err(_) => TargetReads::new(cx.context, cx.x.is_none()),
+    };
+    bind_printed_target(cx.program, cx.slots, what, requirement, &reads)
+}
+
+/// CR 601.2c, 608.2b: what a target's printed description reads. "That
+/// spell" resolves through the block account, so `printed` is the account's
+/// own node; another object's stat is not read when targets are chosen.
+fn target_reads<'a>(
+    cx: &StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    controller: Option<&'a PlayerExpr>,
+) -> TargetReads<'a> {
+    let event_stat = |amount: &ast::Amount| match crate::operands::measured_attribute(amount)? {
+        (object @ (ast::ObjectRef::That(_) | ast::ObjectRef::It(_)), stat) => {
+            match referent::resolve(cx, object).ok()? {
+                object @ Ref::EventObject { .. } => Some(Amount::StatOf { object, stat }),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    TargetReads {
+        controller,
+        measured: printed
+            .properties
+            .iter()
+            .flatten()
+            .map(|property| event_stat(&property.comparison.value))
+            .collect(),
+        ..TargetReads::new(cx.context, cx.x.is_none())
+    }
+}
+
+/// CR 115.2, 601.2c: a printed target card in a graveyard.
+fn graveyard_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    own_only: bool,
+) -> Result<u32, Failure> {
+    let (printed, ..) = crate::operands::target_occurrence(what)?;
+    let reads = target_reads(cx, printed, None);
+    bind_graveyard_target(cx.program, cx.slots, what, own_only, &reads)
+}
+
+/// The zone a target prints, other than the battlefield a permanent is on.
+fn printed_target_zone(what: &ast::ObjectRef) -> Option<&ast::ZoneRef> {
+    match what {
+        ast::ObjectRef::Target(target) => crate::operands::target_zone(&target.filter)
+            .filter(|zone| !crate::operands::battlefield(zone)),
+        _ => None,
+    }
+}
+
+/// CR 115.2: a target is a permanent unless its description names another
+/// zone.
+fn zoned_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    requirement: TargetRequirement,
+) -> Result<SetExpr, Failure> {
+    if printed_target_zone(what).is_some() {
+        graveyard_target(cx, what, false).map(SetExpr::target)
+    } else {
+        printed_set(cx, what, requirement)
+    }
 }
 
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
@@ -1130,9 +1191,7 @@ pub(crate) fn append_spell_effects(
                 slots,
                 object,
                 TargetRequirement::Permanent,
-                None,
-                context,
-                true,
+                &TargetReads::new(context, true),
             )?;
         }
         if program.has_optional_targets() {
