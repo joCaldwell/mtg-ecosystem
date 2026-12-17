@@ -13,7 +13,6 @@
   /* A flex row is one track, including a wrapped purpose or taller mana. */
   break-inside: avoid;
   padding: var(--s-1) var(--s-3);
-  border-left: 2px solid transparent;
   border-radius: var(--r-sm);
   text-align: left;
   /* Revealed rows clear whatever is sticky above the list (set by the page). */
@@ -28,13 +27,20 @@
   outline-offset: -2px;
 }
 
-/* A fixed column, empty for a single copy, so every name shares a left edge. */
-.q {
+.label {
+  min-width: 0;
+}
+
+.title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+
+.quantity {
   flex: none;
-  width: var(--qty-w);
-  color: var(--text-soft);
+  color: var(--muted);
   font-size: var(--text-sm);
-  text-align: right;
 }
 
 .name {
@@ -102,7 +108,10 @@
 }
 
 @media (forced-colors: active) {
-  .row.open { border-left-color: Highlight; }
+  .row.open {
+    border-left: var(--s-1) solid Highlight;
+    padding-left: calc(var(--s-3) - var(--s-1));
+  }
   .row[data-selected]:not(:focus-visible) { outline-color: Highlight; }
 }
 

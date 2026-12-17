@@ -56,7 +56,6 @@ export function CardRow({ card, quantity = 1, mark, bold, proposedAdd, filterMat
     if (e.key === "Enter") e.stopPropagation();
   }
 
-  const sign = quantity > 1 ? quantity : "";
   const cls = [
     styles.row,
     open && styles.open,
@@ -83,9 +82,11 @@ export function CardRow({ card, quantity = 1, mark, bold, proposedAdd, filterMat
       onKeyDown={onKeyDown}
       {...hover(card)}
     >
-      <span className={styles.q}>{sign}</span>
-      <span className={styles.name}>
-        <span>{card.name}</span>
+      <span className={styles.label}>
+        <span className={styles.title}>
+          <span className={styles.name}>{card.name}</span>
+          {quantity > 1 && <span className={styles.quantity}>×{quantity}</span>}
+        </span>
         {purpose && <span className={styles.purpose}>{purpose}</span>}
       </span>
       {change && <span className={proposedAdd ? styles.add : styles.cut} title={change}>
