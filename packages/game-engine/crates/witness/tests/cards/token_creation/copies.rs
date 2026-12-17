@@ -37,10 +37,17 @@ fn token_copy_exceptions_and_referenced_originals() {
         &[URZA, record!("9b5cf592-8385-4115-b27a-98f42bdf6329")],
         "0B Urza, Prince of Kroog; 0B Thraben Gargoyle; 0B Island*12",
         "use 1 pay=2..=7; settle; use 0 t=1 pay=8..=13; settle; restore",
-        "tok 0:Stonewing Antagonizer=1; pt T0=3/3; subtypes T0=Gargoyle,Horror,Soldier; pt 1=6/4",
+        "tok 0:Stonewing Antagonizer=1; mv T0=1; pt T0=3/3; subtypes T0=Gargoyle,Horror,Soldier; pt 1=6/4",
     );
     // CR 707.8a: a token copy of Clone has only the copied face and cannot transform.
     let gargoyle = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
+    // CR 202.3b: Clone copied only the back face.
+    run(
+        &[URZA, crate::permanent_copies::CLONE, gargoyle],
+        "0B Urza, Prince of Kroog; 0B Thraben Gargoyle; 0H Clone; 0B Island*16",
+        "use 1 pay=3..=8; settle; play 2 pay=9..=12 prio; choice; pickc 1; settle; restore; use 0 t=2 pay=13..=18; settle; restore",
+        "tok 0:Stonewing Antagonizer=1; mv T0=0",
+    );
     let g = run(
         &[URZA, crate::permanent_copies::CLONE, gargoyle],
         "0B Urza, Prince of Kroog; 0B Thraben Gargoyle; 0H Clone; 0B Island*16",
