@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import type { PlayCard } from '@multiverse/game-ui';
 import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
-import { faceOf, livePlayModel, printedCards, printedSources, textOnlyImages, tokenSources, type CardImages } from '../presentation/live-play.ts';
+import { departedToken, faceOf, livePlayModel, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
@@ -84,7 +84,15 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [revealFeed, setRevealFeed] = useState<RevealFeed | null>(null);
   useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
-  const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, requestFetch);
+  // The host's passes name tokens that can have left before this page's first view.
+  const [passed, setPassed] = useState<readonly TokenNamed[]>([]);
+  const pilot = useCallback<typeof session.autopilot>(async (ask, signal) => {
+    const result = await session.autopilot(ask, signal);
+    const named = result?.status?.passed.filter((pass) => pass.creator_oracle_id);
+    if (named?.length) setPassed(named);
+    return result;
+  }, [session]);
+  const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, passed, requestFetch);
   const outcome = snapshot.read?.outcome;
   const winner = outcome?.outcome === 'win' ? outcome.player : undefined;
   const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens, winner) : null,
@@ -132,7 +140,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
   const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
-  const passedTokens = useMemo(() => tokenSources(snapshot.trail, tokens, images), [snapshot.trail, tokens, images]);
+  const tokenSource = useCallback((named: TokenNamed) => departedToken(named, tokens, images), [tokens, images]);
   // Each committed view's stack zone, once per view, for the resolution beats.
   const stacks = useMemo(() => new WeakMap<TrailStep, readonly PlayCard[] | null>(), [snapshot.metadata, images, tokens]);
   const read = snapshot.read;
@@ -181,7 +189,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   </>;
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
-        status={notes.length ? notes : null} command={snapshot.command} printed={printed} tokenSources={passedTokens}
+        status={notes.length ? notes : null} command={snapshot.command} printed={printed} tokenSource={tokenSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
         reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
@@ -194,7 +202,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
         gallery={gallery} onGalleryChange={(next) => { setGallery(next); saveGallery(account, next); }}
-        checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote} over={over} ended={ended} winner={winner}
+        checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} menuNote={menuNote} over={over} ended={ended} winner={winner}
         beats={beats}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={session.getSnapshot().connection === 'idle' ? [] : [
