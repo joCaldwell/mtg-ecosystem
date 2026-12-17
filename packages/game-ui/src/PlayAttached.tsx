@@ -84,15 +84,17 @@ export function PlayAttachedMark({ name, cards, bare }: { name: string; cards: r
       <span data-seat-words="" className={bare ? styles.unseen : undefined}>{words}</span>
       <span data-seat-bare="" className={bare ? undefined : styles.unseen}>{cards.length}</span>
     </button>
-    {open && mark.current && <AttachedPanel root={panel} mark={mark.current} title={title} cards={cards} onClose={close} onEnter={stop} onLeave={leave} />}
+    {open && mark.current && <AttachedPanel root={panel} mark={mark.current} title={title} cards={cards} peek={open === 'peek'} onClose={close} onEnter={stop} onLeave={leave} />}
   </>;
 }
 
-function AttachedPanel({ root, mark, title, cards, onClose, onEnter, onLeave }: {
+function AttachedPanel({ root, mark, title, cards, peek, onClose, onEnter, onLeave }: {
   root: RefObject<HTMLDivElement | null>;
   mark: HTMLElement;
   title: string;
   cards: readonly PlayAttached[];
+  /** Open only while pointed at or focused: the hosts' shortcuts go on. */
+  peek: boolean;
   onClose: () => void;
   onEnter: () => void;
   onLeave: () => void;
@@ -113,7 +115,7 @@ function AttachedPanel({ root, mark, title, cards, onClose, onEnter, onLeave }: 
     page.addEventListener('keydown', escape, true);
     return () => page.removeEventListener('keydown', escape, true);
   }, [mark]);
-  return <FloatPanel panelRef={root} source={() => mark.getBoundingClientRect()} prefer="below" role="dialog" aria-label={title} title={title} onDismiss={onClose}
+  return <FloatPanel panelRef={root} className={styles.panel} data-play-peek={peek ? '' : undefined} source={() => mark.getBoundingClientRect()} prefer="below" role="dialog" aria-label={title} title={title} onDismiss={onClose}
     onPointerEnter={onEnter} onPointerLeave={onLeave} onKeyDown={(e) => e.stopPropagation()}
     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
     <PlayAttachedRows cards={cards} />

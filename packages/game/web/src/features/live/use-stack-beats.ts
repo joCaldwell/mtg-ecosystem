@@ -189,10 +189,10 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   };
 }
 
-/** A board object's element, or the grouped slot it is one of. */
+/** A board object's element, or the grouped slot it is one of, never its name in an open list. */
 function boardElement(root: ParentNode, id: string): HTMLElement | null {
   const layout = root.querySelector('[data-play-layout]') ?? root;
-  const own = layout.querySelector<HTMLElement>(`[data-play-id="${CSS.escape(id)}"]`);
+  const own = layout.querySelector<HTMLElement>(`[data-play-id="${CSS.escape(id)}"]:not([data-play-popup] *)`);
   if (own) return own;
   const slot = [...layout.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]')].find((s) => decodeHandles(s.dataset.playIds).includes(id));
   return slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;

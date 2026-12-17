@@ -286,14 +286,15 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     setCounters({ id, ids, element: card });
   }, [actable]);
 
-  // What the host lights, or the cards a seat's mark points at, which dim nothing else.
-  const [beam, setBeam] = useState<Pick<PlayEffect, 'cards' | 'seats' | 'source'> | null>(null);
+  // What the host lights, or the cards a seat's mark points at, which dim
+  // nothing else. The last beam shows: a name in the mark's list over the mark.
+  const [beams, setBeams] = useState<readonly Pick<PlayEffect, 'cards' | 'seats' | 'source'>[]>([]);
   const light = useCallback((cards: readonly string[]) => {
     const mine = { cards, source: { name: '' } };
-    setBeam(mine);
-    return () => setBeam((now) => now === mine ? null : now);
+    setBeams((now) => [...now, mine]);
+    return () => setBeams((now) => now.filter((beam) => beam !== mine));
   }, []);
-  const lighting = beam ?? highlight;
+  const lighting = beams.at(-1) ?? highlight;
   const effectLit = useMemo(() => {
     if (!lighting) return undefined;
     const roles = new Map<string, 'source' | 'target'>((lighting.cards ?? []).map((id) => [id, 'target']));

@@ -862,7 +862,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   useEffect(() => {
     if (!current || running || choices.length) return;
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.repeat || e.altKey || document.querySelector('dialog[open], [popover]:popover-open, [data-play-overlay]')) return;
+      if (e.defaultPrevented || e.repeat || e.altKey || document.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek]), [data-play-overlay]')) return;
       const typing = (e.target as Element | null)?.closest?.('input, textarea, [contenteditable]');
       if (e.key === 'Escape') { if (!typing && (produce ? undo && (undo(), true) : stepBack())) e.preventDefault(); }
       else if (produce && undo && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' &&

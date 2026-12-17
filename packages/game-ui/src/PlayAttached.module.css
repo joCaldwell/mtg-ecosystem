@@ -22,4 +22,6 @@
 /* Out of the line but still measurable (PlaySeatTags). */
 .unseen { position: absolute; inline-size: max-content; visibility: hidden; }
 
+/* An open list outlasts the room for its mark (PlaySeatTags hides that). */
+.panel { visibility: visible; }
 .rows { list-style: none; margin: 0; padding: 0; }
