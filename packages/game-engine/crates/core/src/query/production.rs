@@ -128,6 +128,7 @@ pub(crate) fn static_interference(
             | StaticRule::SpellCost { .. }
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::AdditionalLandPlays { .. }
+            | StaticRule::SkipStep { .. }
             | StaticRule::AdditionalTriggers { .. }
             | StaticRule::LookPermission { .. }
             | StaticRule::LinkedExileLook

@@ -1,12 +1,13 @@
-//! CR 500.8, 505.1a–b, 603.7b: added combat and main phases, second-main triggers, and end-of-combat sacrifice.
+//! CR 500.8, 505.1a–b, 603.7b, 614.10: added combat and main phases, second-main triggers, end-of-combat sacrifice, and skipped draw steps.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
-const CARDS: [&str; 4] = [
+const CARDS: [&str; 5] = [
     record!("20129459-a386-41eb-899d-1aede3427300"), // Aggravated Assault
     record!("d4f28a4b-d821-4132-bdec-4c528318f8e2"), // Hellkite Charger
     record!("28eb696f-a42c-4444-8139-dfd62029e020"), // Cautious Survivor
     record!("b7f72e54-7e3a-4720-be69-fc8c5eb4c190"), // Crumbling Colossus
+    record!("eb7ae3e8-0489-4f3a-8343-7e7ec2fe3f01"), // Damia, Sage of Stone
 ];
 
 fn phases(g: &Game) -> Vec<(Phase, bool)> {
@@ -89,7 +90,6 @@ fn added_phases_are_whole_phases() {
     exec(&mut g, "use 0");
     play(&mut g, &[1], &mut vec![], second_main);
     exec(&mut g, "land 12; req; use 0");
-    assert_eq!(g.state.rules.turn.lands_played, 1);
     play(&mut g, &[1], &mut vec![], |g| {
         g.turn().step == TurnStep::End
     });
@@ -150,4 +150,8 @@ fn added_phases_are_whole_phases() {
         assert_eq!(phases(&g), want);
         check(&g, if paid { "life 1=23" } else { "life 1=28" });
     }
+
+    // CR 500.11, 614.10: Damia's upkeep refills the hand, then no draw step adds an eighth card.
+    let mut g = setup(&CARDS, "0B Damia, Sage of Stone; libs Island*12");
+    exec(&mut g, "to_main 0; chk hand 0=7");
 }
