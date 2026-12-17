@@ -108,11 +108,14 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
 
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}{}+-]+/gu, ' ').trim();
 
-/** What accepting an offer does, to read beside its question: core's
- * `detail`, unless that only repeats the question. Null for any other choice. */
-export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail'>): string | null {
+/** What a choice does, to read beside its question: for an offer core's
+ * `detail`, unless that only repeats the question; for a choice of player,
+ * what its line says after asking for one (Sylvan Offering asks twice). */
+export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
   const offer = request.candidates.some((c) => c.candidate === 'flag' && c.flag === 'accept');
-  return offer && context.detail && plain(context.detail) !== plain(context.prompt) ? context.detail : null;
+  if (offer) return context.detail && plain(context.detail) !== plain(context.prompt) ? context.detail : null;
+  const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
+  return request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
 }
 
 /** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */
