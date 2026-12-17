@@ -43,6 +43,7 @@ impl SearchBounds {
 
 /// What a battlefield search asks next (CR 303.4f, 614.1c). A token copy
 /// asks the same questions while it is created (CR 614.12a, 707.5).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "question", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryQuestion {
@@ -66,6 +67,7 @@ pub enum EntryQuestion {
 }
 
 /// The answer to one [`EntryQuestion`].
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "entry", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryAnswer {

@@ -34,6 +34,7 @@ macro_rules! effect_id {
 effect_id!(EffectId, u64);
 effect_id!(DamageTransactionId, u64);
 effect_id!(DamageId, u32);
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectKey {
@@ -299,6 +300,7 @@ impl ResolvedEffectKind {
         })
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolvedEffectKind {
@@ -344,6 +346,9 @@ pub enum ResolvedEffectKind {
         by: Option<damage_rules::PreventedSources>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining: Option<Quantity>,
+        /// CR 615.5: the follow-up run after each event it prevents damage in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Box<mtg_contracts::kir::Node>>,
     },
     AdditionalLandPlays {
         count: Quantity,
@@ -399,6 +404,7 @@ pub enum ResolvedEffectKind {
     },
 }
 /// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellGift {

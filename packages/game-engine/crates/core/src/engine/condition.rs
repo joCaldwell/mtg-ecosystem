@@ -41,6 +41,7 @@ use mtg_contracts::kir::{
 
 /// One value a condition read: an operand, a boolean leaf (0 or 1), or the
 /// members of a player domain in seat order.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "read", content = "value", rename_all = "snake_case")]
 pub enum Observed {

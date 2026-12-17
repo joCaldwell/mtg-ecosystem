@@ -1117,6 +1117,28 @@ impl Walk<'_, '_> {
         if *until != Until::EndOfTurn {
             return unaudited("prevention duration");
         }
+        // CR 615.5: the follow-up may put counters on the shield's one
+        // announced recipient permanent.
+        if let Some(body) = &prevention.after {
+            let recipient = match &prevention.to {
+                Some(DamageTo::Ref {
+                    who: Ref::Target { slot },
+                }) if matches!(
+                    self.domain(*slot)?,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                ) =>
+                {
+                    vec![Ref::EventObject {
+                        role: EventObjectRole::Damaged,
+                    }]
+                }
+                _ => vec![],
+            };
+            if !prevention_follow_up_valid(body, &Ref::controller(self.env.context), &recipient) {
+                return unaudited("prevention follow-up");
+            }
+        }
         let any_kind = matches!(
             prevention.kind,
             DamageKindFilter::All | DamageKindFilter::Combat

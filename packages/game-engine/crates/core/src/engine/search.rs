@@ -3,7 +3,7 @@
 //! the sealed P5 construction whitelist and fresh active precombat priority.
 use super::*;
 pub mod capture;
-mod projection;
+pub mod projection;
 mod sample;
 #[cfg(feature = "testkit")]
 mod witness;
@@ -24,6 +24,7 @@ pub struct RememberedCard {
     pub memory_ref: String,
     pub oracle_id: String,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OwnKnowledgeAction {

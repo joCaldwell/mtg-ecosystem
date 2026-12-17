@@ -83,6 +83,7 @@ impl AttackDefenderTest {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "test", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackPlayerTest {
@@ -132,6 +133,7 @@ pub enum ObjectStatus {
 }
 
 /// One event an ordinary triggered ability triggers on (CR 603.2).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventPattern {
@@ -885,7 +887,17 @@ impl EventPattern {
             Role::TargetingPlayer => matches!(event, Self::BecomesTarget { .. }),
             Role::DefendingPlayer => matches!(
                 event,
-                Self::Attacks { .. } | Self::AttacksUnblocked { .. } | Self::BecomesBlocked { .. }
+                Self::Attacks { .. }
+                    | Self::AttacksUnblocked { .. }
+                    | Self::BecomesBlocked { .. }
+                    | Self::AttackDeclaration {
+                        per_defender: true,
+                        defender: Some(AttackDefenderTest {
+                            player: Some(_),
+                            planeswalker_controller: None
+                        }),
+                        ..
+                    }
             ),
             Role::AttackingPlayer => {
                 matches!(event, Self::Attacks { .. } | Self::AttackDeclaration { .. })

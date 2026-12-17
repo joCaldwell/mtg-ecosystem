@@ -262,6 +262,29 @@ fn layer4_static_survival_and_simultaneous_timestamps() {
     let restored = restore_snapshot(&g, &g.snapshot().unwrap());
     check(&restored, "has_type 1=Creature; pt 1=1/1");
 
+    // Layer-6 static on a creature loses its grant to other creatures under Turn to Frog, then restores at cleanup.
+    let mut catalog = mtg_witness::catalog(&[TOXICRENE, TURN_TO_FROG]);
+    let d = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.oracle_id == toxicrene)
+        .unwrap();
+    d.static_abilities = mtg_witness::lower(TRUE_CONVICTION).static_abilities;
+    d.source_labels.as_mut().unwrap().clauses.clear();
+    d.capabilities = d.requirements();
+    catalog.validate().unwrap();
+    let mut g = Board::from_catalog(catalog, "ability-loss-grantor")
+        .battlefield(0, "Toxicrene")
+        .battlefield(0, "Grizzly Bears")
+        .hand(0, "Turn to Frog")
+        .battlefield_n(0, "Island", 2)
+        .libraries("Forest", 6)
+        .start();
+    check(&g, "has_kw 1=double strike; has_kw 1=lifelink");
+    exec(&mut g, "play 2 t=0 pay=3,4 check; chk kw 1=-");
+    exec(&mut g, "next_turn");
+    check(&g, "has_kw 1=double strike; has_kw 1=lifelink");
+
     // APNAP simultaneous timestamps: active True Conviction < opponent Humility -> loses keywords;
     // active Humility < opponent True Conviction -> keeps keywords.
     run_cases(&[

@@ -360,6 +360,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             to,
                             by,
                             remaining,
+                            after,
                         },
                     ) => {
                         use mtg_contracts::kir::{
@@ -369,6 +370,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             |object: &ObjectId| txn.state.rules.cards.contains_key(&object.card);
                         once && e.duration.until == Until::EndOfTurn
                             && *saved_kind == prevention.kind
+                            && *after == prevention.after
                             && match (&prevention.to, to.as_deref()) {
                                 (None, None) => true,
                                 (Some(DamageTo::Ref { who: Ref::Target { .. } }), Some([entity])) => {

@@ -99,11 +99,11 @@ fn failed_children_conflicts_limits_and_overflows_roll_back_state_and_evidence()
         leaf(mv(oid(0, 0), lib(1))),
     ] {
         let mut g = init.fork();
-        let tok = g.state_token.clone();
+        let tok = g.state_token;
         assert!(g.commit_batch(BatchCause::Fixture, grp).is_err());
         let mut exp = init.state.clone();
         exp.rules.typed_fault = g.state.rules.typed_fault.clone();
-        assert!(g.state == exp && g.trace == init.trace && Arc::ptr_eq(&tok, &g.state_token));
+        assert!(g.state == exp && g.trace == init.trace && tok == g.state_token);
     }
     for mode in [TraceMode::Off, TraceMode::Compact, TraceMode::Detailed] {
         for ev_cnt in [false, true] {

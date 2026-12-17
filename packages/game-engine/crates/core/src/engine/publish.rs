@@ -12,7 +12,7 @@
 //! equal, so every test proves the incremental path against its definition.
 use super::*;
 
-mod handles;
+pub mod handles;
 mod reads;
 pub(in crate::engine) use reads::{AmountRead, BoundReads, ObjectRead};
 pub(in crate::engine) mod table_events;
@@ -28,7 +28,7 @@ pub use reuse::Published;
 impl RulesTxn {
     /// Publishes the current rules state to all four viewers.
     #[inline]
-    pub(crate) fn refresh_visibility(&mut self) -> Result<(), String> {
+    pub fn refresh_visibility(&mut self) -> Result<(), String> {
         refresh_visibility(self)
     }
 

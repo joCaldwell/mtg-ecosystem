@@ -187,20 +187,22 @@ impl Walk<'_, '_> {
                     },
             }) => Ok(()),
             Some(AttackEntry::SameAs { .. }) => unaudited("attack like"),
-            Some(AttackEntry::Chosen {
-                player: Some(Ref::BoundVar { id }),
-            }) if self.player_group == Some(*id) => Ok(()),
-            Some(AttackEntry::Chosen { .. }) => unaudited("entry defender outside player group"),
-            Some(AttackEntry::Player { player }) => {
-                let player = PlayerExpr::Is { who: *player };
+            Some(
+                AttackEntry::Chosen {
+                    player: Some(player),
+                }
+                | AttackEntry::Player { player },
+            ) => {
+                let fixed = matches!(attacking, Some(AttackEntry::Player { .. }));
                 match player {
-                    PlayerExpr::Is {
-                        who: Ref::BoundVar { id },
-                    } if self.player_group == Some(id) => Ok(()),
-                    PlayerExpr::Is {
-                        who: Ref::Target { .. },
-                    } => Ok(()),
-                    ref player if self.supplies_event_player(player) => Ok(()),
+                    Ref::BoundVar { id } if self.player_group == Some(*id) => Ok(()),
+                    Ref::Target { .. } if fixed => Ok(()),
+                    Ref::EventPlayer { role }
+                        if (fixed || *role == EventPlayerRole::DefendingPlayer)
+                            && self.supplies_event_player(&PlayerExpr::Is { who: *player }) =>
+                    {
+                        Ok(())
+                    }
                     _ => unaudited("attack defender"),
                 }
             }
@@ -416,11 +418,8 @@ pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> 
 
 /// The capabilities of the token copies `node` makes from `targets` and
 /// its own object choices (requirements' side of [`copy_original`]).
-pub(crate) fn copy_capabilities(
-    targets: &[TargetSpec],
-    node: &Node,
-    out: &mut BTreeSet<Capability>,
-) {
+#[doc(hidden)]
+pub fn copy_capabilities(targets: &[TargetSpec], node: &Node, out: &mut BTreeSet<Capability>) {
     visit_verbs(node, &mut |verb| {
         let Verb::CreateTokens { parts, .. } = verb else {
             return;

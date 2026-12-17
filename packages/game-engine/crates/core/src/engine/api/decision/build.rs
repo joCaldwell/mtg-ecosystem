@@ -529,6 +529,9 @@ fn beginning_candidates(
     if priority {
         actions.push(Action::Pass);
     }
+    let summary = txn.static_summary();
+    let has_external_play_permissions =
+        summary.unresolved || summary.play_permissions || !txn.state.rules.effects.is_empty();
     let visible = &txn.state.knowledge.visibility[player.0 as usize]
         .handles
         .entries;
@@ -544,11 +547,24 @@ fn beginning_candidates(
         // CR 712.8b-c, 712.9: evaluate each candidate using its chosen
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-        let exile = obj.zone == Zone::Exile && txn.state.rules.cards[&id.card].owner == player;
+        let exile = obj.zone == Zone::Exile && txn.card_owner(id.card) == Some(player);
         let library_top = obj.zone == (Zone::Library { owner: player })
             && txn.top_library_card(player) == Some(id.card);
         if priority && (hand || command || graveyard || exile || library_top) {
-            for face in txn.card_definition(id.card)?.faces() {
+            let root = txn.card_definition(id.card)?;
+            let check_graveyard_grants = graveyard
+                && (has_external_play_permissions
+                    || root.static_abilities.iter().any(|a| {
+                        a.functioning_zone == FunctioningZone::Graveyard
+                            && matches!(
+                                a.effect,
+                                mtg_contracts::kir::StaticEffect::Rule {
+                                    rule: mtg_contracts::kir::StaticRule::PlayPermission { .. },
+                                    ..
+                                }
+                            )
+                    }));
+            for face in root.faces() {
                 if land_play && txn.playable_land_face(player, id.card, face)? {
                     actions.push(match face {
                         CardFace::Front => Action::PlayLand { object: id },
@@ -561,7 +577,7 @@ fn beginning_candidates(
                         CardFace::Back => Action::CastBackFace { card: id },
                     });
                 }
-                if graveyard {
+                if check_graveyard_grants {
                     for source in txn.graveyard_cast_choices(player, obj, face)? {
                         actions.push(Action::CastGranted {
                             card: id,
@@ -580,7 +596,7 @@ fn beginning_candidates(
         }
         // CR 116.2b, 702.37e, 701.40b: the turn-face-up special action, once
         // per permission.
-        if priority && controlled {
+        if priority && controlled && obj.face_down.is_some() {
             for route in [FaceUpRoute::Morph, FaceUpRoute::ManaCost] {
                 let kind = face_down::SpecialActionKind::TurnFaceUp { route };
                 if txn.validate_special_action(kind, player, id).is_ok() {

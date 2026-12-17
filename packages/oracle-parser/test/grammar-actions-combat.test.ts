@@ -60,11 +60,14 @@ test("combat rules, requirements, as-though, crew contributions, landwalk preten
     ["Whenever a creature blocks a creature with lesser power, destroy the attacking creature.", ([a]) => assert.ok(a.kind === "triggered")],
     ["Whenever enchanted player is attacked, you draw a card. Each opponent attacking that player does the same.", ([a]) => assert.ok(a.kind === "triggered")],
     ["Whenever you attack a player, create a 1/1 white Glimmer enchantment creature token that's tapped and attacking that player.", ([a]) => assert.ok(a.kind === "triggered")],
+    ["Whenever you attack, for each opponent, create a 1/1 white Human creature token that's tapped and attacking that player or a planeswalker they control.", ([a]) => assert.ok(a.kind === "triggered")],
+    ["Put it onto the battlefield tapped and attacking that player or a planeswalker they control.", ([a]) => assert.ok(a.kind === "spell")],
     ["Creatures with mountainwalk can be blocked as though they didn't have mountainwalk.", ([a]) => assert.ok(a.kind === "static")],
   ]);
   runRejects([
     ["This creature can attack as though it had flying."],
     ["This creature must be blocked."],
+    ["Put it onto the battlefield tapped and attacking that player or a planeswalker you control."],
     ["This creature crews Mounts as though its power were 2 greater."],
     ["Whenever a creature blocks, destroy the tapped creature."],
     ["Whenever enchanted player is attacked, you may draw a card. Each opponent attacking that player does the same."],

@@ -57,7 +57,7 @@ impl RulesTxn {
     /// from the event's pre-event facts; a card that was hidden in its origin
     /// and stays hidden has none, so no filter reads it.
     #[inline]
-    pub(super) fn public_move_characteristics(
+    pub fn public_move_characteristics(
         &self,
         movement: &MoveOutcome,
         batch: Option<&CommittedBatch>,
@@ -672,52 +672,4 @@ fn perform_mill(
         });
     }
     txn.complete_evaluated(task, Some(result), outcomes)
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tests {
-    use super::*;
-    use crate::testkit::{Board, Driver, FixtureCatalog};
-
-    #[test]
-    fn hidden_destination_keeps_public_origin_facts_only() {
-        let board = Board::new(FixtureCatalog::Witness.get().clone(), "move-facts")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .libraries("Forest", 2);
-        let mut g = Game::new(board.prepare());
-        let (lib, gy) = (
-            Zone::Library { owner: PlayerId(0) },
-            Zone::Graveyard { owner: PlayerId(0) },
-        );
-        for (card, destination, exp) in [
-            (0, lib, Some(Zone::Battlefield)),
-            (1, lib, None),
-            (2, gy, Some(gy)),
-        ] {
-            let object = Driver::object(&g, card);
-            let group = EventGroup::Occurrence {
-                proposed: ProposedEvent::Move {
-                    object,
-                    destination,
-                },
-            };
-            let batch = g.commit_batch(BatchCause::Fixture, group).unwrap();
-            let EventFacts {
-                movement: Some(m), ..
-            } = &batch.occurrences[0].actual
-            else {
-                panic!()
-            };
-            let facts = g.public_move_characteristics(m, Some(&batch)).unwrap();
-            assert_eq!(facts.as_ref().map(|f| f.zone), exp, "card {card}");
-            assert!(
-                facts
-                    .as_ref()
-                    .is_none_or(|f| f.characteristics.kind == CardKind::Creature)
-            );
-        }
-    }
 }
