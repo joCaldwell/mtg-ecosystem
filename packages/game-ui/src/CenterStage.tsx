@@ -302,7 +302,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
     const chosen = !!choose?.chosen.includes(whole ? row!.id : id), line = noted ? stackLine(shown) : null, describedBy = choose && noted ? `${notes}${id}` : undefined;
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined}>
-      {row && !fixed && !grouped && <span className={styles.place}>{place(row, index)}</span>}
+      {row && !fixed && !grouped && <span className={styles.place} data-stage-words="">{place(row, index)}</span>}
       <button type="button" className={styles.card} data-face="" data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
         aria-label={!row || fixed ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
         aria-describedby={describedBy}
@@ -319,17 +319,17 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
         }} onKeyDown={(e) => key(e, id)}>
         <PlayFaceView face={shown.face} textOnly={textOnly(shown)} priority="high" onFail={onFail} />
       </button>
-      {noted && <span id={`${notes}${id}`} className={styles.note} data-stage-note="">
+      {noted && <span id={`${notes}${id}`} className={styles.note} data-stage-note="" data-stage-words="">
         {!textOnly(shown) && <span>{shown.face.typeLine}</span>}
         {line && <span className={styles.line}>{line}</span>}
       </span>}
       {picks && rows.length > PICK_BUTTONS && <RowMenu name={shown.face.name} row={row} rows={rows.filter((to) => room(to, id))} busy={busy}
         onPick={(to) => { if (to !== row) put(id, to); }} />}
-      {picks && rows.length <= PICK_BUTTONS && <span className={styles.pick} role="group" aria-label={`${shown.face.name}: put on`}>
+      {picks && rows.length <= PICK_BUTTONS && <span className={styles.pick} data-stage-words="" role="group" aria-label={`${shown.face.name}: put on`}>
         {rows.map((to) => <button key={to.id} type="button" aria-pressed={to === row} disabled={busy || !room(to, id)}
           onClick={() => { if (to !== row) put(id, to); }}>{to.short}</button>)}
       </span>}
-      {choose && !whole && <span className={styles.pick}>
+      {choose && !whole && <span className={styles.pick} data-stage-words="">
         <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`} aria-describedby={describedBy}
           disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}>Choose</button>
       </span>}
@@ -340,17 +340,17 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
     font: box.current?.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(drag.id)}"] [data-face]`)?.style.fontSize } : null;
   return <div ref={box} className={styles.stage} data-single={single || undefined} data-stacked={stacked || undefined} data-grouped={grouped || undefined} aria-busy={busy || undefined}
     style={{ '--game-stage-n': slots } as CSSProperties}>
-    <h2 className={styles.title}><b>{title}</b>{source && <span>{source}</span>}</h2>
-    {detail && <p className={styles.detail}><PlayManaText text={detail} /></p>}
+    <h2 className={styles.title} data-stage-words=""><b>{title}</b>{source && <span>{source}</span>}</h2>
+    {detail && <p className={styles.detail} data-stage-words=""><PlayManaText text={detail} /></p>}
     {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="" {...(whole ? { tabIndex: -1, onKeyDown: groupKey } : {})}>
-      {listed.map(([row, ids], r) => <div key={row.id} className={styles.group} role="group" aria-label={`${row.label}, ${ids.length} card${ids.length === 1 ? '' : 's'}`}
+      {listed.map(([row, ids], r) => <div key={row.id} className={styles.group} data-stage-group="" role="group" aria-label={`${row.label}, ${ids.length} card${ids.length === 1 ? '' : 's'}`}
         data-lower={r > 0 || undefined} data-split={r > 0 || undefined} data-whole={whole || undefined} data-chosen={choose?.chosen.includes(row.id) || undefined}
         onClick={whole ? (e) => { toggle(row.id); e.currentTarget.parentElement!.focus({ preventScroll: true }); } : undefined}>
-        <span className={styles.groupTitle} aria-hidden="true">{row.label}<span>{ids.length}</span></span>
+        <span className={styles.groupTitle} data-stage-words="" aria-hidden="true">{row.label}<span>{ids.length}</span></span>
         <div className={styles.groupCards}>
           {ids.length ? ids.map((id, i) => item(id, row, i, r > 0, false)) : <span className={styles.empty}>Empty</span>}
         </div>
-        {whole && <span className={styles.pick}>
+        {whole && <span className={styles.pick} data-stage-words="">
           <button type="button" aria-pressed={choose!.chosen.includes(row.id)} aria-label={`Choose ${row.label}`} aria-keyshortcuts={row.key.toUpperCase()} disabled={busy}>Choose</button>
         </span>}
       </div>)}
@@ -375,7 +375,7 @@ function RowMenu({ name, row, rows, busy, onPick }: {
   readonly onPick: (to: LibraryRow) => void;
 }) {
   const { trigger, menu } = useTableMenu();
-  return <span className={styles.pick}>
+  return <span className={styles.pick} data-stage-words="">
     <button type="button" className={styles.menu} {...trigger} disabled={busy} aria-label={`${name}: put on, ${row.short}`}>
       {row.short}<TableBarIcon name="down" className={styles.chevron} />
     </button>

@@ -141,7 +141,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     const tile = list_
       ? <PlayCardView key={card.id} card={card} zone={zone} size="row" group={groups?.get(card.id)} body={<span className={styles.row}>
         <span className={styles.art} style={card.face.image ? { backgroundImage: `url("${card.face.image}")` } : undefined} />
-        <span className={styles.caption}><b>{card.face.name}{(groups?.get(card.id)?.length ?? 0) > 1 && ` ×${groups!.get(card.id)!.length}`}</b><small>{card.face.typeLine}</small></span>
+        <span className={styles.caption} data-stage-words=""><b>{card.face.name}{(groups?.get(card.id)?.length ?? 0) > 1 && ` ×${groups!.get(card.id)!.length}`}</b><small>{card.face.typeLine}</small></span>
       </span>}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>
       : <PlayCardView key={card.id} card={card} zone={zone} size="grid" group={groups?.get(card.id)}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
     return drop.before === card.id ? [<span key={`gap ${card.id}`} className={styles.gap}>{drop.gap}</span>, tile] : [tile];
@@ -158,14 +158,14 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
 
   return <div ref={root} tabIndex={-1} className={styles.gallery} data-view={display.view} aria-label={title}
     style={{ '--game-gallery-cols': galleryCols(size) } as CSSProperties}>
-    <header className={styles.heading}>
+    <header className={styles.heading} data-stage-words="">
       <h2>{title}</h2>
       <small>{found === total ? '' : `${found} of `}{total} {total === 1 ? 'card' : 'cards'}</small>
       {detail && <p className={styles.detail}>{detail}</p>}
       {some && <button type="button" className={styles.only} aria-pressed={only} onClick={() => setOnly(!only)}>Eligible only</button>}
       <button type="button" className={styles.peek} onClick={onView}><PlayIcon name="eye" />View table</button>
     </header>
-    <div className={styles.tools}>
+    <div className={styles.tools} data-stage-words="">
       <label className={styles.find}>
         <PlayIcon name="search" />
         <input ref={find} type="search" aria-label="Search cards" placeholder="Search cards" value={query} onChange={(e) => setQuery(e.target.value)}

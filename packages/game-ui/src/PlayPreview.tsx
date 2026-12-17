@@ -4,13 +4,8 @@ import { PlayBadgeView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
+import { boxAt, freeSpot, PREVIEW_W, roomUnder, type PreviewBox, type PreviewStage } from './preview-place.ts';
 import styles from './PlayPreview.module.css';
-
-/** The preview's widest face, in px (PlayPreview.module.css). */
-export const PREVIEW_W = 320;
-/** Room under the image for the state strip, other-face hint and one row of
- * attachment chips, reserved for every card so the size never changes. */
-export const PREVIEW_STRIPS = 40 + 24 + 40;
 
 /** The least size, in px, a preview's rules text steps down to before the face grows taller. */
 const TEXT_FLOOR = 11;
@@ -45,14 +40,6 @@ function fitText(card: HTMLElement, width: number) {
   size(fits);
 }
 
-/** A box in px from the table's top left. */
-export interface PreviewBox {
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly bottom: number;
-}
-
 /** Where the preview docks inside the table, in px from its top left. */
 export interface PreviewDock {
   readonly left: number;
@@ -66,6 +53,26 @@ export interface PreviewDock {
   readonly bounds: PreviewBox;
   /** The card previewed, kept clear where there is room. */
   readonly card: PreviewBox;
+  /** On an open stage: what it keeps clear of, and whether it lies over other choices' faces. */
+  readonly stage?: (PreviewStage & { readonly over: boolean }) | undefined;
+}
+
+/** On an open stage, places the lines that find no room under the face clear
+ * of the choices, else over their faces, the pointed card's last; never over words. */
+function placeClear(lines: HTMLElement, { left, top, width, card, stage }: PreviewDock, height: number) {
+  if (!stage) return false;
+  const face = boxAt({ left, top }, width, height);
+  lines.dataset.beside = '';
+  for (const avoid of [[stage.group], [card], []]) for (const wide of [PREVIEW_W, PREVIEW_W * .75, PREVIEW_W / 2]) {
+    lines.style.inlineSize = `${wide}px`;
+    const spot = freeSpot(stage.area, [...stage.words, ...avoid, face], wide, lines.offsetHeight, { left: face.right + FIT.rowGap, top }, FIT.rowGap);
+    if (!spot) continue;
+    lines.style.left = `${spot.left - left}px`;
+    lines.style.top = `${spot.top - top}px`;
+    if (avoid[0] !== stage.group) lines.dataset.over = '';
+    return true;
+  }
+  return false;
 }
 
 /** Places the lines that find no room under the face beside it, on the side
@@ -135,7 +142,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
   const frame = useRef<HTMLDivElement>(null), faceBox = useRef<HTMLDivElement>(null), lines = useRef<HTMLDivElement>(null), rows = useRef<HTMLDivElement>(null);
   // While a chip is pointed at, the shorter lines of its card keep the chips where they are.
   const [held, setHeld] = useState<string>();
-  const { left, top, width, bounds } = dock, place = [left, top, width, ...Object.values(bounds)].join();
+  const { left, top, width, bounds, stage } = dock, place = [left, top, width, ...Object.values(bounds)].join();
   const besideAt = useRef('');
   // Fitted before the frame is measured, so the dock places its final height,
   // and measured again as the art arrives or fails and the face changes size.
@@ -151,9 +158,12 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
       under.removeAttribute('style');
       const height = element.offsetHeight;
       if (!focus) onMeasure?.(height);
-      if (under.offsetHeight === 0 || (top + height <= bounds.bottom && besideAt.current !== place)) return;
+      // Over other choices, the chips leave them the pointer.
+      if (stage?.over) under.dataset.over = '';
+      const end = stage ? roomUnder(stage, boxAt(dock, width, 0)) : bounds.bottom;
+      if (under.offsetHeight === 0 || (top + height <= end && besideAt.current !== place)) return;
       besideAt.current = place;
-      placeBeside(under, dock);
+      if (!placeClear(under, dock, height - under.offsetHeight)) placeBeside(under, dock);
     };
     settle();
     const observer = new ResizeObserver(settle);
