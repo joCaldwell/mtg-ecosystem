@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
     ChangeOp, CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination,
-    HistoryZone, MoveSubject, PlayAction, PlayZone, PlayerAction, Pred, SpellRuleGift,
+    HistoryZone, MoveSubject, Node, PlayAction, PlayZone, PlayerAction, Pred, SpellRuleGift,
     SubtypeFamily, ZoneExpr,
 };
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
@@ -302,6 +302,9 @@ visible_effects! {
         by_filter: Option<Pred>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining: Option<Quantity>,
+        /// CR 615.5. Additional instructions for the damage actually prevented.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Box<Node>>,
         duration: VisibleDuration,
     },
     AdditionalLandPlays(handle) {

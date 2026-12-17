@@ -133,7 +133,7 @@ fn stored_collections_and_player_rows_share_and_charge_only_new_rows() {
     first.objects = (0..33)
         .map(|i| with(&row, |r| r.handle.0 = format!("cap-{i}")))
         .collect();
-    let cmd = json!({"designation": "collection-domain-commander", "oracle_id": row.oracle_id, "history": {"owner": 0, "color_identity": ["W"], "command_casts": {"0": "1"}, "combat_damage": {"3": "2"}}});
+    let cmd = json!({"designation": "collection-domain-commander", "oracle_id": row.oracle_id, "next_tax": "2", "history": {"owner": 0, "color_identity": ["W"], "command_casts": {"0": "1"}, "combat_damage": {"3": "2"}}});
     first.commanders = vec![jval(cmd)];
     let public: Vec<_> = (0..65)
         .map(|i| with(&first, |n| n.turn.number += i))

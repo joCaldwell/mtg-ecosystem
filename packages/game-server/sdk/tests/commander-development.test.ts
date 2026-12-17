@@ -19,7 +19,7 @@ const pick=(reason,candidates,slots)=>decision(reason,candidates,{shape:'pick',s
 const priority=(...actions)=>pick({reason:'priority'},[{action:'pass'},...actions].map(action=>({candidate:'action',action})),[slot(Array.from({length:actions.length+1},(_,i)=>i))]);
 const pay=(step,cost,available={},sources=[])=>decision({reason:step==='produce'?'mana':'spend_mana',source:null},sources.map(object=>({candidate:'action',action:{action:'activate_mana',object}})),{shape:'pay',cost,pool:{unrestricted:available},step:step==='produce'?{step,equivalent:true,tap_payers:[],tapped:[],sources:sources.map((_,i)=>({candidate:i,options:[{outputs:[['W']],reversible:true}]}))}:{step}});
 const expectedPick=(index)=>({answer:'pick',picks:[[index]]});
-const observation=(decision=priority())=>({observation_version:57,decision,view:{viewer:0,active:0,priority:0,turn_owner:0,turn:{number:2,step:'precombat_main',lands_played:1,schedule:{begun:[{phase:'beginning',added:false},{phase:'precombat_main',added:false}],to_come:[]}},live_turn_order:[0,1,2,3],commanders:[{designation:'public-commander',oracle_id:commander.oracle_id,history:{owner:0,color_identity:commander.characteristics.color_identity,combat_damage:{},command_casts:{}}}],objects:[],players:Array.from({length:4},(_,player)=>({player,status:'live',hand_count:0,library_count:90,graveyard:[],life:'40',mana:{}})),stack:[],combat:[]}});
+const observation=(decision=priority())=>({observation_version:57,decision,view:{viewer:0,active:0,priority:0,turn_owner:0,turn:{number:2,step:'precombat_main',lands_played:1,schedule:{begun:[{phase:'beginning',added:false},{phase:'precombat_main',added:false}],to_come:[]}},live_turn_order:[0,1,2,3],commanders:[{designation:'public-commander',next_tax:'0',oracle_id:commander.oracle_id,history:{owner:0,color_identity:commander.characteristics.color_identity,combat_damage:{},command_casts:{}}}],objects:[],players:Array.from({length:4},(_,player)=>({player,status:'live',hand_count:0,library_count:90,graveyard:[],life:'40',mana:{}})),stack:[],combat:[]}});
 function choose(o,m=manifest()){
  const before=JSON.stringify({o,m});
  stream({protocol_version:2,entries:[{cursor:'1',publication:{kind:'view_replaced',observation:o}}],next:'1',has_more:false},'0');
@@ -36,7 +36,7 @@ test('priority chooses an offered own Plains, then an affordable commander, resp
  o.view.turn.lands_played=1;o.view.objects=[dog(),land('land')];
  assert.deepEqual(choose(o),expectedPick(2));
  o.view.turn.step='upkeep';assert.deepEqual(choose(o),expectedPick(0));o.view.turn.step='precombat_main';
- o.view.commanders[0].history.command_casts={'0':'9007199254740993'};
+ o.view.commanders[0].next_tax='18014398509481986';
  assert.deepEqual(choose(o),expectedPick(0));
  o.view.players[0].mana.W='18014398509481987';assert.deepEqual(choose(o),expectedPick(2));
 });
