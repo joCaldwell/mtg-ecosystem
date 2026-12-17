@@ -303,7 +303,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
     </button>
     {menu && <PlayMenu key={`${menu.x}:${menu.y}`} label={seat.name} items={menuItems} x={menu.x} y={menu.y} returnFocus={menu.element}
       onClose={() => setMenu(null)} />}
-    {panel && <PlayCounterPanel title={`${seat.name}: counters`} keywords={keywordList} anchor={panel} rows={[...seat.counters, ...seat.damage]}
+    {panel && <PlayCounterPanel title={`${seat.name}: counters`} keywords={keywordList} anchor={opened.current ?? panel} opener={panel} rows={[...seat.counters, ...seat.damage]}
       onStep={adapter.adjustPlayer && ((key, delta) => adapter.adjustPlayer!(key, delta, handle))}
       toggles={seat.designations.map((d) => ({ key: d.key, label: d.short, icon: d.icon, active: d.active }))}
       onToggle={adapter.toggleDesignation && ((key) => adapter.toggleDesignation!(key, handle))}
