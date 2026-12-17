@@ -419,7 +419,9 @@ impl Walk<'_, '_> {
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => {
-                if value.as_fixed().is_none() && !(search && target_bound(value, false)) {
+                if value.as_fixed().is_none()
+                    && !(search && target_bound(value, BoundReads::default()))
+                {
                     return unaudited("computed library comparison");
                 }
             }

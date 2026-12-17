@@ -2,7 +2,7 @@
 //! 701.8a-b, 701.23a-b/e, 701.24a-b and 903.9a-b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{AbsentReason, Amount, Ref, Resolved, Stat};
+use mtg_contracts::kir::{AbsentReason, Amount, EventObjectRole, Ref, Resolved, Stat};
 
 impl RulesTxn {
     #[inline]
@@ -59,8 +59,7 @@ impl RulesTxn {
     /// characteristics (last known once the source has left) and
     /// `source_object` its identity, which a controlled-creature target and
     /// "another" exclude. Announcement before the stack entry exists and
-    /// the resolution recheck share this test, reading `binding`: a
-    /// trigger's frozen event and a per-player pick's player. A missing
+    /// the resolution recheck share this test, reading `binding`. A missing
     /// object is not legal; a failed layer read is an error.
     #[allow(clippy::too_many_arguments)]
     #[inline]
@@ -156,7 +155,7 @@ fn entry_target_legal(
         spec,
         x,
         removal::TargetBinding {
-            event: entry.kind.event_binding().ok(),
+            entry: Some(entry),
             pick,
         },
     )
@@ -175,19 +174,30 @@ fn object_target_legal_by(
     if txn.protected_from(object, source) != Ok(false) {
         return Ok(false);
     }
-    let measured;
-    let spec = match spec.filter.as_ref().and_then(|f| f.predicate.as_ref()) {
-        Some(predicate) if predicate.computed_bounds().next().is_some() => {
-            match predicate
-                .measured(&mut |value| target_bound(txn, source_object, source, x, value))?
-            {
+    let known;
+    let predicate = spec.filter.as_ref().and_then(|f| f.predicate.as_ref());
+    let spec = match predicate {
+        Some(predicate)
+            if predicate.computed_bounds().next().is_some() || predicate.reads_source_type() =>
+        {
+            let stats = BoundSource {
+                facts: source,
+                object: source_object,
+                entry: binding.entry,
+            };
+            let chosen = predicate
+                .reads_source_type()
+                .then(|| linked_type(txn, source_object, binding.entry))
+                .flatten();
+            let linked = predicate.with_source_choice(chosen.as_ref());
+            match linked.measured(&mut |value| target_bound(txn, stats, x, value))? {
                 Resolved::Present(predicate) => {
                     let mut fixed = spec.clone();
                     if let Some(filter) = &mut fixed.filter {
                         filter.predicate = Some(predicate);
                     }
-                    measured = fixed;
-                    &measured
+                    known = fixed;
+                    &known
                 }
                 Resolved::Absent(_) => return Ok(false),
             }
@@ -204,7 +214,7 @@ fn object_target_legal_by(
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard => txn
             .current(object)
-            .is_ok_and(|o| txn.graveyard_target_legal_for(o, controller, spec, binding.event)),
+            .is_ok_and(|o| txn.graveyard_target_legal_for(o, controller, spec, binding.event())),
         TargetDomain::AnyDamageTarget => {
             txn.creature_or_planeswalker(object)? && txn.targetable_by(object, controller)?
         }
@@ -215,16 +225,43 @@ fn object_target_legal_by(
     })
 }
 
-/// CR 601.2b-c, 608.2b: a target bound read when the target is chosen and
-/// again as the entry starts to resolve: X as announced (`None` before
-/// it is), or the source's own stat, as it is now or, once it has left,
-/// from `source`, its last known characteristics (CR 113.7a). A source
-/// with no identity (a copy not yet on the stack) reads `source`. CR 107.2:
-/// an object with no power or toughness has 0.
-fn target_bound(
+/// CR 113.7a, 607.2d, 608.2b: the creature type the source chose as it
+/// entered, read from the source as it is now or, once it has left, as it
+/// last existed. `None` when it chose none.
+fn linked_type(
     txn: &RulesTxn,
     source_object: Option<ObjectId>,
-    source: &Characteristics,
+    entry: Option<&StackInstance>,
+) -> Option<mtg_contracts::kir::ChosenValue> {
+    match entry {
+        Some(entry) => txn.source_facts(entry),
+        None => txn.current_source_facts(source_object?),
+    }
+    .ok()?
+    .entry_selection?
+    .chosen_type()
+}
+
+/// What a target bound is read from: the targeting source's characteristics
+/// (last known once it has left) and identity, and the stack entry once
+/// there is one.
+#[derive(Clone, Copy)]
+struct BoundSource<'a> {
+    facts: &'a Characteristics,
+    object: Option<ObjectId>,
+    entry: Option<&'a StackInstance>,
+}
+
+/// CR 601.2b-c, 608.2b: a target bound read when the target is chosen and
+/// again as the entry starts to resolve: X as announced (`None` before
+/// it is), the triggering spell's recorded mana value, or the source's own
+/// stat, as it is now or, once it has left, from its last known
+/// characteristics (CR 113.7a). A source with no identity (a copy not yet
+/// on the stack) reads those too. CR 107.2: an object with no power or
+/// toughness has 0.
+fn target_bound(
+    txn: &RulesTxn,
+    source: BoundSource<'_>,
     x: XBound<'_>,
     value: &Amount,
 ) -> Result<Option<Resolved<Quantity>>, String> {
@@ -241,21 +278,36 @@ fn target_bound(
             object: Ref::Source,
             stat,
         } => {
-            let current = source_object.and_then(|id| txn.current_source_facts(id).ok());
+            let current = source
+                .object
+                .and_then(|id| txn.current_source_facts(id).ok());
             let c = current
                 .as_ref()
-                .map_or(source, |facts| &facts.characteristics);
+                .map_or(source.facts, |facts| &facts.characteristics);
             match stat {
                 Stat::Power => c.power.clone().unwrap_or_default(),
                 Stat::Toughness => c.toughness.clone().unwrap_or_default(),
-                Stat::ManaValue => source_object
+                Stat::ManaValue => source
+                    .object
                     .map_or_else(|| c.printed_mana_value(), |id| txn.mana_value_of(id, c)),
             }
         }
+        // CR 202.3e: its X counts even once the spell has left the stack.
+        Amount::StatOf {
+            object:
+                Ref::EventObject {
+                    role: EventObjectRole::CastSpell,
+                },
+            stat: Stat::ManaValue,
+        } => source
+            .entry
+            .ok_or("triggering spell outside its trigger")?
+            .kind
+            .cast_mana_value()?,
         Amount::Sum { terms } => {
             let mut total = Quantity::zero();
             for term in terms {
-                match target_bound(txn, source_object, source, x, term)? {
+                match target_bound(txn, source, x, term)? {
                     Some(Resolved::Present(term)) => total.add(&term),
                     other => return Ok(other),
                 }
@@ -266,8 +318,8 @@ fn target_bound(
             minuend,
             subtrahend,
         } => match (
-            target_bound(txn, source_object, source, x, minuend)?,
-            target_bound(txn, source_object, source, x, subtrahend)?,
+            target_bound(txn, source, x, minuend)?,
+            target_bound(txn, source, x, subtrahend)?,
         ) {
             (Some(Resolved::Present(mut total)), Some(Resolved::Present(less))) => {
                 total.subtract(&less);

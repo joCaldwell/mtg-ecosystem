@@ -298,7 +298,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             uncountered()?;
             return Ok(Instruction::move_target(slot, entry, cx.source_block));
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, what, false, cx.x.is_none())?;
+        let slot = graveyard_target(cx, what, false)?;
         if controller.is_none()
             && matches!(
                 cx.program.targets[slot as usize].domain,
@@ -362,19 +362,13 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if who.is_some() || controller.is_some() {
         return Err(step("move-zone", "mover"));
     }
-    if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.as_deref().is_some_and(|zone| zone.zone == ast::Zone::Graveyard))
+    if let Some(from) = printed_target_zone(what)
+        && from.zone == ast::Zone::Graveyard
     {
         // CR 400.3, 401.4: "your library" denotes the owner’s library
         // only when the target is restricted to your graveyard, and "their
         // library" only when it is restricted to an opponent's.
-        let ast::ObjectRef::Target(target) = what else {
-            unreachable!("graveyard target");
-        };
-        let graveyard_owner = target
-            .filter
-            .zone
-            .as_deref()
-            .and_then(|zone| zone.owner.as_deref());
+        let graveyard_owner = from.owner.as_deref();
         let (destination, own_library) = match to.as_ref() {
             ast::ZoneRef {
                 zone: ast::Zone::Library,
@@ -399,7 +393,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         ) {
             return Err(step("move-zone", "graveyard_target_destination"));
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, what, own_library, cx.x.is_none())?;
+        let slot = graveyard_target(cx, what, own_library)?;
         return Ok(Instruction::move_target(slot, destination, cx.source_block));
     }
     let to = lower_zone_destination(to)?;
