@@ -261,8 +261,9 @@ function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[]
   for (const group of ordered) {
     const did = group[0]!.did;
     if (did?.what === 'accepted' && !only) continue;
-    if ((did?.what === 'damage' && fatal) || (did?.what === 'counters' && group.every((e) => e.did!.cards?.every((c) => seen(c) && acted.has(c.handle))))) continue;
-    const kept = did?.what === 'life' ? group.filter((e) => !(leads && e.player !== by) && !(did.n! < 0 && hurt.has(e.player))) : group;
+    if (did?.what === 'damage' && fatal) continue;
+    const kept = did?.what === 'life' ? group.filter((e) => !(leads && e.player !== by) && !(did.n! < 0 && hurt.has(e.player)))
+      : did?.what === 'counters' ? group.filter((e) => !e.did!.cards?.every((c) => seen(c) && acted.has(c.handle))) : group;
     if (kept.length) out.push(...(did?.what === 'damage' ? hitPhrases(hits, view, ' damage') : [phrase(kept, by, view, !out.length)]));
   }
   return phrases(out);

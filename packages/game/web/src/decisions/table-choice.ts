@@ -114,12 +114,11 @@ export function detailNote({ prompt, detail }: Pick<DecisionContext, 'prompt' | 
 }
 
 /** What a choice does, to read beside its question: for an offer (an accept,
- * or plays and cards beside a decline) core's `detail`, unless that only
- * repeats the question; for a choice of player,
- * what its line says after asking for one (Sylvan Offering asks twice). */
+ * or plays beside a decline) core's `detail`, unless that only repeats the
+ * question; for a choice of player, what its line says after asking for one (Sylvan Offering asks twice). */
 export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
-  const offer = flag('accept') || (flag('decline') && request.candidates.length > 1);
+  const offer = flag('accept') || (flag('decline') && request.candidates.some((c) => c.candidate === 'action'));
   if (offer) return detailNote(context);
   const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
   return request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
