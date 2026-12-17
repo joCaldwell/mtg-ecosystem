@@ -1118,6 +1118,16 @@ fn commit_batch_inner(
                 return Err("unauthorized precombat main lore placement".into());
             }
             BatchAuthority::PlaceMainPhaseLore
+        } else if let (
+            BatchCause::PreventionFollowUp { .. },
+            EventGroup::Occurrence {
+                proposed: ProposedEvent::PutCounters { .. },
+            },
+        ) = (&cause, &group)
+        {
+            // CR 615.5: a prevention's follow-up places counters as an
+            // effect, outside any resolving counter step.
+            BatchAuthority::PlaceCounters
         } else if matches!(&txn.state.rules.frame,Frame::CounterPlacement{transaction} if transaction.transfer.is_some()) {
             txn.authorize_counter_batch(&cause,&group)?;
             BatchAuthority::TransferCounters
@@ -1228,7 +1238,7 @@ fn commit_batch_inner(
     match staged.apply_batch(cause, group, before, batch_id, next_batch, authority) {
         Ok(result) => {
             txn.commit_staged_state(staged);
-            txn.state_token = Arc::new(());
+            txn.state_token = crate::engine::next_identity_token();
             Ok(result)
         }
         Err(error) => {
@@ -1274,7 +1284,7 @@ fn apply_batch(
     txn.record_evidence(EvidenceRecord::Batch {
         batch: Box::new(result.clone()),
     })?;
-    txn.state_token = Arc::new(());
+    txn.state_token = crate::engine::next_identity_token();
     Ok(result)
 }
 

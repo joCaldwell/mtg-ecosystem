@@ -58,6 +58,7 @@ mod move_replacements;
 mod moved_reads;
 mod names;
 mod next_step_permissions;
+mod observe_tests;
 mod payment_advice;
 mod per_part_damage;
 mod per_player;

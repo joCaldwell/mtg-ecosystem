@@ -293,6 +293,32 @@ fn sdk_3_snapshot_rejects_missing_or_malformed_graveyard_membership() {
     }
 }
 
+#[test]
+fn snapshot_rejects_noncanonical_numeric_map_keys() {
+    let g = Game::new(actions_scenario());
+    let prep = g.prepared.as_ref().clone();
+    let base = snap(&g);
+    Game::restore(prep.clone(), &jstr(&base)).unwrap();
+    for (src, keep, bad) in [
+        ("1", false, "01"),
+        ("1", true, "01"),
+        ("1", false, "+1"),
+        ("1", false, " 1"),
+        ("1", false, "1 "),
+        ("0", false, "-0"),
+    ] {
+        let mut m = base.clone();
+        let libs = m["state"]["libraries"].as_object_mut().unwrap();
+        let entry = if keep {
+            libs[src].clone()
+        } else {
+            libs.remove(src).unwrap()
+        };
+        libs.insert(bad.into(), entry);
+        assert!(Game::restore(prep.clone(), &jstr(&m)).is_err(), "{bad}");
+    }
+}
+
 pub(super) fn actions_scenario() -> Prepared {
     FixtureCatalog::Action.admit(ScenarioConfig::actions())
 }

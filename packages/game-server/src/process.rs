@@ -14,7 +14,8 @@ use tokio::{
     time::{Instant as TokioInstant, timeout, timeout_at},
 };
 
-const MAX_TIMEOUT: Duration = Duration::from_secs(120);
+#[doc(hidden)]
+pub const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Clone, Debug)]
 pub struct SpawnConfig {
@@ -44,18 +45,29 @@ impl std::fmt::Display for BridgeError {
 impl std::error::Error for BridgeError {}
 
 pub struct WorkerProcess {
-    child: Option<Child>,
-    input: Option<ChildStdin>,
-    output: Option<ChildStdout>,
-    unit: String,
-    ready: WorkerReady,
-    status: ExecutionStatus,
-    next_id: u64,
-    usable: bool,
-    cleaned: bool,
-    resume_reader: std::sync::Arc<crate::resume_reader::ResumeReader>,
+    #[doc(hidden)]
+    pub child: Option<Child>,
+    #[doc(hidden)]
+    pub input: Option<ChildStdin>,
+    #[doc(hidden)]
+    pub output: Option<ChildStdout>,
+    #[doc(hidden)]
+    pub unit: String,
+    #[doc(hidden)]
+    pub ready: WorkerReady,
+    #[doc(hidden)]
+    pub status: ExecutionStatus,
+    #[doc(hidden)]
+    pub next_id: u64,
+    #[doc(hidden)]
+    pub usable: bool,
+    #[doc(hidden)]
+    pub cleaned: bool,
+    #[doc(hidden)]
+    pub resume_reader: std::sync::Arc<crate::resume_reader::ResumeReader>,
 }
-fn duration(value: Duration) -> Result<(), BridgeError> {
+#[doc(hidden)]
+pub fn duration(value: Duration) -> Result<(), BridgeError> {
     if value.is_zero() || value > MAX_TIMEOUT {
         Err(BridgeError::InvalidTimeout)
     } else {
@@ -131,7 +143,8 @@ async fn show(unit: &str) -> Result<String, BridgeError> {
     }
     String::from_utf8(output.stdout).map_err(|_| BridgeError::Isolation)
 }
-fn verify_properties(text: &str, ready: &WorkerReady) -> Result<(), BridgeError> {
+#[doc(hidden)]
+pub fn verify_properties(text: &str, ready: &WorkerReady) -> Result<(), BridgeError> {
     let mut fields = std::collections::BTreeMap::new();
     for line in text.lines() {
         let (key, value) = line.split_once('=').ok_or(BridgeError::Isolation)?;
@@ -609,84 +622,5 @@ impl WorkerProcess {
 impl Drop for WorkerProcess {
     fn drop(&mut self) {
         self.emergency_cleanup();
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn timeouts_and_property_mismatches_fail_closed() {
-        assert_eq!(duration(Duration::ZERO), Err(BridgeError::InvalidTimeout));
-        assert_eq!(
-            duration(Duration::from_secs(121)),
-            Err(BridgeError::InvalidTimeout)
-        );
-        assert!(duration(MAX_TIMEOUT).is_ok());
-        let ready = WorkerReady {
-            identity: ipc::WorkerIdentity {
-                match_id: "a1".into(),
-                engine_build_id: "a".repeat(64),
-                server_build_id: "b".repeat(64),
-                catalog_sha256: "b".repeat(64),
-                profile_sha256: "c".repeat(64),
-            },
-            pid: 123,
-            limits: ipc::KernelLimits {
-                cgroup: "/not-a-real-worker".into(),
-                memory_max: ipc::MEMORY_MAX,
-                memory_swap_max: 0,
-                tasks_max: 32,
-            },
-            status: ExecutionStatus::Running,
-            heads: [0; 4],
-            read: crate::store::ReadDescriptor {
-                generation: 1,
-                bootstrap_sha256: "a".repeat(64),
-            },
-        };
-        for properties in [
-            "MemoryMax=4294967296\n",
-            "MemoryMax=1\nMemorySwapMax=0\nTasksMax=32\nMainPID=123\nControlGroup=/not-a-real-worker\n",
-            "MemoryMax=1\nMemoryMax=1\n",
-        ] {
-            assert_eq!(
-                verify_properties(properties, &ready),
-                Err(BridgeError::Isolation)
-            );
-        }
-    }
-    #[test]
-    fn owner_drop_revokes_reader_even_after_process_cleanup() {
-        let f = crate::resume_reader::tests::Fixture::new();
-        let reader = f.reader();
-        assert!(reader.read(0).is_ok());
-        // Already-cleaned handles take the real Drop path without launching or
-        // controlling any unit. A separately cloned reader must still revoke.
-        let process = WorkerProcess {
-            child: None,
-            input: None,
-            output: None,
-            unit: String::new(),
-            ready: WorkerReady {
-                identity: f.worker.identity().clone(),
-                pid: std::process::id(),
-                limits: ipc::KernelLimits {
-                    cgroup: "/not-a-real-worker".into(),
-                    memory_max: ipc::MEMORY_MAX,
-                    memory_swap_max: 0,
-                    tasks_max: ipc::TASKS_MAX,
-                },
-                status: ExecutionStatus::Running,
-                heads: [0; 4],
-                read: f.worker.read_descriptor().unwrap(),
-            },
-            status: ExecutionStatus::Running,
-            next_id: 1,
-            usable: false,
-            cleaned: true,
-            resume_reader: reader.clone(),
-        };
-        drop(process);
-        assert!(reader.read(0).is_err());
     }
 }

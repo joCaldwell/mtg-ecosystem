@@ -90,13 +90,13 @@ fn mixed_roster() -> DynamicPodTemplate<'static> {
     let mut proj = prof.catalog().clone();
     proj.definitions
         .retain(|d| rows.iter().flatten().any(|r| r.oracle_id == d.oracle_id));
-    DynamicPodTemplate {
-        artifact: &ART,
+    DynamicPodTemplate::new_for_test(
+        &ART,
         decks,
-        projection: ValidatedCatalog::new(proj).unwrap(),
-        bulk_manifest_sha256: "test-bulk".into(),
-        policy_digest: policy().unwrap().digest.clone(),
-    }
+        ValidatedCatalog::new(proj).unwrap(),
+        "test-bulk".into(),
+        policy().unwrap().digest.clone(),
+    )
 }
 
 #[test]

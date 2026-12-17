@@ -1738,12 +1738,7 @@ fn play_permissions(
     if (!library_top
         && object.zone != (Zone::Graveyard { owner: player })
         && object.zone != Zone::Exile)
-        || txn
-            .state
-            .rules
-            .cards
-            .get(&object.id.card)
-            .is_none_or(|card| card.owner != player)
+        || txn.card_owner(object.id.card) != Some(player)
     {
         return Ok(matches);
     }
@@ -1781,7 +1776,13 @@ fn play_permissions(
             .into_iter()
             .flatten()
             .map(|effect| (object, effect));
-        for (source, effect) in local.chain(txn.battlefield_statics(None)?) {
+        let summary = txn.static_summary();
+        let battlefield = if summary.unresolved || summary.play_permissions {
+            txn.battlefield_statics(None)?
+        } else {
+            Vec::new()
+        };
+        for (source, effect) in local.chain(battlefield) {
             // CR 611.3a: the permission is read live at each offer; the
             // id fixes the key only once a cast is proposed with it.
             if source.controller == player

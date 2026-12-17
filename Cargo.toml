@@ -5,6 +5,7 @@ members = [
     "packages/game-engine/crates/contracts",
     "packages/game-engine/crates/core",
     "packages/game-engine/crates/core-tests",
+    "packages/game-engine/crates/de",
     "packages/game-engine/crates/env",
     "packages/game-engine/crates/observe",
     "packages/game-engine/crates/oracle-ast",
@@ -35,6 +36,7 @@ num-bigint = "0.4"
 num-traits = "0.2"
 sha2 = "0.10"
 mtg-contracts = { path = "packages/game-engine/crates/contracts" }
+mtg-de = { path = "packages/game-engine/crates/de" }
 mtg-build-id = { path = "packages/game-engine/crates/build-id" }
 mtg-oracle-ast = { path = "packages/game-engine/crates/oracle-ast" }
 mtg-compiler = { path = "packages/game-engine/crates/compiler" }
@@ -89,9 +91,20 @@ opt-level = 1
 [profile.dev.package.mtg-contracts]
 opt-level = 1
 
+# `mtg-view` is ~29% of `cards` witness runtime at opt-level 0; optimizing it
+# and `mtg-observe` at opt-level 1 adds <1s to cold builds and 0s to core or
+# compiler edits while cutting `cards` runtime by ~11s.
+[profile.dev.package.mtg-view]
+opt-level = 1
+
+[profile.dev.package.mtg-observe]
+opt-level = 1
+
 # The generated archive AST (scripts/generate-rust-ast.ts) is regenerated, never
 # edited, so nothing reuses its incremental state (0.57 GiB of test and lib
-# sessions); core and compiler edits never rebuild it.
+# sessions); core and compiler edits never rebuild it. More codegen units split
+# its 117 MiB of generated code across cores on cold builds.
 # https://doc.rust-lang.org/cargo/reference/profiles.html#incremental
 [profile.dev.package.mtg-oracle-ast]
 incremental = false
+codegen-units = 64

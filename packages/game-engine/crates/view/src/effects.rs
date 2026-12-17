@@ -7,6 +7,7 @@ use mtg_contracts::kir::{
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
 /// KIR `Change` it came from with each amount read once at resolution and
 /// each player fixed.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(rename = "VisibleChange")]
@@ -62,6 +63,7 @@ pub struct VisiblePtDelta {
 /// How long a resolved effect lasts (CR 611.2a-b, 514.2). In every member
 /// that carries it, `turn` is the turn the effect was made in; each member
 /// states its own end from it.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "duration", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleDuration {
@@ -207,6 +209,7 @@ macro_rules! visible_effects {
     ($( $variant:ident $(($handle:ident))? {
         $( $(#[$attr:meta])* $field:ident: $ty:ty $(=> $conversion:ident)?, )*
     }, )*) => {
+        #[mtg_de::via_value]
         #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
         #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
         #[schemars(rename = "VisibleEffect")]

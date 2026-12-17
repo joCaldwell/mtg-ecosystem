@@ -669,7 +669,7 @@ mod tests {
             .iter()
             .find(|a| a["kind"] == kind)
             .unwrap();
-        ast::Ability::deserialize(a).unwrap()
+        ast::decode_ability_value(a.clone()).unwrap()
     }
 
     fn blk(path: &str, scope: Option<&str>) -> BlockResolution {

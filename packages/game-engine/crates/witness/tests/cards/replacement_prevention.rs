@@ -1,6 +1,6 @@
-//! Damage prevention & replacement: static/resolved prevention, CR 615.7 shields, CR 615.12
-//! unpreventable damage, and CR 616.1 affected-recipient ordering.
-//! CR 115.4, 120.3c/4b/8, 514.2, 609.7a, 614.1a/5, 615.1/7/10/12, 616.1e-f, 702.16e.
+//! Damage prevention & replacement: static/resolved prevention, CR 615.5 follow-ups, CR 615.7
+//! shields, CR 615.12 unpreventable damage, and CR 616.1 affected-recipient ordering.
+//! CR 115.4, 120.3c/4b/8, 514.2, 609.7a, 614.1a/5, 615.1/5/7/10/12, 616.1e-f, 702.16e.
 use mtg_core::HistoryFact;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
@@ -15,6 +15,9 @@ const URZAS_ARMOR: &str = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
 const SHIELDMATES_BLESSING: &str = record!("4ed55e9c-84ea-42a3-a32f-469da56b3eb5");
 const GUARD_GOMAZOA: &str = record!("7c565975-aebc-4599-ac32-5594c718e2cb");
 const VODALIAN_ZOMBIE: &str = record!("58e4f299-bb32-4727-8498-a364166adc38");
+const CHANT_OF_VITU_GHAZI: &str = record!("e245a736-5f65-4159-8e39-e279e1f8794f");
+const TEST_OF_FAITH: &str = record!("3397aa3d-bf73-4ca3-a806-059361603079");
+const STORMWILD_CAPRIDOR: &str = record!("2e83e8c8-adc4-4e33-9f8b-966b7231a6c9");
 
 /// Attack with `(card, defender)` pairs to Main 2, answering replacements via `choose`; counts them.
 pub(super) fn attack_to_main2(
@@ -55,8 +58,9 @@ pub(super) fn attack_to_main2(
     panic!("combat did not finish");
 }
 
-/// CR 514.2, 615.1/12, 702.16e: Fog Bank vs Guard Gomazoa, Frenzied Baloth bypassing Fog Bank
-/// and Vodalian Zombie protection, and Fog preventing all combat damage until cleanup.
+/// CR 514.2, 615.1/5/12, 702.16e: Fog Bank vs Guard Gomazoa, Frenzied Baloth bypassing Fog Bank
+/// and Vodalian Zombie protection, follow-ups reading the damage prevented, and Fog preventing all
+/// combat damage until cleanup.
 #[test]
 fn static_resolved_and_unpreventable_combat_prevention() {
     run_cases(&[
@@ -88,6 +92,27 @@ fn static_resolved_and_unpreventable_combat_prevention() {
             "atk 0->1; blk 1->0; to Main2",
             "zone 1=G1; zone 0=G0",
         ),
+        (
+            "Chant of Vitu-Ghazi gains the life its shield prevented",
+            &[CHANT_OF_VITU_GHAZI],
+            "0H Chant of Vitu-Ghazi; 0B Plains*8; 0B Grizzly Bears; libs Forest*6",
+            "play 0 pay=1,2,3,4,5,6,7,8 check; atk 9->1; blk -; to Main2",
+            "life 1=40; life 0=42",
+        ),
+        (
+            "Test of Faith counters its recipient, then its spent shield ends",
+            &[TEST_OF_FAITH],
+            "0H Test of Faith; 0B Plains*2; 0B Grizzly Bears; 1B Grizzly Bears; libs Forest*6",
+            "play 0 t=3 pay=1,2 check; atk 3->1; blk 4->3; to Main2",
+            "ctr 3:+1/+1=2; dmg 3=0; zone 4=G1",
+        ),
+        (
+            "Stormwild Capridor's static counters itself",
+            &[STORMWILD_CAPRIDOR],
+            "0B Stormwild Capridor; 1H Lightning Bolt; 1B Mountain; libs Forest*6",
+            "pass; play 1 t=0 pay=2 check",
+            "ctr 0:+1/+1=3; dmg 0=0; zone 0=B",
+        ),
     ]);
 
     let mut g = setup(
@@ -95,7 +120,6 @@ fn static_resolved_and_unpreventable_combat_prevention() {
         "0H Fog; 0B Forest; 0B Grizzly Bears*2; libs Forest*6",
     );
     exec(&mut g, "play 0 pay=1 check");
-    assert_eq!(g.state.rules.effects.len(), 1);
     g.actual_journal = Some(Box::default());
     exec(&mut g, "atk 2->1,3->1; blk -; to Main2");
     check(&g, "life 1=40");

@@ -26,6 +26,7 @@ pub enum SharedCharacteristic {
 /// are the object's current ones (CR 205, 613.1d); colors are current colors
 /// (CR 105, 613.1e); power, toughness and keywords are fully derived
 /// (CR 613.4, 613.1f).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "atom", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Atom {
@@ -278,6 +279,7 @@ impl Atom {
 
 /// A conjunction of atoms. The empty predicate admits every object of the
 /// zone it is evaluated in.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -389,6 +391,7 @@ impl Pred {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ZoneExpr {
@@ -454,6 +457,7 @@ pub enum ResultZone {
     MillDestination,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "set", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetExpr {

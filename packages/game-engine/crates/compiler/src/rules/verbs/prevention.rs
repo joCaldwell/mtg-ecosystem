@@ -35,7 +35,6 @@ pub(super) fn lower(
         || p.condition.is_some()
         || p.optional.is_some()
         || p.bindings.is_some()
-        || p.after.is_some()
         || p.involving.is_some()
     {
         return Err(reject("qualifier"));
@@ -126,6 +125,26 @@ pub(super) fn lower(
         }),
         Some(_) => return Err(reject("by:choice")),
     };
+    // CR 615.5: the shield's one announced recipient is the object a
+    // follow-up names (the checker proves it a permanent); a resolved
+    // prevention's source has left the stack.
+    let recipient = matches!(
+        &to,
+        Some(kir::DamageTo::Ref {
+            who: kir::Ref::Target { .. },
+        })
+    )
+    .then_some(kir::Ref::EventObject {
+        role: kir::EventObjectRole::Damaged,
+    });
+    let after = match p.after.as_deref() {
+        None => None,
+        Some(after) => Some(follow_up(
+            after,
+            PlayerExpr::you(cx.context),
+            FollowUpObject::Recipient(recipient),
+        )?),
+    };
     Ok(cx.act(Verb::InstallReplacement {
         rule: kir::ReplacementRule::Damage {
             prevention: ResolvedPrevention {
@@ -133,8 +152,163 @@ pub(super) fn lower(
                 shield,
                 to,
                 by,
+                after,
             },
         },
         until: kir::Until::EndOfTurn,
+    }))
+}
+
+/// The object a prevention follow-up may put counters on (CR 615.5).
+pub(crate) enum FollowUpObject {
+    /// A resolved shield's one recipient permanent, if it names one.
+    Recipient(Option<kir::Ref>),
+    /// The permanent a static prevention is printed on.
+    Source,
+}
+
+/// CR 615.5, 615.12: "you gain life equal to the damage prevented this way"
+/// and "put a +1/+1 counter on [it] for each 1 damage prevented this way".
+/// Every step reads the amount prevented in the event, so a follow-up runs
+/// only when damage was prevented. The incoming amount, other amounts,
+/// conditions, choices, tokens and other steps reject by name.
+pub(crate) fn follow_up(
+    after: &[ast::Sentence],
+    you: PlayerExpr,
+    object: FollowUpObject,
+) -> Result<Box<kir::Node>, Failure> {
+    let [sentence] = after else {
+        return Err(reject("after:sentences"));
+    };
+    let ast::Sentence {
+        condition,
+        condition_kind,
+        condition_position,
+        steps,
+        otherwise,
+        bindings,
+        after_conditional,
+    } = sentence;
+    if condition.is_some()
+        || condition_kind.is_some()
+        || condition_position.is_some()
+        || otherwise.is_some()
+        || bindings.is_some()
+        || after_conditional.is_some()
+        || steps.is_empty()
+    {
+        return Err(reject("after:qualified"));
+    }
+    let prevented = |amount: &ast::Amount| match amount {
+        ast::Amount::PreventionEventQuantity(q)
+            if q.quantity == ast::AmountPreventionEventQuantityQuantity::Prevented =>
+        {
+            Ok(Amount::Var {
+                of: kir::Ref::EventAmount,
+            })
+        }
+        // CR 615.12: the incoming amount is still read when damage can't
+        // be prevented, which these shields never see.
+        ast::Amount::PreventionEventQuantity(_) => Err(reject("after:incoming")),
+        _ => Err(reject("after:amount")),
+    };
+    let mut nodes = Vec::with_capacity(steps.len());
+    for step in steps {
+        let verb = match step {
+            ast::Effect::Variant99(life) => {
+                let ast::EffectVariant99 {
+                    optional,
+                    decided_by,
+                    starting_with,
+                    for_each,
+                    for_each_beyond,
+                    for_each_vote,
+                    duration,
+                    effect,
+                    who,
+                    amount,
+                } = &**life;
+                if optional.is_some()
+                    || decided_by.is_some()
+                    || starting_with.is_some()
+                    || for_each.is_some()
+                    || for_each_beyond.is_some()
+                    || for_each_vote.is_some()
+                    || duration.is_some()
+                    || *effect != ast::ReplacementEventVariant4Event::GainLife
+                    || !matches!(**who, ast::PlayerRef::You(_))
+                {
+                    return Err(reject("after:life"));
+                }
+                Verb::GainLife {
+                    player: you.clone(),
+                    amount: prevented(amount)?,
+                }
+            }
+            ast::Effect::PutCounters(counters) => {
+                let ast::EffectPutCounters {
+                    optional,
+                    decided_by,
+                    starting_with,
+                    for_each,
+                    for_each_beyond,
+                    for_each_vote,
+                    duration,
+                    counter,
+                    count,
+                    on,
+                    who,
+                    up_to,
+                    max_total,
+                } = &**counters;
+                if optional.is_some()
+                    || decided_by.is_some()
+                    || starting_with.is_some()
+                    || for_each.is_some()
+                    || for_each_beyond.is_some()
+                    || for_each_vote.is_some()
+                    || duration.is_some()
+                    || who.is_some()
+                    || up_to.is_some()
+                    || max_total.is_some()
+                {
+                    return Err(reject("after:counters"));
+                }
+                let on = match (&**on, &object) {
+                    (
+                        ast::ObjectRef::PreventionEventObject(event),
+                        FollowUpObject::Recipient(Some(recipient)),
+                    ) if event.role == ast::ObjectRefPreventionEventObjectRole::Recipient => {
+                        *recipient
+                    }
+                    (ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_), object) => {
+                        match object {
+                            FollowUpObject::Source if crate::references::names_source(on) => {
+                                kir::Ref::Source
+                            }
+                            FollowUpObject::Source => return Err(reject("after:counters:on")),
+                            // A resolved prevention's source is a spell that
+                            // has left the stack.
+                            FollowUpObject::Recipient(_) => {
+                                return Err(reject("after:source-counters"));
+                            }
+                        }
+                    }
+                    _ => return Err(reject("after:counters:on")),
+                };
+                Verb::put_counters(
+                    SetExpr::One { object: on },
+                    object_counter_kind(&counter.r#type)?,
+                    prevented(count)?,
+                )
+            }
+            ast::Effect::CreateToken(_) => return Err(reject("after:create-token")),
+            other => return Err(reject(&format!("after:{}", variant(other)))),
+        };
+        nodes.push(kir::Node::Do(verb));
+    }
+    Ok(Box::new(match <[kir::Node; 1]>::try_from(nodes) {
+        Ok([node]) => node,
+        Err(nodes) => kir::Node::Seq(nodes),
     }))
 }

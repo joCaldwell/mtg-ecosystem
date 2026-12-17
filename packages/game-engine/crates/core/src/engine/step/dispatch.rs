@@ -106,7 +106,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         Frame::CounterPlacement { .. } => txn.counter_placement_step()?,
         Frame::Priority => {
             let input = txn
-                .rules_mut()
+                .rules_mut_preserving_layers()
                 .pending
                 .take()
                 .ok_or("missing accepted priority input")?;
@@ -158,12 +158,12 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     txn.record_event(Event::PriorityPassed {
                         player: input.player,
                     })?;
-                    txn.rules_mut().passes.push(input.player);
+                    txn.rules_mut_preserving_layers().passes.push(input.player);
                     // CR 117.4 applies to the current live player set.
                     if txn.all_live_passed() {
                         txn.begin_resolution()?;
                     } else {
-                        txn.rules_mut().priority = txn
+                        txn.rules_mut_preserving_layers().priority = txn
                             .next_live(input.player)
                             .ok_or("no live priority recipient")?;
                         txn.stabilize()?;

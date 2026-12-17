@@ -548,6 +548,7 @@ fn project_effect<
             to,
             by,
             remaining,
+            after: _,
         } => VisibleEffect::PreventDamage {
             handle,
             origin,

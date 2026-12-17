@@ -10,12 +10,12 @@
   border-radius: 50%;
   background: var(--game-mana);
 }
-:is(.symbol, .pip i)[data-color='W'] { --game-mana: #efe6c2; }
-:is(.symbol, .pip i)[data-color='U'] { --game-mana: #74b0e8; }
-:is(.symbol, .pip i)[data-color='B'] { --game-mana: #17131c; box-shadow: inset 0 0 0 1.5px #c9bcd6; }
-:is(.symbol, .pip i)[data-color='R'] { --game-mana: #e8806c; }
-:is(.symbol, .pip i)[data-color='G'] { --game-mana: #78bd86; }
-:is(.symbol, .pip i)[data-color='C'] { --game-mana: #b9bec6; }
+:is(.symbol, .pip i, .indicator i)[data-color='W'] { --game-mana: #efe6c2; }
+:is(.symbol, .pip i, .indicator i)[data-color='U'] { --game-mana: #74b0e8; }
+:is(.symbol, .pip i, .indicator i)[data-color='B'] { --game-mana: #17131c; box-shadow: inset 0 0 0 1.5px #c9bcd6; }
+:is(.symbol, .pip i, .indicator i)[data-color='R'] { --game-mana: #e8806c; }
+:is(.symbol, .pip i, .indicator i)[data-color='G'] { --game-mana: #78bd86; }
+:is(.symbol, .pip i, .indicator i)[data-color='C'] { --game-mana: #b9bec6; }
 .symbol > img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; }
 .symbol[data-loaded] { background: none; box-shadow: none; }
 .symbol[data-loaded] > img { opacity: 1; }
@@ -114,6 +114,11 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
 }
 .symbol:not([data-loaded]) { color: #17131c; }
 .symbol:not([data-loaded])[data-color='B'] { color: #eee; }
+/* A colour indicator: overlapping discs in the mana colours, each ringed so
+   it reads on any face. */
+.indicator { display: inline-flex; flex: none; vertical-align: -.08em; }
+.indicator i { --game-mana: #9aa1ab; inline-size: .82em; block-size: .82em; border-radius: 50%; background: var(--game-mana); box-shadow: 0 0 0 1px rgb(0 0 0 / .5); }
+.indicator i + i { margin-inline-start: -.28em; }
 .pip {
   display: inline-flex;
   flex: none;

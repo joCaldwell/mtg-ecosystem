@@ -1865,6 +1865,19 @@ fn trigger_player_mentions(
         }
         _ => None,
     };
+    // CR 508.3e: only a declaration per attacked player names one
+    // destination. Keep both mentions when the attacker is also named.
+    let attacked = match trigger {
+        Trigger::PlayerAttacks(attack)
+            if attack.per == ast::TriggerPlayerAttacksPer::Declaration
+                && attack.whom_grouping.is_none()
+                && attack.whom_permanents.is_none()
+                && attack.whom.as_deref().is_some_and(named) =>
+        {
+            Some(("whom", Role::DefendingPlayer))
+        }
+        _ => None,
+    };
     // CR 603.2, 603.10a: the event description itself can name its
     // object's controller as the event occurred.
     let controller = (paths
@@ -1874,6 +1887,7 @@ fn trigger_player_mentions(
     .then_some(("what", Role::ControllerOfEventObject));
     participant
         .into_iter()
+        .chain(attacked)
         .chain(controller)
         .map(|(field, role)| PlayerRow {
             at: format!("{at}/{field}"),
@@ -3758,6 +3772,14 @@ impl<'a> Walker<'a> {
                 // "If two or more are tied, <player> chooses one": no
                 // compiled choice picks one of the tied objects.
                 Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
+                // CR 615.5: a prevention's follow-up names the object the
+                // prevented damage would have been dealt to.
+                Reference::Object(ObjectRef::PreventionEventObject(event))
+                    if event.role == ast::ObjectRefPreventionEventObjectRole::Recipient
+                        && path.contains("/prevention/after/") =>
+                {
+                    self.refer(path.to_owned(), event_object(EventObjectRole::Damaged));
+                }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
         } else if printed_ref == Some("affected-object")
@@ -4706,6 +4728,24 @@ fn spans(
                         ""
                     };
                     folded.push((a, b, vec![format!("/effects/{i}/steps/{j}/token{part}")]));
+                } else if let Some((i, j)) = kept_len
+                    .checked_sub(1)
+                    .filter(|_| sentence.contains(" prevented this way"))
+                    .and_then(|i| {
+                        let j = one_step(effects.get(i)?, |step| {
+                            matches!(step, ast::Effect::PreventDamage(prevent)
+                                if prevent.prevention.after.is_some())
+                        })?;
+                        Some((i, j))
+                    })
+                {
+                    // CR 615.5: the follow-up of the prevention the
+                    // sentence before it prints.
+                    folded.push((
+                        a,
+                        b,
+                        vec![format!("/effects/{i}/steps/{j}/prevention/after/0")],
+                    ));
                 } else if let Some(last) = kept.last_mut().filter(|_| {
                     sentence.starts_with("Otherwise, ")
                         && effects
@@ -5239,7 +5279,7 @@ mod tests {
             .collect()
     }
     fn run_refs(v: Value, perm: bool) -> Result<Vec<Value>, String> {
-        let typed = ast::Ability::deserialize(&v).unwrap();
+        let typed = ast::decode_ability_value(v).unwrap();
         let t = Tree::new(&typed, None);
         let rs = refs(
             &AbilityPaths::new(&typed),
@@ -5266,7 +5306,7 @@ mod tests {
         assert!(run_refs(v, perm).unwrap_err() == exp);
     }
     fn admit(v: Value) -> Option<String> {
-        let a = ast::Ability::deserialize(&v).unwrap();
+        let a = ast::decode_ability_value(v).unwrap();
         unadmitted(&Tree::new(&a, None)).err().map(|Decline(r)| r)
     }
     #[test]
@@ -5331,7 +5371,7 @@ mod tests {
         ] {
             let ability = ab(raw, 0);
             assert!(admit(ability.clone()).is_none());
-            let typed = ast::Ability::deserialize(&ability).unwrap();
+            let typed = ast::decode_ability_value(ability).unwrap();
             let tree = Tree::new(&typed, None);
             let row = j(raw);
             let text = row["faces"][0]["result"]["lines"][0]["text"]
@@ -5431,13 +5471,14 @@ mod tests {
                 .replace("$Y", &yd)
                 .replace("$N", &yn);
             let a =
-                ast::Ability::deserialize(j(&format!(r#"{{"kind":"spell","effects":{effs}}}"#)))
+                ast::decode_ability_value(j(&format!(r#"{{"kind":"spell","effects":{effs}}}"#)))
                     .unwrap();
             assert!(decisions_linked(&AbilityPaths::new(&a)) == (ok == "1"));
         }
 
-        let face =
-            |r| Vec::<ast::Ability>::deserialize(&j(r)["faces"][0]["result"]["abilities"]).unwrap();
+        let face = |r| {
+            ast::decode_abilities_value(j(r)["faces"][0]["result"]["abilities"].clone()).unwrap()
+        };
         let grail = face(fx!("0396ef40-3774-4684-9971-160aaccf6ac6"));
         let terr = face(fx!("584b15f2-6ae9-413a-8b8d-9244dbea4878"));
         assert!(entry_choices(&grail)[0].category == "color");
@@ -5474,7 +5515,7 @@ mod tests {
             let raw = format!(
                 r#"{{"kind":"triggered","trigger":{{"trigger":"dies","what":{{"ref":"this","noun":"creature"}}}},"effects":[{{"steps":[{s}]}}]}}"#
             );
-            ast::Ability::deserialize(j(&raw)).unwrap()
+            ast::decode_ability_value(j(&raw)).unwrap()
         };
         let plain = dies("");
         assert!(
@@ -5548,8 +5589,8 @@ mod tests {
     #[test]
     fn spans_pronouns_modes_moved_objects_other_static_members_and_zone_owners() {
         assert!(run_refs(ab(ATT, 0), false).is_err());
-        let att_t = ast::Ability::deserialize(&ab(ATT, 0)).unwrap();
-        let cl_t = ast::Ability::deserialize(&ab(CLERIC, 0)).unwrap();
+        let att_t = ast::decode_ability_value(ab(ATT, 0)).unwrap();
+        let cl_t = ast::decode_ability_value(ab(CLERIC, 0)).unwrap();
         let txt = |r| {
             j(r)["faces"][0]["result"]["lines"][0]["text"]
                 .as_str()

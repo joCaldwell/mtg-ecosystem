@@ -44,7 +44,7 @@ pub(super) struct SpellCostChoices<'a> {
 }
 /// Pure construction: substitute only base, then the X part
 /// ([`mtg_contracts::x_part`]), additionals and increases.
-fn total_cost(
+pub fn total_cost(
     mut base: ManaCost,
     x_part: &Quantity,
     additionals: &[ManaCost],
@@ -966,27 +966,4 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         return Ok(());
     }
     Err("missing spell cost lock".into())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn pure_cost_adds_x_additionals_and_tax_to_the_base() {
-        let base = ManaCost {
-            generic: 2.into(),
-            colored: vec![Color::W, Color::C],
-        };
-        let additional = ManaCost {
-            generic: 3.into(),
-            colored: vec![Color::U],
-        };
-        assert_eq!(
-            total_cost(base, &4.into(), &[additional], &2.into()),
-            ManaCost {
-                generic: 11.into(),
-                colored: vec![Color::W, Color::C, Color::U]
-            }
-        );
-    }
 }

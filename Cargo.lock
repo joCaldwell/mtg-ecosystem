@@ -680,7 +680,7 @@ dependencies = [
 name = "mtg-contracts"
 version = "0.1.0"
 dependencies = [
- "jsonschema",
+ "mtg-de",
  "num-bigint",
  "num-traits",
  "schemars",
@@ -694,6 +694,7 @@ name = "mtg-core"
 version = "0.1.0"
 dependencies = [
  "mtg-contracts",
+ "mtg-de",
  "mtg-view",
  "rand_chacha",
  "rand_core",
@@ -707,6 +708,7 @@ dependencies = [
 name = "mtg-core-tests"
 version = "0.1.0"
 dependencies = [
+ "jsonschema",
  "mtg-contracts",
  "mtg-core",
  "mtg-view",
@@ -716,6 +718,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "mtg-de"
+version = "0.1.0"
 
 [[package]]
 name = "mtg-env"
@@ -759,6 +765,7 @@ dependencies = [
  "mtg-build-id",
  "mtg-contracts",
  "mtg-core",
+ "mtg-de",
  "rusqlite",
  "schemars",
  "serde",
@@ -788,6 +795,7 @@ name = "mtg-view"
 version = "0.1.0"
 dependencies = [
  "mtg-contracts",
+ "mtg-de",
  "schemars",
  "serde",
 ]
