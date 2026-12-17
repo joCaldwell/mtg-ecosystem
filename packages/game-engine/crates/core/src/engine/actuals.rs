@@ -129,6 +129,7 @@ pub enum MoveKind {
 }
 
 /// CR 122.1: a counter belongs to a particular incarnation or player.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "holder", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterHolder {
@@ -204,6 +205,7 @@ pub struct LifeChange {
 
 /// The action that caused a movement (CR 701.9, 701.17, 701.21, 702.29).
 /// A cycle is one discard with an additional predicate on that same member.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ZoneAction {
@@ -511,7 +513,9 @@ impl Origin {
             | C::ControlReconciliation
             | C::RevealAsDrawn { .. }
             | C::Fixture => (Root::Rule, None),
-            C::LinkedReturn | C::TriggeredMana { .. } => (Root::Effect, None),
+            C::LinkedReturn | C::TriggeredMana { .. } | C::PreventionFollowUp { .. } => {
+                (Root::Effect, None)
+            }
         };
         let step = match cause {
             C::Instruction {
@@ -598,7 +602,7 @@ impl RulesTxn {
     /// step results. Every step runs whether or not anything matches, and
     /// none reads the trace.
     #[inline]
-    pub(super) fn publish_actuals(
+    pub fn publish_actuals(
         &mut self,
         before: &RulesTxn,
         cause: &BatchCause,
@@ -766,7 +770,8 @@ fn committed_counter_changes(
         BatchCause::Instruction { player, .. }
         | BatchCause::AbilityActivation { player, .. }
         | BatchCause::Payment { player, .. }
-        | BatchCause::SpecialAction { player, .. } => Some(*player),
+        | BatchCause::SpecialAction { player, .. }
+        | BatchCause::PreventionFollowUp { player, .. } => Some(*player),
         BatchCause::PrecombatMainLore => prior.state.rules.active,
         _ => None,
     };
@@ -1439,8 +1444,10 @@ fn counter_placement_route(
         return Ok(Route::Damage);
     }
     let (route, placer) = match (cause, &occurrence.proposed, change.holder) {
+        // CR 615.5: a prevention's follow-up places counters as its
+        // instruction does.
         (
-            BatchCause::Instruction { player, .. },
+            BatchCause::Instruction { player, .. } | BatchCause::PreventionFollowUp { player, .. },
             ProposedEvent::PutCounters { object, counters },
             CounterHolder::Object { object: holder, .. },
         ) if *object == holder && counters.iter().any(|row| row.counter == change.counter) => {

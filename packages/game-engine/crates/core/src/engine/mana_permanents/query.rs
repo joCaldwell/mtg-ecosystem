@@ -148,7 +148,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn mana_colors(
+    pub fn mana_colors(
         &self,
         player: PlayerId,
         production: &ManaProduction,
@@ -270,11 +270,11 @@ fn granted_mana_with_sources<'a>(
 
 fn printed_mana_abilities(txn: &RulesTxn, object: ObjectId) -> Result<&[ManaAbility], String> {
     let definition = txn.copiable_definition(object)?;
-    Ok(if txn.printed_abilities_lost(object)? {
-        &[]
+    if definition.mana_abilities.is_empty() || txn.printed_abilities_lost(object)? {
+        Ok(&[])
     } else {
-        &definition.mana_abilities
-    })
+        Ok(&definition.mana_abilities)
+    }
 }
 
 fn current_mana_abilities(

@@ -42,17 +42,3 @@ fn test_only_source(path: &str) -> bool {
         stem == "tests" || stem.ends_with("_tests") || stem == "testkit"
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::engine_build_input;
-
-    #[test]
-    fn build_identity_covers_production_engine_source_only() {
-        const CASES: &str = "1|Cargo.lock\n1|Cargo.toml\n1|rust-toolchain.toml\n1|packages/game-engine/crates/sim/src/new_module.rs\n1|packages/game-engine/crates/core/build.rs\n1|packages/game-engine/crates/core/src/engine/testing.rs\n1|packages/game-engine/crates/core/src/engine/attests.rs\n0|packages/game-engine/tests/fixtures/catalogs/base.json\n0|packages/game-server/src/main.rs\n0|packages/game-engine/crates/core/generated/export.rs\n0|packages/game-engine/crates/core/src/engine/tokens_tests.rs\n0|packages/game-engine/crates/core/src/engine/search/tests.rs\n0|packages/game-engine/crates/core/tests/rules/combat_adversarial.rs\n0|packages/game-engine/crates/core/examples/action_query_schema.rs\n0|packages/game-engine/crates/core/src/testkit.rs\n0|packages/game-engine/crates/witness/src/lib.rs\n0|packages/game-engine/crates/core-tests/src/lib.rs";
-        for l in CASES.lines() {
-            let (w, p) = l.split_once('|').unwrap();
-            assert_eq!(engine_build_input(p), w == "1", "{p}");
-        }
-    }
-}

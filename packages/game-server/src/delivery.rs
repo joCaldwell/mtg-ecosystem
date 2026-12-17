@@ -24,7 +24,8 @@ const MAX_BUNDLE_BYTES: usize = 64 * 1024 * 1024;
 pub const PRESENTATION_SCHEMA: &str = include_str!("../tools/presentation.schema.json");
 // https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy
 pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'";
-const SPA_PATHS: [&str; 6] = [
+#[doc(hidden)]
+pub const SPA_PATHS: [&str; 6] = [
     "/",
     "/join",
     "/table",
@@ -34,14 +35,17 @@ const SPA_PATHS: [&str; 6] = [
 ];
 const INVALID: &str = "invalid public delivery artifact";
 #[derive(Clone)]
-struct Asset {
-    bytes: Arc<[u8]>,
+#[doc(hidden)]
+pub struct Asset {
+    #[doc(hidden)]
+    pub bytes: Arc<[u8]>,
     mime: &'static str,
     immutable: bool,
 }
 #[derive(Clone, Default)]
 pub struct Delivery {
-    assets: BTreeMap<String, Asset>,
+    #[doc(hidden)]
+    pub assets: BTreeMap<String, Asset>,
     presentations: BTreeMap<String, PresentationDescriptor>,
 }
 #[derive(Deserialize)]
@@ -112,7 +116,8 @@ fn read(path: &Path, maximum: usize) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
-fn pinned(path: &Path, digest: &str, maximum: usize) -> Result<Vec<u8>, String> {
+#[doc(hidden)]
+pub fn pinned(path: &Path, digest: &str, maximum: usize) -> Result<Vec<u8>, String> {
     if !is_hash(digest) {
         return Err(INVALID.into());
     }
@@ -125,7 +130,8 @@ fn pinned(path: &Path, digest: &str, maximum: usize) -> Result<Vec<u8>, String> 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     strict_read(std::str::from_utf8(bytes).map_err(|_| INVALID)?).map_err(|_| INVALID.into())
 }
-fn media(path: &str) -> Option<&'static str> {
+#[doc(hidden)]
+pub fn media(path: &str) -> Option<&'static str> {
     if path == "index.html" {
         return Some("text/html; charset=utf-8");
     }
@@ -403,121 +409,5 @@ impl OriginPolicy {
             && one(headers, "origin").is_ok_and(|v| v.is_none_or(|v| v == self.browser_origin))
             && one(headers, "sec-fetch-site")
                 .is_ok_and(|v| v.is_none_or(|v| matches!(v, "same-origin" | "none")))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SERIAL: AtomicU64 = AtomicU64::new(0);
-    struct Scratch(std::path::PathBuf);
-    impl Scratch {
-        fn new() -> Self {
-            let p = std::env::temp_dir().join(format!(
-                "mtg-delivery-{}-{}",
-                std::process::id(),
-                SERIAL.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&p).unwrap();
-            Self(p)
-        }
-        fn put(&self, name: &str, bytes: &[u8]) {
-            fs::write(self.0.join(name), bytes).unwrap();
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).unwrap();
-        }
-    }
-    #[test]
-    fn origin_requires_exact_host_and_same_origin_and_rejects_rebinding() {
-        let policy = OriginPolicy::new("127.0.0.1:18741".parse().unwrap()).unwrap();
-        let mut h = HeaderMap::new();
-        assert!(!policy.permits(&h));
-        h.insert("host", "127.0.0.1:18741".parse().unwrap());
-        assert!(policy.permits(&h));
-        for origin in [
-            "null",
-            "https://evil.example",
-            "http://localhost:18741",
-            "http://127.0.0.1:18742",
-        ] {
-            h.insert("origin", origin.parse().unwrap());
-            assert!(!policy.permits(&h));
-        }
-        h.insert("origin", "http://127.0.0.1:18741".parse().unwrap());
-        assert!(policy.permits(&h));
-        h.append("origin", "http://127.0.0.1:18741".parse().unwrap());
-        assert!(!policy.permits(&h));
-        h.remove("origin");
-        h.insert("sec-fetch-site", "cross-site".parse().unwrap());
-        assert!(!policy.permits(&h));
-        h.remove("sec-fetch-site");
-        h.insert("host", "evil.example:18741".parse().unwrap());
-        assert!(!policy.permits(&h));
-        for addr in ["0.0.0.0:123", "127.0.0.2:123", "127.0.0.1:0"] {
-            assert!(OriginPolicy::new(addr.parse().unwrap()).is_err());
-        }
-        let p = OriginPolicy::new("[::1]:80".parse().unwrap()).unwrap();
-        h.insert("host", "[::1]".parse().unwrap());
-        h.insert("origin", "http://[::1]".parse().unwrap());
-        assert!(p.permits(&h));
-    }
-    #[test]
-    fn public_bundle_is_allowlisted_pinned_bounded_and_snapshotted() {
-        let dir = Scratch::new();
-        let registry = Scratch::new();
-        fs::create_dir(dir.0.join("assets")).unwrap();
-        dir.put("index.html", b"<html>public</html>");
-        dir.put("assets/app.js", b"export {};");
-        dir.put("operator.json", b"secret");
-        let manifest = serde_json::json!({"bundle_version":1,"files":[{"path":"index.html","sha256":sha256(b"<html>public</html>")},{"path":"assets/app.js","sha256":sha256(b"export {};")}]});
-        let bytes = serde_json::to_vec(&manifest).unwrap();
-        dir.put("client-assets.json", &bytes);
-        let loaded = Delivery::load_bundle(&dir.0, &sha256(&bytes), &registry.0).unwrap();
-        for path in SPA_PATHS {
-            assert!(loaded.response(path, &Method::GET).is_some());
-        }
-        for path in [
-            "/operator.json",
-            "/client-assets.json",
-            "/assets/app.js.map",
-            "/../operator.json",
-            "/%2e%2e/operator.json",
-            "/unknown",
-        ] {
-            assert!(loaded.response(path, &Method::GET).is_none());
-        }
-        assert_eq!(
-            loaded
-                .response("/assets/app.js", &Method::HEAD)
-                .unwrap()
-                .headers()[header::CONTENT_TYPE],
-            "text/javascript; charset=utf-8"
-        );
-        dir.put("index.html", b"changed");
-        assert!(Delivery::load_bundle(&dir.0, &sha256(&bytes), &registry.0).is_err());
-        assert_eq!(&*loaded.assets["/"].bytes, b"<html>public</html>");
-        dir.put("index.html", b"<html>public</html>");
-        fs::remove_file(dir.0.join("assets/app.js")).unwrap();
-        std::os::unix::fs::symlink(dir.0.join("operator.json"), dir.0.join("assets/app.js"))
-            .unwrap();
-        assert!(Delivery::load_bundle(&dir.0, &sha256(&bytes), &registry.0).is_err());
-        assert!(Delivery::load_bundle(&dir.0, &sha256(&bytes), &dir.0).is_err());
-        assert!(pinned(&dir.0.join("operator.json"), &sha256(b"secret"), 2).is_err());
-        for path in [
-            "assets/../../secret.js",
-            "assets/file.json",
-            "assets/file.db",
-            "assets/.env.js",
-            "assets/file.js.map",
-            "assets/file.svg",
-            "catalog.json",
-            "bootstrap.json",
-        ] {
-            assert!(media(path).is_none());
-        }
     }
 }

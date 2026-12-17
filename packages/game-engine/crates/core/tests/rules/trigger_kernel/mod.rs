@@ -2,7 +2,7 @@ use crate::rules_kernel::rehash_json;
 use mtg_contracts::kir::{EventGroupBy, EventPattern};
 use mtg_core::testkit::*;
 use serde_json::json;
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 fn game() -> Game {
     let cat = FixtureCatalog::Match.get().clone();
@@ -102,12 +102,12 @@ fn simultaneous_deaths_enters_rollback_and_overflow_trigger_collection() {
         destination: Zone::Exile,
     };
     let mut g = init.fork();
-    let tok = g.state_token.clone();
+    let tok = g.state_token;
     let grp = EventGroup::Ordered {
         children: vec![leaf(enter.clone()), leaf(inv)],
     };
     assert!(commit(&mut g, grp).is_err());
-    assert!(g.state == init.state && g.trace == init.trace && Arc::ptr_eq(&tok, &g.state_token));
+    assert!(g.state == init.state && g.trace == init.trace && tok == g.state_token);
     let mut g = init.fork();
     g.state.rules.next_trigger_id = u64::MAX;
     let mut before = g.fork();

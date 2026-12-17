@@ -208,7 +208,3 @@ macro_rules! fixed {
         $crate::kir::Amount::Fixed { value: $value }
     };
 }
-
-#[cfg(test)]
-#[path = "../kir_tests.rs"]
-mod tests;

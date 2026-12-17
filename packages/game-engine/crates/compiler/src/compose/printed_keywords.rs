@@ -352,7 +352,7 @@ mod tests {
             r#"{"keyword":"ward","cost":[{"cost":"discard","what":{"ref":"filter","count":{"amount":"fixed","value":2},"filter":{"cls":"card"}}}]}|"#,
         ] {
             let (raw, exp) = row.split_once('|').unwrap();
-            let got = phrase(&serde_json::from_str::<ast::KeywordInstance>(raw).unwrap());
+            let got = phrase(&ast::decode_keyword_instance_str(raw).unwrap());
             assert_eq!(got.as_deref(), (!exp.is_empty()).then_some(exp), "{raw}");
         }
     }

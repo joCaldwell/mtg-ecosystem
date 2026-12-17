@@ -1,5 +1,6 @@
 use super::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "entry", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StackKind {
@@ -143,6 +144,7 @@ pub(super) struct GrantorSeen<'a> {
 /// CR 113.7a, 113.10a: what granted an ability, as the ability triggered or
 /// was activated. The face it granted from is the identity's
 /// (`EffectiveTriggerAbility::Granted`) or the record's key.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GrantorFacts {
@@ -209,6 +211,7 @@ pub struct GrantorRecord {
     pub key: copiable_identity::ValuesKey,
     pub grantor: GrantorFacts,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {

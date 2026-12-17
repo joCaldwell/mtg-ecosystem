@@ -12,8 +12,6 @@ pub(in crate::engine) use selected::PendingInput;
 pub use selected::PendingInput;
 mod model;
 pub use model::*;
-#[cfg(test)]
-mod tests;
 
 use crate::engine::*;
 
@@ -65,6 +63,12 @@ fn pending_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     }
     if matches!(txn.state.rules.frame, Frame::Priority) {
         if let Some(decision) = txn.priority_cache.get() {
+            #[cfg(debug_assertions)]
+            debug_assert_eq!(
+                *decision,
+                txn.priority_decision(txn.state.rules.priority)?,
+                "priority_cache differs from fresh priority_decision"
+            );
             return Ok(Some(decision.clone()));
         }
         let decision = txn.priority_decision(txn.state.rules.priority)?;
@@ -330,9 +334,9 @@ fn check_response(
         .ok_or("stale or unauthorized decision")?;
     decision.check(&answer)?;
     Ok(ValidatedResponse {
-        executor: txn.executor.clone(),
+        executor: txn.executor,
         revision: decision_id,
-        state_token: txn.state_token.clone(),
+        state_token: txn.state_token,
         input: PendingInput {
             input: AcceptedInput {
                 decision_id,

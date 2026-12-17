@@ -11,6 +11,7 @@ publish.workspace = true
 # integration test harnesses at opt-level = 1 (~5.6x faster recovery compile,
 # ~600 MB less RSS). Sources remain under crates/core/tests/.
 [dependencies]
+jsonschema = { version = "=0.58.6", default-features = false }
 mtg-contracts.workspace = true
 mtg-core = { workspace = true, features = ["testkit"] }
 mtg-view = { workspace = true, features = ["test-intents"] }

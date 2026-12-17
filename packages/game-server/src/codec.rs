@@ -10,16 +10,3 @@ pub fn exact<T: Serialize + DeserializeOwned>(text: &str) -> Result<T, String> {
     }
     Ok(decoded)
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::protocol::CommandExecutionStatus;
-    #[test]
-    fn tagged_unit_rows_reject_fields_that_serde_otherwise_drops() {
-        assert!(exact::<CommandExecutionStatus>(r#"{"status":"pending"}"#).is_ok());
-        assert!(exact::<CommandExecutionStatus>(r#"{"status":"pending","ignored":true}"#).is_err());
-        assert!(
-            exact::<CommandExecutionStatus>(r#"{"status":"pending","status":"pending"}"#).is_err()
-        );
-    }
-}
