@@ -15,7 +15,7 @@
 //! table does not hold (an unregistered clone, or a block lowered with no
 //! account) has no answer, and the lowerer rejects it rather than guess.
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::ops::Deref;
 
@@ -135,6 +135,8 @@ struct Table {
     /// variable the payment binds once the sentence has lowered
     /// ([`payment_binds_x`]).
     paid_x: HashMap<String, (String, Option<u32>)>,
+    /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
+    copied: HashSet<String>,
 }
 
 impl Table {
@@ -301,6 +303,9 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
     });
     // The recipient pronoun is placed at its grant's "what".
     ability.visit_steps(|path, step| {
+        if matches!(step, ast::Effect::CopyStackObject(_)) {
+            table.copied.insert(format!("{path}/what"));
+        }
         let ast::Effect::GainAbilities(grant) = step else {
             return;
         };
@@ -376,7 +381,10 @@ pub(crate) fn names_cost(node: &ast::ObjectRef) -> bool {
 }
 
 /// CR 113.7a, 400.7: a triggered ability can outlive the spell it was on.
-/// An own-cast body that reads that spell needs an exact stack binding.
+/// An own-cast body that reads that spell needs an exact stack binding, as
+/// "copy this spell" has (CR 707.10, `rules/verbs/copy_spell.rs`). A
+/// reference scoped to a quoted ability names the object that has that
+/// ability, not this spell (CR 113.10a, 201.5a).
 pub(crate) fn effects_read_cast_source() -> bool {
     BLOCK.with(|block| {
         block.borrow().as_ref().is_some_and(|table| {
@@ -390,8 +398,13 @@ pub(crate) fn effects_read_cast_source() -> bool {
                 else {
                     return false;
                 };
+                if entry.scope.is_some() && crate::resolution::in_quoted(&node.path) {
+                    return false;
+                }
                 match entry.r#ref.as_ref() {
-                    ResolvedRef::Source(_) => true,
+                    ResolvedRef::Source(_) => {
+                        entry.scope.is_some() || !table.copied.contains(&node.path)
+                    }
                     ResolvedRef::EventObject(object) => {
                         // Only the explicit event operand was proved as a
                         // stack reference by the account (CR 707.10).
