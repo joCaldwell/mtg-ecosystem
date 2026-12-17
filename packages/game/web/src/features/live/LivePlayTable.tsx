@@ -1611,11 +1611,27 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   // Pairs are drawn only while their decision is current.
   const fronted = useMemo(() => withAttackers(ordered, view, cards), [ordered, view, cards]);
+  // The card a choice is about, such as a land entering, rings as what the
+  // viewer is answering; it is not a pick.
+  const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;
+  // Copies a pick numbered apart (Lethal Scheme's next creature to connive)
+  // stay apart through the viewer's later choices from the same source, so
+  // no pile regroups and reflows between the steps. Held as "source|handles".
+  const [apart, setApart] = useState('');
+  const asker = explanation?.source?.object ?? '';
+  const split = current && !about ? pick?.options.flatMap(({ ordinal, handle }) => {
+    const offer = ordinal && handle ? adapter.candidate?.(handle) : null;
+    return offer && !offer.quiet && !offer.grouped ? [handle!] : [];
+  }).join(' ') ?? '' : null;
+  const numbered = split == null ? null : split && asker ? `${asker}|${split}` : '';
+  const stays = current ? !!asker && apart.startsWith(`${asker}|`) : request?.player === view.viewer;
+  const nextApart = numbered ?? (stays ? apart : '');
+  if (nextApart !== apart) setApart(nextApart);
   // Creatures or artifacts picked to tap for a cost show tapped, pending, as staged lands do.
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing, tones, request]);
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing, tones, request, apart]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
@@ -1658,10 +1674,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }
   function placed(): PlayTableModel {
     if (current && pairing && asked) return withPairs(fronted, pairing, asked, state.picks);
-    // The card a choice is about, such as a land entering, rings as what the
-    // viewer is answering; it is not a pick.
-    const about = current ? explanation?.about ?? pick?.subject?.handle : null;
-    if (about) return withCurrent(fronted, about);
+    if (about) return withCurrent(fronted, about, nextApart.slice(nextApart.indexOf('|') + 1));
     // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
     const bottom = current && bottoming && pick ? new Set(state.picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
     return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
@@ -2094,9 +2107,11 @@ function withMove(model: PlayTableModel, move: Move | null): PlayTableModel {
 }
 
 /** The table with card `id`, in hand or on the battlefield, shown as what
- * the viewer is answering. Display only. */
-function withCurrent(model: PlayTableModel, id: string): PlayTableModel {
-  return mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : card);
+ * the viewer is answering, and the cards `apart` (handles, space-separated)
+ * out of their piles. Display only. */
+function withCurrent(model: PlayTableModel, id: string, apart: string): PlayTableModel {
+  const alone = new Set(apart.split(' '));
+  return mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : alone.has(card.id) ? { ...card, stackKey: null } : card);
 }
 
 /** The table with these permanents shown tapped. While a cost is paid
