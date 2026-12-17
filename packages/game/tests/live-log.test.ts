@@ -295,6 +295,10 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   const last = { ...f!, events: [by('resolution'), ended('k', { successor: 'g' })] };
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, last])), ['You: [Zap] resolved · no visible change']);
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { cursor: e!.cursor, observation: e!.observation }, last])), ['You: [Zap] resolved']);
+  // What it gives players, and for how long, comes from the effects it made.
+  const rule = (effect: object) => ({ ...effect, handle: JSON.stringify(effect), players: [0], origin: { source: { announced: 's', current: null }, oracle_id: 'bolt', controller: 0 }, duration: { duration: 'until_turn_of', player: 0 } });
+  const [given] = steps(view({ objects: left, effects: [rule({ effect: 'player_restriction', action: 'lose_life' }), rule({ effect: 'player_keywords', keywords: ['hexproof'] })] as unknown as NonNullable<View['effects']> }));
+  assert.deepEqual(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, { ...given!, cursor: last.cursor, events: last.events }])), ['You: [Zap] resolved · you can’t lose life and have hexproof until your next turn']);
   // A permanent that enters is a change, and a spell pushed in an earlier view keeps its own line.
   const [paying, cast, entered] = steps(view({ ...zap, stack: [spell('s', 0, { handle: 'k', cast_complete: false })] }), view(zap), view({ objects: [card('g', 'bolt', field)] }));
   assert.deepEqual(lines(observeLog(null, 'match', [paying!, { ...cast!, events: [begun] }, { ...entered!, events: [ended('k', { destination: field, successor: 'g' })] }])),

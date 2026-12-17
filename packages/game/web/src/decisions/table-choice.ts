@@ -18,6 +18,8 @@ export interface TableOption {
   readonly detail: string;
   readonly object: string | null;
   readonly oracle: string | null;
+  /** The choice is which effect changes one hit: the effect, its source while that is seen, and the line it came from. */
+  readonly hit?: { readonly effect: string; readonly source: string | null; readonly line: string | null };
   /** A colour candidate's colour, for its mana symbol. */
   readonly color?: Option['color'];
 }
@@ -86,6 +88,8 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
   if (about == null && shape.slots.some((slot) => slot.subject != null)) return null;
+  const hits = only?.allowed.map((index) => context?.candidates?.[index]?.hit) ?? [];
+  const oneHit = hits.length > 1 && hits.every((hit) => hit && hit.damage === hits[0]!.damage);
   const options: TableOption[] = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const option = candidateOption(request, labels, context, index);
     const label = context?.candidates?.[index];
@@ -97,6 +101,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
       ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
       object: option.object ?? null, oracle: option.oracle ?? null,
+      ...(oneHit ? { hit: { effect: label!.hit!.effect, source: label!.hit!.effect_source.current ?? null, line: label!.hit!.label ?? null } } : {}),
       ...(option.color ? { color: option.color } : {}) };
   }));
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'

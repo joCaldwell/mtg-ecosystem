@@ -133,6 +133,12 @@ test('every effect arm is said from its structure', () => {
   assert.equal(some.text, 'Can’t lose the game');
   assert.equal(some.affects, 'Seat 2');
   assert.equal(say(effect('player_restriction', { players: [1], action: 'win_game' })).text, 'Can’t win the game');
+  // What one source gives the same players for the same time is one row; all players read as "Players".
+  const given = (players: number[]) => liveEffects([effect('player_restriction', { players, action: 'gain_life' }),
+    effect('player_keywords', { players, keywords: ['hexproof'] }), effect('maximum_hand_size', { players, change: 'unlimited' }, { duration: 'indefinite' })], names)
+    .map((row) => [row.text, row.affects, !!row.table]);
+  assert.deepEqual(given([0, 1, 2]), [['Players can’t gain life and have hexproof', 'everyone', true], ['Players have no maximum hand size', 'everyone', true]]);
+  assert.deepEqual(given([1]), [['Seat 2 can’t gain life and has hexproof', null, false], ['Seat 2 has no maximum hand size', null, false]]);
   assert.equal(say(effect('player_restriction', { players: [1], action: 'lose_life' })).text, 'Can’t lose life');
   assert.equal(say(effect('player_restriction', { players: [1, 2], action: { cast: { spells: [] } } })).text, 'Can’t cast spells');
   assert.equal(say(effect('player_restriction', { players: [1], action: { cast: { spells: [{ atom: 'type', kind: 'creature' }] } } })).text,
