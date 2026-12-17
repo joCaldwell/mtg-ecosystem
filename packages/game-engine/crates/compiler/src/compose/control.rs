@@ -1218,25 +1218,13 @@ impl Site<'_> {
             // and `self_replacement_read` keeps any later step from reading
             // either.
             // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-            let chosen = optional(PlayerExpr::you(self.context), Box::new(replacement))?;
-            // A hidden-card selection folds its may into the selection
-            // (CR 402.3), which records no decision to fall back on.
-            if !kir::records_decision(&chosen) {
-                return reject("instead_choice_selection");
-            }
-            let declined = Node::If {
-                condition: Cond::Not {
-                    condition: Box::new(Cond::Decision {
-                        step: 0,
-                        is: kir::StepDecision::Accepted,
-                    }),
-                },
-                then: Box::new(original.clone()),
-                otherwise: None,
-            };
             return Ok(Node::If {
                 condition,
-                then: Box::new(Node::Seq(vec![chosen, declined])),
+                then: Box::new(optional_or(
+                    PlayerExpr::you(self.context),
+                    replacement,
+                    original.clone(),
+                )?),
                 otherwise: Some(Box::new(original)),
             });
         }
@@ -3051,6 +3039,30 @@ fn conditional_step(node: &Node) -> bool {
         Node::Seq(members) => members.iter().any(conditional_step),
         _ => false,
     }
+}
+
+/// CR 118.12: the fallback runs on either a decline or an impossible choice.
+pub(super) fn optional_or(
+    chooser: PlayerExpr,
+    action: Node,
+    fallback: Node,
+) -> Result<Node, Failure> {
+    let chosen = optional(chooser, Box::new(action))?;
+    // A hidden-card selection can fold its may into the selection (CR 402.3).
+    if !kir::records_decision(&chosen) {
+        return reject("instead_choice_selection");
+    }
+    let declined = Node::If {
+        condition: Cond::Not {
+            condition: Box::new(Cond::Decision {
+                step: 0,
+                is: kir::StepDecision::Accepted,
+            }),
+        },
+        then: Box::new(fallback),
+        otherwise: None,
+    };
+    Ok(Node::Seq(vec![chosen, declined]))
 }
 
 /// CR 608.2d: `chooser`'s optional `node`, or the one choice of hidden

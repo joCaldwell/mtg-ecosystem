@@ -813,6 +813,18 @@ fn entry(
 /// The specific words for a step's action, or `None` when it has none.
 fn action_words(step: &Node) -> Option<Selection> {
     use Verb::*;
+    // Choosing which kind to move is part of the same transfer.
+    let step = match step {
+        Node::Choose {
+            domain:
+                ChoiceDomain::Value {
+                    kind: mtg_contracts::kir::ValueDomain::CounterKind,
+                },
+            body,
+            ..
+        } if matches!(body.verb(), Some(TransferCounters { .. })) => body.as_ref(),
+        _ => step,
+    };
     let move_words = |to| ("Move the card?", destination(to), "Skip move");
     Some(match step.verb() {
         Some(Draw { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1i64)) => {
@@ -838,6 +850,10 @@ fn action_words(step: &Node) -> Option<Selection> {
         Some(Shuffle { .. }) => ("Shuffle the library?", "Shuffle", "Keep order"),
         Some(Damage { .. }) => ("Deal damage?", "Deal damage", "Skip damage"),
         Some(Attach { .. }) => ("Attach it?", "Attach", "Skip attachment"),
+        Some(TransferCounters { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1)) => {
+            ("Move a counter?", "Move a counter", "Keep it here")
+        }
+        Some(TransferCounters { .. }) => ("Move counters?", "Move counters", "Keep them here"),
         Some(verb @ PutCounters { .. })
             if verb.sole_counter_part().is_some_and(|part| {
                 matches!(part.on, SetExpr::One { .. })
@@ -981,7 +997,21 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
 }
 
 /// The specific wording of an optional node, or `None` when it has none.
-fn optional_node(task: &kir::Task, node: &Node) -> Option<Offer> {
+/// Name the first unconditional action of the alternative, before replacements.
+fn decline_action(node: &Node) -> Option<String> {
+    let step = first_step(node);
+    if let Some(Verb::CreateTokens { parts, .. }) = step.verb()
+        && let [part] = parts.as_slice()
+        && let mtg_contracts::kir::TokenSpec::Recipe(recipe) = &part.token
+        && let [subtype] = recipe.subtypes.as_slice()
+        && let Some(n) = part.count.as_fixed().and_then(Quantity::to_u32)
+    {
+        return Some(object_prompt("Create", n, subtype, false));
+    }
+    action_words(step).map(|(_, action, _)| action.to_owned())
+}
+
+fn optional_node(txn: &RulesTxn, task: &kir::Task, node: &Node) -> Option<Offer> {
     Some(match node {
         Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => {
             let decline = match node {
@@ -1026,7 +1056,8 @@ fn optional_node(task: &kir::Task, node: &Node) -> Option<Offer> {
             ..
         } => {
             let (prompt, yes, no) = action_words(first_step(node))?;
-            offer(prompt, yes, no)
+            let alternative = task.on_decline(txn).and_then(decline_action);
+            offer(prompt, yes, alternative.as_deref().unwrap_or(no))
         }
         _ => return None,
     })
@@ -1101,7 +1132,7 @@ pub(super) fn optional(
                     }
                     play_offer(txn, task, d, ctx, *any_number)
                 } else {
-                    optional_node(task, node).unwrap_or_else(|| use_source(txn, d.player, ctx))
+                    optional_node(txn, task, node).unwrap_or_else(|| use_source(txn, d.player, ctx))
                 }
             }
             _ => match request(frame) {

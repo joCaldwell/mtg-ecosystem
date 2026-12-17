@@ -95,9 +95,19 @@ pub(super) fn exiles_linked(keyword: &ast::KeywordInstance) -> bool {
 }
 
 /// The static ability a triggered keyword defines beside its [`triggered`]
-/// row: ravenous's entry counters, hideaway's look grant.
+/// row, once per instance (CR 702.43b, 702.58b).
 pub(super) fn triggered_static(keyword: &ast::KeywordInstance) -> Option<StaticAbility> {
     match keyword.keyword.as_str() {
+        // CR 702.43a, 702.58a: this permanent enters with N +1/+1 counters.
+        "modular" | "graft" => Some(StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: kir::StaticEffect::EntersWithCounters {
+                affects: kir::Scope::Source,
+                kind: kir::CounterKind::PlusOnePlusOne,
+                amount: Amount::fixed(i64::from(amount(keyword)?)),
+                condition: None,
+            },
+        }),
         "ravenous" => Some(ravenous()),
         // CR 702.75a: "The player who controls the permanent that exiled
         // this card may look at this card in the exile zone."
@@ -432,6 +442,9 @@ const NAMED: &[&str] = &[
     "afterlife",
     "persist",
     "undying",
+    "graft",
+    "fabricate",
+    "modular",
     "soulshift",
     "exalted",
     "myriad",
@@ -568,7 +581,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         "partner with" => &["pairedWith"],
         "suspend" => &["amount", "cost"],
         "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator"
-        | "hideaway" => &["amount"],
+        | "hideaway" | "graft" | "fabricate" | "modular" => &["amount"],
         _ => &[],
     };
     let present = parameters(keyword);
@@ -2064,6 +2077,9 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("afterlife", true),
     ("persist", false),
     ("undying", false),
+    ("graft", true),
+    ("fabricate", true),
+    ("modular", true),
     ("soulshift", true),
     ("exalted", false),
     ("dethrone", false),
@@ -2697,9 +2713,8 @@ pub(super) fn granted(
                 spelling,
             )
         }
-        // CR 702.79a, 702.93a: only a printed persist or undying lowers; a
-        // grant stays refused.
-        "persist" | "undying" => {
+        // Only printed instances lower, never a grant.
+        "persist" | "undying" | "graft" | "fabricate" | "modular" => {
             return Err(unsupported(
                 "keyword",
                 format!("keyword:{}:granted", keyword.keyword),
@@ -3348,6 +3363,113 @@ pub(super) fn triggered(
                         attacking: None,
                     },
                 }),
+                block,
+            ));
+            EventPattern::Dies {
+                object: Pred::source(),
+            }
+        }
+        // CR 702.58a, 603.4: check the source at both trigger and resolution.
+        // CR 122.5 separately requires both endpoints to still be present.
+        "graft" if permanent => {
+            intervening = Some(kir::Cond::Compare {
+                left: Amount::CountersOn {
+                    object: Ref::Source,
+                    counter: Some(kir::CounterKind::PlusOnePlusOne),
+                },
+                cmp: kir::Cmp::AtLeast,
+                right: Amount::fixed(1),
+            });
+            program.instructions.push(kernel(
+                control::optional(
+                    PlayerExpr::you(Context::Triggered),
+                    Box::new(Node::Do(Verb::TransferCounters {
+                        from: Ref::Source,
+                        to: SetExpr::One {
+                            object: Ref::EventObject {
+                                role: kir::EventObjectRole::Entered,
+                            },
+                        },
+                        counter: kir::CounterSelection::Named(kir::CounterKind::PlusOnePlusOne),
+                        amount: Amount::fixed(1),
+                    })),
+                )?,
+                block,
+            ));
+            EventPattern::Enters {
+                from: None,
+                created: false,
+                object: Pred(vec![
+                    Atom::Type {
+                        kind: CardKind::Creature,
+                    },
+                    Atom::IsNot {
+                        object: Ref::Source,
+                    },
+                ]),
+            }
+        }
+        // CR 702.123a-b: each instance has its own decision and fallback.
+        "fabricate" if permanent => {
+            let count = Amount::fixed(i64::from(n));
+            let controller = PlayerExpr::you(Context::Triggered);
+            let counters = Node::Do(Verb::put_counters(
+                this,
+                kir::CounterKind::PlusOnePlusOne,
+                count.clone(),
+            ));
+            let tokens = Node::Do(Verb::CreateTokens {
+                controller: controller.clone(),
+                parts: vec![kir::TokenPart {
+                    count,
+                    token: kir::TokenSpec::Recipe(TokenRecipe {
+                        additional_types: vec![CardKind::Artifact],
+                        ..TokenRecipe::creature(
+                            vec![],
+                            vec!["Servo".into()],
+                            Quantity::from(1),
+                            Quantity::from(1),
+                        )
+                    }),
+                }],
+                tapped: false,
+                attacking: None,
+            });
+            program.instructions.push(kernel(
+                control::optional_or(controller, counters, tokens)?,
+                block,
+            ));
+            EventPattern::self_enters()
+        }
+        // CR 702.43a, 608.2h: measure the departed battlefield incarnation.
+        "modular" if permanent => {
+            program.targets.push(
+                TargetSpec::new(0, "artifact-creature", TargetDomain::BattlefieldPermanent)
+                    .with_filter(
+                        PermanentFilter {
+                            predicate: Some(Pred(vec![Atom::Type {
+                                kind: CardKind::Artifact,
+                            }])),
+                            ..PermanentFilter::any()
+                        }
+                        .with_types([CardKind::Creature]),
+                    ),
+            );
+            let count = Amount::CountersOn {
+                object: Ref::EventObject {
+                    role: kir::EventObjectRole::Died,
+                },
+                counter: Some(kir::CounterKind::PlusOnePlusOne),
+            };
+            program.instructions.push(kernel(
+                control::optional(
+                    PlayerExpr::you(Context::Triggered),
+                    Box::new(Node::Do(Verb::put_counters(
+                        SetExpr::target(0),
+                        kir::CounterKind::PlusOnePlusOne,
+                        count,
+                    ))),
+                )?,
                 block,
             ));
             EventPattern::Dies {

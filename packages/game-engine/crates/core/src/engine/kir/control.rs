@@ -654,6 +654,24 @@ impl Task {
         }
     }
 
+    /// CR 118.12: the next instruction, only if it follows this step not being accepted.
+    pub(in crate::engine) fn on_decline<'a>(&self, txn: &'a RulesTxn) -> Option<&'a Node> {
+        let (&index, parent) = self.path().split_last()?;
+        let Node::Seq(steps) = queries::node_at_path(txn, parent).ok()?.0 else {
+            return None;
+        };
+        let Node::If {
+            condition: Cond::Not { condition },
+            then,
+            otherwise: None,
+        } = steps.get(index as usize + 1)?
+        else {
+            return None;
+        };
+        matches!(condition.as_ref(), Cond::Decision { step, is: StepDecision::Accepted } if *step == index)
+            .then_some(then.as_ref())
+    }
+
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
     pub(in crate::engine) fn repeat_progress(&self, txn: &RulesTxn) -> Option<DecisionProgress> {
         if matches!(
