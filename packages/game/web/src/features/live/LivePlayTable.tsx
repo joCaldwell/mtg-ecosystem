@@ -4,7 +4,7 @@ import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
-import { bindingKey, completeDecision, draftValue, setDraftValue, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
+import { bindingKey, completeDecision, draftValue, setDraftValue, xCost, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
 import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, pausedLabel, putRule, sameKey, stepName, toggleStop, yieldLabel, type AbilityMute, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
@@ -1470,7 +1470,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (splitAt) return { ...words, options: [], commits: [], busy: !current };
     const form = control && formDraft && asked ? liveForm({ request: asked, labels, context: explanation, control, draft: formDraft,
       onDraft: (next) => setFormAt({ identity, draft: next }), onSend: respond, media, owner: holder, disabled: !current, inPlace: splitOn?.inPlace,
-      cost: asked.reason.reason === 'announce_x' && explanation?.source?.object ? cardAt(explanation.source.object)?.face.manaCost : null }) : null;
+      cost: asked.reason.reason === 'announce_x' ? xCost(explanation?.source, cardAt(explanation?.source?.object ?? '')?.face.manaCost) : null }) : null;
     if (!form || !control) return { ...words, options: [], commits: [], busy: !current };
     const combat = asked?.reason.reason === 'combat_damage';
     const done = !!form.answer && (!combat || (damageCheck.result?.admissible === true && !damageCheck.pending));
