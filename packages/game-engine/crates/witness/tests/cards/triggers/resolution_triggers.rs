@@ -190,29 +190,20 @@ fn delayed_and_reflexive_resolution_triggers() {
     );
 
     // CR 608.2h: an exiled permanent, token or not, pays its last controller, in one batch.
+    // Four tokens and two cards then die, and only the cards count.
     let mut g = setup(
         &[CURSE_OF_THE_SWINE, BLOOD_MONEY, RAISE_THE_ALARM],
         "any; 0H Curse of the Swine; 0H Blood Money; 0H Raise the Alarm; 2>1B Grizzly Bears; 3B Grizzly Bears; 1B Grizzly Bears*2; 0B Plains*2; 0B Island*5; 0B Swamp*7",
     );
-    exec(&mut g, "play 2 pay=7,8; settle");
     g.actual_journal = Some(Box::default());
-    exec(&mut g, "cast 0; x 3; t 3,4,T0; pay 9..=13; settle");
-    check(
-        &g,
-        "zone 3=E; zone 4=E; tok 0:Boar Token=1; tok 1=1; tok 2=0; tok 3=1",
+    exec(
+        &mut g,
+        "play 2 pay=7,8; settle; cast 0; x 3; t 3,4,T0; pay 9..=13; settle; chk zone 3=E; chk zone 4=E; chk tok 0:Boar Token=1; chk tok 1=1; chk tok 2=0; chk tok 3=1; \
+         play 1 pay=14..=20; settle; chk tok 0=2; chk tok 0:Treasure Token=2; chk tok 1=0; chk tok 3=0; chk tap T5=y; chk tap T6=y",
     );
     let created = crate::actuals::created(g.actual_journal.as_ref().unwrap());
-    assert!(
-        created
-            .iter()
-            .all(|a| a.id.occurrence.batch == created[0].id.occurrence.batch)
-    );
-    // Four tokens and two cards die; only the cards count.
-    exec(&mut g, "play 1 pay=14..=20; settle");
-    check(
-        &g,
-        "tok 0=2; tok 0:Treasure Token=2; tok 1=0; tok 3=0; tap T-1=y",
-    );
+    let batch = |i: usize| created[i].id.occurrence.batch;
+    assert_eq!([batch(3), batch(4)], [batch(2); 2]);
 
     // Each exiled permanent's last controller draws; its owner and an unpicked opponent do not.
     let mut g = setup(
@@ -221,11 +212,7 @@ fn delayed_and_reflexive_resolution_triggers() {
     );
     exec(
         &mut g,
-        "play 0 pay=1..=4 prio; to_choice; t 5|6|-; recover; settle",
-    );
-    check(
-        &g,
-        "zone 5=E; zone 6=E; zone 7=B; hand 0=0; hand 1=1; hand 2=1; hand 3=0",
+        "play 0 pay=1..=4 prio; to_choice; t 5|6|-; recover; settle; chk zone 5=E; chk zone 6=E; chk zone 7=B; chk hand 0=0; chk hand 1=1; chk hand 2=1; chk hand 3=0",
     );
 
     // Only actual graveyard arrivals pay out, to the last controller.
