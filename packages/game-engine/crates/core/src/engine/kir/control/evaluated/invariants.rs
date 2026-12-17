@@ -905,6 +905,18 @@ fn validate_saved_step_results(
             }
             continue;
         }
+        // CR 608.2d, 101.4: the members who said yes, once each, in APNAP order.
+        if node.projects_players() {
+            let mut seats = txn.apnap_seats();
+            if !result.events.is_empty()
+                || !result.objects.is_empty()
+                || result.amount.is_some()
+                || !result.players.iter().all(|p| seats.any(|seat| seat == *p))
+            {
+                return Err("invalid accepted players".into());
+            }
+            continue;
+        }
         let signature = node
             .verb()
             .and_then(kir::producer_signature)
