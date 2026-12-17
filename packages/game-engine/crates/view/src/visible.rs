@@ -463,6 +463,7 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
+    /// CR 702.16a: non-color protection abilities on face-up battlefield objects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protection_qualities: Vec<mtg_contracts::kir::Pred>,
     /// CR 613.1f, 707.2: net keyword changes on a battlefield permanent.

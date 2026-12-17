@@ -330,10 +330,17 @@ impl Pred {
         let mut words = vec![];
         let mut atoms = self.0.as_slice();
         if let [Atom::Type { kind }, rest @ ..] = atoms {
-            words.push(match kind {
-                CardKind::Sorcery => "sorceries".into(),
-                _ => format!("{kind:?}s").to_lowercase(),
-            });
+            let noun = match kind {
+                CardKind::Land => "lands",
+                CardKind::Creature => "creatures",
+                CardKind::Instant => "instants",
+                CardKind::Sorcery => "sorceries",
+                CardKind::Enchantment => "enchantments",
+                CardKind::Artifact => "artifacts",
+                CardKind::Planeswalker => "planeswalkers",
+                CardKind::Kindred => "kindreds",
+            };
+            words.push(noun.to_owned());
             atoms = rest;
         }
         for atom in atoms.iter().rev() {

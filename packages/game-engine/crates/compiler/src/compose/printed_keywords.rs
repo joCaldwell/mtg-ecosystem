@@ -9,7 +9,7 @@
 //! | no parameter | its name | "Flying", "Prowess", "Myriad" |
 //! | a printed number | name and number | "Bushido 1", "Crew 2" |
 //! | landwalk for one land subtype (CR 702.14a) | "[subtype]walk" | "Mountainwalk" |
-//! | protection from fixed qualities (CR 702.16a) | "protection from [color]" | "Protection from black and from red" |
+//! | protection from fixed qualities (CR 702.16a) | "protection from [quality]" | "Protection from black and from red" |
 //! | protection from each color (CR 702.16a, 105.1) | "protection from each color" | "Flying, protection from each color" |
 //! | a mana cost (CR 702.29a, 702.30a, 702.84a, 702.141a) | name and cost | "Cycling {2}", "Echo {1}{G}" |
 //! | ward with one life or discard cost (CR 702.21a, 118.1) | "Ward—[cost]." | "Ward—Pay 3 life.", "Ward—Discard a card." |
@@ -96,6 +96,12 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
         spells(text, &phrases)
     };
     if !spelled {
+        if keywords.iter().any(|k| k.keyword == "protection") {
+            return Err(unsupported(
+                "compose.printed_keywords",
+                "keyword:protection:printed_quality",
+            ));
+        }
         return Err(unsupported(
             "compose.printed_keywords",
             "printed keyword line differs from its keywords",

@@ -46,6 +46,11 @@ pub(super) fn unproved_form(keyword: &ast::KeywordInstance) -> Option<String> {
         .as_deref()
         .is_some_and(|cost| cost.iter().any(|part| !matches!(part, ast::Cost::Mana(_))));
     match keyword.keyword.as_str() {
+        "protection" => keyword.from.as_deref().and_then(|from| {
+            protection(from)
+                .err()
+                .map(|why| format!("keyword:protection:{why}"))
+        }),
         "flashback" if nonmana => Some("keyword:flashback:compound-graveyard-cast-payment".into()),
         "madness" if nonmana => Some("keyword:madness:nonmana-cost".into()),
         "miracle" if nonmana => Some("keyword:miracle:nonmana-cost".into()),
@@ -2223,7 +2228,7 @@ fn consume_separator(tokens: &[LineToken]) -> Option<&[LineToken]> {
     }
 }
 
-/// Consume one two-color protection separator matching `parseProtectionScopes`
+/// Consume one repeated protection separator matching `parseProtectionScopes`
 /// (`packages/oracle-parser/src/parser/keywords.ts:248-252`): `, from`,
 /// `, and from`, or `and from`.
 fn consume_protection_separator(tokens: &[LineToken]) -> Option<&[LineToken]> {

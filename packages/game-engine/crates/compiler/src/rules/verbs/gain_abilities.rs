@@ -37,6 +37,9 @@ fn bare_keyword<'a>(
             return Err(operand("granted_ability", variant(grant)));
         }
     };
+    if grant.protection_attachment_exception.is_some() {
+        return Err(operand("granted_protection", "attachment-exception"));
+    }
     let ast::GainedAbilityKeyword {
         keyword,
         protection_attachment_exception: None,
