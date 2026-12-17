@@ -16,6 +16,7 @@ const HERD_HEIRLOOM: &str = record!("78b6dd40-c182-4037-a4d3-9fd012b2c584");
 const LIGHTNING_VOLLEY: &str = record!("93b6083b-f49a-4641-b76f-8ccbec22f91d");
 const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 const EXALTED_ANGEL: &str = record!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2");
+const WANDERING_FUMAROLE: &str = record!("741c51f1-cfbe-4c29-ac8f-ca6bcd2652f9");
 
 /// Identify the first quoted ability granted by a static on this card.
 pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
@@ -263,4 +264,18 @@ fn granted_equip_crew_and_resolved_effect_grants() {
         "t 5; req; recover; settle_stack; chk zone 5=G0; chk life 1=39; to_main 1; recover",
     );
     assert!(g.granted_activated_abilities(second).is_empty());
+
+    // CR 613.4d: Wandering Fumarole's own switch, then a second that cancels it.
+    let mut g = setup(
+        &[WANDERING_FUMAROLE],
+        "0B Wandering Fumarole; 0B Island*2; 0B Mountain*2",
+    );
+    exec(&mut g, "act 0; pay 1..=4; settle; chk pt 0=1/4");
+    for want in ["pt 0=4/1", "pt 0=1/4"] {
+        let land = g.obj(0);
+        let grant = g.granted_activated_abilities(land)[0].clone();
+        Driver::action(&mut g, act_grant(land, grant));
+        exec(&mut g, "settle; recover");
+        check(&g, want);
+    }
 }
