@@ -159,6 +159,7 @@ impl BoundReads {
         &self,
         txn: &RulesTxn,
         viewer: PlayerId,
+        entry: &StackInstance,
     ) -> Option<VisibleBound<O>> {
         let objects: Vec<_> = self
             .objects
@@ -173,6 +174,15 @@ impl BoundReads {
             })
             .collect();
         let amount = self.amount.as_ref().and_then(|read| read.project(viewer));
-        (!objects.is_empty() || amount.is_some()).then_some(VisibleBound { objects, amount })
+        // CR 601.2h: a trigger's objects are its event's, not a payment.
+        let action = (!objects.is_empty() && !entry.chosen_payment.is_empty())
+            .then(|| txn.paid_object_cost(entry).ok().flatten())
+            .flatten()
+            .map(|cost| cost.action.into());
+        (!objects.is_empty() || amount.is_some()).then_some(VisibleBound {
+            objects,
+            amount,
+            action,
+        })
     }
 }

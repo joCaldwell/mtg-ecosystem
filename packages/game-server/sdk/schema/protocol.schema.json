@@ -44788,6 +44788,13 @@
           "ability": {
             "$ref": "#/definitions/ActivatedAbilityIdentity"
           },
+          "creator_oracle_id": {
+            "description": "The printed card that names the printing of the token `source_name`\nnames, as `VisibleToken::creator_oracle_id` does; kept once the token\nhas left.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "handle": {
             "type": "string"
           },
@@ -44862,6 +44869,17 @@
       "VisibleBound": {
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/CostChoiceAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent for objects an event or a target bound, and\nwhen this viewer sees none of them."
+          },
           "amount": {
             "anyOf": [
               {
@@ -47378,6 +47396,13 @@
         "properties": {
           "ability": {
             "$ref": "#/definitions/VisibleTriggerAbility"
+          },
+          "creator_oracle_id": {
+            "description": "The printed card that names the printing of the token `source_name`\nnames, as `VisibleToken::creator_oracle_id` does; kept once the token\nhas left.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "handle": {
             "type": "string"
@@ -67320,6 +67345,13 @@
           "ability": {
             "$ref": "#/definitions/ActivatedAbilityIdentity"
           },
+          "creator_oracle_id": {
+            "description": "The printed card that names the printing of the token `source_name`\nnames, as `VisibleToken::creator_oracle_id` does; kept once the token\nhas left.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "handle": {
             "type": "string"
           },
@@ -67534,6 +67566,17 @@
       "VisibleBound": {
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/CostChoiceAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent for objects an event or a target bound, and\nwhen this viewer sees none of them."
+          },
           "amount": {
             "anyOf": [
               {
@@ -70846,6 +70889,13 @@
         "properties": {
           "ability": {
             "$ref": "#/definitions/VisibleTriggerAbility"
+          },
+          "creator_oracle_id": {
+            "description": "The printed card that names the printing of the token `source_name`\nnames, as `VisibleToken::creator_oracle_id` does; kept once the token\nhas left.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "handle": {
             "type": "string"

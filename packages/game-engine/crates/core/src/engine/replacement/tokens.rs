@@ -13,9 +13,12 @@ use mtg_contracts::kir::{Atom, TokenAugmentCount, TokenChange};
 
 /// One settled creation row: the proposal it replaces, or `None` for a row a
 /// replacement added, with the event to apply and its lineage.
+/// `replaced_by`: the values whose replacement recipe the row now has
+/// (CR 614.6), if any.
 pub(in crate::engine) struct TokenRow {
     pub(in crate::engine) proposal: Option<usize>,
     pub(in crate::engine) event: ProposedEvent,
+    pub(in crate::engine) replaced_by: Option<copiable_identity::ValuesKey>,
     pub(in crate::engine) application: QuantityApplication,
 }
 
@@ -35,6 +38,7 @@ struct Row {
     count: Quantity,
     tapped: bool,
     attacking: Option<EntryAttack>,
+    replaced_by: Option<copiable_identity::ValuesKey>,
 }
 
 fn live_token_rules(txn: &RulesTxn) -> Result<Vec<TokenRule<'_>>, String> {
@@ -158,6 +162,7 @@ pub(in crate::engine) fn token_quantities(
             original,
             tapped: *tapped,
             attacking: *attacking,
+            replaced_by: None,
         });
     }
     let rules = live_token_rules(txn)?;
@@ -174,6 +179,7 @@ pub(in crate::engine) fn token_quantities(
             let count = row.count.to_u32().ok_or("token quantity out of range")?;
             Ok(TokenRow {
                 proposal: row.proposal,
+                replaced_by: row.replaced_by,
                 application: QuantityApplication {
                     holder: None,
                     player: None,
@@ -272,10 +278,12 @@ fn settle_creator(
                 }
             }
             TokenChange::Substitute { recipe } => {
+                let replaced_by = Some(txn.values_key(chosen.key.source)?);
                 for &index in &matching {
                     rows[index].spec = TokenCreationSpec::Recipe {
                         token: recipe.clone(),
                     };
+                    rows[index].replaced_by = replaced_by;
                 }
             }
             TokenChange::Augment { recipe, count } => {
@@ -304,6 +312,7 @@ fn settle_creator(
                     count,
                     tapped: false,
                     attacking: None,
+                    replaced_by: Some(txn.values_key(chosen.key.source)?),
                 });
             }
         }

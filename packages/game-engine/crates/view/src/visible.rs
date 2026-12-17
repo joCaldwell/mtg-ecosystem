@@ -133,6 +133,11 @@ pub struct VisibleAbility<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     /// none (CR 708.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_name: Option<String>,
+    /// The printed card that names the printing of the token `source_name`
+    /// names, as `VisibleToken::creator_oracle_id` does; kept once the token
+    /// has left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_oracle_id: Option<String>,
     pub ability: ActivatedAbilityIdentity<O, E>,
     /// CR 113.7a: the line the ability was activated from, as it was then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,6 +153,7 @@ impl<H, O, E> VisibleAbility<H, O, E> {
             source: self.source.convert(),
             oracle_id: self.oracle_id,
             source_name: self.source_name,
+            creator_oracle_id: self.creator_oracle_id,
             ability: self
                 .ability
                 .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
@@ -239,6 +245,11 @@ pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle, E = EffectHandle>
     /// none (CR 708.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_name: Option<String>,
+    /// The printed card that names the printing of the token `source_name`
+    /// names, as `VisibleToken::creator_oracle_id` does; kept once the token
+    /// has left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_oracle_id: Option<String>,
     pub ability: VisibleTriggerAbility<O, E>,
     /// CR 113.7a: the line the ability triggered from, as it was then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,6 +265,7 @@ impl<H, O, E> VisibleTriggered<H, O, E> {
             source: self.source.map(VisibleTarget::convert),
             oracle_id: self.oracle_id,
             source_name: self.source_name,
+            creator_oracle_id: self.creator_oracle_id,
             ability: self
                 .ability
                 .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
@@ -773,6 +785,11 @@ pub struct VisibleCostChange<O = ObjectHandle> {
 pub struct VisibleBound<O = ObjectHandle> {
     pub objects: Vec<VisibleTarget<O>>,
     pub amount: Option<Quantity>,
+    /// How the chosen object in `objects` was paid (CR 601.2h): discarded,
+    /// exiled, tapped. Absent for objects an event or a target bound, and
+    /// when this viewer sees none of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<CostChoiceAction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -855,6 +872,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             bound: self.bound.map(|bound| VisibleBound {
                 objects: bound.objects.into_iter().map(|t| t.convert()).collect(),
                 amount: bound.amount,
+                action: bound.action,
             }),
             cost_changes: self
                 .cost_changes
