@@ -56,6 +56,7 @@ try {
   assert.equal((await state()).cards.find(item => !/Basic/.test(item.type_line)).copy_limit, 1, 'A nonbasic is singleton');
 
   const { context, page, watch } = await open(1440);
+  assert.match(await row(page, name).innerText(), /^Mountain\s*×5\b/);
   await row(page, name).click(); await settle(page, watch);
   const { input, up, down } = controls(page), writes = watchWrites(page);
   assert.equal(await input.inputValue(), '5');

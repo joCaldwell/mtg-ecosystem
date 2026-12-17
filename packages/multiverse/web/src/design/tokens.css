@@ -246,8 +246,6 @@
      (GroupHeader: its 1.17em line, bottom padding, rule and margin). */
   --group-cont-h: calc(var(--text-md) * 1.17 * var(--leading) + var(--s-2) + 1px + var(--s-1));
   --mana-list-size: 16px;
-  /* The deck list's quantity column: room for two digits. */
-  --qty-w: 2ch;
   /* Touch: the smallest thing a finger is asked to hit (DESIGN.md, narrow screens). */
   --tap: 44px;
   /* The dropdown chevron (ui/Chevron), and the gap from it to its trigger's edge. */

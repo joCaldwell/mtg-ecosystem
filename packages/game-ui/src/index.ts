@@ -36,7 +36,7 @@ export { TableAction, TableActionFind, TableActionGroup, TableActionHeading, Tab
 export { CountPrompt } from './CountPrompt.tsx';
 export { HotkeySheet } from './HotkeySheet.tsx';
 export { TableKeep, TableMulligan, TableSetAside, TableSetAsideMark } from './TableOpening.tsx';
-export { FloatPanel, placeFloat, float, type FloatSource, type FloatSide } from './FloatPanel.tsx';
+export { FloatPanel, float } from './FloatPanel.tsx';
 export { TableMenu, useTableMenu } from './TableMenu.tsx';
 export type { TableMenuItem } from './TableMenu.tsx';
 export { useDismiss } from './play-dismiss.ts';
