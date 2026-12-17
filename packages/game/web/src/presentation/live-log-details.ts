@@ -132,7 +132,7 @@ function combatDamage(round: Under, kids: readonly LogEntry[], { cursor, before,
 /** A stack object's "resolved" line over what it caused. */
 function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }: Span, step: LogStepViews): LogEntry {
   const { events, view } = step, departed = events[to!] as Extract<VisibleTableEvent, { kind: 'departed' }>, { row, before } = open;
-  const caused = kids.reduce(alike, []).reduce(gathered, []);
+  const caused = kids.filter((e, i) => !shownBy(e, kids[i + 1])).reduce(alike, []).reduce(gathered, []);
   // A permanent entering is the change (CR 608.3).
   if (!caused.length && departed.outcome.result === 'resolved' && departed.destination?.zone !== 'battlefield' && open.silent && quiet(events.slice(from + 1, to!))
     && unchanged(before, view, [departed.handle, row?.spell, departed.successor])) return { ...line, digest: ['no visible change'] };
@@ -150,6 +150,10 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   const digest = outcome(caused, line.player, view);
   return { ...line, details: trimmed, digest: digest.length ? digest : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
 }
+/** A yes that the same player's own act right after it already shows ("Created
+ * Treasure"). A decline always reads, as does a yes whose act comes after other players' answers. */
+const shownBy = ({ did, player }: LogEntry, next: LogEntry | undefined) => did?.what === 'accepted' && next?.player === player && typeof next.parts[0] === 'string'
+  && !!next.did && !['accepted', 'declined', 'returned', 'exiled'].includes(next.did.what);
 const idOf = (p: LogPart) => (typeof p !== 'object' ? null : 'object' in p ? p.object.oracle_id ?? null : 'oracle_id' in p ? p.oracle_id : null);
 
 /** A stack row's targets in order with their shares of a divided amount
@@ -238,7 +242,7 @@ function hitPhrases(hits: NonNullable<Did['hits']>, view: View, unit: ' damage' 
 }
 
 const LEADS = new Set<Did['what']>(['died', 'graveyard', 'exiled', 'returned', 'library', 'battlefield', 'command', 'left', 'countered', 'sacrificed']);
-const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted']);
+const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted', 'accepted', 'declined']);
 /** What a resolution came to: where cards went first, then the rest in rules order. */
 function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[] {
   const groups = new Map<string, LogEntry[]>();
@@ -254,9 +258,12 @@ function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[]
   const acted = new Set(caused.flatMap((e) => (e.did?.what === 'keyword' ? e.did.cards!.flatMap((c) => (seen(c) ? [c.handle] : [])) : [])));
   const dead = caused.flatMap((e) => (e.did?.what === 'died' ? e.did.cards! : [])), struck = [...hurt].flatMap((to) => (typeof to === 'number' ? [] : [to]));
   const fatal = struck.length === hurt.size && struck.length <= dead.length && struck.every((o) => dead.some((d) => sameCard(d, o)));
+  // What a yes led to says it; only answers alone read in full.
+  const only = caused.every((e) => e.did?.what === 'accepted' || e.did?.what === 'declined');
   const out: Phrase[] = [];
   for (const group of ordered) {
     const did = group[0]!.did;
+    if (did?.what === 'accepted' && !only) continue;
     if ((did?.what === 'damage' && fatal) || (did?.what === 'counters' && group.every((e) => e.did!.cards?.every((c) => seen(c) && acted.has(c.handle))))) continue;
     const kept = did?.what === 'life' ? group.filter((e) => !(leads && e.player !== by) && !(did.n! < 0 && hurt.has(e.player))) : group;
     if (kept.length) out.push(...(did?.what === 'damage' ? hitPhrases(hits, view, ' damage') : [phrase(kept, by, view, !out.length)]));
@@ -270,15 +277,15 @@ function phrase(group: readonly LogEntry[], by: number, view: View, first: boole
   const own = (): Phrase => (typeof parts[0] === 'string' ? [`${who(player)}${lower(parts[0])}`, ...parts.slice(1)] : parts);
   if (!did) return own();
   const cards = group.flatMap((e) => e.did!.cards ?? []), n = group.reduce((sum, e) => sum + (e.did!.n ?? e.did!.cards?.length ?? 0), 0);
-  /** An act by its players: "Seat 2 drew 2 cards", "3 players drew 7 cards". */
-  const acted = (words: (n: number) => Phrase, uneven: string): Phrase => {
+  /** An act by its players: "Seat 2 drew 2 cards", "3 players drew 7 cards each". */
+  const acted = (words: (n: number, each: string) => Phrase, uneven: string): Phrase => {
     const each = new Map<number, number>();
     for (const e of group) each.set(e.player, (each.get(e.player) ?? 0) + Math.abs(e.did!.n ?? e.did!.cards?.length ?? 1));
-    if (each.size === 1) return [who(player), ...words([...each.values()][0]!)];
-    return [`${each.size} players `, ...(new Set(each.values()).size === 1 ? words([...each.values()][0]!) : [uneven])];
+    if (each.size === 1) return [who(player), ...words([...each.values()][0]!, '')];
+    return [`${each.size} players `, ...(new Set(each.values()).size === 1 ? words([...each.values()][0]!, ' each') : [uneven])];
   };
   const some = (kind: string): LogPart => (cards.length === 1 && n === 1 ? cardPart(cards[0]!) : plural(n, kind));
-  const card = (kind: string) => (count: number): LogPart => (count === 1 && cards.length === 1 ? cardPart(cards[0]!) : plural(count, kind));
+  const card = (kind: string, count: number, each: string): LogPart => (count === 1 && cards.length === 1 && !each ? cardPart(cards[0]!) : `${plural(count, kind)}${each}`);
   switch (did.what) {
     case 'exiled': return ['exiled ', some(noun(cards, 'card'))];
     case 'returned': return ['returned ', some(noun(cards, 'card')), ' to hand'];
@@ -287,13 +294,15 @@ function phrase(group: readonly LogEntry[], by: number, view: View, first: boole
     case 'countered': return ['countered ', cards.length === 1 ? cardPart(cards[0]!) : group.length === 1 ? 'an ability' : plural(group.length, 'spell')];
     case 'copied': return cards.length === 1 ? own() : [plural(cards.length, noun(cards, 'permanent')), ' became copies'];
     case 'created': return [`${first ? 'created ' : ''}${plural(n, 'token')}`];
-    case 'life': return acted((x) => [`${did.n! > 0 ? 'gained' : 'lost'} ${x} life`], did.n! > 0 ? 'gained life' : 'lost life');
-    case 'drew': return acted((x) => [`drew ${x === 1 ? 'a card' : `${x} cards`}`], 'drew cards');
-    case 'discarded': return acted((x) => ['discarded ', card('card')(x)], 'discarded cards');
-    case 'sacrificed': return acted((x) => ['sacrificed ', card(noun(cards, 'permanent'))(x)], 'sacrificed permanents');
-    case 'milled': return acted((x) => [`milled ${plural(x, 'card')}`], 'milled cards');
-    case 'binned': return acted((x) => ['put ', card('card')(x), ' into the graveyard'], 'put cards into the graveyard');
-    case 'hand': return acted((x) => ['put ', x === 1 && !cards.length ? 'a card' : card('card')(x), ' into hand'], 'put cards into hand');
+    case 'life': return acted((x, each) => [`${did.n! > 0 ? 'gained' : 'lost'} ${x} life${each}`], did.n! > 0 ? 'gained life' : 'lost life');
+    case 'drew': return acted((x, each) => [`drew ${x === 1 ? 'a card' : `${x} cards`}${each}`], 'drew cards');
+    case 'discarded': return acted((x, each) => ['discarded ', card('card', x, each)], 'discarded cards');
+    case 'sacrificed': return acted((x, each) => ['sacrificed ', card(noun(cards, 'permanent'), x, each)], 'sacrificed permanents');
+    case 'milled': return acted((x, each) => [`milled ${plural(x, 'card')}${each}`], 'milled cards');
+    case 'binned': return acted((x, each) => ['put ', card('card', x, each), ' into the graveyard'], 'put cards into the graveyard');
+    case 'hand': return acted((x, each) => ['put ', x === 1 && !cards.length ? `a card${each}` : card('card', x, each), ' into hand'], 'put cards into hand');
+    case 'accepted': return acted(() => ['said yes'], 'said yes');
+    case 'declined': return acted(() => ['declined'], 'declined');
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
     case 'keyword': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;
     case 'revealed': case 'piles': return did.phrase ? [who(player), ...did.phrase] : own();
