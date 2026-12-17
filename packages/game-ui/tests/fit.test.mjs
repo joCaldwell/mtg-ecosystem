@@ -41,3 +41,9 @@ test("a menu opened from the decision bar stays put", async () => {
   const button = { left: 300, right: 380, top: 570, bottom: 600 };
   assert.deepEqual(placeFloat(button, size, view, "above", bar), placeFloat(button, size, view, "above"));
 });
+
+test("a crowded front row shrinks its cards before it wraps", () => {
+  // Rise of the Dark Realms' 19 piles at 1024 with a drawer open.
+  const rows = [[lane(19)], [lane(5)], [lane(4)]];
+  assert.ok(!fitCards({ width: 1024 - 308, handWidth: 1024, height: 668, hand: 7, opening: false, rows }).wraps.some(Boolean));
+});
