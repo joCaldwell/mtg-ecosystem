@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { PlayIcon } from './PlayIcon.tsx';
 import { TableKeys } from './TableBar.tsx';
+import { spokenMana } from './play-model.ts';
 import { takesPrimaryKey, type SpaceOptions } from './prompt-key.ts';
 import { useTableVoid } from './TableVoid.tsx';
 import { useBarFlow } from './bar-flow.ts';
@@ -142,15 +143,16 @@ export function TableChoiceRow({ label, pressed, locked, count, cost, disabled, 
   onToggle?: (() => void) | undefined;
   children: ReactNode;
 }) {
+  const spoken = spokenMana(label);
   // A step held back stays focusable (aria-disabled), so focus never drops to the page.
   const step = (allowed: boolean, by: 1 | -1) => ({ 'aria-disabled': disabled || !allowed || undefined,
     onClick: () => { if (!disabled && allowed && count) count.onChange(count.value + by); } });
   const body = <><span className={styles.choiceText}>{children}</span>{cost && <span className={styles.choiceCost}>{cost}</span>}</>;
-  if (count) return <span className={styles.choice} role="group" aria-label={label} data-pressed={count.value > 0 || undefined}>
+  if (count) return <span className={styles.choice} role="group" aria-label={spoken} data-pressed={count.value > 0 || undefined}>
     <span className={styles.choiceCount}>
-      <button type="button" aria-label={`Fewer: ${label}`} {...step(count.down, -1)}>−</button>
-      <output aria-label={label}>{count.value}</output>
-      <button type="button" aria-label={`More: ${label}`} {...step(count.up, 1)}>+</button>
+      <button type="button" aria-label={`Fewer: ${spoken}`} {...step(count.down, -1)}>−</button>
+      <output aria-label={spoken}>{count.value}</output>
+      <button type="button" aria-label={`More: ${spoken}`} {...step(count.up, 1)}>+</button>
     </span>{body}
   </span>;
   return <button type="button" className={styles.choice} aria-pressed={locked || !!pressed} disabled={disabled || locked} data-locked={locked || undefined}
@@ -289,7 +291,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       <div className={styles.zl} data-zone="l">
         {shown(name) && <span className={styles.name}>{name}</span>}
         {shown(progress) && <span className={styles.progress} role="status" aria-live="polite">{progress}</span>}
-        <span className={styles.prompt} data-alert={alert ? '' : undefined} title={alert ?? promptTitle ?? undefined}
+        <span className={styles.prompt} data-alert={alert ? '' : undefined} title={alert ?? (promptTitle ? spokenMana(promptTitle) : undefined)}
           role={alert ? 'alert' : undefined}>{alert ?? prompt}</span>
         {shown(note) && <span className={styles.about} data-about="">{note}</span>}
       </div>

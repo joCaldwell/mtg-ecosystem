@@ -802,7 +802,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           layoutKey={seats.map(({ seat }, i) => `${seat.id}:${seat.active ? 1 : 0}:${fit?.seatWidths[i] ?? ''}`).join()} />}
         {opening ? <div className={styles.opening}>
           {hand}
-          {prompt && <div className={styles.openingPrompt}><TableVoid>{prompt}</TableVoid></div>}
+          {prompt && <div className={styles.openingPrompt} data-play-opening-prompt=""><TableVoid>{prompt}</TableVoid></div>}
         </div> : <>
           <Battlefield seat={board}>
             {joinRows([front, ...rest], fit?.rows ?? (settings.rows === 2 ? 2 : 3))

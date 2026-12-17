@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { FloatPanel, float } from './FloatPanel.tsx';
 import { useDismiss } from './play-dismiss.ts';
 import { PlayManaText } from './PlayMana.tsx';
-import type { PlayMenuItem } from './play-model.ts';
+import { spokenMana, type PlayMenuItem } from './play-model.ts';
 
 const ITEM = ':scope > li > [role="menuitem"]:not(:disabled), :scope > li > [data-menu-input] input';
 
@@ -113,7 +113,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
         }
         return <li key={item.id}>{rule}
           <button type="button" role="menuitem" tabIndex={-1} disabled={item.disabled} data-tone={item.tone} data-item={item.id}
-            className={float.row} title={item.title} aria-haspopup={sub ? 'menu' : undefined}
+            className={float.row} title={item.title && spokenMana(item.title)} aria-haspopup={sub ? 'menu' : undefined}
             onClick={(e) => {
               if (sub) { open(item.id); return; }
               if (item.input) { setEntry(item.id); return; }
