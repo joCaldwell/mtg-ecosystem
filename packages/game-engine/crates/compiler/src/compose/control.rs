@@ -76,6 +76,7 @@ enum Kind<'e> {
         path: String,
         condition: &'e ast::Condition,
         unless: bool,
+        otherwise: Option<ast::SentenceOtherwiseOn>,
     },
     /// The exact preceding typed payment and its printed reference paths.
     Pays {
@@ -96,7 +97,7 @@ enum Kind<'e> {
         /// CR 608.2c-d: the controller may choose the alternative.
         choice: bool,
     },
-    /// One branch of an [`Kind::Instead`] that prints several steps.
+    /// Keep one printed branch together, including its own control.
     Branch,
 }
 
@@ -238,7 +239,10 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
 /// sentences are read where the static's account certified them.
 pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Peeled<'e>, Failure> {
     let (effects, repeat) = repeat_tail(effects, root)?;
-    if crate::rules::reveal::top_card_pair(effects) || crate::rules::reveal::until_asks(effects) {
+    if repeat.is_some() && effects.iter().any(|s| s.otherwise.is_some()) {
+        return reject("repeat:sentence_shape");
+    }
+    if crate::rules::reveal::until_asks(effects) {
         direct_sentences(effects)?;
         return Ok(Peeled {
             sentences: crate::references::copied_sentences(effects, effects.to_vec()),
@@ -300,12 +304,12 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
             condition_kind,
             condition_position,
             steps: sentence_steps,
-            otherwise: None,
+            otherwise,
             bindings,
             after_conditional: None,
         } = sentence
         else {
-            return reject("sentence_shape");
+            return reject("afterConditional");
         };
         let mut steps = Vec::with_capacity(sentence_steps.len());
         let peeled_wraps = wraps.len();
@@ -318,6 +322,42 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                 &mut wraps,
                 &prefixes,
             )?;
+        }
+        if let Some(other) = otherwise {
+            if other.on == ast::SentenceOtherwiseOn::ConditionTrue {
+                return reject("otherwise:condition-true");
+            }
+            if voted
+                || payment.is_some()
+                || condition.is_none()
+                || *condition_kind != Some(ast::SentenceConditionKind::If)
+                || steps.is_empty()
+                || other.steps.is_empty()
+            {
+                return reject("otherwise:sentence_shape");
+            }
+            let split = steps.len();
+            for (j, step) in other.steps.iter().enumerate() {
+                peel_step(
+                    step,
+                    &format!("{root}/effects/{index}/otherwise/steps/{j}"),
+                    core_index,
+                    &mut steps,
+                    &mut wraps,
+                    &prefixes,
+                )?;
+            }
+            // CR 608.2c: keep both printed lists intact even if one step
+            // produces several instructions. A may belongs inside its list.
+            for (start, end) in [(0, split), (split, steps.len())] {
+                wraps.push(Wrap {
+                    sentence: core_index,
+                    start,
+                    end,
+                    depth: 0,
+                    kind: Kind::Branch,
+                });
+            }
         }
         // CR 608.2c-d: "you may choose a <value>. If you do, [step]": the
         // reader is the choice's own body, so it joins the choice's core
@@ -429,6 +469,7 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                     path,
                     condition,
                     unless,
+                    otherwise: otherwise.as_deref().map(|other| other.on),
                 },
             };
             if steps.is_empty() {
@@ -802,6 +843,7 @@ fn peel_step<'e>(
                         path: format!("{path}/instruction/condition"),
                         condition,
                         unless: false,
+                        otherwise: None,
                     },
                 });
             }
@@ -2796,6 +2838,12 @@ pub(super) fn optional_or(
     if !kir::records_decision(&chosen) {
         return reject("instead_choice_selection");
     }
+    Ok(on_decline(chosen, fallback))
+}
+
+/// CR 118.12: read the actual choice in its own sequence, where the
+/// decision exists even when the action was impossible.
+fn on_decline(chosen: Node, fallback: Node) -> Node {
     let declined = Node::If {
         condition: Cond::Not {
             condition: Box::new(Cond::Decision {
@@ -2806,7 +2854,7 @@ pub(super) fn optional_or(
         then: Box::new(fallback),
         otherwise: None,
     };
-    Ok(Node::Seq(vec![chosen, declined]))
+    Node::Seq(vec![chosen, declined])
 }
 
 /// CR 608.2h, 605.3a: measure the event object's controller once,

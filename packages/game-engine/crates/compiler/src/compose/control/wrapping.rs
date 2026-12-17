@@ -225,6 +225,7 @@ impl Site<'_> {
                 path,
                 condition,
                 unless,
+                otherwise,
             } => {
                 // CR 608.2b-c: "if it's ... attach ... to it" reads
                 // the same announced permanent the action would affect.
@@ -250,6 +251,45 @@ impl Site<'_> {
                 {
                     return reject("condition:target_branch_scope");
                 }
+                let (then, otherwise) = match otherwise {
+                    None => (node, None),
+                    Some(on) => {
+                        let base = path.strip_suffix("/condition").expect("sentence condition");
+                        let refs = self.resolution.block_refs(self.index)?;
+                        for branch in ["steps", "otherwise/steps"] {
+                            let prefix = format!("{base}/{branch}/");
+                            if names_result_of(refs, &prefix, |at| !at.starts_with(&prefix)) {
+                                return reject("otherwise:branch_read");
+                            }
+                        }
+                        let Node::Seq(nodes) = *node else {
+                            return reject("otherwise:instructions");
+                        };
+                        let Ok([first, fallback]) = <[Node; 2]>::try_from(nodes) else {
+                            return reject("otherwise:instructions");
+                        };
+                        let first = match on {
+                            ast::SentenceOtherwiseOn::ConditionFalse => first,
+                            ast::SentenceOtherwiseOn::ConditionTrue => {
+                                return reject("otherwise:condition-true");
+                            }
+                            ast::SentenceOtherwiseOn::ActionNotPerformed => {
+                                // C false never offers the action. C true reads its
+                                // decision locally, before leaving the branch.
+                                if !matches!(first, Node::Optional { .. })
+                                    || !kir::records_decision(&first)
+                                    || [&first, &fallback].iter().any(|n| {
+                                        kir::step_reads(n).is_none_or(|reads| !reads.is_empty())
+                                    })
+                                {
+                                    return reject("otherwise:action_decision");
+                                }
+                                on_decline(first, fallback.clone())
+                            }
+                        };
+                        (Box::new(first), Some(Box::new(fallback)))
+                    }
+                };
                 Node::If {
                     condition: if *unless {
                         Cond::Not {
@@ -258,8 +298,8 @@ impl Site<'_> {
                     } else {
                         condition
                     },
-                    then: node,
-                    otherwise: None,
+                    then,
+                    otherwise,
                 }
             }
         })
