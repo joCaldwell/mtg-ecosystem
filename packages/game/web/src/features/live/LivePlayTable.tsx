@@ -1588,7 +1588,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
       layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
-      name={!row.progress && !barAlert && row.prompt && saysName(row.prompt, row.name) ? null : row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
+      name={!row.progress && !barAlert && row.prompt && saysName(row.prompt, row.name) ? null : row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress && asked?.shape.shape === 'pick' && asked.shape.rules.some(rule => rule.rule === 'weight_at_least')
+        ? <span className={styles.weight}>{row.progress}</span> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
       alert={barAlert} options={rowOptions} note={row.note && <PlayManaText text={row.note} />} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}

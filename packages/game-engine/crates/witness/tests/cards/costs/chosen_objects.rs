@@ -219,7 +219,7 @@ fn announced_x_counts_chosen_object_costs() {
         ],
         "0B Chatterfang, Squirrel General; 0H Rapacious Dragon; 0B Mountain*5; 0B Swamp; 1B Grizzly Bears; libs Island*6",
         "play 1 pay=2..=6 check; act 0; x 2; t 8; pay 7; req",
-        "reason=0:SacrificeCost; prompt 0=Sacrifice 2 permanents",
+        "reason=0:SacrificeCost; prompt 0=Sacrifice 2 Squirrel permanents",
     );
     // Eliminate the Competition: an additional cost; X=2 sacrifices both own Bears, destroys two.
     let mut g = setup(

@@ -1,3 +1,6 @@
+/* Keep the first word and buttons still when a total gains a digit. */
+.weight { display: inline-block; min-inline-size: 14ch; text-align: start; }
+
 /* A card an option names, beside its name in a compact form. */
 .thumb {
   inline-size: 2.5rem;

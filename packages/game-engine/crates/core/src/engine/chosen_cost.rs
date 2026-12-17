@@ -846,34 +846,32 @@ fn chosen_cost_step(
         return reverse_unpayable_choice(txn, cast, "chosen-object cost no longer payable");
     };
     if let Some(term) = txn.invocation_counter_term(txn.top()?)? {
-        let (object, counter) = match pending.one()? {
-            Candidate::Object { object } => {
-                let counter =
-                    if matches!(term, CostTerm::RemoveChosenCounters { counter: None, .. }) {
-                        let kinds: Vec<_> = txn.current(*object)?.counter_kinds().collect();
-                        match kinds.as_slice() {
-                            [] => {
-                                return reverse_unpayable_choice(
-                                    txn,
-                                    cast,
-                                    "counter cost no longer payable",
-                                );
-                            }
-                            [only] => Some(only.clone()),
-                            _ => {
-                                txn.rules_mut().frame = Frame::ChosenObjectCost {
-                                    cast,
-                                    counter_source: Some(*object),
-                                };
-                                return Ok(());
-                            }
-                        }
-                    } else {
-                        None
-                    };
-                (*object, counter)
+        let (object, counter) = match (pending.one()?, term) {
+            (
+                Candidate::Object { object },
+                CostTerm::RemoveChosenCounters { counter: None, .. },
+            ) => {
+                let kinds: Vec<_> = txn.current(*object)?.counter_kinds().collect();
+                match kinds.as_slice() {
+                    [] => {
+                        return reverse_unpayable_choice(
+                            txn,
+                            cast,
+                            "counter cost no longer payable",
+                        );
+                    }
+                    [only] => (*object, Some(only.clone())),
+                    _ => {
+                        txn.rules_mut().frame = Frame::ChosenObjectCost {
+                            cast,
+                            counter_source: Some(*object),
+                        };
+                        return Ok(());
+                    }
+                }
             }
-            Candidate::CounterKind { counter } => (
+            (Candidate::Object { object }, _) => (*object, None),
+            (Candidate::CounterKind { counter }, _) => (
                 counter_source.ok_or("missing counter source")?,
                 Some(counter.clone()),
             ),

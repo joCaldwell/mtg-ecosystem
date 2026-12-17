@@ -283,7 +283,7 @@ pub(super) fn tap_payment(txn: &RulesTxn) -> &'static str {
 pub(super) fn chosen(
     txn: &RulesTxn,
     action: &CostChoiceAction,
-) -> (String, &'static str, &'static str) {
+) -> (String, &'static str, Option<&'static str>) {
     use CostChoiceAction::*;
     let frame = &txn.state.rules.frame;
     let spending = matches!(frame, Frame::SpendMana { .. });
@@ -305,9 +305,9 @@ pub(super) fn chosen(
         if cost.minimum_power.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
             if program.is_some_and(|p| p.keyword == Some(ActivationKeyword::Crew)) {
-                return ("Tap creatures to crew".into(), "Crew", "Use mana");
+                return ("Tap creatures to crew".into(), "Crew", None);
             }
-            return (object_cost_name(&cost), "Tap", "Use mana");
+            return (object_cost_name(&cost), "Tap", None);
         }
         let count = if matches!(frame, Frame::ChosenObjectCost { .. }) {
             cost.locked_count().unwrap_or(1)
@@ -326,7 +326,7 @@ pub(super) fn chosen(
             } => " from graveyard",
             _ => "",
         });
-        return (prompt, verb, "Use mana");
+        return (prompt, verb, None);
     }
     let (prompt, action) = match action {
         Tap => ("Tap a permanent", "Tap"),
@@ -348,7 +348,7 @@ pub(super) fn chosen(
             return (
                 format!("Place {amount} {} counters", counter_name(counter)),
                 "Place counters",
-                "Place none",
+                Some("Place none"),
             );
         }
         RemoveCounters { counter, amount } => {
@@ -362,11 +362,11 @@ pub(super) fn chosen(
                     format!("Remove {amount} {kind}counters")
                 },
                 "Remove counters",
-                "Remove none",
+                Some("Remove none"),
             );
         }
     };
-    (prompt.into(), action, "Use mana")
+    (prompt.into(), action, spending.then_some("Use mana"))
 }
 
 fn request(frame: &Frame) -> Option<&ReplacementChoice> {
@@ -574,8 +574,16 @@ fn article(item: &str) -> &'static str {
     }
 }
 
+/// Qualify counted costs without guessing a subtype's plural (e.g. "Elf permanents").
+fn cost_noun(filter: &Pred, fallback: &str, single: bool) -> String {
+    match filter.0.as_slice() {
+        [Atom::Subtype { subtype }] if !single => format!("{subtype} {fallback}"),
+        _ => noun(filter, fallback, single),
+    }
+}
+
 pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String {
-    let item = filter.map_or_else(|| "permanent".into(), |p| noun(p, "permanent", n == 1));
+    let item = filter.map_or_else(|| "permanent".into(), |p| cost_noun(p, "permanent", n == 1));
     object_prompt("Sacrifice", n, &item, another)
 }
 
@@ -617,8 +625,6 @@ fn object_cost_name(cost: &ChosenObjectCost) -> String {
     if names.is_empty() {
         names.push(match cost.filter.0.as_slice() {
             [Atom::Token] => "token".into(),
-            // A counted subtype qualifies the plural noun (e.g. "Elf permanents").
-            [Atom::Subtype { subtype }] if !single => format!("{subtype} {item}"),
             _ => item,
         });
     }
@@ -733,7 +739,7 @@ fn object_action(action: ChosenCostAction) -> (&'static str, &'static str) {
 
 fn object_terms(cost: &ChosenObjectCost, single: bool) -> (&'static str, &'static str, String) {
     let (verb, skip) = object_action(cost.action);
-    let item = noun(
+    let item = cost_noun(
         &cost.filter,
         if cost.action.takes_permanents() {
             "permanent"
