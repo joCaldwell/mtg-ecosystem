@@ -114,7 +114,8 @@ export function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
 }
 /** Two lines that say the same of different cards, as one. */
 export const both = (a: Did, b: Did): Did => ({ ...a,
-  ...(a.cards && b.cards ? { cards: [...a.cards, ...b.cards] } : {}), ...(a.hits && b.hits ? { hits: [...a.hits, ...b.hits] } : {}) });
+  ...(a.cards && b.cards ? { cards: [...a.cards, ...b.cards] } : {}), ...(a.hits && b.hits ? { hits: [...a.hits, ...b.hits] } : {}),
+  ...(a.n !== undefined && b.n !== undefined ? { n: a.n + b.n } : {}) });
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds', 'on', 'copies', 'did']);
 /** A line's words with each card as a slot and any count dropped. */

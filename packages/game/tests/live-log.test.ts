@@ -284,6 +284,13 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   const last = { ...f!, events: [{ kind: 'batch' as const, cause: { kind: 'resolution' as const, stack: 'k' } }, { ...done, successor: 'g' }] };
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, last])), ['You: [Zap] resolved · no visible change']);
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { cursor: e!.cursor, observation: e!.observation }, last])), ['You: [Zap] resolved']);
+  // A permanent that enters is a change, and a spell pushed in an earlier view keeps its own line.
+  const [paying, cast, entered] = steps(view({ ...zap, stack: [spell('s', 0, { handle: 'k', cast_complete: false })] }), view(zap), view({ objects: [card('g', 'bolt', field)] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [paying!, { ...cast!, events: [begun] }, { ...entered!, events: [{ ...done, destination: field, successor: 'g' }] }])),
+    ['You: Cast [Zap]', 'You: [Zap] resolved']);
+  const [g, h] = steps(view({ ...zap, objects: [...zap.objects, ...bears], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'e1', current: 'e1', legal: true }] })] }), view({ objects: [...left, bears[1]!] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [g!, { ...h!, events: [begun, { ...died(bears[0]!), to: hand(1), successor: null, oracle_id: 'bear' }, { ...died(bears[2]!), to: hand(0), successor: null, oracle_id: 'elf' }, done] }])).slice(1),
+    ['  Targeted your [Elf]', '  Returned [Elf] to hand', "  Returned Seat 2's [Bear] to hand"]);
 });
 test('one resolution reads its replaced exiles as one line, its permanent and player counters and the entry choice of a permanent', () => {
   const exile: Zone = { zone: 'exile' };

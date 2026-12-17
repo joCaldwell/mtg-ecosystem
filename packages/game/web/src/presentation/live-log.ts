@@ -556,11 +556,11 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     lines.group(token.controller, 'Created', token, { what: 'created' });
   }
 
-  // A spell whose casting finished in this view.
+  // A spell whose casting finished in this view; one pushed in an earlier view comes before this one's events.
   for (const entry of view.stack) {
     if (!entry.spell || entry.copy || !entry.cast_complete || !(entry.spell in casting)) continue;
     const object = now.get(entry.spell);
-    lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle);
+    lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle) ?? -1;
     if (object) cast(lines, entry, object, casting[entry.spell] ?? null);
     delete casting[entry.spell];
   }
@@ -661,7 +661,7 @@ const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != n
 function abilities(lines: Lines, prior: PreviousStack, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const entry of view.stack) {
     if (!entry.handle || entry.spell || !entry.cast_complete || prior.get(entry.handle)?.cast_complete) continue;
-    lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle);
+    lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle) ?? -1;
     abilityLine(lines, entry, stackName(entry, was, now));
   }
 }

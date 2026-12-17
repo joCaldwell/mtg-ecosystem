@@ -123,7 +123,8 @@ function combatDamage({ from, kids }: Span, { cursor, before, view }: LogStepVie
 function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }: Span, step: LogStepViews): LogEntry {
   const { events, view } = step, departed = events[to!] as Extract<VisibleTableEvent, { kind: 'departed' }>, { row, before } = open!;
   const caused = kids.reduce(alike, []).reduce(gathered, []);
-  if (!caused.length && departed.outcome.result === 'resolved' && open!.silent && to === from + 1
+  // A permanent entering is the change (CR 608.3).
+  if (!caused.length && departed.outcome.result === 'resolved' && departed.destination?.zone !== 'battlefield' && open!.silent && to === from + 1
     && unchanged(before, view, [departed.handle, row?.spell, departed.successor])) return { ...line, digest: ['no visible change'] };
   const targets = row ? targeted(row, step, before) : [];
   const told = (key: string, parts: LogPart[], cards: readonly Card[] = []): LogEntry => ({ key: `${line.key}.${key}`, turn: line.turn, player: line.player, parts, did: { what: 'targeted', cards } });
@@ -197,9 +198,13 @@ function worded(entry: LogEntry, by: number, view: View, aimed: readonly Card[])
   // The digest above counts the tokens.
   const words = typeof first === 'string' ? first.replace(/^Created \d+: $/, 'Created ') : null;
   if (player === by) return words === null ? entry : { ...entry, parts: [words, ...rest] };
-  if (words !== null) return { ...entry, parts: [`${you ? 'You' : seatWords(view, player)} ${lower(words)}`, ...rest] };
-  if (did?.cards?.length === 1 && aimed.some((t) => sameCard(t, did.cards![0]!))) return entry;
-  return { ...entry, parts: [...(you ? ['Your '] : [{ word: seatOwns(view, player), player }, ' ']), ...parts] };
+  const whose: LogPart[] = you ? ['Your '] : [{ word: seatOwns(view, player), player }, ' '];
+  const named = did?.cards?.length === 1 && aimed.some((t) => seen(t) && (t.controller === player || t.owner === player) && sameCard(t, did.cards![0]!));
+  // The effect returned or exiled these, not the player they belong to.
+  if (did?.what === 'returned') return named ? entry : { ...entry, parts: [first!, ...(you ? ['your '] : whose), ...rest] };
+  if (did?.what === 'exiled' && words !== null) return { ...entry, parts: parts.map((p) => (typeof p === 'string' ? p.replace('from the library', `from ${you ? 'your' : seatOwns(view, player)} library`) : p)) };
+  if (words !== null && did?.what !== 'countered') return { ...entry, parts: [`${you ? 'You' : seatWords(view, player)} ${lower(words)}`, ...rest] };
+  return named ? entry : { ...entry, parts: [...whose, ...parts] };
 }
 const lower = (text: string) => `${text[0]?.toLowerCase() ?? ''}${text.slice(1)}`;
 
