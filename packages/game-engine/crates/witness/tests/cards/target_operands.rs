@@ -271,7 +271,7 @@ fn departed_targets_and_chosen_counts() {
             "each other player draws the count they chose",
             &[record!("8ccb3bca-73da-450d-a9d0-61d3e2bd05a5")],
             "0H Indentured Djinn; 0B Island*3; libs Island*6",
-            "cast 0; pay 1..=3; choice; recover; chk offer_submit=yes; num 3; num 0; num 1; settle",
+            "cast 0; pay 1..=3; choice; recover; chk offer_submit=yes; num 3; num 0; choice; chk choosing 0=3,3,0,1y,2n; chk choosing 3=3,3,0,1y,2n; num 1; settle",
             "hand 1=3; hand 2=0; hand 3=1",
         ),
         (

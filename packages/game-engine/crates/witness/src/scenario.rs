@@ -34,7 +34,7 @@
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
-//!   `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
+//!   `choosing V=C,M,N[,k|s][,2y,3n]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
 use mtg_contracts::{
     CardFace, Color, HybridPayment, KeywordAbility, PickFate, Quantity, kir::CounterKind,
 };
@@ -1137,21 +1137,21 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(obj.attached_to, want, "{raw}");
         }
         "phased" => assert_eq!(obj().phased_out.is_some(), parse_bool(rhs), "{raw}"),
-        // `instr S=T` / `title S=T`: seat S's pending decision shows instruction text / title T.
+        "detail" => assert_eq!(context().detail.as_deref(), Some(rhs), "{raw}"),
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
-        // `progress S=J`: seat S's cost step counts as wire JSON J (`null`: none).
         "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
         "title" => assert_eq!(context().name, rhs, "{raw}"),
-        // `choosing V=C,M,N[,k|s]`: seat V sees C choose for M, N picks shown,
-        // kept or sacrificed; `-` if none.
         "choosing" => {
-            let c = g.observe_seat(parse_u8(arg)).view.choosing;
-            let got = c.map(|c| {
-                let f = c
-                    .fate
-                    .map_or("", |f| [",k", ",s"][(f == PickFate::Sacrificed) as usize]);
-                format!("{},{},{}{f}", c.chooser.0, c.member.0, c.picks.len())
+            let got = g.observe_seat(parse_u8(arg)).view.choosing.map(|c| {
+                let mut text = format!("{},{},{}", c.chooser.0, c.member.0, c.picks.len());
+                if let Some(f) = c.fate {
+                    text.push_str([",k", ",s"][(f == PickFate::Sacrificed) as usize]);
+                }
+                for (p, yes) in c.answers {
+                    text.push_str(&format!(",{}{}", p.0, if yes { 'y' } else { 'n' }));
+                }
+                text
             });
             assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");
         }

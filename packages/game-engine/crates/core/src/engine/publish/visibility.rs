@@ -188,10 +188,6 @@ pub struct Knowledge {
     /// Number of distinct permitted views published to this viewer so far.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub history_len: u64,
-    /// Domain-separated rolling SHA-256 chain over the canonical JSON bytes of
-    /// every distinct permitted view published to this viewer, in order.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub history_digest: String,
     /// Most recently published permitted view for this viewer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_view: Option<StoredPermittedView>,
@@ -290,8 +286,7 @@ impl Knowledge {
             |namespace| format!("{namespace}:{handle}"),
         )
     }
-    /// Commits a newly projected view when it differs from `last_view`,
-    /// advancing the rolling SHA-256 history chain.
+    /// Commits a newly projected view when it differs from `last_view`.
     pub fn record_view(&mut self, view: StoredPermittedView) -> Result<bool, String> {
         if self
             .last_view
@@ -300,17 +295,15 @@ impl Knowledge {
         {
             return Ok(false);
         }
-        let next_digest = next_history_digest(&self.history_digest, &view)?;
         self.history_len = self
             .history_len
             .checked_add(1)
             .ok_or("visibility history count limit")?;
-        self.history_digest = next_digest;
         self.last_view = Some(view);
         Ok(true)
     }
     /// Commits a public view when it differs from `last_view`, reusing equal
-    /// rows from `last_view` before advancing the rolling history chain.
+    /// rows from `last_view`.
     #[cfg(any(debug_assertions, test, feature = "testkit"))]
     pub fn record_public_view(&mut self, view: PermittedView) -> Result<bool, String> {
         if self
@@ -2880,9 +2873,11 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         let Frame::Kernel { task } = &txn.state.rules.frame else {
             return None;
         };
-        let (chooser, member, picks, fate) = task.public_choice()?;
+        let choice = task.public_choice()?;
+        let (chooser, member) = (choice.chooser, choice.member);
         (txn.is_live(chooser) && txn.is_live(member)).then_some(())?;
-        let picks = picks
+        let picks = choice
+            .picks
             .iter()
             .map(|&(p, o)| {
                 let seen =
@@ -2894,7 +2889,8 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         Some(VisibleChoosing {
             chooser,
             member,
-            fate: (!picks.is_empty()).then_some(fate),
+            fate: (!picks.is_empty()).then_some(choice.fate),
+            answers: choice.answers,
             picks,
         })
     };
@@ -2903,6 +2899,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         Some(VisibleChoosing {
             chooser: decider.player,
             member: decider.player,
+            answers: vec![],
             picks: vec![],
             fate: None,
         })

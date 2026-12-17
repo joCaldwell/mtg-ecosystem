@@ -113,7 +113,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
         }
         return <li key={item.id}>{rule}
           <button type="button" role="menuitem" tabIndex={-1} disabled={item.disabled} data-tone={item.tone} data-item={item.id}
-            className={float.row} aria-haspopup={sub ? 'menu' : undefined}
+            className={float.row} title={item.title} aria-haspopup={sub ? 'menu' : undefined}
             onClick={(e) => {
               if (sub) { open(item.id); return; }
               if (item.input) { setEntry(item.id); return; }

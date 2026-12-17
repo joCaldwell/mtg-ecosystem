@@ -183,6 +183,8 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   background: radial-gradient(circle, #ffc26e 0 3px, rgb(255 165 0 / .28) 3.6px, transparent 6px);
   pointer-events: none;
 }
+.line { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; min-block-size: 1.25rem; }
+.seat .line > .choices { min-block-size: 0; margin-inline-start: auto; }
 /* A mark that does not fit wraps whole onto a hidden second line rather
    than showing a sliver. */
 .chips {
@@ -307,6 +309,7 @@ button.designation:disabled { cursor: default; }
 .seat[data-form='stack'] .name { min-inline-size: 0; font-size: .75rem; line-height: 1rem; }
 .seat[data-form='stack'] .commander, .seat[data-form='stack'] .keywords { display: none; }
 .seat[data-form='stack'] .chips { justify-content: center; }
+.seat[data-form='stack'] .line > .choices { align-self: start; block-size: 1.125rem; margin-inline-start: 0; }
 .seat[data-form='stack'] .more { position: absolute; inset-block-start: 0; inset-inline-end: .125rem; inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }
 /* Effect marks sit either side of the shorter total. */
 .seat[data-form='stack'] .lifeMarks > * {

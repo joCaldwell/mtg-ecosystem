@@ -1,13 +1,12 @@
 //! Canonical State bytes streamed with cached row, metadata and entry memos.
 //! The wire contract remains generic lexical-key canonical JSON, and
 //! `state_digest` equals `sha256(canonical(&state))`. Each viewer's `Knowledge`
-//! binds its complete ordered permitted-view history through a domain-separated
-//! rolling SHA-256 chain (`history_len`, `history_digest`) plus `last_view`
-//! rather than retaining every historical `PermittedView` in `State`, so digest
-//! cost and snapshot size are bounded in published-view count (the remaining
-//! game-length term in `State` is `audit.journal`, streamed from cached
-//! per-entry canonical bytes). Complete `PermittedHistory` for Search/RL is
-//! derived by verified replay against that chain.
+//! retains `(history_len, last_view)` rather than every historical
+//! `PermittedView` in `State`, so digest cost and snapshot size are bounded in
+//! published-view count (the remaining game-length term in `State` is
+//! `audit.journal`, streamed from cached per-entry canonical bytes). Complete
+//! `PermittedHistory` for Search/RL and on-demand view-history digests are
+//! derived by verified replay against the seat's whole `Knowledge`.
 use super::*;
 use std::io::{BufWriter, Write};
 

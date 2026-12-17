@@ -7,20 +7,15 @@ fn assert_old_capture(g: &Game, c: &SearchCapture) {
     let k = &g.state.knowledge.visibility[0];
     let lv = k.last_view.as_ref().map(|v| v.to_public());
     assert_eq!((old.len() as u64, old.last().cloned()), (k.history_len, lv));
-    assert!(view_chain(old.iter().cloned()) == k.history_digest && d.known_library_tops.is_empty());
+    assert!(d.known_library_tops.is_empty());
     let mut exp = serde_json::to_value(d).unwrap();
     exp["context"]["permitted_history"] = serde_json::to_value(&old).unwrap();
     let wire = canonical(&exp).unwrap();
     assert_eq!(canonical(d).unwrap(), wire);
     let od = digest(&old).unwrap();
-    assert_eq!(
-        c.context_id(),
-        capture::capture_identity(d, &od, true).unwrap()
-    );
-    assert_eq!(
-        c.sampler_identity(),
-        capture::capture_identity(d, &od, false).unwrap()
-    );
+    for (id, ctx) in [(c.context_id(), true), (c.sampler_identity(), false)] {
+        assert_eq!(id, capture::capture_identity(d, &od, ctx).unwrap());
+    }
     assert_eq!(&strict_read::<SearchCaptureData>(&wire).unwrap(), d);
 }
 
@@ -31,12 +26,8 @@ fn shared_capture_is_seed_free_survives_cow_and_rejects_tamper_and_stale_work() 
     let bytes = canonical(c.data()).unwrap();
     let mut hid = g.fork();
     hid.state.rules.match_state.as_mut().unwrap().random.table = 12345;
-    hid.state
-        .rules
-        .libraries
-        .get_mut(&PlayerId(1))
-        .unwrap()
-        .reverse();
+    let lib1 = hid.state.rules.libraries.get_mut(&PlayerId(1)).unwrap();
+    lib1.reverse();
     let paired = capture(&hid);
     assert_ne!(g.state_digest().unwrap(), hid.state_digest().unwrap());
     let p_id = (
@@ -48,42 +39,62 @@ fn shared_capture_is_seed_free_survives_cow_and_rejects_tamper_and_stale_work() 
     assert_old_capture(&hid, &paired);
 
     let (mut bad, mut bad_v) = (g.fork(), g.fork());
-    bad.state.knowledge.visibility[0].history_digest = "0".repeat(64);
+    bad.state.knowledge.visibility[0].history_len += 1;
     let lv = bad_v.state.knowledge.visibility[0]
         .last_view
         .as_mut()
         .unwrap();
     lv.update_public(|v| v.viewer = PlayerId(3));
     for b in [&bad, &bad_v] {
-        let r = b.capture_search(PlayerId(0), Budget::unlimited());
         assert!(matches!(
-            r,
+            b.capture_search(PlayerId(0), Budget::unlimited()),
             CaptureOutcome::Rejected(SearchRejection::Invariant(_))
         ));
     }
     assert_ne!(capture(&opening_root(1, true)).context_id(), c.context_id());
 
-    let CaptureOutcome::Incomplete { work: w1, .. } = g.capture_search(PlayerId(0), Budget::new(0))
-    else {
-        panic!("lazy")
+    let lazy = |g: &Game| match g.capture_search(PlayerId(0), Budget::new(0)) {
+        CaptureOutcome::Incomplete { work, .. } => work,
+        _ => panic!("lazy"),
     };
-    let r1 = g.fork().resume_search_capture(w1, Budget::unlimited());
-    assert!(matches!(
-        r1,
-        CaptureOutcome::Rejected(SearchRejection::StaleWork)
-    ));
-    let CaptureOutcome::Incomplete { work: w2, .. } = g.capture_search(PlayerId(0), Budget::new(0))
-    else {
-        panic!("lazy")
-    };
+    let r1 = g
+        .fork()
+        .resume_search_capture(lazy(&g), Budget::unlimited());
+    let w2 = lazy(&g);
     g.concede(PlayerId(3)).unwrap();
     let r2 = g.resume_search_capture(w2, Budget::unlimited());
-    assert!(matches!(
-        r2,
-        CaptureOutcome::Rejected(SearchRejection::StaleWork)
-    ));
+    for r in [r1, r2] {
+        assert!(matches!(
+            r,
+            CaptureOutcome::Rejected(SearchRejection::StaleWork)
+        ));
+    }
     drop((bad, bad_v, hid, g));
     assert_eq!(canonical(c.data()).unwrap(), bytes);
+    let mut fg = Game::new(
+        Board::witness("step-chain")
+            .step(TurnStep::PostcombatMain)
+            .empty_libraries()
+            .library_card("Forest", 0)
+            .prepare(),
+    );
+    let mut live: [Vec<PermittedView>; 4] = Default::default();
+    loop {
+        for (s, k) in fg.state.knowledge.visibility.iter().enumerate() {
+            if k.history_len as usize > live[s].len() {
+                assert_eq!(k.history_len as usize, live[s].len() + 1);
+                live[s].push(k.last_view.as_ref().unwrap().to_public());
+            }
+        }
+        match fg.advance(Budget::new(0)) {
+            Advance::Suspended { .. } => _ = fg.advance(Budget::new(1)),
+            Advance::AwaitingDecision(r) => fg.reply(&r, r.pass()),
+            Advance::Finished { .. } => break,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    let want = std::array::from_fn(|s| view_chain(live[s].iter().cloned()));
+    assert!(fg.view_history_sha256().unwrap() == want && live.iter().all(|v| v.len() > 1));
 }
 
 #[test]

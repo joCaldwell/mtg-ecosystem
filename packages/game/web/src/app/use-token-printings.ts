@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { sameOriginRead } from '../session/effects/browser.ts';
 import type { TrailStep } from '../session/read-state.ts';
-import { isOwnOriginRoute, type TokenPrinting, type TokenPrintings } from '../presentation/live-play.ts';
+import { isOwnOriginRoute, steppedAbilities, type TokenPrinting, type TokenPrintings } from '../presentation/live-play.ts';
 
 /** The deck-builder's per-read cap (`TOKEN_PRINTINGS_LIMIT`). */
 const PER_READ = 100;
@@ -15,11 +15,14 @@ export function useTokenPrintings(route: string | undefined, trail: readonly Tra
   requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>): TokenPrintings {
   const [printings, setPrintings] = useState<TokenPrintings>(NONE);
   const asked = useRef(new Set<string>());
-  // The log and stack can still show a token that left before the page's last view.
+  // The log and stack can still show a token that left before the page's last
+  // view, or before its first: an ability names its creator too.
   const creators = useMemo(() => {
     const ids = new Set<string>();
-    for (const { observation } of trail) for (const { token } of observation.view.objects) {
-      if (token?.creator_oracle_id) ids.add(token.creator_oracle_id);
+    for (const step of trail) {
+      for (const named of [...step.observation.view.objects.map((object) => object.token), ...steppedAbilities(step)]) {
+        if (named?.creator_oracle_id) ids.add(named.creator_oracle_id);
+      }
     }
     return [...ids].sort().join(',');
   }, [trail]);
