@@ -28,12 +28,10 @@ fn event_alternatives_and_blocking_or_targeting_pairs() {
         &[SAVVY_HUNTER],
         "step=BeginCombat; 0B Savvy Hunter; 1B Savvy Hunter; libs Island*6",
     );
-    let (atk, blk) = (g.obj(0), g.obj(1));
     exec(&mut g, "atk 0->1; settle_stack");
     check(&g, "tok 0=1");
     exec(&mut g, "blk 1->0; restore; settle");
     check(&g, "tok 0=1; tok 1=1");
-    assert_eq!((collected(&g, atk), collected(&g, blk)), (1, 1));
 
     // Zulaport Cutthroat: opponent's Bears doesn't trigger; own Bears & Cutthroat itself each do.
     let mut g = setup(

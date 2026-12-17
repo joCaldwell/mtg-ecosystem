@@ -218,8 +218,9 @@ impl OperandSlot {
     }
 }
 
-/// CR 603.7c, 701.8: a destruction step can read a checked capture as
-/// well as a singleton, simultaneous targets or a battlefield query.
+/// CR 603.7c, 701.8, 701.26, 702.26: a destroy, tap, untap or phase-out
+/// step can read a checked capture as well as a singleton, simultaneous
+/// targets or a battlefield query; `check/tap.rs` narrows the last three.
 const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     field: "what",
     accepts: &[
@@ -233,20 +234,6 @@ const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     ],
     quantity: None,
     absent: Absent::SkipMember,
-};
-
-/// CR 608.2c, 611.2c: tap and untap also read the set the immediately
-/// preceding continuous step captured ("untap them").
-const TAP_SUBJECTS: OperandSlot = OperandSlot {
-    accepts: &[
-        OperandClass::Source,
-        OperandClass::Attached,
-        OperandClass::Bound,
-        OperandClass::Target,
-        OperandClass::Measure,
-        OperandClass::StepResult,
-    ],
-    ..BATTLEFIELD_SUBJECTS
 };
 
 pub struct VerbSignature {
@@ -541,7 +528,7 @@ const MOVE: VerbSignature = VerbSignature {
 };
 const TAP_STATUS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::TapStatus,
-    slots: &[TAP_SUBJECTS],
+    slots: &[BATTLEFIELD_SUBJECTS],
     distribution: Distribution::EachSimultaneous,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[],
