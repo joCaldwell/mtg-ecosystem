@@ -108,7 +108,7 @@ impl StepCx<'_> {
         what: &ast::ObjectRef,
     ) -> Result<Option<u32>, Failure> {
         let announced = self.x.is_none();
-        bind_optional_target_group(self.program, self.slots, what, announced)
+        bind_optional_target_group(self.program, self.slots, what, self.context, announced)
     }
 
     pub(crate) fn act(&self, verb: Verb) -> Instruction {
@@ -246,6 +246,7 @@ fn printed_target(
         what,
         requirement,
         controller.as_ref(),
+        cx.context,
         announced,
     )
 }
@@ -1122,6 +1123,7 @@ pub(crate) fn append_spell_effects(
                 object,
                 TargetRequirement::Permanent,
                 None,
+                context,
                 true,
             )?;
         }

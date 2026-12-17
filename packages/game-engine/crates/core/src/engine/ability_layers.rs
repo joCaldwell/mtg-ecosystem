@@ -581,7 +581,7 @@ pub(in crate::engine) fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bo
         }
         Atom::Attacking {
             defender: Some(test),
-        } => !test.filter_readable(),
+        } => test.filter_reads_board(),
         Atom::Is { object } | Atom::IsNot { object } => {
             !matches!(object, Ref::Source | Ref::AttachedTo)
         }

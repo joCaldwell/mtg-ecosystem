@@ -72,14 +72,20 @@ pub struct AttackDefenderTest {
 }
 
 impl AttackDefenderTest {
-    /// CR 506.2, 508.1b: a test an object filter answers from the live
-    /// combat record: an attacked player who is "you", an opponent of "you"
-    /// or any player. The attached player and the most-life seat are read
-    /// only at an attack declaration; no filter names a planeswalker.
+    /// CR 506.2, 508.1b: an object filter can compare a destination
+    /// with "you", your opponents or any player using the combat record.
     pub fn filter_readable(&self) -> bool {
-        self.planeswalker_controller.is_none()
-            && matches!(&self.player, Some(AttackPlayerTest::Player { who })
-                if *who == PlayerExpr::EachPlayer || who.is_you() || who.is_opponents_of_you())
+        let readable = |who: &PlayerExpr| {
+            *who == PlayerExpr::EachPlayer || who.is_you() || who.is_opponents_of_you()
+        };
+        matches!(&self.player, Some(AttackPlayerTest::Player { who }) if readable(who))
+            && self.planeswalker_controller.as_ref().is_none_or(readable)
+    }
+
+    /// CR 506.4, 613.1b: a planeswalker destination depends on another
+    /// permanent's presence and control. Keep unknown tests conservative.
+    pub fn filter_reads_board(&self) -> bool {
+        self.planeswalker_controller.is_some() || !self.filter_readable()
     }
 }
 

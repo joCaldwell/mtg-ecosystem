@@ -1212,9 +1212,7 @@ pub(crate) fn lower_filter_for(
         });
     }
     if let Some(defenders) = &filter.attacking {
-        atoms.push(Atom::Attacking {
-            defender: Some(attacked_player(defenders, you)?),
-        });
+        atoms.push(attacked_player(defenders, you)?);
     }
     match filter.non_token {
         None => {}
@@ -1262,28 +1260,84 @@ pub(crate) fn lower_filter_for(
     Ok(Pred(atoms))
 }
 
-/// CR 506.2, 508.1b: "attacking you" or "attacking one of your opponents":
-/// the one attacked player a filter names, from this binding's "you".
-fn attacked_player(
-    defenders: &[ast::CombatDefender],
+/// "a [filter]": exactly one object, with no quantity qualifier.
+pub(crate) fn one_filter(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
+    let ast::ObjectRef::Filter(what) = what else {
+        return None;
+    };
+    match what.as_ref() {
+        ast::ObjectRefFilter {
+            filter,
+            count,
+            up_to: None,
+            group_constraints: None,
+            random: None,
+        } if matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) => Some(filter),
+        _ => None,
+    }
+}
+
+/// CR 508.1b: a single planeswalker with only a controller qualifier.
+pub(crate) fn attacked_planeswalker(
+    what: &ast::ObjectRef,
     you: &PlayerExpr,
-) -> Result<kir::AttackDefenderTest, Failure> {
+    error: impl Fn(&str) -> Failure,
+) -> Result<PlayerExpr, Failure> {
+    let reject = || error("");
+    let filter = one_filter(what).ok_or_else(reject)?;
+    let types = filter.types.as_deref().ok_or_else(reject)?;
+    if types.iter().any(|kind| kind == "battle") {
+        return Err(error(":battle"));
+    }
+    if types != ["planeswalker"]
+        || !matches!(
+            present_fields(filter).as_slice(),
+            ["types"] | ["types", "control"]
+        )
+    {
+        return Err(reject());
+    }
+    match filter.control {
+        None => Ok(PlayerExpr::EachPlayer),
+        Some(ast::ObjectFilterControl::You) => Ok(you.clone()),
+        Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
+            Ok(PlayerExpr::opponents_of(you.clone()))
+        }
+        _ => Err(reject()),
+    }
+}
+
+/// CR 506.2, 508.1b: board and target filters read the same alternatives
+/// relative to the controller of the spell or ability.
+fn attacked_player(defenders: &[ast::CombatDefender], you: &PlayerExpr) -> Result<Atom, Failure> {
+    use ast::CombatDefender::{Object, Player};
     let reject = |detail: &str| operand("filter", format!("attacking:{detail}"));
-    let [ast::CombatDefender::Player(defender)] = defenders else {
-        return Err(reject("defenders"));
+    let (defender, planeswalker_controller) = match defenders {
+        [Player(player)] => (player, None),
+        [Player(player), Object(object)] | [Object(object), Player(player)] => {
+            let controller = attacked_planeswalker(&object.what, you, |suffix| {
+                reject(&format!("object{suffix}"))
+            })?;
+            (player, Some(controller))
+        }
+        _ => return Err(reject("defenders")),
     };
     let who = match &*defender.who {
         ast::PlayerRef::You(_) => you.clone(),
         ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents_of(you.clone()),
+        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
         _ => return Err(reject("player")),
     };
     let test = kir::AttackDefenderTest {
         player: Some(kir::AttackPlayerTest::Player { who }),
-        planeswalker_controller: None,
+        planeswalker_controller,
     };
-    test.filter_readable()
-        .then_some(test)
-        .ok_or_else(|| reject("binding"))
+    if !test.filter_readable() {
+        return Err(reject("binding"));
+    }
+    Ok(Atom::Attacking {
+        defender: Some(test),
+    })
 }
 
 /// CR 201.2, 201.6: "named <name>" and "not named <name>" compare the
@@ -2551,6 +2605,7 @@ pub(crate) fn bind_optional_target_group(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     what: &ast::ObjectRef,
+    context: Context,
     announced: bool,
 ) -> Result<Option<u32>, Failure> {
     let Ok((filter, selection, count, true)) = object_target_occurrence(what) else {
@@ -2562,7 +2617,7 @@ pub(crate) fn bind_optional_target_group(
     if !(2..=7).contains(&count) || !program.targets.is_empty() {
         return Err(operand("target", "up_to"));
     }
-    let (domain, filter) = lower_target_filter(filter, None, announced)?;
+    let (domain, filter) = lower_target_filter(filter, None, context, announced)?;
     optional_targets(program, slots, selection, count, domain, filter)?;
     Ok(Some(count))
 }
@@ -2604,11 +2659,13 @@ pub(crate) fn optional_targets(
 pub(crate) fn lower_target_filter(
     filter: &ast::ObjectFilter,
     controller: Option<&PlayerExpr>,
+    context: Context,
     announced: bool,
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
     // Check a shared qualifier before projecting any field onto the permanent arm.
     cross_zone_arms(filter)?;
-    const TERMS: [&str; 27] = [
+    const TERMS: [&str; 28] = [
+        "attacking",
         "cls",
         "name",
         "not_name",
@@ -2737,6 +2794,9 @@ pub(crate) fn lower_target_filter(
             Atom::Tapped => tapped = true,
             atom => atoms.push(atom),
         }
+    }
+    if let Some(defenders) = &filter.attacking {
+        atoms.push(attacked_player(defenders, &PlayerExpr::you(context))?);
     }
     let mut properties = target_properties(filter, announced)?;
     // Stat bounds keep their place at the front of the predicate.
@@ -3164,7 +3224,7 @@ pub(crate) enum TargetRequirement {
     /// A permanent, a spell, or "spell or permanent" (CR 109.2-b): a verb
     /// that reaches the stack as well as the battlefield. The context names
     /// `you` for a "spell you control" arm (CR 109.5).
-    SpellOrPermanent(Context),
+    SpellOrPermanent,
     /// A rule needs a creature. The caller cites that rule.
     Creature,
     /// The compiler currently admits only a creature in this operand.
@@ -3176,7 +3236,7 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent | Self::SpellOrPermanent(_) => None,
+            Self::Permanent | Self::SpellOrPermanent => None,
             Self::Creature => Some("requires_creature"),
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::DamageRecipient => Some("damage_recipient_type"),
@@ -3193,10 +3253,11 @@ pub(crate) fn bind_printed_target(
     what: &ast::ObjectRef,
     requirement: TargetRequirement,
     controller: Option<&PlayerExpr>,
+    context: Context,
     announced: bool,
 ) -> Result<u32, Failure> {
     let (printed, selection, optional) = target_occurrence(what)?;
-    if let TargetRequirement::SpellOrPermanent(context) = requirement
+    if let TargetRequirement::SpellOrPermanent = requirement
         && let Some((domain, filter)) = spell_or_permanent_target(printed, context, controller)?
     {
         if optional {
@@ -3233,7 +3294,7 @@ pub(crate) fn bind_printed_target(
     // CR 120.3c,e: keep the full printed filter for a damage target that
     // admits planeswalkers. The creature path also reads distinct occurrences.
     let (domain, filter, distinct_from) = if requirement == TargetRequirement::DamageRecipient
-        && let Ok((domain, filter)) = lower_target_filter(printed, controller, announced)
+        && let Ok((domain, filter)) = lower_target_filter(printed, controller, context, announced)
         && filter.types.contains(&CardKind::Planeswalker)
         && filter
             .types
@@ -3243,7 +3304,7 @@ pub(crate) fn bind_printed_target(
         (domain, filter, None)
     } else {
         let (printed, distinct_from) = other_target_filter(what, slots, printed)?;
-        let (domain, filter) = lower_target_filter(&printed, controller, announced)?;
+        let (domain, filter) = lower_target_filter(&printed, controller, context, announced)?;
         if !filter.requires_creature()
             && let Some(detail) = requirement.noncreature_rejection()
         {
@@ -3297,7 +3358,7 @@ fn spell_or_permanent_target(
     let Some(permanent) = cross_zone_arms(printed)? else {
         return Ok(None);
     };
-    let (domain, filter) = lower_target_filter(permanent, controller, false)?;
+    let (domain, filter) = lower_target_filter(permanent, controller, context, false)?;
     if domain != TargetDomain::BattlefieldPermanent {
         return Err(operand("target_filter", "cross_zone:permanent_controller"));
     }
