@@ -1,4 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
+import type { DecisionContext } from './controls.ts';
 import { tableAnswer, tableProgress, type TableDraft } from './table-choice.ts';
 
 /** A stage row and each row's cards, as game-ui's CenterStage takes them. */
@@ -14,7 +15,8 @@ export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;
  * always on the centred stage: labelled rows, every card starting
  * where core's empty or given answer leaves it. Choose: under five looked-at,
  * found or piled cards, none chosen; searches and larger picks are table picks,
- * shown in the Gallery. `draft` turns the panel's state into the decision's own
+ * shown in the Gallery. A pile someone separated is chosen whole, whatever
+ * its size. `draft` turns the panel's state into the decision's own
  * answer draft, so completeness and the answer are the shape's alone. */
 export type LibraryLayout = ({
   readonly mode: 'arrange';
@@ -33,8 +35,10 @@ export type LibraryLayout = ({
   readonly ids: readonly string[];
   readonly max: number;
   readonly draft: (chosen: readonly string[]) => TableDraft;
-  readonly progress: (chosen: readonly string[]) => string;
+  readonly progress: (chosen: readonly string[]) => string | null;
   readonly stage: LibraryStage;
+  /** Whole piles to choose from: `ids` are these rows', not cards'. */
+  readonly piles?: { readonly rows: readonly LibraryRow[]; readonly placement: LibraryPlacement };
 }) & { readonly label: string };
 
 /** A decision shown on the centred stage: its title ("Scry 3"), or null
@@ -52,13 +56,28 @@ const TOP: LibraryRow = { id: 'top', label: 'Top of library', short: 'Top', key:
 const BOTTOM: LibraryRow = { id: 'bottom', label: 'Bottom of library', short: 'Bottom', key: 'b', ordered: true, last: 'Deepest', put: 'Put on bottom' };
 const GRAVEYARD: LibraryRow = { id: 'graveyard', label: 'Graveyard', short: 'Graveyard', key: 'g', ordered: false, put: 'Put in graveyard' };
 const HAND: LibraryRow = { id: 'from', label: 'Hand', short: 'Hand', key: 'h', ordered: false };
-const PILE_1: LibraryRow = { id: 'pile1', label: 'Pile 1', short: 'Pile 1', key: '1', ordered: false };
-const PILE_2: LibraryRow = { id: 'pile2', label: 'Pile 2', short: 'Pile 2', key: '2', ordered: false };
+const pileRow = (n: number): LibraryRow => ({ id: `pile${n}`, label: `Pile ${n}`, short: `Pile ${n}`, key: `${n}`, ordered: false });
+const PILE_1 = pileRow(1), PILE_2 = pileRow(2);
+
+/** Choosing one of the separated piles (CR 700.3): core's pile options each
+ * list their cards, an empty pile none. Null when an option lists none at all
+ * or a card the client cannot show. */
+function pileChoice(request: Decision, shown: (handle: string) => boolean, context: DecisionContext | null | undefined): LibraryLayout | null {
+  const slot = request.shape.shape === 'pick' && request.shape.slots.length === 1 ? request.shape.slots[0]! : null;
+  const piles = request.candidates.map((_, i) => context?.candidates?.[i]?.objects);
+  if (request.reason.reason !== 'choose_value' || slot?.max !== 1 || piles.length < 2 || slot.allowed.length !== piles.length
+    || !piles.every((cards) => cards?.every(shown))) return null;
+  const rows = piles.map((_, i) => pileRow(i + 1)), ids = rows.map((row) => row.id);
+  return { mode: 'choose', label: 'Piles', stage: CARDS, ids, max: 1, piles: { rows, placement: Object.fromEntries(ids.map((id, i) => [id, piles[i]!])) },
+    draft: (chosen) => [chosen.map((id) => ids.indexOf(id))], progress: () => null };
+}
 
 /** The panel layout for a library decision, or null when the decision is
  * not one or a candidate is not a card the client can show. `piled`: the
- * card sits in a library, graveyard or exile. */
-export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean): LibraryLayout | null {
+ * card sits in a library, graveyard, exile or another player's revealed hand. */
+export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean, context?: DecisionContext | null): LibraryLayout | null {
+  const choice = pileChoice(request, shown, context);
+  if (choice) return choice;
   const handles = request.candidates.map((c) => c.candidate === 'object' && shown(c.object) ? c.object : null);
   if (!handles.length || handles.some((h) => h === null)) return null;
   const ids = handles as string[];

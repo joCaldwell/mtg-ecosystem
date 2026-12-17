@@ -68,7 +68,8 @@ interface Drag {
   readonly moved?: { readonly slots: readonly number[]; readonly dx: number; readonly dy: number };
 }
 
-/** Cards to choose among, up to `max`; at most one swaps the choice. */
+/** Cards to choose among, up to `max`; at most one swaps the choice. With
+ * `rows`, whole groups: `ids` are theirs. */
 export interface StageChoose {
   readonly ids: readonly string[];
   readonly max: number;
@@ -91,10 +92,12 @@ const PICK_BUTTONS = 3;
  * move is announced. A click inspects the card in the table's preview;
  * with `choose` it chooses the card, as its Choose button does.
  * With `grouped`, each row shows as its own labelled group, an empty one
- * as an empty slot; its pick buttons move a card between them.
+ * as an empty slot; its pick buttons move a card between them. With `choose`
+ * and `rows`, the groups are the choice: a click anywhere in one, or its key,
+ * chooses it whole, an empty one too.
  * It holds no rules and sends nothing: the host answers from the
  * placement or the chosen cards. */
-export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, stacked, grouped = false }: {
+export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, stacked, grouped: moved = false }: {
   readonly title: string;
   /** What is asking, such as the trigger's card. */
   readonly source?: string | null | undefined;
@@ -109,14 +112,16 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
   readonly onChange: (next: LibraryPlacement) => void;
   readonly choose?: undefined;
   readonly grouped?: boolean | undefined;
-} | { readonly choose: StageChoose; readonly rows?: undefined; readonly placement?: undefined; readonly onChange?: undefined; readonly grouped?: undefined })) {
+} | { readonly choose: StageChoose; readonly rows?: readonly LibraryRow[]; readonly placement?: LibraryPlacement; readonly onChange?: undefined; readonly grouped?: undefined })) {
   const play = usePlay();
   const listed = rows.map((row) => [row, placement[row.id] ?? []] as const);
-  const count = choose ? choose.ids.length : listed.reduce((n, [, ids]) => n + ids.length, 0);
+  // Groups chosen whole, or ones cards move between.
+  const whole = !!choose && rows.length > 0, grouped = whole || moved;
+  const count = choose && !whole ? choose.ids.length : listed.reduce((n, [, ids]) => n + ids.length, 0);
   // An empty group keeps a card's room, so it reads as a pile; the room
   // stays when it fills, so no card resizes as piles change.
-  const slots = grouped ? count + 1 : count;
-  const single = count === 1;
+  const slots = whole ? listed.reduce((n, [, ids]) => n + Math.max(1, ids.length), 0) : grouped ? count + 1 : count;
+  const single = slots === 1;
   // One card whose every row is a move on the bar: the stage only shows it.
   const fixed = single && rows.every((row) => !!row.put);
   const box = useRef<HTMLDivElement>(null);
@@ -206,7 +211,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     const next = on ? choose.chosen.filter((x) => x !== id) : choose.max === 1 ? [id] : choose.chosen.length < choose.max ? [...choose.chosen, id] : null;
     if (!next) return;
     choose.onChoose(next);
-    setSaid(`${card(id).face.name}, ${on ? 'not chosen' : 'chosen'}`);
+    setSaid(`${whole ? rows.find((row) => row.id === id)!.label : card(id).face.name}, ${on ? 'not chosen' : 'chosen'}`);
   }
 
   function key(e: KeyEvent<HTMLElement>, id: string) {
@@ -217,6 +222,17 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     if (step && row.ordered) { if (at + step >= 0 && at + step < list.length) put(id, row, at + step); }
     else if (to && !step) { if (to !== row) put(id, to); }
     else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  /** A group's key chooses it. Like a click, it leaves focus on the row, so
+   * the next Space is the bar's and the next key still the stage's. */
+  function groupKey(e: KeyEvent<HTMLElement>) {
+    const to = e.ctrlKey || e.metaKey || e.altKey ? undefined : rows.find((r) => r.key === e.key.toLowerCase());
+    if (!to) return;
+    if (!choose!.chosen.includes(to.id)) toggle(to.id);
+    e.currentTarget.focus({ preventScroll: true });
     e.preventDefault();
     e.stopPropagation();
   }
@@ -279,8 +295,8 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
   const noted = stacked && !(choose ? choose.ids : listed.flatMap(([, ids]) => ids)).every((id) => told(card(id)));
 
   const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
-    const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && rows.length > 1;
-    const chosen = !!choose?.chosen.includes(id), line = noted ? stackLine(shown) : null;
+    const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && !whole && rows.length > 1;
+    const chosen = !!choose?.chosen.includes(whole ? row!.id : id), line = noted ? stackLine(shown) : null;
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined}>
       {row && !fixed && !grouped && <span className={styles.place}>{place(row, index)}</span>}
@@ -292,7 +308,8 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
         onPointerDown={(e) => down(e, id)} onPointerMove={travel} onPointerUp={up} onPointerCancel={cancel}
         onClick={(e) => {
           if (!dragged.current && !drag?.moved) {
-            if (choose) toggle(id); else play.inspect(shown, e.currentTarget);
+            // With groups chosen whole, the click is the group's.
+            if (!choose) play.inspect(shown, e.currentTarget); else if (!whole) toggle(id);
           }
           dragged.current = false;
         }} onKeyDown={(e) => key(e, id)}>
@@ -308,7 +325,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
         {rows.map((to) => <button key={to.id} type="button" aria-pressed={to === row} disabled={busy || !room(to, id)}
           onClick={() => { if (to !== row) put(id, to); }}>{to.short}</button>)}
       </span>}
-      {choose && <span className={styles.pick}>
+      {choose && !whole && <span className={styles.pick}>
         <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`}
           disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}>Choose</button>
       </span>}
@@ -320,13 +337,17 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
   return <div ref={box} className={styles.stage} data-single={single || undefined} data-stacked={stacked || undefined} data-grouped={grouped || undefined} aria-busy={busy || undefined}
     style={{ '--game-stage-n': slots } as CSSProperties}>
     <h2 className={styles.title}><b>{title}</b>{source && <span>{source}</span>}</h2>
-    {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="">
+    {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="" {...(whole ? { tabIndex: -1, onKeyDown: groupKey } : {})}>
       {listed.map(([row, ids], r) => <div key={row.id} className={styles.group} role="group" aria-label={`${row.label}, ${ids.length} card${ids.length === 1 ? '' : 's'}`}
-        data-lower={r > 0 || undefined} data-split={r > 0 || undefined}>
+        data-lower={r > 0 || undefined} data-split={r > 0 || undefined} data-whole={whole || undefined} data-chosen={choose?.chosen.includes(row.id) || undefined}
+        onClick={whole ? (e) => { toggle(row.id); e.currentTarget.parentElement!.focus({ preventScroll: true }); } : undefined}>
         <span className={styles.groupTitle} aria-hidden="true">{row.label}<span>{ids.length}</span></span>
         <div className={styles.groupCards}>
           {ids.length ? ids.map((id, i) => item(id, row, i, r > 0, false)) : <span className={styles.empty}>Empty</span>}
         </div>
+        {whole && <span className={styles.pick}>
+          <button type="button" aria-pressed={choose!.chosen.includes(row.id)} aria-label={`Choose ${row.label}`} aria-keyshortcuts={row.key.toUpperCase()} disabled={busy}>Choose</button>
+        </span>}
       </div>)}
     </div> : <div className={styles.row} role="group" aria-label={title}>
       {choose ? choose.ids.map((id) => item(id, null, 0, false, false)) : listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0, r > 0 && i === 0 && listed.slice(0, r).some(([, before]) => before.length > 0))))}
