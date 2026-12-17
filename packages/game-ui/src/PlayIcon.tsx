@@ -25,6 +25,8 @@ const PATHS: Record<Name, string | { readonly d: string; readonly evenodd: true 
   more: 'M5 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z',
   // A card outline with a plus: put a card or token here.
   token: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 2v16h10V4zm4 4h2v3h3v2h-3v3h-2v-3H8v-2h3z',
+  // Two held cards: a hand count where there is no room for the word.
+  hand: 'm1.9 7.5 6.8-1.8a.9.9 0 0 1 1.1.6l3.1 11.6a.9.9 0 0 1-.6 1.1l-6.8 1.8a.9.9 0 0 1-1.1-.6L1.3 8.6a.9.9 0 0 1 .6-1.1ZM12 4.2h8.6a.9.9 0 0 1 .9.9v12.4a.9.9 0 0 1-.9.9h-6z',
   link: 'M11 17H7q-2.075 0-3.537-1.463T2 12t1.463-3.537T7 7h4v2H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h8v2zm5 4v-2h4q1.25 0 2.125-.875T20 12t-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12t-1.463 3.538T17 17z',
   // Ongoing effects: helps, hinders, locked abilities, a combat ban, no life
   // gain, a damage rule, a play permission and a changed object or move.

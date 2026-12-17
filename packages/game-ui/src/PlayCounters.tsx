@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FloatPanel, float } from './FloatPanel.tsx';
 import { amountIsZero, type PlayBadge } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -17,7 +17,7 @@ export interface PlayToggle {
  * its anchor on the side of its row with fewer cards, flipping at the
  * window's edge, and never covers it; Escape
  * returns focus to its opener. */
-export function PlayCounterPanel({ title, keywords, anchor, opener = anchor, rows, suggestions, onStep, toggles = [], onToggle, onOther, onClose, readOnly = false }: {
+export function PlayCounterPanel({ title, keywords, anchor, opener = anchor, rows, suggestions, onStep, toggles = [], onToggle, onOther, onClose, readOnly = false, children }: {
   title: string;
   keywords?: string;
   /** Totals only, without steppers, such as a defeated seat's. */
@@ -34,6 +34,8 @@ export function PlayCounterPanel({ title, keywords, anchor, opener = anchor, row
   onToggle?: ((key: string) => void) | undefined;
   onOther?: ((name: string) => void) | undefined;
   onClose: () => void;
+  /** More of what the panel is about, after its counters. */
+  children?: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const escaped = useRef(false);
@@ -81,6 +83,7 @@ export function PlayCounterPanel({ title, keywords, anchor, opener = anchor, row
         </li>;
       })}
     </ul>
+    {children}
     {onOther && <><hr className={float.rule} /><form className={float.line} onSubmit={(e) => {
       e.preventDefault();
       const input = e.currentTarget.elements.namedItem('name') as HTMLInputElement | null;

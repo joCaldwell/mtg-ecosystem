@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type FocusEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { PlayIcon } from './PlayIcon.tsx';
 import { TableKeys } from './TableBar.tsx';
-import { spokenMana } from './play-model.ts';
+import { PlayContext } from './play-context.ts';
+import { spokenMana, type PlayCard } from './play-model.ts';
 import { takesPrimaryKey, type SpaceOptions } from './prompt-key.ts';
 import { useTableVoid } from './TableVoid.tsx';
 import { useBarFlow } from './bar-flow.ts';
@@ -66,17 +67,23 @@ export function TableActionFind({ label, value, count, onChange }: {
  * green, never the accent) or `plain` (a menu that leads the row). `keys`
  * names the key that performs it, such as Space; `keysIdle` dims them
  * while another button takes the key. `busy`: its
- * answer is on the way; a spinner covers the label in place, at the same width. */
-export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
+ * answer is on the way; a spinner covers the label in place, at the same width.
+ * `card`: one it names that the table no longer shows, previewed at the button. */
+export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
   tone?: 'quiet' | 'go' | 'plain' | undefined;
   keys?: readonly string[] | undefined;
   keysIdle?: boolean | undefined;
   /** A mark inside the button, such as its place in an order. */
   badge?: ReactNode | undefined;
   busy?: boolean | undefined;
+  card?: PlayCard | undefined;
   ref?: ButtonRef;
 }) {
-  return <button type="button" className={`${styles.action} ${className ?? ''}`} data-tone={tone} data-busy={busy || undefined} aria-busy={busy || undefined}
+  const play = useContext(PlayContext);
+  const show = (element: HTMLElement) => play?.hover(card!, element, true), hide = () => play?.hover(null, null);
+  const preview = card && { 'data-play-id': card.id, onPointerEnter: (e: PointerEvent<HTMLElement>) => { if (e.pointerType !== 'touch') show(e.currentTarget); },
+    onPointerLeave: hide, onFocus: (e: FocusEvent<HTMLElement>) => show(e.currentTarget), onBlur: hide };
+  return <button type="button" {...preview} className={`${styles.action} ${className ?? ''}`} data-tone={tone} data-busy={busy || undefined} aria-busy={busy || undefined}
     aria-keyshortcuts={keys?.length && !keysIdle ? keys.join(' ') : undefined} {...props}>
     {children}{badge != null && <span className={styles.badge}>{badge}</span>}
     {keys && keys.length > 0 && <TableKeys keys={keys} className={`${styles.keys} ${keysIdle ? styles.keysIdle : ''}`} />}
@@ -210,10 +217,11 @@ interface BarFit {
  * `trayed` sends them there from open, as for more than three amounts;
  * the tray keeps the bar's width at open, centred over it.
  * `find` stays in C before them, so a long list filters in its tray.
- * A prompt wider than
+ * A name or prompt wider than
  * the room L is left wraps, as a `note` under it does, and the bar grows upward. With `stack`, a room
  * too narrow for L beside C and R puts L in a row above them, or L and C
- * above R, and each in a row of its own only if neither fits. */
+ * above R, and each in a row of its own only if neither fits; so does one
+ * too narrow for a note beside options that fit under it, which a tray would hide. */
 export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, note, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
@@ -257,12 +265,13 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     // once it would narrow below 140. A note wraps from 260 px either way.
     const about = element.querySelector('[data-about]') !== null, lead = Math.min(l, about ? 260 : 380);
     const least = c ? trayed ? toggle : Math.min(c, toggle) : 0;
-    if (stack && chrome + Math.min(l, about ? 260 : 140) + least + r > room) {
+    // Stacked, C has no inset.
+    const pad = chrome - 2 * gap, whole = Math.max(0, c - inset), small = toggle - inset;
+    const pair = (a: number, b: number) => pad + a + gap + b <= room;
+    const tight = c > 0 && (!!trayed || chrome + lead + c + r > room);
+    if (stack && (chrome + Math.min(l, about ? 260 : 140) + least + r > room || (about && tight && !trayed && pair(whole, r)))) {
       // L spans the bar; C (or its toggle) and R share the row under it, or
-      // C goes up beside L, or, too wide for either, each takes a row. C has
-      // no inset in any of them.
-      const pad = chrome - 2 * gap, whole = Math.max(0, c - inset), small = toggle - inset;
-      const pair = (a: number, b: number) => pad + a + gap + b <= room;
+      // C goes up beside L, or, too wide for either, each takes a row.
       const ends = c > 0 && !trayed && !pair(whole, r) && pair(l, whole) && pad + r <= room;
       // The options beside R, else their toggle, else a row of their own.
       const tray = c > 0 && !ends && (!!trayed || (!pair(whole, r) && (pair(small, r) || pad + whole > room)));
@@ -270,8 +279,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       const widest = ends ? Math.max(l + gap + wc, r) : Math.max(l, shared ? wc + gap + r : Math.max(wc, r));
       setFit({ key: layoutKey, room, voided, width: Math.min(room, pad + widest), tray, stacked: ends ? 'ends' : shared ? 2 : 3 });
     } else {
-      const tray = c > 0 && (!!trayed || chrome + lead + c + r > room);
-      setFit({ key: layoutKey, room, voided, width: Math.min(room, chrome + l + (tray ? toggle : c) + r), tray, stacked: null });
+      setFit({ key: layoutKey, room, voided, width: Math.min(room, chrome + l + (tight ? toggle : c) + r), tray: tight, stacked: null });
     }
     setOpen(layoutKey);
   });

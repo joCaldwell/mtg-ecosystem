@@ -1,5 +1,5 @@
 import type { Observation, SeatResume, VisiblePaidObject, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { counterName } from './counter-name.ts';
@@ -284,7 +284,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         label: attackLabel(attack), tone } } : {}),
       ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),
         short: object.attached_player === view.viewer ? 'You' : String(object.attached_player + 1),
-        label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0 } } : {}),
+        label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0, ...attachedKind(object.characteristics?.subtypes ?? []) } } : {}),
     };
   };
   const field = view.objects.filter((object) => object.zone.zone === 'battlefield' && !object.attached_to);
@@ -670,6 +670,15 @@ export function printedSources(metadata: PresentationArtifact | null, images: Ca
  * printed card stands in only when no object resolves. */
 export function decisionImage(card: Pick<PlayCard, 'face'> | undefined, printed: Pick<PlayFace, 'image'> | null | undefined): string | null {
   return card ? card.face.image ?? null : printed?.image ?? null;
+}
+
+/** An object that has left every view, as the last of `views` to hold it
+ * showed it, its own player's face-down card by the face they could see. */
+export function departedCard(views: readonly View[], handle: string, printed: Printings, images: CardImages): PlayCard | undefined {
+  const object = views.findLast((view) => view.objects.some((o) => o.handle === handle))?.objects.find((o) => o.handle === handle);
+  if (!object) return undefined;
+  const { face, otherFace = null, hiddenFace } = facesOf(object, printed, images);
+  return { id: `left:${handle}`, face: hiddenFace ?? face, otherFace };
 }
 
 /** The table card that stands for an object on the stack: a spell's object

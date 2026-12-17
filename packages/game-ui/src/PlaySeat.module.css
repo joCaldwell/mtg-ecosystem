@@ -108,7 +108,9 @@
 /* Without a + step after it (read-only life, or a tight seat) the total keeps
    the same gap before the name. */
 .life:not(:has(+ .step)), .seat[data-tight] .life { margin-inline-end: .75rem; }
-.add { display: none; inline-size: 1.25rem; block-size: 1.25rem; border-radius: .3125rem; }
+/* It comes as the seat is pointed at, so it takes no more height than the name: a taller
+   one would move the tags out from under the press. */
+.add { display: none; inline-size: 1.25rem; min-block-size: 0; block-size: 1.25rem; margin-block: -.0625rem; border-radius: .3125rem; }
 .seat:is(:hover, :has(:focus-visible)) .add, .add[aria-expanded="true"] { display: grid; }
 .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
 
@@ -185,17 +187,8 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 }
 .line { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; min-block-size: 1.25rem; }
 .seat .line > .choices { min-block-size: 0; margin-inline-start: auto; }
-/* A mark that does not fit wraps whole onto a hidden second line rather
-   than showing a sliver. */
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 1.25rem .25rem;
-  block-size: 1.25rem;
-  min-inline-size: 0;
-  overflow: hidden;
-}
+/* The panel's heading over the cards attached to the player. */
+.attached { padding: .25rem .625rem; color: var(--game-muted); font-size: .75rem; }
 .seat .counter {
   flex: none;
   display: inline-flex;
@@ -323,7 +316,7 @@ button.designation:disabled { cursor: default; }
 .seat[data-form='stack'] .name { min-inline-size: 0; font-size: .75rem; line-height: 1rem; }
 .seat[data-form='stack'] .commander { display: none; }
 .seat[data-form='stack'] .keywords { inset: 0 auto auto -.125rem; }
-.seat[data-form='stack'] .chips { justify-content: center; }
+.seat[data-form='stack'] .line { justify-self: stretch; }
 .seat[data-form='stack'] .line > .choices { align-self: start; block-size: 1.125rem; margin-inline-start: 0; }
 .seat[data-form='stack'] .more { position: absolute; inset-block-start: 0; inset-inline-end: .125rem; inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }
 /* Effect marks sit either side of the shorter total. */
@@ -358,3 +351,5 @@ button.designation:disabled { cursor: default; }
 .seat .revealed svg { inline-size: .75rem; block-size: .75rem; }
 .seat .revealed:is(:hover, :focus-visible) { background: rgb(255 255 255 / .13); }
 .revealedOf { color: var(--game-muted); }
+/* A hand shown as a glyph has no room for the total: the mark's name says it. */
+.revealing[data-glyph] .revealedOf { display: none; }

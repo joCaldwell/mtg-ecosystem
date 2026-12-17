@@ -42,7 +42,12 @@ export interface LiveLog {
   readonly entries: readonly LogEntry[];
   /** The resolution core paused, for a choice. */
   readonly open: OpenResolution | null;
+  /** This seat's open "you may", by its buttons' words. */
+  readonly offer: Offer;
 }
+type Offer = { readonly [answer in 'accept' | 'decline']?: string | undefined };
+const offerOf = ({ decision, decision_context: context }: Observation): Offer =>
+  Object.fromEntries((decision?.candidates ?? []).flatMap((c, i) => (c.candidate === 'flag' ? [[c.flag, context?.candidates?.[i]?.text]] : [])));
 
 /** The newest lines a long game keeps. */
 const MAX_ENTRIES = 3000;
@@ -52,10 +57,10 @@ const MAX_ENTRIES = 3000;
  * A view without events (a gap) can span any number of moves, so none is
  * read from it (`advance`). */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
-  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), owners: {}, entries: [], open: null };
+  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), owners: {}, entries: [], open: null, offer: {} };
   for (const { cursor, observation, events } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
-    next = advance(next, cursor, observation.view, events);
+    next = { ...advance(next, cursor, observation.view, events), offer: offerOf(observation) };
   }
   return next;
 }
@@ -210,7 +215,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
   } else {
     if (before.setup || view.setup) opening(lines, before, view, events);
     // Hands are reshuffled and redrawn during the opening: only its result counts.
-    if (!before.setup && !view.setup && sent) casting = table(lines, before, view, casting, events);
+    if (!before.setup && !view.setup && sent) casting = table(lines, before, view, casting, events, log.offer);
     else if (!before.setup && !view.setup) {
       // A gap: core's events never arrived, so two views alone could pair
       // any cards as moves. Name none; say once that plays are missing, and
@@ -240,7 +245,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
     const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
     return name ? [[row.handle!, name] as const] : [];
   }));
-  return { scope: log.scope, cursor, view, since, rolled, casting, called, owners, entries, open: filed.open };
+  return { scope: log.scope, cursor, view, since, rolled, casting, called, owners, entries, open: filed.open, offer: {} };
 }
 
 /** While a vote is open its record is last, even on a fresh resume. */
@@ -341,7 +346,7 @@ function drew(lines: Lines, player: number, n: number): void {
 }
 
 /** What changed on the table between two views of the game. */
-function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['casting'], events: readonly VisibleTableEvent[]): LiveLog['casting'] {
+function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['casting'], events: readonly VisibleTableEvent[], offer: Offer): LiveLog['casting'] {
   const casting = { ...wasCasting };
   const viewer = view.viewer;
   // Library objects are known cards in a hidden pile, not moves anyone saw.
@@ -606,7 +611,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   lines.at = undefined;
   revealed(lines, before, view, events);
   piled(lines, events);
-  answered(lines, events);
+  answered(lines, view, events, offer);
   combat(lines, before, view, was, now, events);
   keyworded(lines, view, was, now, events);
   players(lines, before, view, events);
@@ -827,13 +832,17 @@ function piled(lines: Lines, events: readonly VisibleTableEvent[]): void {
   lines.at = undefined;
 }
 
-/** Each answer to a "you may" at core's event for it (CR 608.2d). An answer
- * core does not publish has no event, and no line says it is missing. */
-function answered(lines: Lines, events: readonly VisibleTableEvent[]): void {
+/** Each answer to a "you may" at core's event for it (CR 608.2d): this seat's
+ * by the button it pressed, another's as yes or no. An answer core does not
+ * publish has no event, and no line says it is missing. */
+function answered(lines: Lines, view: View, events: readonly VisibleTableEvent[], offer: Offer): void {
+  let asked: Offer = offer;
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'optional_answered') continue;
     lines.at = i;
-    lines.add(e.player, [e.accepted ? 'Said yes' : 'Declined'], { did: { what: e.accepted ? 'accepted' : 'declined' } });
+    const chose = e.player === view.viewer ? asked[e.accepted ? 'accept' : 'decline'] : undefined;
+    lines.add(e.player, [chose ? `Chose “${chose}”` : e.accepted ? 'Said yes' : 'Declined'], { did: { what: e.accepted ? 'accepted' : 'declined', ...(chose ? { phrase: [`chose “${chose}”`] } : {}) } });
+    if (e.player === view.viewer) asked = {};
   }
   lines.at = undefined;
 }

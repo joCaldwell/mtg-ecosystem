@@ -1,0 +1,27 @@
+/* The mark on an enchanted player's seat: the hand count's pill with an
+   amber link. */
+.mark {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-block-size: 0;
+  block-size: 1.25rem;
+  padding: 0 .4375rem 0 .375rem;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / .055);
+  color: var(--game-soft);
+  font: 650 .71875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mark:is(:hover, :focus-visible, [aria-expanded='true']) { background: rgb(255 255 255 / .13); color: var(--game-text); }
+.mark svg { flex: none; inline-size: .875rem; block-size: .875rem; color: var(--game-horizon-amber); }
+/* Out of the line but still measurable (PlaySeatTags). */
+.unseen { position: absolute; inline-size: max-content; visibility: hidden; }
+
+/* An open list outlasts the room for its mark (PlaySeatTags hides that). */
+.panel { visibility: visible; }
+.rows { list-style: none; margin: 0; padding: 0; }

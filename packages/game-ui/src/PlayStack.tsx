@@ -336,7 +336,8 @@ function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: 
 }
 
 /** Where a card shows on the board: its own card, or the grouped slot it
- * is one of (a slot shows only its first card). Null when not in view. */
+ * is one of (a slot shows only its first card), never its name in an open
+ * list. Null when not in view. */
 function boardBox(layout: ParentNode, id: string): DOMRect | null {
   // An open zone panel's card, while scrolled into its grid's view, before
   // a pile's top card that names it too.
@@ -344,7 +345,7 @@ function boardBox(layout: ParentNode, id: string): DOMRect | null {
   const inPanel = layout.querySelector<HTMLElement>(`[data-play-overlay] ${handle}`);
   const panel = inPanel?.getBoundingClientRect(), view = inPanel?.closest('ol')?.getBoundingClientRect();
   if (panel && panel.width > 0 && (!view || (panel.bottom > view.top + 8 && panel.top < view.bottom - 8))) return panel;
-  let element = layout.querySelector<HTMLElement>(`${handle}:not([data-play-overlay] *)`);
+  let element = layout.querySelector<HTMLElement>(`${handle}:not([data-play-overlay] *, [data-play-popup] *)`);
   if (!element) {
     const slot = [...layout.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]')].find((s) => decodeHandles(s.dataset.playIds).includes(id));
     element = slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;

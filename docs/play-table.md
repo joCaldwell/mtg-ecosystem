@@ -35,7 +35,9 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   monarch, initiative, day/night. The playtester counts commander casts. Live shows the owner’s next tax off the stack and the locked tax on it. A Card marks setting
   hides such marks on table cards (the preview keeps them).
 - **Layout.** Seat bar at top: one black band with an uneven amber lower edge, one
-  equal chip per player (life total, counters, designations, menu), yours first then
+  equal chip per player (life total, menu, then one tag line: hand count always
+  first, cards attached to the player, the rest, and a "+N" opening the counters
+  panel for what does not fit), yours first then
   opponents in turn order; chips don't move and count waiting choices. The turn
   player's name, dot and life are amber over an amber pulse on the edge (static under
   reduced motion, paused while unseen); the shown board's chip has a thin seat-colour
