@@ -42,6 +42,8 @@ export interface EffectNames {
   object(handle: string): string | null;
   /** A visible object's zone (`battlefield`, `exile`, …), or null when unseen. */
   zone(handle: string): string | null;
+  /** A battlefield permanent's current keywords, or null elsewhere or unseen. */
+  keywords?(handle: string): readonly string[] | null;
   /** A printed card's name by `oracle_id`, or null when it is unknown. */
   oracle(oracleId: string): string | null;
   /** An effect's source as the table shows it. */
@@ -54,16 +56,18 @@ export interface EffectNames {
  * structured effect; a shape that cannot be said exactly reads as a short
  * generic phrase naming its source, never a guess. */
 export function liveEffects(effects: readonly VisibleEffect[], names: EffectNames): PlayEffect[] {
-  return effects.map((effect) => liveEffect(effect, names));
+  return effects.map((effect) => liveEffect(effect, names, effects));
 }
 
-export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffect {
+export function liveEffect(effect: VisibleEffect, names: EffectNames, all: readonly VisibleEffect[] = []): PlayEffect {
   if (effect.effect === 'delayed_trigger') return delayedTrigger(effect, names);
   const source = names.source(effect.origin);
   const ends = effectDuration(effect, names, source.name);
   const said = effectBody(effect, names, source.name);
   const card = (handle: string) => names.card?.(handle) ?? handle;
   // An effect on its own source alone reads "→ itself", not its name twice.
+  const pending = effect.duration.duration === 'as_long_as' && effect.duration.pending;
+  const unmet = effect.effect === 'continuous' && !pending ? unmetKeywords(effect, names, all) : null;
   const own = effect.origin.source.current, itself = !!own && said.cards?.length === 1 && said.cards[0] === own && said.affects === names.object(own);
   return {
     id: effect.handle,
@@ -74,12 +78,35 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
     ends: ends.ends,
     endsLabel: ends.label,
     duration: ends.inline,
-    ...(effect.duration.duration === 'as_long_as' && effect.duration.pending ? { pending: true } : {}),
+    ...(pending ? { pending: true } : {}),
+    ...(unmet ? { unmet } : {}),
     cards: (said.cards ?? []).map(card),
     seats: (said.players ?? []).map((player) => `seat:${player}`),
     ...(said.table ? { table: true } : {}),
     mark: effectMark(effect),
   };
+}
+
+/** Keywords the effect grants that core does not list on its target now, as
+ * "no hexproof now". Its cause is named only when another effect on that
+ * target says it can't have the keyword. */
+function unmetKeywords(effect: Arm<'continuous'>, names: EffectNames, all: readonly VisibleEffect[]): string | null {
+  const given = effect.changes.flatMap((change) => change.change === 'add_keywords' ? change.keywords : []);
+  const shown = effect.targets.flatMap((target) => target.current ? [target.current] : []);
+  const says = new Map<string, string[]>();
+  for (const handle of given.length ? shown : []) {
+    const has = names.keywords?.(handle);
+    const missing = has ? given.filter((word) => !has.includes(word)) : [];
+    if (!missing.length) continue;
+    const causes = all.flatMap((other) => other.effect === 'continuous' && other.targets.some((target) => target.current === handle)
+      && other.changes.some((change) => change.change === 'forbid_keywords' && missing.every((word) => change.keywords.includes(word)))
+      ? [names.source(other.origin).name] : []);
+    const text = `no ${alternatives(granted(missing))} now${causes.length ? ` (${list([...new Set(causes)])})` : ''}`;
+    says.set(text, [...says.get(text) ?? [], handle]);
+  }
+  const lines = [...says].map(([text, on]) => on.length === shown.length ? capital(text)
+    : `${on.length === 1 ? names.object(on[0]!) : `${on.length} permanents`}: ${text}`);
+  return lines.length ? lines.join('; ') : null;
 }
 
 /** Another seat's effect names its controller: its oracle "you" is theirs. */

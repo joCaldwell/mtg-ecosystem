@@ -77,6 +77,10 @@ export function observeLog(log: LiveLog | null, scope: string, steps: readonly L
   return next;
 }
 
+/** A card on a line: an object, or one core named as it went out of sight, by Oracle identity alone. */
+type Card = VisibleObject | { readonly oracle_id: string };
+const seen = (card: Card): card is VisibleObject => 'handle' in card;
+
 /** One view's lines, as drafts: a grouped line gains cards until it is built. */
 interface Draft {
   readonly player: number;
@@ -84,7 +88,7 @@ interface Draft {
   parts: LogPart[];
   readonly extra: Omit<LogEntry, 'key' | 'turn' | 'player' | 'parts'>;
   /** `subject`: the cards lead and the verb follows ("A was exiled …"). */
-  readonly group?: { readonly verb: string; readonly after: readonly LogPart[]; readonly objects: VisibleObject[]; readonly drawn?: true; readonly subject?: true };
+  readonly group?: { readonly verb: string; readonly after: readonly LogPart[]; readonly objects: Card[]; rest: number; readonly drawn?: true; readonly subject?: true };
   at: number | undefined;
 }
 class Lines {
@@ -116,14 +120,15 @@ class Lines {
     return draft;
   }
   /** "Discarded A", then "Discarded 3: A, B, C" as more arrive in the same view;
-   * with `subject`, "A was exiled", then "A, B were exiled". */
-  group(player: number, verb: string, object: VisibleObject, { after = [] as readonly LogPart[], drawn = false, subject = false, turn = this.earlier } = {}): void {
+   * with `subject`, "A was exiled", then "A, B were exiled". `rest`: cards
+   * of the group this viewer can't name ("Put 3 …: A and 2 more"). */
+  group(player: number, verb: string, object: Card, { after = [] as readonly LogPart[], drawn = false, subject = false, turn = this.earlier, rest = 0 } = {}): void {
     const at = this.at, resolution = at === undefined ? -1 : this.#departures.filter((i) => i < at).length;
     const key = `${player}|${verb}|${after.map((p) => (typeof p === 'string' ? p : 'object' in p ? p.object.handle : JSON.stringify(p))).join('')}|${subject}|${turn}|${resolution}`;
     const found = this.#groups.get(key);
     // A group reads at its first card's event.
-    if (found) { found.group!.objects.push(object); if (this.at !== undefined && (found.at === undefined || this.at < found.at)) found.at = this.at; return; }
-    const draft: Draft = { player, turn, parts: [], extra: {}, group: { verb, after, objects: [object], ...(drawn ? { drawn: true as const } : {}), ...(subject ? { subject: true as const } : {}) }, at: this.at };
+    if (found) { found.group!.objects.push(object); found.group!.rest += rest; if (this.at !== undefined && (found.at === undefined || this.at < found.at)) found.at = this.at; return; }
+    const draft: Draft = { player, turn, parts: [], extra: {}, group: { verb, after, objects: [object], rest, ...(drawn ? { drawn: true as const } : {}), ...(subject ? { subject: true as const } : {}) }, at: this.at };
     this.#groups.set(key, draft);
     this.drafts.push(draft);
   }
@@ -132,11 +137,11 @@ class Lines {
       const group = draft.group;
       let parts = draft.parts, extra = draft.extra;
       if (group) {
-        const n = group.objects.length;
-        const first = group.objects[0]!, alike = group.objects.every((o) => sameCard(o, first));
+        const n = group.objects.length + group.rest;
+        const first = group.objects[0]!, alike = !group.rest && group.objects.every((o) => sameCard(o, first));
         parts = group.subject ? [...list(group.objects), n === 1 ? group.verb : group.verb.replace(/^ was /, ' were '), ...group.after]
           : n === 1 || alike ? [`${group.verb} `, ...list(group.objects), ...group.after]
-          : [`${group.verb} ${n}${group.after.join('')}: `, ...list(group.objects)];
+          : [`${group.verb} ${n}${group.after.join('')}: `, ...list(group.objects, group.rest)];
         extra = { ...(group.drawn ? { counts: { drawn: n } } : {}), ...(group.subject ? {} : { adds: true as const }) };
       }
       // The opening's lines stay in it, even from the view after it ended.
@@ -182,8 +187,8 @@ function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
 }
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds']);
-/** A line's words with its card as a slot and any count dropped. */
-const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')]) : 'object' in p ? [0] : [p]));
+/** A line's words with each card as a slot and any count dropped. */
+const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')]) : 'object' in p || 'oracle_id' in p ? [0] : [p]));
 /** A line's only card, when it names exactly one and carries no more than lights. */
 function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
   if (!Object.keys(entry).every((k) => MERGEABLE.has(k))) return null;
@@ -194,19 +199,19 @@ function soleCard(entry: LogEntry): { readonly at: number; readonly object: Visi
 /** Only collapse repeated names when the same printing can represent them. */
 const cardKey = (o: VisibleObject) => o.face_down ? `handle:${o.handle}` : o.token
   ? JSON.stringify([o.copied_oracle_id, o.token.creator_oracle_id, o.token.name, o.token.keywords]) : o.copied_oracle_id ?? o.oracle_id;
-const sameCard = (a: VisibleObject, b: VisibleObject) => !a.face_down && !b.face_down && cardKey(a) === cardKey(b)
+const sameCard = (a: Card, b: Card): boolean => !seen(a) || !seen(b) ? !seen(a) && !seen(b) && a.oracle_id === b.oracle_id : !a.face_down && !b.face_down && cardKey(a) === cardKey(b)
   && (!a.token || (a.characteristics?.power === b.characteristics?.power && a.characteristics?.toughness === b.characteristics?.toughness
     && a.characteristics?.colors?.join() === b.characteristics?.colors?.join()));
-/** Cards by name, a card's copies once with a count ("Grizzly Bears ×2"). */
-const list = (objects: readonly VisibleObject[]): LogPart[] => {
-  const runs: { readonly object: VisibleObject; n: number }[] = [];
+/** Cards by name, a card's copies once with a count ("Grizzly Bears ×2"), then how many more, `rest` unnamed ones included. */
+const list = (objects: readonly Card[], rest = 0): LogPart[] => {
+  const runs: { readonly object: Card; n: number }[] = [];
   for (const object of objects) { const run = runs.find((r) => sameCard(r.object, object)); if (run) run.n++; else runs.push({ object, n: 1 }); }
-  const shown = runs.slice(0, MAX_NAMES), more = runs.slice(MAX_NAMES).reduce((n, r) => n + r.n, 0);
+  const shown = runs.slice(0, MAX_NAMES), more = runs.slice(MAX_NAMES).reduce((n, r) => n + r.n, rest);
   return [...shown.flatMap(({ object, n }, i): LogPart[] => {
-    const token = !object.face_down && object.token;
-    const detail = token && shown.some(({ object: o }) => !o.face_down && o.token?.name === token.name && o.token.keywords.join() !== token.keywords.join())
+    const token = seen(object) && !object.face_down && object.token;
+    const detail = token && shown.some(({ object: o }) => seen(o) && !o.face_down && o.token?.name === token.name && o.token.keywords.join() !== token.keywords.join())
       ? keywordText(token.keywords) : null;
-    return [...(i ? [', '] : []), { object }, ...(n > 1 ? [` ×${n}`] : []), ...(detail ? [` (${detail})`] : [])];
+    return [...(i ? [', '] : []), seen(object) ? { object } : object, ...(n > 1 ? [` ×${n}`] : []), ...(detail ? [` (${detail})`] : [])];
   }), ...(more > 0 ? [` and ${more} more`] : [])];
 };
 
@@ -442,8 +447,15 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       }
       let intoLibrary = Math.max(0, fromLibrary + fromDraws - libraryLoss);
       for (const m of departures) if (intoLibrary > 0 && m.from!.zone.zone !== 'stack') { destination.set(m.from!, 'library'); intoLibrary--; }
-      toHand.forEach((o, i) => i < drawing ? lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.now })
-        : lines.group(viewer, 'Put', o, { after: [FROM_LIBRARY], turn: lines.now }));
+      const drawnAt = lines.at;
+      // Core names no move for a draw, so a card it names moving was put there.
+      const put = new Map(toHand.map((o) => [o, eventAt(events, (e) => e.kind === 'moved' && e.successor === o.handle)]));
+      toHand.sort((a, b) => Number(put.get(a) !== undefined) - Number(put.get(b) !== undefined)).forEach((o, i) => {
+        if (i < drawing) { lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.now }); return; }
+        lines.at = put.get(o) ?? drawnAt;
+        lines.group(viewer, 'Put', o, { after: [FROM_LIBRARY], turn: lines.now });
+      });
+      lines.at = drawnAt;
       // Draws no longer in hand (drawn, then put back or cast) still count.
       drew(lines, viewer, drawing - Math.min(drawing, toHand.length));
       continue;
@@ -454,7 +466,11 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     // no draw or named move explains was cast from the library (a permission
     // such as Future Sight's, CR 601.2a), never drawn first.
     let fromHand = 0, fromLibrary = 0;
-    let unexplained = handGain < 0 ? 0 : libraryLoss - drawing - arrivals.filter((m) => m.source === 'library').length;
+    // A card shown to this viewer as it went there reads as its owner's line
+    // does, by name alone (CR 701.20a): nothing links it to a card in that hand.
+    const named = events.flatMap((e, at) => e.kind === 'moved' && e.oracle_id && e.from.zone === 'library' && e.to.zone === 'hand' && e.to.owner === player.player
+      ? [{ at, oracle_id: e.oracle_id }] : []);
+    let unexplained = handGain < 0 ? 0 : libraryLoss - drawing - arrivals.filter((m) => m.source === 'library').length - named.length;
     for (const m of arrivals) {
       if (m.source === 'hand') fromHand++;
       else if (m.source === 'library') fromLibrary++;
@@ -469,7 +485,10 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       if (handLeft > 0 || (drawing > 0 && fromLibrary >= libraryLoss - drawing)) { m.source = 'hand'; handLeft--; fromHand++; } else { m.source = 'library'; fromLibrary++; }
     }
     // A guess that a card left the library never cancels a draw the counts show.
-    const toHand = Math.max(0, Math.min(libraryLoss, handGain + fromHand));
+    // Nor does a card core names going to that hand from anywhere else.
+    const returns = events.filter((e) => e.kind === 'moved' ? e.from.zone !== 'library' && e.to.zone === 'hand' && e.to.owner === player.player
+      : e.kind === 'departed' && e.destination?.zone === 'hand' && e.destination.owner === player.player).length;
+    const toHand = Math.max(0, Math.min(libraryLoss, handGain + fromHand - returns));
     let intoHand = handGain + fromHand - toHand, intoLibrary = Math.max(0, fromLibrary + toHand - libraryLoss);
     for (const m of departures) {
       const zone = m.from!.zone.zone;
@@ -480,7 +499,11 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     }
     const put = toHand - Math.min(drawing, toHand);
     drew(lines, player.player, drawing);
-    if (put) lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], {}, lines.now);
+    named.forEach(({ at, oracle_id }, i) => {
+      lines.at = at;
+      lines.group(player.player, 'Put', { oracle_id }, { after: [FROM_LIBRARY], turn: lines.now, rest: i ? 0 : Math.max(0, put - named.length) });
+    });
+    if (put && !named.length) lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], {}, lines.now);
   }
   lines.at = undefined;
 
@@ -494,7 +517,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const went = (handle: string) => {
     let last: Moved | undefined;
     for (let e = movedFrom.get(handle), hops = 0; e && hops < events.length; e = e.successor ? movedFrom.get(e.successor) : undefined, hops++) last = e;
-    return last && !(last.successor && shown.has(last.successor)) ? last.to.zone : undefined;
+    return last && !(last.successor && shown.has(last.successor)) ? last : undefined;
   };
   const tokens: VisibleObject[] = [];
   for (const m of moves) {
@@ -507,17 +530,18 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
     const why = instead(hop(m), [view, before]);
     // Every move to a hand reads one way, a token's (gone at once, CR 704.5d) too.
-    const returned = (object: VisibleObject): LogPart[] => ['Returned ', { object }, ` to hand${source !== 'battlefield' ? words : ''}`, ...why];
+    const returned = (card: Card): LogPart[] => ['Returned ', seen(card) ? { object: card } : card, ` to hand${source !== 'battlefield' ? words : ''}`, ...why];
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && reported.has(from.handle)) continue;
     if (!to) {
       // A token that left the battlefield ceases to exist where it went (CR 704.5d), so only the host's moves say where.
-      const where = went(from!.handle) ?? destination.get(from!);
+      const host = went(from!.handle), where = host?.to.zone ?? destination.get(from!);
       // A token outside the battlefield ceases to exist (CR 704.5d, 111.7): no line.
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!) || (source !== 'battlefield' && from!.token)) continue;
       if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', from!, { after: why, subject: true });
       else if (where === 'graveyard' && source === 'battlefield') lines.add(from!.controller, [{ object: from! }, isType(from!, 'creature') && !why.length ? ' died' : ' went to the graveyard', ...why]);
-      else if (where === 'hand') lines.add(from!.owner, returned(from!));
+      // CR 708.9: a face-down card is shown to every player as it leaves.
+      else if (where === 'hand') lines.add(from!.owner, returned(from!.face_down && host?.oracle_id ? { oracle_id: host.oracle_id } : from!));
       else if (where === 'library') lines.add(from!.owner, [{ object: from! }, ' was put into the library', ...why]);
       else lines.add(source === 'battlefield' ? from!.controller : from!.owner, [{ object: from! }, ` left ${ZONE_WORDS[source!]}`, ...why]);
       continue;

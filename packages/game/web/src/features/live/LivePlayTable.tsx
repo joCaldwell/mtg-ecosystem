@@ -790,10 +790,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     else if (answered) release(id);
     else setClicked({ key: identity, id });
   };
+  // The pile browsed in the Gallery, whether it shows or the table does, and
+  // the decision answered from it: once that moves on, the browse closes.
+  const [browse, setBrowse] = useState<{ pile: string; open: boolean; served?: string | undefined } | null>(null);
   const choices: PlayManaChoice[] = [];
   let manaAmount: string | undefined;
   const reason = asked?.reason;
   const follow = pick?.single && (reason?.reason === 'mana_ability' || reason?.reason === 'mana_color') ? reason.source : null;
+  // Cost orders name cards, too long for the bar: they open on their source, or stay in the bar when it is not on the battlefield.
+  const orderSource = pick?.single && reason?.reason === 'order_costs' && !browse ? explanation?.source?.object : null;
+  const orderAt = orderSource && view.objects.some((o) => o.handle === orderSource && o.zone.zone === 'battlefield') ? orderSource : null;
   if (chooser && shape) {
     // Core's recommended output first; restricted mana says whether this cost may spend it.
     const best = offeredAs(staging?.recommended.filter(r => r.source === chooser) ?? [])[0];
@@ -802,7 +808,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       label: [p.ability.cost && costText(p.ability.cost), p.effect, p.ability.restricted && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
         !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
       choose: () => commit(p) });
-  } else if (follow && pick && asked && !edited) {
+  } else if ((follow || orderAt) && pick && asked && !edited) {
     // Bundles already show every symbol in the output.
     if (reason?.reason === 'mana_color' && pick.options.every(o => o.color)) manaAmount = reason.amount ?? undefined;
     for (const o of pick.options) {
@@ -905,9 +911,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     playing && ids.length === 1 && handIds.includes(ids[0]!) && place.zone === 'battlefield' && !place.seat && !place.card && offered(ids[0]!).length > 0;
   // A whole stack dropped on a seat asks how many of it attack.
   const [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: string; identity: string } | null>(null);
-  // The pile browsed in the Gallery, whether it shows or the table does, and
-  // the decision answered from it: once that moves on, the browse closes.
-  const [browse, setBrowse] = useState<{ pile: string; open: boolean; served?: string | undefined } | null>(null);
   if (browse?.served && browse.served !== requestKey) setBrowse(null);
   // A browsed pile belongs to the board it was opened on.
   useEffect(() => setBrowse(null), [focus]);
@@ -1178,6 +1181,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const ballots = asked.reason.reason === 'choose_value' && asked.reason.kind === 'vote' ? voteProgress(view, chipNames) : null;
     if (produce && !production) return null;
     if (follow) return { ...words, name: nameOf(follow), options: [], commits: [], busy: !current };
+    if (orderAt) return { ...words, options: [], commits: [], busy: !current };
     if (pairing) return pairRow();
     if (onStage && stageAs && shelved && shelfDraft) {
       const view = { id: 'view', label: shelved.hidden ? 'Show cards' : 'View table', onSelect: toggleStage };
@@ -1735,8 +1739,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onConfirm={() => { if (splitAnswer) respond(splitAnswer); }} />,
     overlayPlacement: 'card' as const, overlayAnchor: splitAt.source, onOverlayDismiss: () => { if (asked?.cancel) cancel(); },
   } : choices.length && ready ? {
-    overlay: <PlayManaChooser choices={choices} amount={manaAmount} />, overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow,
-    onOverlayDismiss: () => { if (follow && asked?.cancel) cancel(); else if (follow || edited?.picks) stage(manual); else setEdit(null); },
+    overlay: <PlayManaChooser choices={choices} amount={manaAmount} label={orderAt ? explanation?.prompt : undefined} />,
+    overlayPlacement: 'card' as const, overlayAnchor: chooser ?? follow ?? orderAt,
+    // A cost order has nothing to take back: only the bar's Cancel gives up the action.
+    onOverlayDismiss: orderAt ? undefined : () => { if (follow && asked?.cancel) cancel(); else if (follow || edited?.picks) stage(manual); else setEdit(null); },
   } : splitting && attacking && splitting.identity === identity ? {
     overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'}`} verb="Attack" max={splitting.ids.length}
       onSubmit={(n) => { setPairs(dropPairs(splitting.ids.slice(-n), splitting.seat)); setSplitting(null); }} onClose={() => setSplitting(null)} />,
