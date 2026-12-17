@@ -996,6 +996,7 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
         Verb::Damage { hits, .. }
             if let [hit] = hits.as_slice()
                 && match (hit.to.as_slice(), payer) {
+                    ([DamageTo::Attacked { .. }], _) => false,
                     ([DamageTo::Players { players }], _) => players == payer,
                     ([DamageTo::Ref { who }], PlayerExpr::Is { who: player }) => who == player,
                     _ => false,

@@ -201,6 +201,18 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
                 },
             }]
         }
+        ast::DamageTarget::Attacked(to) => {
+            use ast::DamageTargetAttackedKindsItem::*;
+            if to.kinds.contains(&Battle) {
+                return Err(operand("damage_recipient", "attacked:battle"));
+            }
+            if to.kinds != [Player, Planeswalker] {
+                return Err(operand("damage_recipient", "attacked:kinds"));
+            }
+            vec![kir::DamageTo::Attacked {
+                attacker: referent::resolve(cx, &to.by)?,
+            }]
+        }
         ast::DamageTarget::Object(to) => vec![recipient_object(cx, &to.r#ref)?],
         ast::DamageTarget::Player(to) => vec![match relative {
             Some(players) => player_recipient(players),
@@ -263,7 +275,7 @@ fn fold_parts(parts: Vec<kir::DamageTo>) -> Result<Vec<kir::DamageTo>, Failure> 
                 players.push(each);
                 Kind::Players
             }
-            part @ kir::DamageTo::Ref { .. } => {
+            part @ (kir::DamageTo::Ref { .. } | kir::DamageTo::Attacked { .. }) => {
                 refs.push(part);
                 Kind::Ref
             }

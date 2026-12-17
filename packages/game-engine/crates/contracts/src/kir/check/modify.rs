@@ -1155,6 +1155,9 @@ impl Walk<'_, '_> {
         if *until != Until::EndOfTurn {
             return unaudited("prevention duration");
         }
+        if matches!(prevention.to, Some(DamageTo::Attacked { .. })) {
+            return unaudited("attacked prevention recipient");
+        }
         // CR 615.5: the follow-up may put counters on the shield's one
         // announced recipient permanent.
         if let Some(body) = &prevention.after {

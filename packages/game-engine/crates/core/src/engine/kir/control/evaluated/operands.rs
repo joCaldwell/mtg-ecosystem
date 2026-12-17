@@ -891,7 +891,7 @@ fn measured_player(
     }
 }
 
-fn measured_object(
+pub(super) fn measured_object(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&Task>,

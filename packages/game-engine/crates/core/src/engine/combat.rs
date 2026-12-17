@@ -15,6 +15,17 @@ pub struct Attacker {
     pub blockers: Vec<ObjectId>,
 }
 impl Attacker {
+    pub(super) fn destination(&self) -> Option<DamageRecipient> {
+        use crate::query::Attacked;
+        match self.attacked() {
+            Attacked::Nothing => None,
+            Attacked::Player(player) => Some(DamageRecipient::Player { player }),
+            Attacked::Planeswalker(_) => self
+                .planeswalker
+                .map(|object| DamageRecipient::Permanent { object }),
+        }
+    }
+
     /// CR 506.2, 506.4c, 508.4: whom this row attacks, declared or entered.
     pub(crate) fn attacked(&self) -> crate::query::Attacked {
         use crate::query::Attacked;

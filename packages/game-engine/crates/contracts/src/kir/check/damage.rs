@@ -76,6 +76,9 @@ impl Walk<'_, '_> {
 
     pub(super) fn damage_to(&mut self, to: &DamageTo) -> Result<(), KirError> {
         match to {
+            DamageTo::Attacked { attacker } => self
+                .expect(attacker, &[RefKind::Object], "attacker")
+                .map(drop),
             DamageTo::Ref { who } => self
                 .expect(
                     who,
@@ -113,7 +116,8 @@ impl Walk<'_, '_> {
                 |want: fn(&DamageTo) -> bool| hit.to.iter().filter(|part| want(part)).count();
             if count(|part| matches!(part, DamageTo::Objects { .. })) > 1
                 || count(|part| matches!(part, DamageTo::Players { .. })) > 1
-                || count(|part| matches!(part, DamageTo::Ref { .. })) > 1
+                || count(|part| matches!(part, DamageTo::Ref { .. } | DamageTo::Attacked { .. }))
+                    > 1
             {
                 return kind("same-kind damage recipient parts");
             }
@@ -239,6 +243,10 @@ impl Walk<'_, '_> {
 
     fn audit_damage_part(&self, part: &DamageTo) -> Result<(), KirError> {
         match part {
+            DamageTo::Attacked { attacker } => match attacker {
+                Ref::Source | Ref::EventObject { .. } => Ok(()),
+                _ => unaudited("attacker without live or last-known facts"),
+            },
             DamageTo::Ref { who } => self.audit_damage_ref(who),
             DamageTo::Players { players } => self.audit_evaluated_player(players),
             DamageTo::Objects { set } => match set {
@@ -326,13 +334,13 @@ fn capabilities(hits: &[DamageHit], out: &mut BTreeSet<Capability>) {
 
 fn part(to: &DamageTo, amount: &Amount, out: &mut BTreeSet<Capability>) {
     match to {
-        DamageTo::Ref { .. } => {
+        DamageTo::Ref { .. } | DamageTo::Attacked { .. } => {
             out.insert(Capability::NoncombatDamageV1);
             if amount.is_announced_x() {
                 out.insert(Capability::AnnouncedXEffectsV1);
             }
         }
-        _ => {
+        DamageTo::Players { .. } | DamageTo::Objects { .. } => {
             out.insert(Capability::BoardWipesV1);
             if matches!(amount, Amount::History { query } if matches!(query.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaValue {} }))
             {

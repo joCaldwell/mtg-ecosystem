@@ -665,6 +665,7 @@ fn prevention_kind(
                     .collect(),
             )
         }
+        Some(DamageTo::Attacked { .. }) => return Err("attacked prevention recipient".into()),
         Some(_) => return Err("unaudited shielded recipient".into()),
     };
     let by = match &prevention.by {

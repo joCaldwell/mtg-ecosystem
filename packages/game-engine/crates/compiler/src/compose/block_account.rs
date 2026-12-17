@@ -1284,7 +1284,8 @@ fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
         | (
             "to",
-            "any" | "any-target" | "each" | "object" | "player" | "your" | "their" | "divided",
+            "attacked" | "any" | "any-target" | "each" | "object" | "player" | "your" | "their"
+            | "divided",
         )
         | ("turn", "next")
         | ("whose", "each-player") => Relation::Unrelated,
@@ -3954,6 +3955,15 @@ impl<'a> Walker<'a> {
             })
         {
             match to {
+                ast::DamageTarget::Attacked(to) => {
+                    use ast::DamageTargetAttackedKindsItem::*;
+                    if to.kinds.contains(&Battle) {
+                        return Err(no("to:attacked:battle"));
+                    }
+                    if to.kinds != [Player, Planeswalker] {
+                        return Err(no("to:attacked:kinds"));
+                    }
+                }
                 ast::DamageTarget::AnyTarget(_) => {
                     let slot = self.target(path)?;
                     self.refer(path.to_owned(), target_ref(slot));

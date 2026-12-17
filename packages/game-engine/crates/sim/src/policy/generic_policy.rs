@@ -23,6 +23,7 @@ fn set_shrink(i: &I) -> Option<(&SetExpr, &Quantity)> {
 struct SetDamage<'a> {
     sets: Vec<&'a SetExpr>,
     each_player: bool,
+    attacked: Option<&'a kir::Ref>,
     selective_players: Option<SelectivePlayers<'a>>,
     amount: &'a kir::Amount,
 }
@@ -58,6 +59,7 @@ fn set_damage_hit(hit: &kir::DamageHit) -> Option<SetDamage<'_>> {
     let mut damage = SetDamage {
         sets: vec![],
         each_player: false,
+        attacked: None,
         selective_players: None,
         amount: &hit.amount,
     };
@@ -73,10 +75,46 @@ fn set_damage_hit(hit: &kir::DamageHit) -> Option<SetDamage<'_>> {
             kir::DamageTo::Ref {
                 who: who @ (kir::Ref::Controller { .. } | kir::Ref::EventPlayer { .. }),
             } => damage.selective_players = Some(SelectivePlayers::One(who)),
-            _ => return None,
+            kir::DamageTo::Attacked { attacker } => damage.attacked = Some(attacker),
+            kir::DamageTo::Ref { .. } => return None,
         }
     }
     Some(damage)
+}
+/// CR 506.4c: estimate only the live destination visible to this seat.
+fn attacked_target(
+    v: &PermittedView,
+    entry: &VisibleStackEntry,
+    attacker: &kir::Ref,
+) -> Option<PlayerTargetEntity> {
+    let object = match attacker {
+        kir::Ref::Source => entry
+            .triggered
+            .as_ref()?
+            .source
+            .as_ref()?
+            .current
+            .as_ref()?,
+        kir::Ref::EventObject { .. } => {
+            let [one] = entry.bound.as_ref()?.objects.as_slice() else {
+                return None;
+            };
+            one.current.as_ref()?
+        }
+        _ => return None,
+    };
+    let row = v
+        .combat
+        .iter()
+        .find(|row| !row.defender_removed && row.attacker == *object)?;
+    Some(match &row.planeswalker {
+        Some(object) => PlayerTargetEntity::Object {
+            object: object.clone(),
+        },
+        None => PlayerTargetEntity::Player {
+            player: row.defender,
+        },
+    })
 }
 fn set_damage_hits_player(
     v: &PermittedView,
@@ -944,25 +982,30 @@ impl Strategy<'_> {
                         }
                     }
                     _ if let Some(set_damage) = set_damage_hit(hit) => {
-                        let hit = match target {
-                            PlayerTargetEntity::Player { player } => set_damage_hits_player(
-                                v,
-                                &set_damage,
-                                s.controller,
-                                visible_event_player(v, s, d),
-                                *player,
-                            ),
-                            PlayerTargetEntity::Object { object } => v
-                                .objects
-                                .iter()
-                                .find(|o| &o.handle == object)
-                                .is_some_and(|o| {
-                                    set_damage
-                                        .sets
-                                        .iter()
-                                        .any(|set| self.in_kernel_set(v, o, set))
-                                }),
-                        };
+                        let hit = set_damage
+                            .attacked
+                            .and_then(|attacker| attacked_target(v, s, attacker))
+                            .as_ref()
+                            == Some(target)
+                            || match target {
+                                PlayerTargetEntity::Player { player } => set_damage_hits_player(
+                                    v,
+                                    &set_damage,
+                                    s.controller,
+                                    visible_event_player(v, s, d),
+                                    *player,
+                                ),
+                                PlayerTargetEntity::Object { object } => {
+                                    v.objects.iter().find(|o| &o.handle == object).is_some_and(
+                                        |o| {
+                                            set_damage
+                                                .sets
+                                                .iter()
+                                                .any(|set| self.in_kernel_set(v, o, set))
+                                        },
+                                    )
+                                }
+                            };
                         if hit
                             && let Some(amount) = self.wipe_amount(
                                 v,

@@ -224,6 +224,20 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
         fact.completion_costs.as_deref(),
     )?;
     let seats = txn.state.rules.players.len();
+    if let Some(destination) = fact.attacked
+        && (fact.zone != Zone::Battlefield
+            || !fact.characteristics.has_type(CardKind::Creature)
+            || match destination {
+                DamageRecipient::Player { player } => {
+                    !txn.state.rules.original_seating.contains(&player)
+                }
+                DamageRecipient::Permanent { object } => {
+                    !txn.state.rules.cards.contains_key(&object.card)
+                }
+            })
+    {
+        return Err("invalid captured attack destination".into());
+    }
     if !fact.designations.valid(fact.zone, seats)
         || !fact.effective_designations.valid(fact.zone, seats)
         || fact.designations.monstrous != fact.effective_designations.monstrous
