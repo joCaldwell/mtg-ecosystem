@@ -19,6 +19,7 @@ mod copy_spell;
 mod counter;
 mod counters;
 mod damage;
+mod declaration;
 mod destroy;
 mod discard;
 mod draw;
@@ -102,7 +103,38 @@ pub(crate) struct StepCx<'a> {
     choice: Option<(u32, PlayerExpr, kir::ChoiceDomain)>,
 }
 
-impl StepCx<'_> {
+impl<'a> StepCx<'a> {
+    fn new(
+        program: &'a mut SpellProgram,
+        slots: &'a mut BTreeMap<String, u32>,
+        scope: Scope,
+        context: Context,
+        source_block: u32,
+        vars: &'a VarIds,
+    ) -> Self {
+        Self {
+            program,
+            slots,
+            context,
+            event: scope.event,
+            event_is_source: scope.event_is_source,
+            spell_source: context == Context::Spell || scope.spell_source,
+            floor: scope.floor,
+            subject: None,
+            source_block,
+            x: None,
+            x_consumed: false,
+            result_from: None,
+            captured_result: scope.captured_result,
+            captured_event_object: scope.captured_event_object,
+            captured_target: scope.captured_target,
+            own_zone_source: scope.own_zone_source,
+            vars,
+            pick_player: None,
+            choice: None,
+        }
+    }
+
     fn bind_optional_target_group(
         &mut self,
         what: &ast::ObjectRef,
@@ -1151,7 +1183,6 @@ pub(crate) fn append_spell_effects(
     vars: &VarIds,
 ) -> Result<(), Failure> {
     let scope = scope.into();
-    let event = scope.event;
     if effects.is_empty() {
         return Err(unsupported("abilities.effects", "empty spell effects"));
     }
@@ -1161,44 +1192,10 @@ pub(crate) fn append_spell_effects(
     let _inspections = vars.scope();
     let mut split = None;
     let mut sentences = effects.iter().peekable();
-    // CR 115.1d, 601.2c: a leading declaration of a counted group ("Choose
-    // two target creature cards in your graveyard") is announced by the one
-    // later instruction that acts on "the chosen cards".
-    let mut declared: Option<&ast::ObjectRef> = None;
-    // CR 601.2c: a leading standalone declaration announces a target.
-    // It contributes to the antecedent scope and emits no resolving instruction.
-    if let Some(sentence) = sentences.peek()
-        && let [action @ ast::Effect::DeclareTarget(declaration)] = sentence.steps.as_slice()
-    {
-        reads_only(action, &["what"])?;
-        let reject = || step("declare-target", "mandatory_permanent");
-        if context != Context::Spell
-            || !program.targets.is_empty()
-            || sentence.condition.is_some()
-            || sentence.condition_kind.is_some()
-            || !sentence.bindings.as_ref().is_none_or(Vec::is_empty)
-        {
-            return Err(reject());
-        }
-        let ast::AmountCounterCountOn::ObjectRef(object) = declaration.what.as_ref() else {
-            return Err(reject());
-        };
-        if target_group::counted(object) {
-            declared = Some(object);
-        } else {
-            bind_printed_target(
-                program,
-                slots,
-                object,
-                TargetRequirement::Permanent,
-                &TargetReads::new(context, true),
-            )?;
-        }
-        if program.has_optional_targets() {
-            return Err(reject());
-        }
-        sentences.next();
-    }
+    let mut declared = declaration::announce(
+        &mut StepCx::new(program, slots, scope, context, source_block, vars),
+        &mut sentences,
+    )?;
     while let Some(sentence) = sentences.next() {
         if sentence.condition.is_some() || sentence.condition_kind.is_some() {
             return Err(unsupported(
@@ -1254,27 +1251,7 @@ pub(crate) fn append_spell_effects(
         }
         let x_readers: Vec<bool> = sentence.steps.iter().map(reads_x).collect();
         let bound = pilot_x_binding(
-            &mut StepCx {
-                program,
-                slots,
-                context,
-                event,
-                event_is_source: scope.event_is_source,
-                spell_source: context == Context::Spell || scope.spell_source,
-                floor: scope.floor,
-                subject: None,
-                source_block,
-                x: None,
-                x_consumed: false,
-                result_from: None,
-                captured_result: scope.captured_result,
-                captured_event_object: scope.captured_event_object,
-                captured_target: scope.captured_target,
-                own_zone_source: scope.own_zone_source,
-                vars,
-                pick_player: None,
-                choice: None,
-            },
+            &mut StepCx::new(program, slots, scope, context, source_block, vars),
             sentence,
         );
         // CR 608.2c, 608.2h: an X that counts an earlier step's result
@@ -1332,27 +1309,7 @@ pub(crate) fn append_spell_effects(
         let mut members = None;
         let mut at = 0;
         while let Some(s) = sentence.steps.get(at) {
-            let mut cx = StepCx {
-                program: &mut *program,
-                slots: &mut *slots,
-                event,
-                event_is_source: scope.event_is_source,
-                spell_source: context == Context::Spell || scope.spell_source,
-                floor: scope.floor,
-                subject: None,
-                context,
-                source_block,
-                x: None,
-                x_consumed: false,
-                result_from: None,
-                captured_result: scope.captured_result,
-                captured_event_object: scope.captured_event_object,
-                captured_target: scope.captured_target,
-                own_zone_source: scope.own_zone_source,
-                vars,
-                pick_player: None,
-                choice: None,
-            };
+            let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
             if split.is_some() || matches!(s, ast::Effect::SeparatePiles(_)) {
                 piles::lower(&mut cx, &mut split, s)?;
                 at += 1;
