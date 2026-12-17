@@ -1528,11 +1528,11 @@ pub struct DecisionContext {
     pub instruction: Option<DecisionInstruction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<CandidateLabel>,
-    /// CR 601.2h: a multi-object cost step, counted for the deciding seat.
+    /// Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<DecisionProgress>,
 }
-/// Objects chosen so far of a cost's fixed total, never their identities.
+/// Objects chosen or passes completed before this decision, out of the fixed total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionProgress {

@@ -116,7 +116,31 @@ impl SeatPolicy for Scripted {
                 Reason::ResolveEntityChoice | Reason::ResolveObjectChoice,
                 Shape::Pick { slots, rules },
             ) => Ok(greedy(slots, rules, |i, _| {
-                (hostile_first(&table, d, &slots[i].allowed), 0)
+                let slot = &slots[i];
+                if slot.min == 0 {
+                    // Public reveals stay in place until the choice is made.
+                    if slot.allowed.iter().all(|&c| {
+                        table.candidate_object(d, c).is_some_and(|o| {
+                            matches!(o.zone, Zone::Library { .. } | Zone::Hand { .. })
+                        })
+                    }) {
+                        return (by_value(&table, d, &slot.allowed, true), slot.max as usize);
+                    }
+                    if slot.max as usize == slot.allowed.len() {
+                        let own = slot
+                            .allowed
+                            .iter()
+                            .copied()
+                            .filter(|&c| {
+                                table.candidate_object(d, c).is_some_and(|o| {
+                                    o.zone == Zone::Battlefield && o.controller == table.v().viewer
+                                })
+                            })
+                            .collect();
+                        return (own, slot.max as usize);
+                    }
+                }
+                (hostile_first(&table, d, &slot.allowed), 0)
             })),
             // Losing something of its own: the least valuable, as few as allowed.
             (

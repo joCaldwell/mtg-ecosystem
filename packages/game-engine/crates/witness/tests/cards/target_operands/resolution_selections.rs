@@ -63,6 +63,16 @@ fn exile_by_named_player() {
             "atk 0->1; choice; chk reason=1:ResolveEntityChoice; chk offer_objs=1,2,3; pickc 1,3; settle",
             "zone 1=E; zone 2=B; zone 3=E; zone 4=B",
         ),
+        (
+            "borrowed permanents leave and a linked return was never offered",
+            &[
+                record!("38839894-1706-4e11-8310-5ea8dd8866d9"),
+                record!("f28b21a6-f7ce-437a-8c5b-0423cb55cefb"),
+            ],
+            "any; 0H Banishing Light; 0B Plains*3; 1B Bane of Bala Ged; 2B Grizzly Bears; 0>2B Forest*2; 2B Island; libs Forest*6",
+            "cast 0; pay 1,2,3; choice; pickc 5; settle; to_main 1; atk 4->2; choice; chk offer_count=3; pickc 6,7; concede 0; choice; chk zone 5=B; chk offer_objs=8; chk offer_slot 0=1..1; recover; pickc 8; settle",
+            "zone 5=B; zone 8=E",
+        ),
     ]);
 }
 
@@ -102,7 +112,7 @@ fn bounce_land_resolution_forged_offers_and_departure() {
     let forest = g.obj(1);
     exec(&mut g, "land 0");
     let d = land_choice(&mut g);
-    assert_eq!(d.objects_offered(), [g.obj(0), forest]);
+    assert_eq!(d.objects_offered(), [forest, g.obj(0)]);
     check(&g, "tap 0=y; prompt 0=Return a permanent to hand");
     exec(&mut g, "pickc 1; settle");
     check(&g, "zone 1=H0");

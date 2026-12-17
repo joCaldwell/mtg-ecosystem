@@ -31721,7 +31721,7 @@
                 "type": "null"
               }
             ],
-            "description": "CR 601.2h: a multi-object cost step, counted for the deciding seat."
+            "description": "Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c)."
           },
           "prompt": {
             "type": "string"
@@ -31776,7 +31776,7 @@
       },
       "DecisionProgress": {
         "additionalProperties": false,
-        "description": "Objects chosen so far of a cost's fixed total, never their identities.",
+        "description": "Objects chosen or passes completed before this decision, out of the fixed total.",
         "properties": {
           "chosen": {
             "format": "uint32",
@@ -53802,7 +53802,7 @@
                 "type": "null"
               }
             ],
-            "description": "CR 601.2h: a multi-object cost step, counted for the deciding seat."
+            "description": "Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c)."
           },
           "prompt": {
             "type": "string"
@@ -53857,7 +53857,7 @@
       },
       "DecisionProgress": {
         "additionalProperties": false,
-        "description": "Objects chosen so far of a cost's fixed total, never their identities.",
+        "description": "Objects chosen or passes completed before this decision, out of the fixed total.",
         "properties": {
           "chosen": {
             "format": "uint32",

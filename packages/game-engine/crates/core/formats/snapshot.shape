@@ -1501,7 +1501,7 @@ $.state.frame.task.stage {at,last,players,progress,result,settled_counts,stage,t
 $.state.frame.task.stage {candidates,chooser,maximum,minimum,stage}
 $.state.frame.task.stage {captured,progress,stage}
 $.state.frame.task.stage {choices,remaining,stage}
-$.state.frame.task.stage {chooser,maximum,minimum,remaining,selected,stage}
+$.state.frame.task.stage {chooser,maximum,minimum,remaining,stage}
 $.state.frame.task.stage {chooser,stage}
 $.state.frame.task.stage {chosen,count,progress,remaining,shown,stage}
 $.state.frame.task.stage {chosen,count,progress,remaining,stage}
@@ -1615,7 +1615,6 @@ $.state.frame.task.stage.search.phase.found[] {card,incarnation}
 $.state.frame.task.stage.search.phase.found[].card: number
 $.state.frame.task.stage.search.phase.found[].incarnation: number
 $.state.frame.task.stage.search.phase.phase: string
-$.state.frame.task.stage.selected: []
 $.state.frame.task.stage.settled_counts[] {originals}
 $.state.frame.task.stage.settled_counts[].originals: string
 $.state.frame.task.stage.shown: string

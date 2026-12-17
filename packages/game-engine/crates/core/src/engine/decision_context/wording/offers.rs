@@ -805,9 +805,6 @@ fn use_source(txn: &RulesTxn, viewer: PlayerId, ctx: &mut DecisionContext) -> Of
 
 /// The specific wording of an optional node, or `None` when it has none.
 fn optional_node(task: &kir::Task, node: &Node) -> Option<Offer> {
-    if task.candidate(node).is_some() {
-        return Some(offer("Include this permanent?", "Include", "Leave out"));
-    }
     Some(match node {
         Node::IfPays { payment, node, .. } | Node::UnlessPays { payment, node, .. } => {
             if let Some(cost) = payment.chosen_object() {

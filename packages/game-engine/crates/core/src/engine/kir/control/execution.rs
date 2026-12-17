@@ -135,22 +135,6 @@ impl RulesTxn {
     ) -> Result<(), String> {
         decide(self, task, node, able, accepted)
     }
-
-    #[inline]
-    pub(super) fn choose_next(
-        &mut self,
-        task: Task,
-        var: u32,
-        chooser: PlayerId,
-        remaining: Vec<ObjectId>,
-        selected: Vec<ObjectId>,
-        minimum: usize,
-        maximum: usize,
-    ) -> Result<(), String> {
-        choose_next(
-            self, task, var, chooser, remaining, selected, minimum, maximum,
-        )
-    }
 }
 
 fn accepted_counter_payment(txn: &RulesTxn) -> Result<(BatchCause, EventGroup), String> {
@@ -463,7 +447,6 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Stage::Ask(AskKind::Pick {
                 chooser,
                 remaining,
-                selected,
                 minimum,
                 maximum,
                 ..
@@ -478,18 +461,11 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                     },
                 ..
             },
-        ) if node.pile_partition().is_none()
+        ) if !matches!(from, SetExpr::Revealed { var, .. } if inspected_pick(task, node, *var))
             && minimum <= maximum
-            && remaining
-                .iter()
-                .chain(selected)
-                .collect::<BTreeSet<_>>()
-                .len()
-                == remaining.len() + selected.len()
             && !remaining.is_empty()
-            && selected.len() < *maximum
-            && (task.object_pick(node).is_some()
-                || selected.len() + remaining.len() > *minimum) =>
+            && *maximum > 0
+            && remaining.iter().collect::<BTreeSet<_>>().len() == remaining.len() =>
         {
             if node.attachment_operands().is_some() {
                 return if current_pick(txn, task, node)? {
@@ -501,47 +477,16 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             if txn.control_players(task, named)? != [*chooser] {
                 return Err("kernel choice differs from its chooser".into());
             }
-            let permitted = txn.control_objects(task, from)?;
-            if choosing_for_action(txn, task)?
-                && (*minimum != 1
-                    || *maximum != 1
-                    || !selected.is_empty()
-                    || remaining.len() != permitted.len()
-                    || permitted.iter().any(|id| !remaining.contains(id)))
-            {
-                return Err("mandatory choice differs from its current domain".into());
-            }
-            if let Some((_, min, max)) = node.fixed_battlefield_choice() {
-                // CR 800.4a: a departed owner's objects can still be in
-                // the saved offer. Its bounds use the original size.
-                if !selected.is_empty()
-                    || *minimum != capped(min, remaining.len())
-                    || *maximum != capped(max, remaining.len())
-                    || permitted.iter().any(|object| !remaining.contains(object))
-                {
-                    return Err("kernel choice differs from its battlefield set".into());
+            // CR 800.4a: a departure can change eligibility in either
+            // direction. The saved bounds describe the original offer.
+            let bound = |amount: &Amount| -> Result<usize, String> {
+                if matches!(amount, Amount::Count { set } if set == from) {
+                    return Ok(remaining.len());
                 }
-            } else if matches!(from, SetExpr::Union { .. }) {
-                if *minimum != 0
-                    || *maximum != remaining.len()
-                    || !selected.is_empty()
-                    || permitted.iter().any(|object| !remaining.contains(object))
-                {
-                    return Err("kernel choice differs from its public set".into());
-                }
-            } else if *minimum == 1
-                && *maximum == 1
-                && (admitted_minimum.as_fixed() != Some(&Quantity::from_u64(1))
-                    || admitted_maximum.as_fixed() != Some(&Quantity::from_u64(1)))
-            {
+                Ok(capped(&txn.control_amount(task, amount)?, remaining.len()))
+            };
+            if *minimum != bound(admitted_minimum)? || *maximum != bound(admitted_maximum)? {
                 return Err("kernel choice differs from its bounds".into());
-            }
-            if remaining
-                .iter()
-                .chain(selected)
-                .any(|id| txn.current(*id).is_ok() && !permitted.contains(id))
-            {
-                return Err("kernel choice includes an unrelated object".into());
             }
             Ok(())
         }
@@ -653,7 +598,7 @@ fn refresh_action_choice(txn: &mut RulesTxn) -> Result<(), String> {
 /// CR 608.2d: rederive the exact public pick, including order and
 /// the live chooser. A forced pick would already have been bound.
 pub(super) fn current_pick(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
-    let Some((chooser, remaining, 1, 1)) = task.object_pick(node) else {
+    let Some((chooser, remaining, 1, 1)) = task.object_pick() else {
         return Ok(false);
     };
     if let Node::Choose {
@@ -667,7 +612,7 @@ pub(super) fn current_pick(txn: &RulesTxn, task: &Task, node: &Node) -> Result<b
     let Some((player, objects)) = attach::pick(txn, task, node)? else {
         return Ok(false);
     };
-    Ok(player == chooser && ordered(txn, player, objects)?.iter().rev().eq(remaining))
+    Ok(player == chooser && ordered(txn, player, objects)? == remaining)
 }
 
 /// A pick of one among exactly one object has one answer, made without
@@ -731,7 +676,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         });
         return txn.return_kernel(task.resume);
     }
-    if let Some((chooser, remaining, minimum, maximum)) = task.object_pick(&node) {
+    if let Some((chooser, remaining, minimum, maximum)) = task.object_pick() {
         // A concession may remove a candidate or change the Equipment's
         // controller. Rebuild the question without consuming a stale answer.
         if node.attachment_operands().is_some() && !current_pick(txn, &task, &node)? {
@@ -740,31 +685,29 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.install_kernel(task);
             return Ok(());
         }
-        let offered =
-            txn.is_live(chooser) && remaining.iter().any(|object| txn.current(*object).is_ok());
         let pending = txn.rules_mut().pending.take();
-        if !offered {
+        if !txn.is_live(chooser) {
             return txn.return_kernel(task.resume);
         }
-        let objects = pending.ok_or("missing public object choice")?.objects()?;
-        let Node::Choose {
-            var,
-            domain: ChoiceDomain::Objects { set: from, .. },
-            ..
-        } = &node
-        else {
+        let Node::Choose { var, .. } = &node else {
             return Err("missing choose node".into());
         };
-        let permitted = txn.control_objects(&task, from)?;
-        if !(minimum.min(permitted.len())..=maximum).contains(&objects.len())
+        let (offered, min, max) =
+            queries::offered_pick(txn, &task, &node, remaining, minimum, maximum)?;
+        if offered.is_empty() {
+            if choosing_for_action(txn, &task)? {
+                return txn.return_kernel(task.resume);
+            }
+            return bind_pick(txn, task, *var, vec![]);
+        }
+        let objects = pending.ok_or("missing public object choice")?.objects()?;
+        if !(min..=max).contains(&objects.len())
             || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
-            || objects
-                .iter()
-                .any(|o| !remaining.contains(o) || !permitted.contains(o))
+            || objects.iter().any(|o| !offered.contains(o))
         {
             return Err("invalid public object choice".into());
         }
-        return txn.choose_next(task, *var, chooser, Vec::new(), objects, minimum, maximum);
+        return bind_pick(txn, task, *var, objects);
     }
     match &task.stage {
         Stage::Step(StepProgress::Search { search: progress }) => {
@@ -1119,23 +1062,8 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 task.stage = Stage::Ask(AskKind::OptionalDraws { remaining, choices });
                 txn.install_kernel(task);
             }
-            Stage::Ask(AskKind::Pick {
-                mut remaining,
-                mut selected,
-                minimum,
-                maximum,
-                ..
-            }) => {
-                let object = remaining.pop().ok_or("missing kernel candidate")?;
-                if perform {
-                    selected.push(object);
-                }
-                let Node::Choose { var, .. } = node else {
-                    return Err("missing choose node".into());
-                };
-                txn.choose_next(task, var, player, remaining, selected, minimum, maximum)?;
-            }
-            Stage::Run
+            Stage::Ask(AskKind::Pick { .. })
+            | Stage::Run
             | Stage::FinishAction { .. }
             | Stage::FinishPlayerAction { .. }
             | Stage::AwaitProcedure
@@ -1505,20 +1433,20 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 txn.install_kernel(task);
                 return Ok(());
             }
-            objects.reverse();
-            if single && forced_pick(txn, from, &objects)? {
-                txn.choose_next(task, *var, player, vec![], objects, 1, 1)?;
-            } else if single && !objects.is_empty() {
+            if max == 0 {
+                bind_pick(txn, task, *var, vec![])?;
+            } else if (single && forced_pick(txn, from, &objects)?)
+                || (!single && min == objects.len())
+            {
+                bind_pick(txn, task, *var, objects)?;
+            } else {
                 task.stage = Stage::Ask(AskKind::Pick {
                     chooser: player,
                     remaining: objects,
-                    selected: Vec::new(),
                     minimum: min,
                     maximum: max,
                 });
                 txn.install_kernel(task);
-            } else {
-                txn.choose_next(task, *var, player, objects, vec![], min, max)?;
             }
         }
         Node::Choose {
@@ -2085,64 +2013,43 @@ fn decide(
     }
 }
 
-fn choose_next(
+fn bind_pick(
     txn: &mut RulesTxn,
-    mut task: Task,
+    task: Task,
     var: u32,
-    chooser: PlayerId,
-    remaining: Vec<ObjectId>,
-    mut selected: Vec<ObjectId>,
-    minimum: usize,
-    maximum: usize,
+    selected: Vec<ObjectId>,
 ) -> Result<(), String> {
-    if remaining.is_empty()
-        || selected.len() == maximum
-        || remaining.len() + selected.len() == minimum
+    // CR 701.54d: save the selection even when the designation already holds.
+    if choosing_for_action(txn, &task)?
+        && let Frame::Kernel { task: parent } = txn.saved_frame_mut(task.resume)?
+        && let Stage::FinishPlayerAction { chosen, .. } = &mut parent.stage
     {
-        if remaining.len() + selected.len() == minimum {
-            selected.extend(remaining.into_iter().rev());
-        }
-        // CR 701.54d: save the selection even when the designation already holds.
-        if choosing_for_action(txn, &task)?
-            && let Frame::Kernel { task: parent } = txn.saved_frame_mut(task.resume)?
-            && let Stage::FinishPlayerAction { chosen, .. } = &mut parent.stage
-        {
-            let [object] = selected.as_slice() else {
-                return Err("missing mandatory selection".into());
-            };
-            *chosen = Some(*object);
-        }
-        let mut child = task.child(0);
-        // CR 701.20a, 701.20e: a choice among inspected cards keeps
-        // them shown as its pool was.
-        let binding = match txn.node_at(&task)?.0 {
-            Node::Choose {
-                domain:
-                    ChoiceDomain::Objects {
-                        set: SetExpr::Revealed { var: pool, .. },
-                        ..
-                    },
-                ..
-            } => match task.bindings.get(pool) {
-                Some(Binding::Inspected { shown_to, .. }) => Binding::Inspected {
-                    cards: selected,
-                    shown_to: *shown_to,
-                },
-                _ => return Err("missing inspected pool binding".into()),
-            },
-            _ => Binding::Objects(selected),
+        let [object] = selected.as_slice() else {
+            return Err("missing mandatory selection".into());
         };
-        child.bindings.insert(var, binding);
-        txn.install_kernel(child);
-    } else {
-        task.stage = Stage::Ask(AskKind::Pick {
-            chooser,
-            remaining,
-            selected,
-            minimum,
-            maximum,
-        });
-        txn.install_kernel(task);
+        *chosen = Some(*object);
     }
+    let mut child = task.child(0);
+    // CR 701.20a, 701.20e: a choice among inspected cards keeps
+    // them shown as its pool was.
+    let binding = match txn.node_at(&task)?.0 {
+        Node::Choose {
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::Revealed { var: pool, .. },
+                    ..
+                },
+            ..
+        } => match task.bindings.get(pool) {
+            Some(Binding::Inspected { shown_to, .. }) => Binding::Inspected {
+                cards: selected,
+                shown_to: *shown_to,
+            },
+            _ => return Err("missing inspected pool binding".into()),
+        },
+        _ => Binding::Objects(selected),
+    };
+    child.bindings.insert(var, binding);
+    txn.install_kernel(child);
     Ok(())
 }
