@@ -58,7 +58,13 @@ pub(crate) fn static_interference(
                         GrantedAbility::Triggered(ability) => {
                             mana_tap(ability.condition.pattern(), &mut charge)?
                         }
-                        GrantedAbility::Mana(_) => reaches_source,
+                        GrantedAbility::Mana(mana) => {
+                            reaches_source
+                                || matches!(
+                                    mana.production,
+                                    mtg_contracts::ManaProduction::EachColorAmong { .. }
+                                )
+                        }
                         GrantedAbility::Activated(_) => false,
                     },
                     Change::RemoveAllAbilities { .. }

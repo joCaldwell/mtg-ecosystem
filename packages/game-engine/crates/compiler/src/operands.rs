@@ -2486,7 +2486,7 @@ pub(crate) fn lower_token_recipe(
                     .map_err(|why| {
                         unsupported("effects.token.keywords", format!("protection:{why}"))
                     })?;
-                if !p.qualities.is_empty() {
+                if !p.qualities.is_empty() || p.dynamic.is_some() {
                     return Err(unsupported("effects.token.keywords", "protection:quality"));
                 }
                 return Ok(p.keywords);

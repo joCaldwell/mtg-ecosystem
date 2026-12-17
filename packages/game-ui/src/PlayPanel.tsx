@@ -107,7 +107,6 @@ export function PlayPanelRow({ label, children, ...rest }: { label: ReactNode; c
   return <div className={styles.row} role="group" {...rest}>
     <span className={styles.label} aria-hidden="true">{label}</span>
     {children}
-    <span />
   </div>;
 }
 

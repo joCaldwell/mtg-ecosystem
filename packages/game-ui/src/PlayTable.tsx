@@ -1037,7 +1037,8 @@ function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, seat }:
     slot?.querySelector<HTMLElement>(':scope > [data-play-card]')?.focus({ preventScroll: true });
   });
   // Past touching, a whole tapped card's follower shifts RATIO times as far (play-fit laneGaps).
-  const shift = Math.min(0, gap - FIT.slotGap), wide = gap < 0 ? gap * RATIO - FIT.slotGap : shift;
+  // An empty lane has no card to take the shift back, so it takes none: a few px more would wrap the lane beside it.
+  const shift = groups.length ? Math.min(0, gap - FIT.slotGap) : 0, wide = gap < 0 ? gap * RATIO - FIT.slotGap : shift;
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
     data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined}
     style={shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px` } as CSSProperties : undefined} {...drop.state}

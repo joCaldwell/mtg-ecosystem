@@ -484,6 +484,49 @@ pub fn matches_battlefield_pred(object: &impl ObjectFacts, you: PlayerId, pred: 
     matches_pred(object, you, pred)
 }
 
+/// CR 903.4f, 702.124c: no commander has undefined identity. Partners
+/// contribute the union, which can itself be empty.
+pub(crate) fn commander_colors<'a>(
+    histories: impl Iterator<Item = &'a crate::CommanderHistory>,
+    player: PlayerId,
+) -> Option<std::collections::BTreeSet<mtg_contracts::Color>> {
+    let mut owned = histories.filter(|c| c.owner == player).peekable();
+    owned.peek()?;
+    Some(
+        owned
+            .flat_map(|c| c.color_identity.iter().copied())
+            .collect(),
+    )
+}
+
+/// CR 106.1a, 608.2h: all colors present after layer 5, once each.
+/// The player's current set remains readable after sacrificing the source.
+pub(crate) fn mana_among(
+    objects: impl Iterator<Item = impl ObjectFacts>,
+    player: PlayerId,
+    set: &mtg_contracts::kir::SetExpr,
+) -> Option<mtg_contracts::ManaProduction> {
+    let mtg_contracts::kir::SetExpr::Matching {
+        zone: ZoneExpr::Battlefield,
+        filter,
+    } = set
+    else {
+        return None;
+    };
+    let mut colors = std::collections::BTreeSet::new();
+    for object in objects {
+        match matches_battlefield_pred(&object, player, filter) {
+            Tri::Yes => colors.extend(object.current()?.colors.iter().copied()),
+            Tri::No => (),
+            Tri::Unknown => return None,
+        }
+    }
+    colors.remove(&mtg_contracts::Color::C);
+    Some(mtg_contracts::ManaProduction::Fixed {
+        symbols: colors.into_iter().collect(),
+    })
+}
+
 /// CR 608.2h: whether an object belongs to a kernel zone set.
 /// CR 404.1, 111.8: a token is never a graveyard card.
 pub fn matches_zone_pred(

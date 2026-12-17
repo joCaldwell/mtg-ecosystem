@@ -53,6 +53,8 @@ export interface PlayBadge {
   readonly key: string;
   /** Short text on the badge, such as "+1/+1" or "Oil". */
   readonly short: string;
+  /** A card the mark names after `short` ("Blocks" Yuma): shown whole, or left to the title on a card too narrow for it. */
+  readonly named?: string;
   /** Full spoken name, such as "+1/+1 counters". */
   readonly label: string;
   readonly value?: PlayAmount;
