@@ -1071,7 +1071,7 @@ pub(super) fn describe(
             CombatDamage { .. } => "Assign combat damage",
             UntapStep { .. } => "Choose the next untap",
             ChosenObjectCost { .. } => "Choose what pays the cost",
-            OptionalEffect => "Choose whether to pay",
+            OptionalEffect => "Use this effect?",
             _ => "Choose cards",
         }
         .into()

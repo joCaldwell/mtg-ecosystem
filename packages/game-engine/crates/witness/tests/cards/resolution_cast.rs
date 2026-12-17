@@ -69,6 +69,12 @@ fn exiled(g: &Game) -> usize {
 /// split halves, X=0), Dark-Dwellers (GY + exile rider), Etali, Isochron Scepter, and Mnemonic Deluge.
 #[test]
 fn resolution_free_casts_and_exile_card_copies() {
+    mtg_witness::run(
+        &[RISHKARS_EXPERTISE, record!("1033a0cb-1a00-46c4-83d5-68a6eac85feb")],
+        "any; seed=13; 0H Rishkar's Expertise; 0B Forest*6; 0B Grizzly Bears; 0H Beckett Mariner, Impetuous Ensign; libs Island*4",
+        "play 0 pay=1..=6 prio; choice",
+        "prompt 0=Cast this card?; detail 0=Cast Beckett Mariner, Impetuous Ensign?",
+    );
     let mut g = setup(
         &[RISHKARS_EXPERTISE],
         "seed=13; 0H Rishkar's Expertise; 0B Forest*6; 0B Grizzly Bears; 0H Lightning Bolt; 0H Colossal Dreadmaw; libs Island*4",
