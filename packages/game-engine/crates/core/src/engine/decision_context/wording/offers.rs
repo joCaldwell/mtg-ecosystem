@@ -996,10 +996,37 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
     Some(("Pay this cost?", words))
 }
 
-/// Name the first unconditional action of the alternative, before replacements.
-fn decline_action(node: &Node) -> Option<String> {
-    let step = first_step(node);
-    if let Some(Verb::CreateTokens { parts, .. }) = step.verb()
+/// CR 109.5, 118.12: name a single alternative the chooser would perform.
+/// An opponent's decline may instead give the controller the effect.
+fn decline_action(choice: &Node, step: &Node) -> Option<String> {
+    use Verb::*;
+    let Node::Optional { chooser, .. } = choice else {
+        return None;
+    };
+    if !chooser.is_you() {
+        return None;
+    }
+    let verb = step.verb()?;
+    match verb {
+        Draw { player, .. }
+        | Discard { player, .. }
+        | GainLife { player, .. }
+        | LoseLife { player, .. }
+        | Mill { player, .. }
+        | Sacrifice { player, .. }
+        | Search { player, .. }
+        | Shuffle { player }
+        | CreateTokens {
+            controller: player, ..
+        }
+        | CopyStackObject { copier: player, .. }
+            if player != chooser =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    if let CreateTokens { parts, .. } = verb
         && let [part] = parts.as_slice()
         && let mtg_contracts::kir::TokenSpec::Recipe(recipe) = &part.token
         && let [subtype] = recipe.subtypes.as_slice()
@@ -1133,7 +1160,9 @@ pub(super) fn optional(
                 } else {
                     let (prompt, yes, no) =
                         optional_node(task, node).unwrap_or_else(|| use_source(txn, d.player, ctx));
-                    let alternative = task.on_decline(txn).and_then(decline_action);
+                    let alternative = task
+                        .on_decline(txn)
+                        .and_then(|step| decline_action(node, step));
                     (prompt, yes, alternative.unwrap_or(no))
                 }
             }

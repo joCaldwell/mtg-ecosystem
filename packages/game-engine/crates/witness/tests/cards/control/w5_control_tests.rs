@@ -10,6 +10,16 @@ const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
 
 #[test]
 fn optional_triggers_unless_pays_and_conditional_replacements() {
+    // The opponent declines damage, but the caster draws.
+    let mut g = setup(
+        &[record!(witness_only "7f61a2a6-2fe2-48ec-8e2e-74d147be0a0a")],
+        "any; 0H Risk Factor; 0B Mountain*3; libs Island*6",
+    );
+    exec(&mut g, "play 0 t=p1 pay=1..=3 prio; choice");
+    let labels = g.observe_seat(1).decision_context.unwrap().candidates;
+    assert_eq!(labels[1].text, "Skip damage");
+    exec(&mut g, "flag n; settle; chk hand 0=3; chk hand 1=0");
+
     // Rhystic Study: caster decides payment first; only unpaid does controller choose to draw.
     for (pay, draw) in [(false, true), (false, false), (true, false)] {
         let mut g = setup(
