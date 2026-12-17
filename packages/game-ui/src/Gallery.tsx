@@ -133,8 +133,9 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     e.stopPropagation();
     play.inspect(card, el);
   };
-  // In the list the hovered or focused card shows in the preview, not over it.
-  const listPlay = useMemo(() => ({ ...play, hover: (card: PlayCard | null) => { if (card) setCurrent(card.id); } }), [play]);
+  // In the list the hovered or focused card shows in the preview, not over it,
+  // and ends the look a click on the last one opened.
+  const listPlay = useMemo(() => ({ ...play, hover: (card: PlayCard | null) => { if (card) { setCurrent(card.id); play.hover(null, null); } } }), [play]);
 
   const clear = () => { setQuery(''); setType(''); setOnly(false); };
   const cardsShown = shown.map((card) => {
@@ -195,7 +196,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     <div className={styles.body}>
       {list_ ? <PlayContext.Provider value={listPlay}>{body}</PlayContext.Provider> : body}
       {list_ && previewed && <aside className={styles.preview} aria-label="Preview">
-        <button type="button" aria-label={`Inspect ${previewed.face.name}`} onClick={(e) => play.inspect(previewed, e.currentTarget)}>
+        <button type="button" data-play-id={previewed.id} aria-label={`Inspect ${previewed.face.name}`} onClick={(e) => play.inspect(previewed, e.currentTarget)}>
           <PlayFaceView face={previewed.face} textOnly={!previewed.face.image} />
         </button>
       </aside>}

@@ -9,11 +9,11 @@
   --game-stage-room: 86cqw;
   /* What the title, places, buttons and gaps take: they grow with the type. */
   --game-stage-foot: max(8.5rem, 3cqw + 8 * var(--game-stage-font));
-  --game-stage-card: clamp(4.5rem, min(17cqw, (var(--game-stage-room) - (var(--game-stage-n) - 1) * var(--game-stage-gap)) / var(--game-stage-n), (100cqh - var(--game-stage-foot)) / 1.396), 14rem);
+  --game-stage-card: min(var(--game-stage-cap, 14rem), clamp(4.5rem, min(17cqw, (var(--game-stage-room) - (var(--game-stage-n) - 1) * var(--game-stage-gap)) / var(--game-stage-n), (100cqh - var(--game-stage-foot)) / 1.396), 14rem));
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   gap: clamp(15px, 2.2cqw, 32px);
   block-size: 100%;
   color: var(--game-text);
@@ -21,7 +21,7 @@
   font: 500 var(--game-stage-font)/1.3 var(--game-sans);
   user-select: none;
 }
-.stage[data-single] { --game-stage-card: clamp(7rem, min(19.4cqw, (100cqh - var(--game-stage-foot)) / 1.396), 16rem); }
+.stage[data-single] { --game-stage-card: min(var(--game-stage-cap, 16rem), clamp(7rem, min(19.4cqw, (100cqh - var(--game-stage-foot)) / 1.396), 16rem)); }
 /* A lone card with no button below has only the title's room to leave. */
 .stage[data-single]:not(:has(.pick)) { --game-stage-foot: 5rem; }
 .stage[aria-busy] .row { opacity: .6; pointer-events: none; }
@@ -33,6 +33,9 @@
 .stage:has(> .detail) { --game-stage-foot: max(10rem, 3cqw + 10 * var(--game-stage-font)); }
 .detail { --game-mana-size: 1em; max-inline-size: var(--game-stage-room); margin: calc(clamp(15px, 2.2cqw, 32px) * -.65) 0 0; color: #b9bbb6; text-align: center; text-wrap: balance; }
 .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--game-stage-gap); max-inline-size: var(--game-stage-room); }
+/* Centred; taller than its box, it ends at the bar and rises over the seats. */
+.title { margin-block-start: auto; }
+.stage > .row { margin-block-end: auto; }
 .item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1em; }
 /* A hairline between the first row and the next. */
 .item[data-split]::before {
@@ -77,10 +80,12 @@
   transition: none;
   cursor: grabbing;
 }
-.pick { display: flex; gap: 2px; align-self: stretch; padding: 3px; border-radius: 9px; background: #232522; }
+/* At least as wide as its card, and as wide as its words: past the card it
+   takes part of the gap beside it, then moves the cards apart. */
+.pick { display: flex; gap: 2px; min-inline-size: var(--game-stage-card); margin-inline: calc(var(--game-stage-gap) * -.3); padding: 3px; box-sizing: border-box; border-radius: 9px; background: #232522; white-space: nowrap; }
 .pick button {
-  flex: 1;
-  padding: .44em .1em;
+  flex: 1 0 auto;
+  padding: .44em .35em;
   border: 0;
   border-radius: 6px;
   background: none;
@@ -93,6 +98,10 @@
 .pick button:focus-visible { outline: 2px solid #ffd883; outline-offset: 2px; }
 .pick button:disabled:not([aria-pressed="true"]) { opacity: .45; cursor: default; }
 .pick button[aria-pressed="true"] { background: #454843; color: #fff; font-weight: 700; }
+/* A button keeps the room its bold words take, a menu its longest word's. */
+.word { display: inline-grid; justify-items: center; }
+.word > * { grid-area: 1 / 1; }
+.word > [data-word]::after { content: attr(data-word); visibility: hidden; font-weight: 700; }
 .pick .menu { display: inline-flex; align-items: center; justify-content: center; gap: .35em; }
 .chevron { inline-size: 11px; block-size: 11px; transition: rotate .16s; }
 .menu[aria-expanded="true"] .chevron { rotate: 180deg; }
@@ -103,11 +112,11 @@
    the buttons, which line up. */
 .stage[data-stacked] {
   --game-stage-share: calc((var(--game-stage-room) - (var(--game-stage-n) - 1) * var(--game-stage-gap)) / var(--game-stage-n));
-  --game-stage-card: clamp(4.5rem, min(17cqw, var(--game-stage-share), (100cqh - 3cqw - 8 * var(--game-stage-font) - var(--game-stage-note, 2.5rem)) / 1.396), 14rem);
+  --game-stage-card: clamp(min(4.5rem, var(--game-stage-cap, 4.5rem)), min(17cqw, var(--game-stage-share), (100cqh - 3cqw - 8 * var(--game-stage-font) - var(--game-stage-note, 2.5rem)) / 1.396), var(--game-stage-cap, 14rem));
   --game-stage-words: clamp(var(--game-stage-card), var(--game-stage-share), 16rem);
 }
 .stage[data-stacked] .row { align-items: stretch; }
-.stage[data-stacked] .pick { align-self: center; inline-size: var(--game-stage-card); margin-block-start: auto; }
+.stage[data-stacked] .pick { margin-block-start: auto; }
 /* Text faces too small to read as cards take their notes' width. */
 .stage[data-stacked][data-wide] .item .card[data-text] { inline-size: var(--game-stage-words); block-size: calc(var(--game-stage-card) * 1.396); aspect-ratio: auto; }
 .note { display: flex; flex-direction: column; align-items: center; gap: .1em; inline-size: var(--game-stage-words); margin-block-start: -.4em; color: #b9bbb6; font-size: .9em; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
@@ -150,7 +159,15 @@
 .group[data-whole]:hover .empty { transform: translateY(-4px); border-color: rgb(255 255 255 / .4); }
 .group[data-chosen] .card, .group[data-chosen]:hover .card, .group[data-chosen] .empty, .group[data-chosen]:hover .empty { transform: translateY(-6px); }
 .group[data-chosen] .empty { border: 2px solid #e8b34f; color: #e6e7e3; }
-.group > .pick { align-self: center; inline-size: var(--game-stage-card); }
+/* Rows of cards past the room over the bar: closer together, then smaller
+   (--game-stage-cap), at last scrolling (fitHeight). */
+.stage[data-tight] { gap: 10px; }
+.stage[data-tight] :is(.item, .group) { gap: .5em; }
+.stage[data-tight] .row { row-gap: 10px; }
+.stage[data-tight] .pick button { padding-block: .2em; }
+.stage[data-scroll] { margin-block-start: calc(-1 * var(--game-stage-head, 0px)); block-size: calc(100% + var(--game-stage-head, 0px)); }
+.stage[data-scroll] > .row { flex: 0 1 auto; min-block-size: 0; overflow-y: auto; }
+.stage[data-scroll] > :not(.row) { flex: none; }
 .said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .card { transition: none; }

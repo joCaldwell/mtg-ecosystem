@@ -1,3 +1,4 @@
+import { settledBox } from './bar-flow.ts';
 import { FIT, RATIO } from './play-fit.ts';
 
 /** The preview's widest face, in px (PlayPreview.module.css). */
@@ -105,9 +106,9 @@ export function readStage(table: HTMLElement, stage: HTMLElement, pointed: HTMLE
     return box.right > box.left && box.bottom > box.top ? [box] : [];
   });
   const origin = table.getBoundingClientRect();
-  const bars = [...table.querySelectorAll('[data-play-prompt] [data-play-keep]')].map((bar) => {
-    const box = bar.getBoundingClientRect();
-    return boxAt({ left: box.left - origin.left, top: box.top - origin.top }, box.width, box.height);
+  const bars = [...table.querySelectorAll<HTMLElement>('[data-play-prompt] [data-play-keep]')].map((bar) => {
+    const box = settledBox(bar);
+    return boxAt({ left: box.left - origin.left, top: box.top - origin.top }, box.right - box.left, box.bottom - box.top);
   });
   // A card of no group, such as a Gallery list's own large one, stands where it is drawn.
   const rect = pointed.getBoundingClientRect();
