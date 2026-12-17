@@ -733,8 +733,8 @@ function manaText(cost: { readonly generic: string; readonly colored: readonly s
 const eventRole = {
   caster: 'Caster', activating_player: 'Activating player', damaged_player: 'Damaged player',
   drawing_player: 'Drawing player', defending_player: 'Defending player', attacking_player: 'Attacking player',
-  attacking_opponent: 'Attacking opponent', active_player: 'Active player', targeting_player: 'Targeting player',
-  controller_of_event_object: 'Object controller',
+  attacking_opponent: 'Attacking player', active_player: 'Active player', targeting_player: 'Targeting player',
+  controller_of_event_object: 'Its controller',
 };
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
