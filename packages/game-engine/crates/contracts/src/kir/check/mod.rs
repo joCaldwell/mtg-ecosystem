@@ -783,6 +783,9 @@ struct Walk<'a, 'e> {
     /// address (`Node::performed_once_at`), so it is admitted outside such
     /// bodies only.
     iterated: bool,
+    /// Inside a repeat's body (CR 608.2c): every pass performs the same
+    /// nodes, so only a fixed token recipe there has one durable address.
+    repeated: bool,
     /// Whether the node is inside a coin flip's or die roll's body, which
     /// is performed once (`Node::performed_once_at`) but may read the bound
     /// number; a token recipe there is fixed, an effect may not be.
@@ -1052,6 +1055,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             direct_sequence_member: false,
             member_steps: false,
             iterated: false,
+            repeated: false,
             random_value: false,
             value_choice: None,
             division: None,
@@ -1097,6 +1101,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             direct_sequence_member: false,
             member_steps: false,
             iterated: false,
+            repeated: false,
             random_value: false,
             value_choice: None,
             division: None,
@@ -3243,7 +3248,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 608.2c: each pass is an iteration of `body`. A repeat cannot
             // nest or create delayed or reflexive abilities (CR 603.7, 603.12).
             Node::Repeat { body, again, more } => {
-                if in_control || self.iterated || self.random_value {
+                if in_control || self.iterated || self.repeated || self.random_value {
                     return unaudited("repeat inside another body");
                 }
                 let Node::Seq(nodes) = body.as_ref() else {
@@ -3259,12 +3264,25 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 match more {
                     // CR 608.2c, 107.1b: "repeat this process N times" caps
-                    // the passes at a printed count of at least one; a
-                    // computed, zero or negative count is unaudited.
-                    Some(more) => {
-                        if !more.as_fixed().is_some_and(|n| *n >= Quantity::from(1)) {
-                            return unaudited("repeat count is not a fixed count of at least one");
+                    // the passes at a printed count of at least one.
+                    Some(more) if more.as_fixed().is_some_and(|n| *n >= Quantity::from(1)) => {}
+                    // CR 608.2c, 608.2h: an action performed a computed N
+                    // times is one unconditional pass plus N - 1 repeats, N
+                    // read once on entry; N <= 0 performs none (CR 107.1b).
+                    Some(computed @ Amount::Difference { subtrahend, .. })
+                        if subtrahend.as_fixed() == Some(&Quantity::from(1))
+                            && matches!(again, Cond::All { conditions } if conditions.is_empty()) =>
+                    {
+                        // Core reads the difference as an evaluated quantity.
+                        self.amount(computed)?;
+                        if !self.scan {
+                            self.audit_quantity(computed)?;
                         }
+                    }
+                    Some(_) => {
+                        return unaudited(
+                            "repeat count is not a fixed or once-read computed count",
+                        );
                     }
                     // CR 705.2: an independent called flip has a reachable loss on every pass.
                     None if !self.scan && node.repeated_flipper().is_none() => {
@@ -3272,9 +3290,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     None => {}
                 }
-                let iterated = std::mem::replace(&mut self.iterated, true);
-                let result = self.sequence(nodes, true, Some(again));
-                self.iterated = iterated;
+                // CR 608.2c: an unconditional repeat reads nothing between
+                // passes.
+                let again = Some(again).filter(
+                    |again| !matches!(again, Cond::All { conditions } if conditions.is_empty()),
+                );
+                let repeated = std::mem::replace(&mut self.repeated, true);
+                let result = self.sequence(nodes, true, again);
+                self.repeated = repeated;
                 result
             }
             Node::If {
@@ -4484,7 +4507,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// and a token recipe reads no binding, so its tokens are admitted there
     /// (`reads_random` false); an effect may read the number.
     fn nested_durable(&self, verb: &Verb, reads_random: bool) -> Result<(), KirError> {
-        if self.iterated || (reads_random && self.random_value) {
+        // CR 608.2c: every pass of a repeat makes a fixed recipe's same
+        // tokens (`Node::repeated_recipe_at`), each pass its own creation.
+        if self.iterated
+            || (reads_random && self.random_value)
+            || (self.repeated && !verb.fixed_token_recipe())
+        {
             return unaudited("durable result inside an iteration or choice body");
         }
         // CR 608.2d, 608.2h, 611.2c: a decided value's body is performed

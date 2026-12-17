@@ -1003,8 +1003,10 @@ impl Instruction {
         let kir::Node::Do(kir::Verb::CreateTokens { parts, .. }) = node.at(path)? else {
             return None;
         };
-        (kir::TokenPart::sole_copy(parts).is_some() || node.performed_once_at(path).is_some())
-            .then_some(parts)
+        (kir::TokenPart::sole_copy(parts).is_some()
+            || node.performed_once_at(path).is_some()
+            || node.repeated_recipe_at(path).is_some())
+        .then_some(parts)
     }
 
     /// CR 111.1, 603.7c: the unique creation by the controller in this

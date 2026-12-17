@@ -7,6 +7,8 @@ use mtg_contracts::{
 };
 use mtg_witness::{check, exec, setup};
 
+const SENTINEL: &str = record!("e2f98813-4f39-4135-b05b-407e9eb797f6");
+const EMMARA: &str = record!("c65ba242-3369-48a9-864f-1b1f85238f67");
 const POACHER: &str = record!("0287d541-3f73-4c8b-9a77-87f99898758d");
 const MARAXUS: &str = record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a");
 const KRESH: &str = record!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3");
@@ -55,6 +57,20 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
     exec(
         &mut g,
         "act 0; pay 1; req; chk reason=0:SacrificeCost; chk has_offer=2; pickc 2; settle; recover; chk life 0=42; chk hand 0=1",
+    );
+
+    run(
+        &[SENTINEL, EMMARA],
+        "any; 0B Jaspera Sentinel; 0B Emmara, Soul of the Accord",
+        "mana 0; pickc 1; chk reason=ManaColor; col G; req; chk mana 0=G:1; settle",
+        "tok 0:Soldier Token=1",
+    );
+    // Kresh sees the same 2/2 Bears die in either order.
+    run(
+        &[QUAGMIRE_DRUID, KRESH],
+        "any; unstarted; 0B Quagmire Druid; 0B Forest; 0B Grizzly Bears; 1B Kresh the Bloodbraided; 1B Glorious Anthem; empty",
+        "act 0; t 4; pay 1; req; chk reason=0:SacrificeCost; pickc 2; to_choice; chk reason=1:OptionalEffect; flag y; settle",
+        "ctr 3:+1=2",
     );
 
     // Synthetic discard + sacrifice: CR 601.2h/404.2 distinct graveyard orders.
