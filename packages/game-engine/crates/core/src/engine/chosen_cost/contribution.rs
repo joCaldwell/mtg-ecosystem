@@ -1,6 +1,7 @@
 //! CR 609.4a, 613.1f, 702.122. A total-power tap cost. Only a keyword's own
-//! cost reads statics that change what a creature contributes to it. Use the same signed value for offers,
-//! payment and verification. Historical checks use only tap-time inputs.
+//! cost reads statics that change what a creature contributes to it. Use the
+//! same signed value for offers, payment and verification. Historical checks
+//! use only tap-time inputs.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use copiable_identity::ValuesKey;
