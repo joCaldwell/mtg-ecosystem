@@ -427,7 +427,10 @@ fn fact_name<'a>(txn: &'a RulesTxn, facts: &ObjectBefore) -> Result<Option<&'a s
 /// value counting each X (CR 202.3e).
 fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
     // CR 707.12: a cast copy of a card is no card (`token`).
-    let copy = txn.state.rules.tokens.contains_key(&cast.spell.object.card);
+    let spent = || Frozen {
+        live: true,
+        ..txn.frozen_event_fact(&cast.spell)
+    };
     let mana_value = cast.spell.characteristics.stack_mana_value(cast.x.as_ref());
     let identity = |_: &Ref| None;
     let mut comparisons = cast.comparison_types.iter();
@@ -440,11 +443,9 @@ fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you: PlayerId) 
             .is_some_and(|types| types.shared_by(&cast.spell.characteristics)),
         atom => spell_facts_hold(
             &Pred(vec![atom.clone()]),
-            &cast.spell,
+            spent(),
             Some(&mana_value),
-            copy,
             you,
-            true,
             &identity,
         ),
     })
@@ -1997,7 +1998,8 @@ pub(in crate::engine) fn cast_facts_hold(
         .map(|cast| &cast.mana_value);
     // CR 707.12: a cast copy of a card is no card (`token`).
     let copy = txn.state.rules.tokens.contains_key(&facts.object.card);
-    spell_facts_hold(spell, facts, mana_value, copy, you, live, identity)
+    let frozen = cast_facts(facts, copy, live);
+    spell_facts_hold(spell, frozen, mana_value, you, identity)
 }
 
 /// CR 603.2c, 707.10: the copy matches on its stack characteristics as it
@@ -2012,32 +2014,33 @@ fn copy_spell_holds(
     let mana_value = copy.spell.characteristics.stack_mana_value(copy.x.as_ref());
     spell_facts_hold(
         spell,
-        &copy.spell,
+        cast_facts(&copy.spell, true, live),
         Some(&mana_value),
-        true,
         you,
-        live,
         identity,
     )
 }
 
-fn spell_facts_hold(
-    spell: &Pred,
-    facts: &ObjectBefore,
-    mana_value: Option<&Quantity>,
-    copy: bool,
-    you: PlayerId,
-    live: bool,
-    identity: &impl Fn(&Ref) -> Option<ObjectId>,
-) -> bool {
-    let frozen = Frozen {
+/// A cast or copied spell's facts, whose events no commander atom filters.
+fn cast_facts(facts: &ObjectBefore, copy: bool, live: bool) -> Frozen<'_> {
+    Frozen {
         name: None,
         facts,
         token: copy,
         commander: None,
         live,
-    };
-    predicate_holds(spell, Some(facts.object), identity, &|atom| match atom {
+    }
+}
+
+fn spell_facts_hold(
+    spell: &Pred,
+    frozen: Frozen<'_>,
+    mana_value: Option<&Quantity>,
+    you: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    let object = Some(frozen.facts.object);
+    predicate_holds(spell, object, identity, &|atom| match atom {
         Atom::ManaValue { cmp, value } => query::compare(mana_value, *cmp, value),
         atom => query::matches_atom(&frozen, you, atom) == Tri::Yes,
     })

@@ -947,6 +947,22 @@ fn contains_x(amount: &Amount) -> bool {
     }
 }
 
+/// CR 903.8: how many times the spell of the trigger's event has been cast
+/// from the command zone this game.
+fn event_spell_command_casts(
+    cx: &mut StepCx<'_>,
+    cast: &ast::AmountTimesCast,
+) -> Result<Amount, Failure> {
+    let object = super::activations::command_zone_cast_object(cast)
+        .ok_or_else(|| operand("amount", "times_cast:scope"))?;
+    match pilot_object(cx, object)? {
+        Ref::EventObject {
+            role: kir::EventObjectRole::CastSpell,
+        } => Ok(kir::HistoryQuery::event_command_casts().amount()),
+        _ => Err(operand("amount", "times_cast:object")),
+    }
+}
+
 fn pilot_x_binding(
     cx: &mut StepCx<'_>,
     sentence: &ast::Sentence,
@@ -956,6 +972,17 @@ fn pilot_x_binding(
         Ok(amount) => return Ok(amount),
         Err(failure) => failure,
     };
+    // CR 608.2h, 903.8: the total of one object's casts does not change
+    // while the effect applies, whichever instruction reads it.
+    if let [binding] = bindings
+        && let ast::Amount::TimesCast(cast) = &*binding.value
+        && binding.as_of.is_none()
+    {
+        if cx.result_from.is_some() {
+            return Err(operand("bindings", "linked_result_lifetime"));
+        }
+        return event_spell_command_casts(cx, cast).map(Some);
+    }
     if !sentence.steps.iter().all(|step| {
         is_evaluated(step)
             || matches!(

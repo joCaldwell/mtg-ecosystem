@@ -1481,10 +1481,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn cast_stack_event(&self) -> bool {
         self.env.context == Context::Triggered
             && self.env.event.is_some_and(|event| {
-                event
-                    .pattern()
-                    .alternatives()
-                    .all(|branch| matches!(branch, EventPattern::Cast { .. }))
+                event.pattern().alternatives().all(|branch| {
+                    matches!(
+                        branch,
+                        EventPattern::Cast { .. } | EventPattern::ManaSpent { .. }
+                    )
+                })
             })
     }
 
@@ -2225,6 +2227,12 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::BlockersOf { object, .. } => self
                 .expect(object, &[RefKind::Object], "blocked object")
                 .map(drop),
+            // CR 608.2h, 903.8: only the event's own spell has a retained
+            // total of one card's casts; the reference proves the event
+            // supplies it.
+            Amount::History { query } if **query == HistoryQuery::event_command_casts() => {
+                self.reference(&HistoryQuery::EVENT_SPELL).map(drop)
+            }
             Amount::History { query } => {
                 if let Some(reads) = &mut self.event_reads {
                     reads.stack |= query.window == HistoryWindow::EventPrefix;

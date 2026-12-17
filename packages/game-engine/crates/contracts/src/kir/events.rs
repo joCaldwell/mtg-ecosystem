@@ -720,6 +720,7 @@ impl EventPattern {
             | (Self::IsDealtDamage { object, .. }, Role::Damaged)
             | (Self::Cast { spell: object, .. }, Role::CastSpell)
             | (Self::Copy { spell: object, .. }, Role::CastSpell)
+            | (Self::ManaSpent { spell: object }, Role::CastSpell)
             | (
                 Self::BecomesTapped {
                     object,
@@ -1726,10 +1727,13 @@ fn check_event_branches(
     };
     if let Some(object) = object {
         // CR 903.3: these event appearances prove the physical permanent
-        // whose designation is read. Composite objects are not admitted.
+        // or cast card whose designation is read. Composite objects are not
+        // admitted.
         let commander = matches!(
             pattern,
-            EventPattern::Enters { .. } | EventPattern::Attacks { .. }
+            EventPattern::Enters { .. }
+                | EventPattern::Attacks { .. }
+                | EventPattern::ManaSpent { .. }
         );
         check_event_object(
             object,

@@ -481,14 +481,28 @@ impl HistoryQuery {
     /// Source has been cast from the command zone this game, by anyone; the
     /// commander tax keys the same facts by card.
     pub fn source_command_casts() -> Self {
+        Self::command_casts_of(super::Ref::Source)
+    }
+
+    /// [`Self::source_command_casts`] of the card cast as the trigger's
+    /// event spell. [`Self::check`] refuses it: only an amount of a
+    /// triggered ability whose event supplies that spell reads it.
+    pub fn event_command_casts() -> Self {
+        Self::command_casts_of(Self::EVENT_SPELL)
+    }
+
+    /// The spell [`Self::event_command_casts`] reads.
+    pub const EVENT_SPELL: super::Ref = super::Ref::EventObject {
+        role: super::EventObjectRole::CastSpell,
+    };
+
+    fn command_casts_of(object: super::Ref) -> Self {
         Self::count(
             HistoryWindow::Game,
             HistoryEvent::Cast {
                 filter: HistoryCast {
                     from: Some(HistoryZone::Command),
-                    spell: Pred(vec![super::Atom::Is {
-                        object: super::Ref::Source,
-                    }]),
+                    spell: Pred(vec![super::Atom::Is { object }]),
                     ..HistoryCast::default()
                 },
             },

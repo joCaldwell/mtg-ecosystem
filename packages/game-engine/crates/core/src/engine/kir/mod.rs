@@ -759,6 +759,13 @@ pub(super) fn frame_history(
     bound_player: Option<PlayerId>,
 ) -> Result<Quantity, String> {
     let entry = txn.entry(frame.stack_id)?;
+    let event_spell = match &entry.kind {
+        StackKind::Triggered {
+            witness: TriggerEventWitness::SpellCast { cast },
+            ..
+        } => Some(cast.spell.object),
+        _ => None,
+    };
     let (event, event_player, cast) = match &entry.kind {
         StackKind::Spell => (None, None, Some(entry.id)),
         StackKind::Triggered { witness, .. } => (
@@ -776,6 +783,7 @@ pub(super) fn frame_history(
         HistoryContext {
             source: entry.source,
             event: event.as_ref(),
+            event_spell,
             event_player,
             cast,
             bound_player,
