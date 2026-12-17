@@ -185,6 +185,8 @@ interface BarFit {
   readonly key: string;
   /** The room the bar had when measured. */
   readonly room: number;
+  /** Whether it had its void then, whose insets are wider: a table's first bar gets it a render late. */
+  readonly voided: boolean;
   /** The bar's width at open: the stacked bar's, and its tray's, so a
    * pick never rewraps the options under the pointer. A bar in one row
    * hugs its content. */
@@ -237,7 +239,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   useBarFlow(bar);
   const [fit, setFit] = useState<BarFit | null>(null);
   const [open, setOpen] = useState<string | null>(layoutKey);
-  const probing = fit?.key !== layoutKey;
+  const probing = fit?.key !== layoutKey || fit.voided !== voided;
   useLayoutEffect(() => {
     const element = bar.current;
     if (!probing || !element) return;
@@ -266,10 +268,10 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       const tray = c > 0 && !ends && (!!trayed || (!pair(whole, r) && (pair(small, r) || pad + whole > room)));
       const wc = tray ? small : whole, shared = !ends && pair(wc, r);
       const widest = ends ? Math.max(l + gap + wc, r) : Math.max(l, shared ? wc + gap + r : Math.max(wc, r));
-      setFit({ key: layoutKey, room, width: Math.min(room, pad + widest), tray, stacked: ends ? 'ends' : shared ? 2 : 3 });
+      setFit({ key: layoutKey, room, voided, width: Math.min(room, pad + widest), tray, stacked: ends ? 'ends' : shared ? 2 : 3 });
     } else {
       const tray = c > 0 && (!!trayed || chrome + lead + c + r > room);
-      setFit({ key: layoutKey, room, width: Math.min(room, chrome + l + (tray ? toggle : c) + r), tray, stacked: null });
+      setFit({ key: layoutKey, room, voided, width: Math.min(room, chrome + l + (tray ? toggle : c) + r), tray, stacked: null });
     }
     setOpen(layoutKey);
   });
