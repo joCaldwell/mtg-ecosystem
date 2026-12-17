@@ -39,10 +39,10 @@ const moves = (el: HTMLElement) => typeof el.animate === 'function' && !el.owner
 const TEXT_READABLE = 10, TEXT_LEAST = 7;
 /** Sizes the stage to its words, so none is cut: the cards take the height
  * the tallest note leaves, and each text face shrinks until its rules fit. */
-function fitWords(stage: HTMLElement, squeeze: { current: Squeeze | null }) {
+function fitWords(stage: HTMLElement, squeeze: { current: Squeeze | null }, menus: boolean) {
   const notes = [...stage.querySelectorAll<HTMLElement>('[data-stage-note]')].map((note) => note.offsetHeight);
   stage.style.setProperty('--game-stage-note', `${Math.max(0, ...notes)}px`);
-  squeeze.current = fitHeight(stage, squeeze.current);
+  squeeze.current = fitHeight(stage, squeeze.current, menus);
   const faces = [...stage.querySelectorAll<HTMLElement>('[data-stage-card] [data-face]')];
   const fit = (least: number) => faces.map((face) => {
     const rules = face.querySelector('[data-play-rules]'), over = () => !!rules && rules.scrollHeight > rules.clientHeight;
@@ -56,14 +56,14 @@ function fitWords(stage: HTMLElement, squeeze: { current: Squeeze | null }) {
 
 /** The narrowest a card shrinks to, in px, so the rows fit over the bar. */
 const CARD_LEAST = 56;
-/** How far the stage has closed up to fit its box: kept while the box and the
- * count of cards are, so no card resizes as they change rows. */
+/** How far the stage has closed up to fit its box: kept while the box, the
+ * count of cards and their kind of pick are, so no card resizes as they change rows. */
 interface Squeeze { readonly box: string; tight: boolean; cap: number | null; scroll: boolean }
 /** Keeps rows of cards over the bar and under the table's top: what the box
  * cannot hold rises over the seats, then closes up, shrinks and scrolls. */
-function fitHeight(stage: HTMLElement, was: Squeeze | null): Squeeze {
+function fitHeight(stage: HTMLElement, was: Squeeze | null, menus: boolean): Squeeze {
   const head = parseFloat(getComputedStyle(stage).getPropertyValue('--game-stage-head')) || 0;
-  const key = [stage.clientWidth, stage.clientHeight - (was?.scroll ? head : 0), head, stage.style.getPropertyValue('--game-stage-n')].join();
+  const key = [stage.clientWidth, stage.clientHeight - (was?.scroll ? head : 0), head, stage.style.getPropertyValue('--game-stage-n'), menus].join();
   const now: Squeeze = was?.box === key ? was : { box: key, tight: false, cap: null, scroll: false };
   const show = () => {
     stage.toggleAttribute('data-tight', now.tight);
@@ -91,8 +91,9 @@ function crowded(stage: HTMLElement, em: { current: number }): boolean {
   if (!row || !face) return false;
   if (pick) em.current = pick.offsetWidth / font;
   const css = getComputedStyle(row), gap = parseFloat(css.columnGap) || 0, room = parseFloat(css.maxInlineSize) || stage.clientWidth;
-  const lines = (width: number) => Math.ceil(cards.length / Math.max(1, Math.floor((room + gap) / (width + gap))));
-  return lines(Math.max(face.offsetWidth, em.current * font - .6 * gap)) > lines(face.offsetWidth);
+  // Less the half px a rounded width may be over.
+  const card = face.offsetWidth - .5, lines = (width: number) => Math.ceil(cards.length / Math.max(1, Math.floor((room + gap) / (width + gap))));
+  return lines(Math.max(card, em.current * font - .6 * gap)) > lines(card);
 }
 
 /** Px a press travels before it drags rather than inspects. */
@@ -183,7 +184,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
   const squeeze = useRef<Squeeze | null>(null), pickEm = useRef(0);
   const [menus, setMenus] = useState(false);
   const trio = rows.length === PICK_BUTTONS && !grouped && !choose;
-  const fit = (el: HTMLElement) => { if (trio) setMenus(crowded(el, pickEm)); fitWords(el, squeeze); };
+  const fit = (el: HTMLElement) => { if (trio) setMenus(crowded(el, pickEm)); fitWords(el, squeeze, menus); };
   const refit = useRef(fit);
   refit.current = fit;
   useLayoutEffect(() => { if (box.current && !drag?.moved) fit(box.current); });

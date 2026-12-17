@@ -477,7 +477,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // the choices; never smaller than worth showing, so some get none, but a
     // click always asks for one.
     const onStage = stageRef.current;
-    if (onStage?.hasAttribute('data-open') && onStage.contains(shown.element)) {
+    if (onStage?.contains(shown.element)) {
+      // A stage put away (View table, its end) takes its preview along.
+      if (!onStage.hasAttribute('data-open')) { setShown(null); return; }
       const read = readStage(table, onStage, shown.element, { ...bounds, top: Math.max(bounds.top, inner.top - outer.top + FIT.pad), bottom: bounds.bottom - FIT.pad });
       // A row shows its card's art alone, so its height says how large.
       const least = Math.min(read.card.right - read.card.left, (read.card.bottom - read.card.top) / RATIO) * PREVIEW_GAIN;
@@ -721,11 +723,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const aside = Boolean(opened || listed);
   // The stage spans the board over the battlefield, down to the bar, and
   // follows the bar's height; a bar that replaces another is watched anew.
+  // While it closes, its bar already gone, it keeps the box it had.
+  const leaving = staged && !given_stage;
   const barOf = () => (stageBarRef.current ?? promptRef.current)?.querySelector<HTMLElement>('section') ?? null;
   const [stageFoot, setStageFoot] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => setStageFoot(staged ? barOf() : null));
+  useLayoutEffect(() => { if (!leaving) setStageFoot(staged ? barOf() : null); });
   useLayoutEffect(() => {
     const frame = layout.current;
+    if (leaving) return;
     if (!staged || !frame) { setStageBox(null); return; }
     const measure = () => {
       const outer = frame.getBoundingClientRect();
@@ -747,7 +752,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const flow = stageFoot?.querySelector('[data-flow]');
     if (flow) observer?.observe(flow);
     return () => observer?.disconnect();
-  }, [staged, origin, box, model, stageFoot]);
+  }, [staged, leaving, origin, box, model, stageFoot]);
   // A drawer or viewer opening takes over from the preview.
   const covered = Boolean(opened) || Boolean(overlay);
   useEffect(() => {
