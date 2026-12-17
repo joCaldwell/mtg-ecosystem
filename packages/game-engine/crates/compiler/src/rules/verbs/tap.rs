@@ -1,8 +1,140 @@
 //! "Tap" and "untap" (CR 701.26).
 use super::*;
 
+/// CR 608.2c-d, 609.3: keep the binding in scope through this step.
+/// A fixed pick keeps its printed minimum. The control peel owns "you may".
+pub(super) fn choose_permanents(
+    cx: &mut StepCx<'_>,
+    selection: &ast::ObjectRefFilter,
+    chooser: PlayerExpr,
+    tap: bool,
+) -> Result<Ref, Failure> {
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to,
+        group_constraints: None,
+        random: None,
+    } = selection
+    else {
+        return Err(operand("permanent_choice", "qualified"));
+    };
+    if cx.choice.is_some() {
+        return Err(operand("permanent_choice", "multiple"));
+    }
+    let fixed = crate::operands::fixed_count(count)
+        .filter(|n| *n > 0)
+        .map(i64::from);
+    if fixed.is_none() && !(tap && up_to.is_none() && free_tap(selection)) {
+        return Err(operand("permanent_choice", "count"));
+    }
+    let set = SetExpr::battlefield(if chooser.is_you() {
+        board_filter(filter, cx.context, false)?
+    } else {
+        named_board_filter(cx, filter)?
+    });
+    let domain = kir::ChoiceDomain::Objects {
+        minimum: Amount::fixed(if *up_to == Some(true) {
+            0
+        } else {
+            fixed.unwrap_or(0)
+        }),
+        maximum: match fixed {
+            Some(n) => Amount::fixed(n),
+            None => Amount::Count { set: set.clone() },
+        },
+        set,
+    };
+    let id = cx.vars.bind().hold();
+    cx.choice = Some((id, chooser, domain));
+    Ok(Ref::BoundVar { id })
+}
+
+/// CR 107.3f: X here must be defined by this very selection.
+fn free_tap(choice: &ast::ObjectRefFilter) -> bool {
+    if choice.filter.control != Some(ast::ObjectFilterControl::You)
+        || !choice
+            .filter
+            .status
+            .iter()
+            .flatten()
+            .any(|status| status == "untapped")
+    {
+        return false;
+    }
+    match &*choice.count {
+        ast::Amount::Chosen(n) => n.minimum == 0 && n.maximum.is_none(),
+        ast::Amount::X(_) => matches!(references::amount(&choice.count).map(|r| r.entry),
+            Some(crate::resolution::RefEntry::Ref(row)) if matches!(&*row.r#ref,
+                crate::resolution::ResolvedRef::StepResult(from) if row.path == format!("{}/what/count", from.step))),
+        _ => false,
+    }
+}
+
+/// CR 107.3f: a single optional tap defines X for its following condition.
+pub(crate) fn tap_x(ability: &ast::Ability) -> Option<String> {
+    let effects = match ability {
+        ast::Ability::Triggered(a) => &a.effects,
+        ast::Ability::Spell(a) => &a.effects,
+        _ => return None,
+    };
+    let (at, [choose, read]) = effects.windows(2).enumerate().find(|(_, pair)| {
+        matches!(pair[0].steps.as_slice(), [ast::Effect::Variant105(e)] if e.optional.is_some()
+            && e.effect == ast::EffectVariant105Effect::Tap
+            && matches!(&*e.what, ast::ObjectRef::Filter(f) if matches!(*f.count, ast::Amount::X(_))))
+    })? else {return None};
+    (choose.bindings.is_none()
+        && read.bindings.is_none()
+        && matches!(read.condition.as_deref(), Some(ast::Condition::YouDo(_)))
+        && effects
+            .iter()
+            .enumerate()
+            .all(|(i, sentence)| i == at || i == at + 1 || !sentence.steps.iter().any(reads_x)))
+    .then(|| format!("/effects/{at}/steps/0"))
+}
+
+/// CR 608.2h: every X reader joins the tap at the account's step address.
+pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option<Amount>, Failure> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    let mut result = None;
+    step.visit_operands(|_, node| {
+        if let ast::AbilityNode::Amount(x @ ast::Amount::X(_)) = node
+            && let Some(references::Resolved {
+                entry: RefEntry::Ref(row),
+            }) = references::amount(x)
+            && let ResolvedRef::StepResult(from) = *row.r#ref
+            && from.role == StepResultRole::Quantity
+            && from.step.starts_with("/effects/")
+        {
+            result = Some(from);
+        }
+    });
+    let Some(from) = result else { return Ok(None) };
+    let found = card_result::result_producer(cx, &from.step, from.role)
+        .filter(|found| found.node.tap_choice().is_some())
+        .ok_or_else(|| operand("tap", "x_scope"))?;
+    let (index, step) = (found.index, found.step()?);
+    if !card_result::claim(cx, index) {
+        return Err(operand("tap", "multiple_results"));
+    }
+    Ok(Some(Amount::Var {
+        of: Ref::StepResult {
+            step,
+            role: kir::StepRole::Amount,
+        },
+    }))
+}
+
 /// Tap the named or selected permanents (CR 701.26a).
 pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
+    if let ast::ObjectRef::Filter(choice) = what
+        && matches!(&*choice.count, ast::Amount::Chosen(_) | ast::Amount::X(_))
+    {
+        let pool = choose_permanents(cx, choice, PlayerExpr::you(cx.context), true)?;
+        return Ok(cx.act(Verb::Tap {
+            what: SetExpr::Pool { pool },
+        }));
+    }
     if is_set(what) {
         let what = referent::board_set(cx, what)?;
         return Ok(cx.act(Verb::Tap { what }));

@@ -11,6 +11,10 @@ use crate::{ManaProduction, ManaUnitRule};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DamageTo {
+    /// CR 506.4c, 608.2h: the player or planeswalker this object is attacking.
+    Attacked {
+        attacker: Ref,
+    },
     /// One object, player or any-target occurrence.
     Ref {
         who: Ref,

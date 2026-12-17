@@ -38,7 +38,13 @@ impl OrderReads {
             Caster | ActivatingPlayer | DamagedPlayer | DrawingPlayer | DefendingPlayer
             | AttackingPlayer | AttackingOpponent | ActivePlayer | TargetingPlayer => true,
         });
-        BoundReads::new(self.players, vec![], self.amount)
+        // CR 508.1b: the declared attacker is public. Its current
+        // handle lets a seat relate the trigger to the live combat row.
+        let attackers = self
+            .objects
+            .remove(&EventObjectRole::Attacked)
+            .unwrap_or_default();
+        BoundReads::new(self.players, attackers, self.amount)
     }
 
     pub(super) fn is_empty(&self) -> bool {
