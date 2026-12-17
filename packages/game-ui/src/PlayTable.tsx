@@ -1147,7 +1147,8 @@ function useEase(target: number): number {
     const step = (time: number) => {
       start ??= time;
       const t = Math.min(1, (time - start) / EASE_MS);
-      set(t < 1 ? from + (target - from) * (1 - (1 - t) ** 3) : target);
+      // Eased in and out, so no one frame carries most of the change.
+      set(t < 1 ? from + (target - from) * (1 - Math.cos(Math.PI * t)) / 2 : target);
       if (t < 1) frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
@@ -1155,7 +1156,7 @@ function useEase(target: number): number {
   }, [target]);
   return value;
 }
-const EASE_MS = 200;
+const EASE_MS = 220;
 
 /** A rail stack's label and count, above its cards. */
 function StackHead({ label, count }: { label: string; count: number }) {
