@@ -289,7 +289,7 @@ fn static_colors<'a>(
         },
         mtg_contracts::kir::ColorsValue::Chosen { .. }
         | mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {} => {
-            return Err("chosen colors in a static".into());
+            return Err("unsupported static color change".into());
         }
     })
 }

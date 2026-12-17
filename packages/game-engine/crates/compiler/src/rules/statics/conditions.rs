@@ -154,10 +154,8 @@ pub(super) fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<
     }
 }
 
-/// CR 122.1, 611.3a: "as long as this creature has four or more +1/+1
-/// counters on it": the source's counters of one named kind, read whenever
-/// the effect is, so it turns on and off as counters come and go. Any other
-/// filter on the source is refused by the field it reads.
+/// CR 122.1, 301.5a, 611.3a: read the source's current counters
+/// or attachment host whenever the static effect applies.
 fn source_filter(clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
     let ast::Condition::IsFilter(is) = clause else {
         return Ok(None);

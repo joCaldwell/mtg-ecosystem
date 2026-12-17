@@ -255,9 +255,8 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
         {
             return Ok(true);
         }
-        // The checked replacement reads battlefield membership, control,
-        // type, subtype or power. Independent taps preserve these facts
-        // unless power itself is defined by a changing game quantity.
+        // Costs can remove a color or change a replacement's count.
+        // Only combine independent offers when those reads stay valid.
         reads_battlefield |= definition.mana_abilities.iter().any(|ability| {
             matches!(
                 ability.production,

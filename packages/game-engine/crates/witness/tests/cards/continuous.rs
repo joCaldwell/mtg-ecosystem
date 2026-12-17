@@ -299,6 +299,17 @@ fn colors_among_permanents_and_outside_commander_identity() {
             "can_cast 7=n",
         ),
         (
+            "no commander grants nothing, a colorless commander excludes all five colors",
+            &[
+                PLATE,
+                INVOKE_THE_WINDS,
+                record!("a3e10b9b-9349-4b44-a46c-c825293dbd05"),
+            ],
+            "any; 0B Commander's Plate; 0B Grizzly Bears; 0B Forest*5; 1C! The Dawning Archaic; 1H Invoke the Winds; 1B Island*5; libs Forest*6",
+            "use 0.1 t=1 pay=2..=6; chk kw 1=-; chk pt 1=5/5; to_main 1; play 8 t=0 pay=9..=13",
+            "kw 1=protection_from_white,protection_from_blue,protection_from_black,protection_from_red,protection_from_green",
+        ),
+        (
             "equip a controlled commander of another owner and change the Plate controller",
             &[
                 PLATE,

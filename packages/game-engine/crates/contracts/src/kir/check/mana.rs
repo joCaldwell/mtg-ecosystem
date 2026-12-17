@@ -135,21 +135,7 @@ pub(crate) fn immediate_trigger_mana_output(
 impl Walk<'_, '_> {
     /// CR 608.2h: read a public count or source counter balance once.
     /// An immediate departure supplies last-known facts from its settlement.
-    // CR 608.2h: simultaneous output reads the same matching battlefield
-    // sets as a count. Tapping for payment cannot change membership.
-    fn mana_battlefield(filter: &Pred) -> Result<(), KirError> {
-        Self::audited_filter(&ZoneExpr::Battlefield, filter)
-    }
-
-    fn mana_count(
-        &self,
-        symbols: &[Color],
-        count: &Amount,
-        immediate: Option<&ManaAbility>,
-    ) -> Result<(), KirError> {
-        if symbols.is_empty() {
-            return unaudited("empty repeated mana bundle");
-        }
+    fn mana_count(&self, count: &Amount, immediate: Option<&ManaAbility>) -> Result<(), KirError> {
         if count.as_fixed().is_some() {
             return Ok(());
         }
@@ -161,8 +147,7 @@ impl Walk<'_, '_> {
             Amount::Count {
                 set: SetExpr::Matching { zone, filter },
             } if immediate.is_some() => match zone {
-                ZoneExpr::Battlefield => Self::mana_battlefield(filter)?,
-                ZoneExpr::Graveyards => Self::audited_filter(zone, filter)?,
+                ZoneExpr::Battlefield | ZoneExpr::Graveyards => Self::audited_filter(zone, filter)?,
                 ZoneExpr::Graveyard { of } if *of == PlayerExpr::you(Context::Activated) => {
                     Self::audited_filter(&ZoneExpr::Graveyards, filter)?;
                 }
@@ -235,7 +220,9 @@ impl Walk<'_, '_> {
         }
         match production {
             ManaProduction::Fixed { symbols } if !symbols.is_empty() => Ok(()),
-            ManaProduction::Repeated { symbols, count } => self.mana_count(symbols, count, None),
+            ManaProduction::Repeated { symbols, count } if !symbols.is_empty() => {
+                self.mana_count(count, None)
+            }
             _ => unaudited("unbound mana production choice"),
         }
     }
@@ -525,8 +512,9 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
             {
                 return unaudited("mana colors require a source-independent set");
             }
-            Walk::new(&mana_env(false)).set(set)?;
-            Walk::mana_battlefield(filter)?;
+            // CR 608.2h: audit membership as an immediate count, then
+            // read the members' colors instead of their number.
+            counted_mana(a, &Amount::Count { set: set.clone() }, false)?;
             false
         }
         ManaProduction::Fixed { .. }
@@ -540,7 +528,10 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
             colors: symbols,
             count,
         } => {
-            counted_mana(a, symbols, count, chosen_counter_removal)?;
+            if symbols.is_empty() {
+                return unaudited("empty repeated mana bundle");
+            }
+            counted_mana(a, count, chosen_counter_removal)?;
             false
         }
         ManaProduction::Choose {
@@ -548,7 +539,10 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
             amount,
             source_chosen: false,
         } if amount.as_fixed().is_none() && !chosen_counter_removal => {
-            counted_mana(a, colors, amount, false)?;
+            if colors.is_empty() {
+                return unaudited("empty counted mana choice");
+            }
+            counted_mana(a, amount, false)?;
             false
         }
         ManaProduction::Instead { original, .. } => {
@@ -591,21 +585,10 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
 /// Audit an activation's counted amount, read once as it resolves.
 fn counted_mana(
     a: &ManaAbility,
-    symbols: &[Color],
     count: &Amount,
     chosen_counter_removal: bool,
 ) -> Result<(), KirError> {
-    let env = mana_env(chosen_counter_removal);
-    let mut walk = Walk::new(&env);
-    Walk::amount(&mut walk, count)?;
-    if !chosen_counter_removal {
-        walk.mana_count(symbols, count, Some(a))?;
-    }
-    Ok(())
-}
-
-fn mana_env(chosen_counter_removal: bool) -> Env<'static> {
-    Env {
+    let env = Env {
         in_combat: false,
         linked_costs: &[],
         linked_type: false,
@@ -620,7 +603,13 @@ fn mana_env(chosen_counter_removal: bool) -> Env<'static> {
         single_cost_object: false,
         exiles_graveyard_source: false,
         chosen_counter_removal,
+    };
+    let mut walk = Walk::new(&env);
+    Walk::amount(&mut walk, count)?;
+    if !chosen_counter_removal {
+        walk.mana_count(count, Some(a))?;
     }
+    Ok(())
 }
 
 /// CR 614.15: a tap ability may replace its fixed bundle or its amount of

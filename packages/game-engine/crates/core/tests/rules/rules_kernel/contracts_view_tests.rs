@@ -275,6 +275,8 @@ fn mana_abilities_composed_definitions_and_target_groups_validate() {
             .contains("cell:mana:rider")
     );
     assert!(mana(bad_c).validate().is_err());
+    // An immediate color bundle cannot depend on its payment tap.
+    assert!(mana(r#"{"costs":[{"term":"tap_source"}],"production":{"mana":"each_color_among","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"untapped"}]}},"source_block":0}"#).validate().is_err());
 
     let ab_raw = r#"{"functioning_zone":"battlefield","cost":[{"term":"tap_source"}],"program":{"timing":"instant","resolution":"instructions","functioning_zone":"stack","targets":[],"instructions":[]}}"#;
     let ab = |cost: ActivationCost, program: SpellProgram| {
