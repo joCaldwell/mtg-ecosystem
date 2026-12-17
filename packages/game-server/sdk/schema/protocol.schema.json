@@ -1830,6 +1830,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: the number of colors in the color identity of\n`player`'s commanders, partners counted together. Undefined, and a\ncost that reads it unpayable, if that player has no commander.",
+            "properties": {
+              "amount": {
+                "const": "commander_identity_colors",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "amount",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
@@ -6082,10 +6100,7 @@
         "additionalProperties": false,
         "properties": {
           "cost": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost2"
           },
           "cost_changes": {
             "description": "CR 601.2f, 602.2b: \"This ability costs [mana] more/less to activate\",\nin printed order, locked into the total as the activation begins.",
@@ -6175,6 +6190,20 @@
             "type": "string"
           }
         ]
+      },
+      "ActivationCost": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm"
+        },
+        "type": "array"
+      },
+      "ActivationCost2": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm3"
+        },
+        "type": "array"
       },
       "ActivationCostChange": {
         "additionalProperties": false,
@@ -6659,6 +6688,24 @@
             "properties": {
               "amount": {
                 "const": "life_of",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "amount",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: the number of colors in the color identity of\n`player`'s commanders, partners counted together. Undefined, and a\ncost that reads it unpayable, if that player has no commander.",
+            "properties": {
+              "amount": {
+                "const": "commander_identity_colors",
                 "type": "string"
               },
               "player": {
@@ -10415,6 +10462,193 @@
         ]
       },
       "CostTerm3": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "term": {
+                "const": "mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.",
+            "properties": {
+              "term": {
+                "const": "tap_source",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ObjectCost"
+              },
+              "term": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 119.4: a life payment, settled as loss of life.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "term": {
+                "const": "pay_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/RemoveCounterCost"
+              },
+              "term": {
+                "const": "remove_source_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.11, 122.6: propose a positive placement, subject to replacement.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "subject": {
+                "$ref": "#/definitions/CounterPlacementSubject"
+              },
+              "term": {
+                "const": "place_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "subject",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 606.4: add or remove the printed loyalty from the source.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "term": {
+                "const": "loyalty",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CostTerm4": {
         "oneOf": [
           {
             "additionalProperties": false,
@@ -14241,10 +14475,7 @@
             "description": "CR 602.5, 605.3a: \"Activate only if\"; one\n[`kir::Cond`] read as the activation begins, admitted by\n[`kir::check_cond`] at the activation site."
           },
           "costs": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost"
           },
           "hybrid_mana": {
             "description": "CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana\ncost, in printed order, each announced as one of its colors before\nthe nested payment.",
@@ -15330,7 +15561,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   }
                 },
                 "required": [
@@ -15360,7 +15591,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
@@ -21682,6 +21913,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: the number of colors in the color identity of\n`player`'s commanders, partners counted together. Undefined, and a\ncost that reads it unpayable, if that player has no commander.",
+            "properties": {
+              "amount": {
+                "const": "commander_identity_colors",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "amount",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
@@ -26290,10 +26539,7 @@
         "additionalProperties": false,
         "properties": {
           "cost": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost2"
           },
           "cost_changes": {
             "description": "CR 601.2f, 602.2b: \"This ability costs [mana] more/less to activate\",\nin printed order, locked into the total as the activation begins.",
@@ -26445,6 +26691,20 @@
             "type": "string"
           }
         ]
+      },
+      "ActivationCost": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm"
+        },
+        "type": "array"
+      },
+      "ActivationCost2": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm3"
+        },
+        "type": "array"
       },
       "ActivationCostChange": {
         "additionalProperties": false,
@@ -26935,6 +27195,24 @@
             "properties": {
               "amount": {
                 "const": "life_of",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "amount",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: the number of colors in the color identity of\n`player`'s commanders, partners counted together. Undefined, and a\ncost that reads it unpayable, if that player has no commander.",
+            "properties": {
+              "amount": {
+                "const": "commander_identity_colors",
                 "type": "string"
               },
               "player": {
@@ -31145,6 +31423,193 @@
         ]
       },
       "CostTerm3": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "term": {
+                "const": "mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.",
+            "properties": {
+              "term": {
+                "const": "tap_source",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ObjectCost"
+              },
+              "term": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 119.4: a life payment, settled as loss of life.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "term": {
+                "const": "pay_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/RemoveCounterCost"
+              },
+              "term": {
+                "const": "remove_source_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.11, 122.6: propose a positive placement, subject to replacement.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "subject": {
+                "$ref": "#/definitions/CounterPlacementSubject"
+              },
+              "term": {
+                "const": "place_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "subject",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 606.4: add or remove the printed loyalty from the source.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "term": {
+                "const": "loyalty",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CostTerm4": {
         "oneOf": [
           {
             "additionalProperties": false,
@@ -35485,10 +35950,7 @@
             "description": "CR 602.5, 605.3a: \"Activate only if\"; one\n[`kir::Cond`] read as the activation begins, admitted by\n[`kir::check_cond`] at the activation site."
           },
           "costs": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost"
           },
           "hybrid_mana": {
             "description": "CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana\ncost, in printed order, each announced as one of its colors before\nthe nested payment.",
@@ -37007,7 +37469,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   }
                 },
                 "required": [
@@ -37037,7 +37499,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
@@ -48785,10 +49247,7 @@
         "additionalProperties": false,
         "properties": {
           "cost": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost2"
           },
           "cost_changes": {
             "description": "CR 601.2f, 602.2b: \"This ability costs [mana] more/less to activate\",\nin printed order, locked into the total as the activation begins.",
@@ -48940,6 +49399,20 @@
             "type": "string"
           }
         ]
+      },
+      "ActivationCost": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm"
+        },
+        "type": "array"
+      },
+      "ActivationCost2": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm3"
+        },
+        "type": "array"
       },
       "ActivationCostChange": {
         "additionalProperties": false,
@@ -49430,6 +49903,24 @@
             "properties": {
               "amount": {
                 "const": "life_of",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "amount",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: the number of colors in the color identity of\n`player`'s commanders, partners counted together. Undefined, and a\ncost that reads it unpayable, if that player has no commander.",
+            "properties": {
+              "amount": {
+                "const": "commander_identity_colors",
                 "type": "string"
               },
               "player": {
@@ -53640,6 +54131,193 @@
         ]
       },
       "CostTerm3": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "term": {
+                "const": "mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.",
+            "properties": {
+              "term": {
+                "const": "tap_source",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ObjectCost"
+              },
+              "term": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 119.4: a life payment, settled as loss of life.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "term": {
+                "const": "pay_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/RemoveCounterCost"
+              },
+              "term": {
+                "const": "remove_source_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.11, 122.6: propose a positive placement, subject to replacement.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "subject": {
+                "$ref": "#/definitions/CounterPlacementSubject"
+              },
+              "term": {
+                "const": "place_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "subject",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 606.4: add or remove the printed loyalty from the source.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "term": {
+                "const": "loyalty",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CostTerm4": {
         "oneOf": [
           {
             "additionalProperties": false,
@@ -57980,10 +58658,7 @@
             "description": "CR 602.5, 605.3a: \"Activate only if\"; one\n[`kir::Cond`] read as the activation begins, admitted by\n[`kir::check_cond`] at the activation site."
           },
           "costs": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost"
           },
           "hybrid_mana": {
             "description": "CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana\ncost, in printed order, each announced as one of its colors before\nthe nested payment.",
@@ -59502,7 +60177,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   }
                 },
                 "required": [
@@ -59532,7 +60207,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
