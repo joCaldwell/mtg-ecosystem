@@ -789,15 +789,13 @@ impl Walker<'_> {
             // CR 701.20a: "reveal cards until you reveal a creature card.
             // Put that card ...": one card named after a reveal "until" is
             // the card found, and "those cards" after "until you reveal a
-            // card" are all the cards revealed.
-            let until = match self.paths.effect(at) {
-                Some(ast::Effect::ScanLibrary(scan)) => Some(&*scan.until.count),
-                _ => None,
-            };
+            // card" are all the cards revealed. "All other cards" excludes
+            // the found one, not them.
+            let until = until_count(self.paths.effect(at));
             if anaphor.it || (anaphor.one && until.is_some()) {
                 return Ok(false);
             }
-            if matches!(until, Some(ast::Amount::Fixed(count)) if count.value == 1) {
+            if until == Some(true) && !path.ends_with("/other") {
                 return Ok(true);
             }
             return Err(no("ref:ambiguous"));
@@ -2121,7 +2119,16 @@ impl Agreement {
             }
         }
         if matches!(named, Named::Selection)
-            && let Some(number) = walker.paths.object(at).and_then(printed_number)
+            && let Some(number) = walker
+                .paths
+                .object(at)
+                .and_then(printed_number)
+                .or_else(|| {
+                    // "Until you reveal a land card" finds one card, so "those
+                    // cards" are the revealed ones.
+                    let scan = at.strip_suffix("/until")?;
+                    until_count(walker.paths.effect(scan)).filter(|one| *one)
+                })
             && number != anaphor.one
         {
             self.miscounted.push(referent.clone());
@@ -2142,4 +2149,13 @@ impl Agreement {
         // an instruction printed, nor a plural one a single object.
         candidates.retain(|c| !named(c, &self.miscounted));
     }
+}
+
+/// CR 701.20a: whether a reveal "until" stops at one card; `None` for any
+/// other instruction.
+fn until_count(step: Option<&ast::Effect>) -> Option<bool> {
+    let Some(ast::Effect::ScanLibrary(scan)) = step else {
+        return None;
+    };
+    Some(matches!(scan.until.count.as_ref(), ast::Amount::Fixed(count) if count.value == 1))
 }
