@@ -537,6 +537,34 @@ pub(in crate::engine) fn paid_move_destination(
     {
         return Ok(false);
     }
+    // CR 702.84a, 903.9b, 616.2: unearth still replaces a departure
+    // redirected to command. Once redirected to exile neither rule applies.
+    if let Zone::Hand { owner } = proposed {
+        if before.zone != Zone::Battlefield || owner != before.owner {
+            return Ok(false);
+        }
+        let commander = || {
+            txn.state
+                .rules
+                .commanders
+                .history(before.object.card)
+                .is_some()
+        };
+        return Ok(match redirect.applied.as_slice() {
+            [MoveReplacementKey::Commander] => {
+                commander()
+                    && !before.exile_on_leave
+                    && movement.destination == Zone::Command { owner }
+            }
+            [prior @ .., MoveReplacementKey::ExileOnLeave] => {
+                before.exile_on_leave
+                    && movement.destination == Zone::Exile
+                    && (prior.is_empty()
+                        || matches!(prior, [MoveReplacementKey::Commander] if commander()))
+            }
+            _ => false,
+        });
+    }
     // CR 701.9a: every paid move from hand to a graveyard is a discard.
     let discard =
         matches!(before.zone, Zone::Hand { .. }) && matches!(proposed, Zone::Graveyard { .. });
