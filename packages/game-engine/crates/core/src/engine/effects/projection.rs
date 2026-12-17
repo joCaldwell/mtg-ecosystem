@@ -283,9 +283,10 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                     .ok_or("missing effect source reference")?
                     .into(),
                 // CR 113.7a, 707.2: the card whose printed ability made the
-                // effect, as its stack row names it, whatever the source has
-                // become a copy of since. A granted ability's program is
-                // another card's, so its source keeps its own name.
+                // effect, whatever the source has become a copy of since; a
+                // printed activated ability's stack row names the same card. A
+                // granted ability's program is another card's, so its source
+                // keeps its own name.
                 if e.origin.granted.is_none()
                     && e.origin.face.is_none()
                     && !txn.is_face_down(e.origin.source)
