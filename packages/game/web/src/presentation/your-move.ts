@@ -10,6 +10,13 @@ export function passLabel(top: string | null | undefined): string {
   return `Resolve ${top.replace(/: (trigger|ability)$/, ' $1')}`;
 }
 
+/** The label in two: what a narrow bar keeps, and what it drops (a legend's
+ * title, "trigger"). */
+export function passParts(label: string): [string, string] {
+  const cut = label.search(/, | (trigger|ability)$/);
+  return cut < 0 ? [label, ''] : [label.slice(0, cut), label.slice(cut)];
+}
+
 const MARK = '● Your move · ';
 /** The title with the your-move mark, added once. */
 export function markTitle(title: string): string {

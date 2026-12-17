@@ -248,6 +248,13 @@ export function TableBarPrimary({ keys, cue, tone, children, className, ref, ...
   </button>;
 }
 
+/** The primary's words it can do without, such as "trigger" after a card's
+ * name: they and its keys leave the narrow bar, so the rest keeps one line.
+ * The button's `aria-label` says them all. */
+export function TableBarPrimaryMinor({ children }: { children: ReactNode }) {
+  return <span className={styles.goMinor}>{children}</span>;
+}
+
 /** The ▾ joined to the primary command's end, opening its options, such as
  * Pass's yields; menu triggers spread `useTableMenu().trigger` into it. */
 export function TableBarPrimaryMore({ label, title, tone, className, ...props }: Omit<ComponentPropsWithoutRef<'button'>, 'children'> & {

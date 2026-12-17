@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
-import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
+import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
@@ -342,6 +342,7 @@ test('the main button names the top of the stack; the hidden tab title marks a m
   assert.equal(passLabel(null), 'Pass');
   assert.equal(passLabel('Lightning Bolt'), 'Resolve Lightning Bolt');
   assert.equal(passLabel('Impact Tremors: trigger'), 'Resolve Impact Tremors trigger');
+  assert.deepEqual(passParts('Resolve Elesh Norn, Grand Cenobite trigger'), ['Resolve Elesh Norn', ', Grand Cenobite trigger']);
   assert.equal(moveTitle('Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, false), 'Game');

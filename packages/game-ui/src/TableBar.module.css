@@ -172,7 +172,7 @@
 .go .kbd { background: rgb(0 0 0 / .1); box-shadow: none; color: var(--game-bar-go-key); }
 .go:disabled, .step:disabled { cursor: default; opacity: .6; }
 /* A label longer than its room wraps, balanced, its keys after its last
-   word, so the whole name shows (no ellipsis); three lines still fit the bar. */
+   word (≤80rem it first drops its keys and .goMinor), so the whole name shows (no ellipsis); three lines still fit the bar. */
 .goText { line-height: 1.1; }
 /* The primary's and the status's contents, which useBarFlow keeps at their
    new size while the button resizes from its last; ever the button's own
@@ -520,4 +520,6 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .substeps:not(:has([aria-current])) { display: none; }
   .track:has(> .stepNow) > .trackRow > .step[aria-current] { display: none; }
   .track > .stepNow { display: inline-flex; cursor: pointer; }
+  .go .keys, .goMinor { display: none; }
+  .go { padding-inline-end: 12px; }
 }

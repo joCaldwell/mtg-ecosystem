@@ -456,12 +456,12 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
 }
 
 const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
-/** Keyword abilities as rules text: "Flying, first strike". */
 /** A keyword core says a permanent lost, as a struck mark on the card. */
 function lostKeywordMark(keyword: string): PlayBadge {
   const name = words(keyword);
   return { key: `lost:${keyword}`, short: name, label: `Lost ${name.toLowerCase()}`, struck: true };
 }
+/** Keyword abilities as rules text: "Flying, first strike". */
 export const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
 /** Card types in the order type lines print them: "Artifact Creature". */
 const TYPE_ORDER = ['kindred', 'enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
