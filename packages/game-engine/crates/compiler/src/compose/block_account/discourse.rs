@@ -245,6 +245,7 @@ impl Walker<'_> {
         let mut members: Vec<&Result<Candidate, &'static str>> = vec![];
         let mut member_depth = 0;
         let mut unplaced_member = None;
+        let mut replaced = None;
         for row in &self.player_rows {
             let at = row.at.as_str();
             // CR 700.2: another mode's players are not this mode's; a
@@ -257,6 +258,13 @@ impl Walker<'_> {
             // instruction that names the group, outside the group's phrase.
             let member = if row.member {
                 let Some(step) = instruction(at).filter(|step| within(step, path)) else {
+                    // CR 614.15: both halves may mean the replaced half's
+                    // group ("each opponent discards a card and loses 1
+                    // life. If ..., they discard two cards instead").
+                    if self.before(at, path) != Some(false) {
+                        let halves = self.originals(at).filter(|base| within(base, path));
+                        replaced = replaced.max(halves.map(str::len).max());
+                    }
                     continue;
                 };
                 Some(step.len())
@@ -296,6 +304,10 @@ impl Walker<'_> {
         }
         if unplaced_member.is_some_and(|depth| depth >= member_depth) {
             return Err(no("ref:unplaced"));
+        }
+        // Only a member its own instruction names is nearer than that group.
+        if replaced.is_some_and(|depth| depth >= member_depth) {
+            return Err(no("ref:evaluated"));
         }
         if !members.is_empty() {
             candidates = members;
@@ -610,11 +622,17 @@ impl Walker<'_> {
     /// Squirrel, instead create two tokens that are copies of it"). What
     /// another replacement replaces is an event that "it" does name.
     fn replaced_half<'p>(&self, at: &'p str, path: &str) -> Option<&'p str> {
-        at.match_indices("/original").find_map(|(end, field)| {
+        self.originals(at).find(|base| {
+            path.strip_prefix(base)
+                .is_some_and(|half| within("/condition", half) || within("/instead", half))
+        })
+    }
+
+    /// The self-replacements in whose original `at` lies.
+    fn originals<'p>(&self, at: &'p str) -> impl Iterator<Item = &'p str> {
+        at.match_indices("/original").filter_map(|(end, field)| {
             let (base, rest) = (&at[..end], &at[end + field.len()..]);
-            let half = path.strip_prefix(base)?;
             ((rest.is_empty() || rest.starts_with('/'))
-                && (within("/condition", half) || within("/instead", half))
                 && matches!(
                     self.paths.effect(base),
                     Some(ast::Effect::SelfReplacement(_))
