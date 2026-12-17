@@ -493,8 +493,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // A viewer opens beside its pile, growing to the left and up from its
   // bottom, or down from its top where that leaves more room.
   const [overlayBox, setOverlayBox] = useState<CSSProperties | null>(null);
+  // A card overlay placed under its source: its content turns to face it.
+  const [overlayBelow, setOverlayBelow] = useState(false);
   useLayoutEffect(() => {
     const frame = layout.current;
+    setOverlayBelow(false);
     if (!overlay || !frame) { setOverlayBox(null); return; }
     const outer = frame.getBoundingClientRect(), gap = FIT.pad;
     if (overlayPlacement === 'card' && overlayAnchor) {
@@ -542,6 +545,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         maxWidth: field.width, maxHeight: floor - field.top - gap,
       };
       setOverlayBox(prev => JSON.stringify(prev) === JSON.stringify(position) ? prev : position);
+      // Below, read from where the box lands against the source, not from its row.
+      setOverlayBelow(!!card && 'top' in position && Number(position.top) + outer.top >= card.bottom);
       return;
     }
     const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect();
@@ -843,7 +848,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           <TableVoid>{stage.bar}</TableVoid></div>}
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
         {overlay && <div ref={overlayRef} className={styles.overlay} data-play-overlay="" data-dock={overlayPlacement === 'dock' || undefined}
-          style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
+          data-below={overlayBelow || undefined} style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
       {aside && <aside ref={asideRef} id={opened?.id} className={styles.drawer} aria-label={opened ? opened.title : 'Stack'}
         data-bare={!opened || opened.bare || undefined}

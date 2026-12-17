@@ -448,6 +448,84 @@ pub(in crate::engine::decision_context) fn term_words(terms: &[CostTerm]) -> Opt
     Some(words)
 }
 
+/// CR 400.2, 601.2h: describe the actual payment subjects only as this seat sees them.
+pub(in crate::engine::decision_context) fn payment_order(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    order: &[u8],
+) -> Option<String> {
+    let terms = activation_payment::payment_terms(txn)?;
+    let name = |id| {
+        txn.handle_for(viewer, id)
+            .map(|handle| object_candidate_text(txn, viewer, &handle, false))
+            .unwrap_or_else(|_| "a card".into())
+    };
+    let counters = |amount: &Quantity, kind: &CounterKind| {
+        let plural = if *amount == Quantity::from(1) {
+            ""
+        } else {
+            "s"
+        };
+        format!("{amount} {} counter{plural}", counter_name(kind))
+    };
+    let mut labels = Vec::new();
+    for &index in order {
+        let bound = terms.get(usize::from(index))?;
+        let source = || name(bound.source);
+        let chosen = || {
+            bound
+                .selected
+                .iter()
+                .copied()
+                .map(name)
+                .collect::<Vec<_>>()
+                .join(" and ")
+        };
+        let mut label = match &bound.term {
+            CostTerm::Mana { .. } => return None,
+            CostTerm::TapSource => format!("Tap {}", source()),
+            CostTerm::Object { cost } => {
+                let (action, objects) = match cost {
+                    ObjectCost::Source { action } => (*action, source()),
+                    ObjectCost::Chosen(cost) => (cost.action, chosen()),
+                };
+                format!("{} {objects}", object_action(action).0)
+            }
+            CostTerm::RemovePlayerCounters { amount, .. } => format!("Pay {amount} energy"),
+            CostTerm::PayLife { amount } => format!("Pay {amount} life"),
+            CostTerm::RemoveSourceCounters { cost } => format!(
+                "Remove {} from {}",
+                counters(cost.amount.fixed()?, &cost.kind),
+                source()
+            ),
+            CostTerm::RemoveChosenCounters {
+                counter, amount, ..
+            } => format!(
+                "Remove {} from {}",
+                counters(amount, counter.as_ref().or(bound.counter.as_ref())?),
+                chosen()
+            ),
+            CostTerm::PlaceCounters {
+                subject,
+                counter,
+                amount,
+            } => {
+                let object = match subject {
+                    CounterPlacementSubject::Source => source(),
+                    CounterPlacementSubject::Chosen { .. } => chosen(),
+                };
+                format!("Put {} on {object}", counters(amount, counter))
+            }
+            CostTerm::Loyalty { change } => format!("Change loyalty on {} by {change}", source()),
+        };
+        if !labels.is_empty() {
+            label.get_mut(..1)?.make_ascii_lowercase();
+        }
+        labels.push(label);
+    }
+    Some(labels.join(", then "))
+}
+
 fn article(item: &str) -> &'static str {
     if item.starts_with(['a', 'e', 'i', 'o', 'u']) {
         "an"
@@ -541,15 +619,19 @@ pub(super) fn escalate(txn: &RulesTxn) -> Option<String> {
     Some(format!("Escalate — {fee} for each mode beyond the first."))
 }
 
+fn object_action(action: ChosenCostAction) -> (&'static str, &'static str) {
+    match action {
+        ChosenCostAction::Discard => ("Discard", "Skip discard"),
+        ChosenCostAction::Sacrifice => ("Sacrifice", "Skip sacrifice"),
+        ChosenCostAction::Exile { .. } => ("Exile", "Skip exile"),
+        ChosenCostAction::Reveal => ("Reveal", "Keep private"),
+        ChosenCostAction::ReturnToHand => ("Return", "Leave in play"),
+        ChosenCostAction::Tap => ("Tap", "Skip tapping"),
+    }
+}
+
 fn object_terms(cost: &mtg_contracts::ChosenObjectCost) -> Selection {
-    let (verb, skip) = match cost.action {
-        mtg_contracts::ChosenCostAction::Discard => ("Discard", "Skip discard"),
-        mtg_contracts::ChosenCostAction::Sacrifice => ("Sacrifice", "Skip sacrifice"),
-        mtg_contracts::ChosenCostAction::Exile { .. } => ("Exile", "Skip exile"),
-        mtg_contracts::ChosenCostAction::Reveal => ("Reveal", "Keep private"),
-        mtg_contracts::ChosenCostAction::ReturnToHand => ("Return", "Leave in play"),
-        mtg_contracts::ChosenCostAction::Tap => ("Tap", "Skip tapping"),
-    };
+    let (verb, skip) = object_action(cost.action);
     let item = noun(
         &cost.filter,
         if cost.action.takes_permanents() {

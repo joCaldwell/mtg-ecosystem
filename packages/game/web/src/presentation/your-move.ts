@@ -10,6 +10,13 @@ export function passLabel(top: string | null | undefined): string {
   return `Resolve ${top.replace(/: (trigger|ability)$/, ' $1')}`;
 }
 
+/** The label in three: its name, then what a narrow bar drops, a legend's
+ * title and (only short of room) its kind. */
+export function passParts(label: string): { name: string; title: string; kind: string } {
+  const [, name = label, title = '', kind = ''] = /^(.*?)(, .*?)?( trigger| ability)?$/.exec(label) ?? [];
+  return { name, title, kind };
+}
+
 const MARK = '● Your move · ';
 /** The title with the your-move mark, added once. */
 export function markTitle(title: string): string {

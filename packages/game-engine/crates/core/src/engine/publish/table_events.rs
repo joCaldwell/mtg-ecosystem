@@ -22,7 +22,15 @@ pub(in crate::engine) enum Beat {
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
-    Move(Zone, Zone, ObjectId, ObjectId, Option<ZoneRedirect>),
+    /// The last field holds the seats shown the card as it moved.
+    Move(
+        Zone,
+        Zone,
+        ObjectId,
+        ObjectId,
+        Option<ZoneRedirect>,
+        [bool; 4],
+    ),
     Token(PlayerId, ObjectId),
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
@@ -123,6 +131,17 @@ impl TableEvents {
                 .iter()
                 .find(|s| s.kind.is_spell() && s.source == Some(object))
         };
+        // CR 701.20a, 701.20e: an inspection shows a card until its body is
+        // done. CR 708.9: every seat sees a face-down permanent as it leaves.
+        // CR 401.4: an order of cards put into a library is never published.
+        let shown = |m: &MoveOutcome| {
+            let library = matches!(m.destination, Zone::Library { .. });
+            let revealed = m.from == Zone::Battlefield && before.is_face_down(m.previous);
+            std::array::from_fn(|seat| {
+                !library
+                    && (revealed || before.inspection_visible(PlayerId(seat as u8), m.previous))
+            })
+        };
         // CR 800.4a: one departure is one event, before its stack objects
         // leave and before anything exiled after it.
         if let BatchCause::Departure { player } = cause {
@@ -217,6 +236,7 @@ impl TableEvents {
                                 m.previous,
                                 m.successor,
                                 m.redirect.clone(),
+                                shown(m),
                             )
                         }
                         Facet::Created { creator, .. } => {
@@ -270,7 +290,7 @@ impl TableEvents {
                         Beat::Move(_, Zone::Library { .. }, id, ..) => {
                             before.object_handle_id(viewer, *id).ok()
                         }
-                        Beat::Move(_, _, previous, next, _) => after
+                        Beat::Move(_, _, previous, next, ..) => after
                             .object_handle_id(viewer, *next)
                             .ok()
                             .or_else(|| before.object_handle_id(viewer, *previous).ok()),
@@ -344,10 +364,17 @@ impl Beat {
                     .filter(|_| !destination.is_some_and(hidden))
                     .and_then(new),
             },
-            Self::Move(from, to, prev, next, ref redirect) => {
+            Self::Move(from, to, prev, next, ref redirect, shown) => {
                 let previous = old(prev).filter(|_| !hidden(from));
                 let successor = new(next).filter(|_| !hidden(to));
-                if previous.is_none() && successor.is_none() {
+                // The card that moved, read where it has left, so a face-down
+                // permanent names its card and a plain token none.
+                let oracle_id = shown[seat.0 as usize]
+                    .then(|| after.visible_ability_oracle_id(prev).ok())
+                    .flatten()
+                    .filter(|oracle| !oracle.is_empty())
+                    .map(str::to_owned);
+                if previous.is_none() && successor.is_none() && oracle_id.is_none() {
                     return None;
                 }
                 Event::Moved {
@@ -355,6 +382,7 @@ impl Beat {
                     to,
                     previous,
                     successor,
+                    oracle_id,
                     replaced: redirect.as_ref().map(|r| VisibleMoveReplacement {
                         proposed: r.proposed_destination,
                         by: r

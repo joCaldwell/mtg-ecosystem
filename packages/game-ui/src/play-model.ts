@@ -62,6 +62,11 @@ export interface PlayBadge {
   readonly seat?: number;
   /** The host accepts +/- changes to this badge. */
   readonly adjustable?: boolean;
+  /** Something the card no longer has, such as a lost keyword: struck through. */
+  readonly struck?: boolean;
+  /** Part of the decision being answered, such as a target's number: it
+   * comes before the counters, so it folds last. */
+  readonly choice?: boolean;
 }
 
 export interface PlayFace {

@@ -1,6 +1,85 @@
 use super::*;
 use mtg_contracts::kir::{Scope, StaticRule};
 
+impl PendingTrigger {
+    /// Visits every committed occurrence id this trigger was captured with.
+    pub(in crate::engine) fn visit_occurrences(&mut self, visit: &impl Fn(&mut OccurrenceId)) {
+        match &mut self.event {
+            TriggerOccurrenceId::Batch(id) => visit(id),
+            TriggerOccurrenceId::Cast(_)
+            | TriggerOccurrenceId::Target(_)
+            | TriggerOccurrenceId::Copy(_)
+            | TriggerOccurrenceId::ManaSpent(_)
+            | TriggerOccurrenceId::Activation(_)
+            | TriggerOccurrenceId::Random(_) => {}
+        }
+        self.witness.visit_occurrences(visit);
+    }
+}
+
+impl TriggerEventWitness {
+    /// The witness's share of [`PendingTrigger::visit_occurrences`].
+    fn visit_occurrences(&mut self, visit: &impl Fn(&mut OccurrenceId)) {
+        match self {
+            Self::Grouped { members, .. } => {
+                for member in members {
+                    visit(&mut member.id.occurrence);
+                    member.witness.visit_occurrences(visit);
+                }
+            }
+            Self::CounterChanged { member, change, .. } => {
+                visit(&mut member.occurrence);
+                if let Some(entry) = &mut change.with_entry {
+                    visit(&mut entry.occurrence);
+                }
+            }
+            Self::ManaProduced {
+                member, production, ..
+            } => {
+                visit(&mut member.occurrence);
+                if let Some(tap) = production.activation.as_mut().and_then(|a| a.tap.as_mut()) {
+                    visit(&mut tap.occurrence);
+                }
+            }
+            Self::Tapped { payment, .. } => {
+                if let Some(proof) = payment {
+                    visit(&mut proof.member.occurrence);
+                }
+            }
+            Self::CardDrawn { member, .. }
+            | Self::LifeGained { member, .. }
+            | Self::Discarded { member, .. }
+            | Self::Milled { member, .. }
+            | Self::StaticApplied { member, .. }
+            | Self::KeywordAction { member, .. }
+            | Self::LandPlayed { member, .. }
+            | Self::ZoneChange { member, .. } => visit(&mut member.occurrence),
+            Self::Entered { .. }
+            | Self::DamageDealt { .. }
+            | Self::CreatureAttacked { .. }
+            | Self::AttackDeclared { .. }
+            | Self::AttackerUnblocked { .. }
+            | Self::BecameTarget { .. }
+            | Self::CoinFlip { .. }
+            | Self::Blocked { .. }
+            | Self::BecameBlocked { .. }
+            | Self::BlockedCreature { .. }
+            | Self::BlockedByCreature { .. }
+            | Self::PermanentDamaged { .. }
+            | Self::Sacrificed { .. }
+            | Self::SpellCast { .. }
+            | Self::SpellCopied { .. }
+            | Self::AbilityActivated { .. }
+            | Self::TokenEntered { .. }
+            | Self::BecameStatus { .. }
+            | Self::PermanentLeftGame { .. }
+            | Self::ResolutionPaid { .. }
+            | Self::ResolutionPerformed { .. }
+            | Self::StepBegan { .. } => {}
+        }
+    }
+}
+
 impl RulesTxn {
     #[inline]
     pub(super) fn collect_trigger_witness(

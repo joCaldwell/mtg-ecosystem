@@ -19,11 +19,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn payment_order_label(&self, order: &[u8]) -> Option<String> {
-        payment_order_label_impl(self, order)
-    }
-
-    #[inline]
     pub(super) fn check_activation_source_terms(
         &self,
         player: PlayerId,
@@ -65,21 +60,19 @@ fn can_pay_counters(
         && txn.player_counter_total(player, Some(counter)) >= *amount
 }
 
-fn payment_order_label_impl(txn: &RulesTxn, order: &[u8]) -> Option<String> {
-    match &txn.state.rules.frame {
-        Frame::ManaAbility { activation } => {
-            payment_order_label(activation.ability.costs.0.iter(), order)
-        }
+/// CR 601.2h: describe the same nonmana slots that produced the order choices.
+pub(super) fn payment_terms(txn: &RulesTxn) -> Option<Vec<BoundCostTerm>> {
+    let payment = match &txn.state.rules.frame {
+        Frame::ManaAbility { activation } => activation.order_payment(txn).ok()?,
         Frame::Payment {
             cast,
             order: Some(selection),
-        } => {
-            let payment = txn.stack_payment(cast, &selection.binding).ok()??;
-            payment_order_label(payment.terms.iter().map(|term| &term.term), order)
-        }
-        _ => None,
-    }
+        } => txn.stack_payment(cast, &selection.binding).ok()??,
+        _ => return None,
+    };
+    Some(payment.terms)
 }
+
 fn check_activation_source_terms(
     txn: &RulesTxn,
     player: PlayerId,
@@ -236,53 +229,6 @@ fn check_cost_term(
     }
 }
 
-fn payment_order_label<'a>(
-    terms: impl Iterator<Item = &'a CostTerm>,
-    order: &[u8],
-) -> Option<String> {
-    let action_label = |action, source| match (action, source) {
-        (ChosenCostAction::Discard, true) => "Discard this card",
-        (ChosenCostAction::Discard, false) => "Discard",
-        (ChosenCostAction::Exile { .. }, true) => "Exile this card",
-        (ChosenCostAction::Exile { .. }, false) => "Exile",
-        (ChosenCostAction::Reveal, true) => "Reveal this card",
-        (ChosenCostAction::Reveal, false) => "Reveal",
-        (ChosenCostAction::ReturnToHand, true) => "Return this permanent",
-        (ChosenCostAction::ReturnToHand, false) => "Return",
-        (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
-        (ChosenCostAction::Sacrifice, false) => "Sacrifice",
-        (ChosenCostAction::Tap, _) => "Tap chosen",
-    };
-    let labels = terms
-        .filter_map(|term| {
-            Some(match term {
-                CostTerm::Mana { .. } => return None,
-                CostTerm::TapSource => "Tap".into(),
-                CostTerm::RemovePlayerCounters { amount, .. } => format!("Pay {amount} energy"),
-                CostTerm::PayLife { amount } => format!("Pay {amount} life"),
-                CostTerm::RemoveSourceCounters { .. } | CostTerm::RemoveChosenCounters { .. } => {
-                    "Remove counters".into()
-                }
-                CostTerm::Loyalty { .. } => "Pay loyalty".into(),
-                CostTerm::PlaceCounters { amount, .. } => format!("Put {amount} counters"),
-                CostTerm::Object {
-                    cost: ObjectCost::Source { action },
-                } => action_label(*action, true).into(),
-                CostTerm::Object {
-                    cost: ObjectCost::Chosen(cost),
-                } => action_label(cost.action, false).into(),
-            })
-        })
-        .collect::<Vec<String>>();
-    Some(
-        order
-            .iter()
-            .map(|&i| labels.get(i as usize).map(String::as_str))
-            .collect::<Option<Vec<_>>>()?
-            .join(" → "),
-    )
-}
-
 /// CR 601.2h: bind the payer's choice before enumerating payment orders.
 /// Even a forced kind is bound when the printed cost leaves it open.
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,10 +303,10 @@ pub(super) fn life_cost_event(player: PlayerId, amount: Quantity) -> ProposedEve
 #[derive(Clone)]
 pub(super) struct BoundCostTerm {
     player: PlayerId,
-    source: ObjectId,
-    term: CostTerm,
-    selected: Vec<ObjectId>,
-    counter: Option<CounterKind>,
+    pub(super) source: ObjectId,
+    pub(super) term: CostTerm,
+    pub(super) selected: Vec<ObjectId>,
+    pub(super) counter: Option<CounterKind>,
 }
 
 impl BoundCostTerm {
@@ -703,10 +649,27 @@ impl BoundPayment {
             fork.replacement_answers = Arc::from([]);
             match self.settle(&mut fork, &order) {
                 Ok(occurrences) => {
-                    let history = std::mem::replace(
+                    let mut history = std::mem::replace(
                         &mut fork.rules_mut().history,
                         txn.state.rules.history.clone(),
                     );
+                    // CR 603.3b: the controller orders waiting triggers at
+                    // placement. Only forget positions in this proof's batch.
+                    let batch = txn.state.rules.next_batch_id;
+                    let erase_position = |id: &mut OccurrenceId| {
+                        if id.batch == batch {
+                            id.path.clear();
+                        }
+                    };
+                    for trigger in &mut fork.rules_mut().pending_triggers {
+                        trigger.visit_occurrences(&erase_position);
+                    }
+                    for row in &mut history.records[txn.state.rules.history.records.len()..] {
+                        if let HistoryId::Actual(id) | HistoryId::Declaration(id) = &mut row.id {
+                            erase_position(&mut id.occurrence);
+                            id.member = 0;
+                        }
+                    }
                     // Evidence bytes vary with the order of otherwise equal
                     // occurrences. The fork already checked the capacity,
                     // so that trace accounting is not a payment outcome.
@@ -763,8 +726,8 @@ struct OrderOutcome {
 
 impl OrderOutcome {
     fn equivalent(&self, other: &Self, observed_tap: Option<ObjectId>) -> bool {
-        // Pending triggers (including their captures and witness lineage)
-        // belong to the post-state. Only actual occurrence order is erased.
+        // All trigger captures, witness lineage and pre-payment history
+        // still compare exactly.
         let base = self.state.history.records.len();
         self.state == other.state
             && self.history.combat == other.history.combat
@@ -772,20 +735,7 @@ impl OrderOutcome {
             && same_members(
                 &self.history.records[base..],
                 &other.history.records[base..],
-                |a, b| {
-                    let same_id = match (&a.id, &b.id) {
-                        (HistoryId::Actual(a), HistoryId::Actual(b))
-                        | (HistoryId::Declaration(a), HistoryId::Declaration(b)) => {
-                            a.occurrence.batch == b.occurrence.batch
-                        }
-                        _ => a.id == b.id,
-                    };
-                    same_id
-                        && a.turn == b.turn
-                        && a.combat == b.combat
-                        && a.player == b.player
-                        && a.fact == b.fact
-                },
+                PartialEq::eq,
             )
             && same_members(&self.occurrences, &other.occurrences, |a, b| {
                 a.proposed == b.proposed
