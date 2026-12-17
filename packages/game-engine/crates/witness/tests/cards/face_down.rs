@@ -177,9 +177,8 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
         "cast_down 1; pay 5..=7; settle_stack; chk face_down 1=y",
     );
     // CR 401.4: a card put into a library is never named.
-    let moves = g
-        .fork()
-        .capture_moves(|g| exec(g, "play 12 t=1 pay=13..=16"));
+    let mut top = g.fork();
+    let moves = top.capture_moves(|g| exec(g, "play 12 t=1 pay=13..=16"));
     let library = Zone::Library { owner };
     assert_eq!(moves[1], [(Zone::Battlefield, library, true, false, None)]);
     exec(&mut g, "play 10 t=1 pay=11; chk zone 1=G0");

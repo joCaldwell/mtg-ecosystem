@@ -137,9 +137,7 @@ fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
         seen.retain(|m| matches!(m.1, Zone::Hand { .. } | Zone::Library { .. }));
         let owner = PlayerId(0);
         let (from, to) = (Zone::Library { owner }, Zone::Hand { owner });
-        let want = named
-            .iter()
-            .map(|n| (from, to, false, false, Some(identity(n))));
-        assert!(seen.iter().cloned().eq(want), "{seen:?}");
+        let row = |n: &&str| (from, to, false, false, Some(identity(n)));
+        assert_eq!(seen, named.iter().map(row).collect::<Vec<_>>());
     }
 }
