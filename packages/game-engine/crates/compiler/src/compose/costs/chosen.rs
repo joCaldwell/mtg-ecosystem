@@ -139,9 +139,7 @@ fn total_power(what: &ast::ObjectRef) -> Option<ChosenObjectCost> {
     {
         return None;
     }
-    let minimum = u32::try_from(fixed_count(&sum.comparison.value)?)
-        .ok()
-        .filter(|minimum| *minimum > 0)?;
+    let minimum = fixed_count(&sum.comparison.value).filter(|minimum| *minimum > 0)?;
     let mut candidates = (**filter).clone();
     candidates.status = None;
     let others = matches!(

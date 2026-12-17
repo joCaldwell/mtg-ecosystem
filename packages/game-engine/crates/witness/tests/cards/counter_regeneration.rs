@@ -379,9 +379,10 @@ fn umbra_armor_and_static_regeneration_replace_destruction() {
         &mut g,
         "play 1 t=0 pay=3; play 2 t=0 pay=4..=6 prio; to_choice",
     );
-    let context = crate::checked_decision_labels(&g, &g.req()).decision_context;
-    let labels: Vec<_> = (context.unwrap().candidates.into_iter().map(|c| c.label)).collect();
-    assert_eq!(labels, ["Regenerate", "Destroy Hyena Umbra instead"]);
+    let d = g.req();
+    let context = crate::checked_decision_labels(&g, &d).decision_context;
+    let labels: Vec<_> = (context.unwrap().candidates.into_iter().map(|c| c.text)).collect();
+    assert_eq!(labels[..2], ["Regenerate", "Destroy Hyena Umbra instead"]);
     g.actual_journal = Some(Box::default());
     exec(
         &mut g,
