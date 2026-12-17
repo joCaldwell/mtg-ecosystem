@@ -345,11 +345,11 @@ export function tableMost(request: Decision): number {
   return total?.rule === 'total' ? total.max : shape.slots.reduce((n, slot) => n + slot.max, 0);
 }
 
-/** The draft's progress for the bar's reserved slot: filled slots of a
+/** The draft's progress beside the bar's name: filled slots of a
  * joint `filled` rule over every slot (entwine) or of several one-pick
  * slots, else picks of the most the shape takes; "of" only when that many
  * are required, else a plain count ("2 chosen"), so it never reads as a
- * requirement and fits the slot's fixed width. */
+ * requirement. */
 export function tableProgress(request: Decision, draft: TableDraft): string {
   const shape = tableShape(request);
   const threshold = shape?.rules.find(rule => rule.rule === 'weight_at_least');
