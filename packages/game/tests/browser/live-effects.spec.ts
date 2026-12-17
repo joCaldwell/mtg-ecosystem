@@ -143,6 +143,26 @@ test('an effect on a card in a closed pile lights that pile, or the chip of the 
   await expect(page.locator('[data-play-pile$="graveyard"] [data-lit]')).toHaveAttribute('data-lit', 'target');
   await expect(page.locator('[data-play-seat][data-lit]')).toHaveAttribute('data-play-seat', 'seat:1');
 });
+test('a preview too tall for the window tells its effects beside the face, each source once, and holds still', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await host(page, true, (view) => {
+    const pump = view.effects![0]!, sources = view.objects.filter((o) => ['v0-o0', 'v0-o1', 'v0-o8'].includes(o.handle));
+    view.objects.find((o) => o.handle === 'v0-o0')!.attachments = ['v0-o1'];
+    view.objects.find((o) => o.handle === 'v0-o1')!.attached_to = 'v0-o0';
+    view.effects = sources.flatMap((o) => [0, 1].map((n) => ({ ...pump, handle: `fx-${o.handle}-${n}`, origin: { source: { announced: o.handle, current: o.handle }, oracle_id: o.oracle_id!, controller: 0 } })));
+  });
+  await page.locator('[data-play-card][data-play-id="v0-o0"]').hover();
+  const preview = page.locator('[data-play-popup][aria-hidden="true"]'), lines = preview.locator('[data-play-preview-lines]');
+  await expect(lines.getByRole('list', { name: 'Effects', includeHidden: true }).locator('> li')).toHaveCount(3);
+  const face = (await lines.locator('..').boundingBox())!, told = (await lines.boundingBox())!;
+  for (const box of [face, told]) expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1024 && box.y + box.height <= 768).toBe(true);
+  expect(told.x + told.width).toBeLessThan(face.x);
+  // Pointing at the attached card's chip shows that card without moving the chip away.
+  await lines.getByText('Plains', { exact: true }).hover();
+  await expect(preview.locator('[data-face-name]')).toHaveText('Plains');
+  const still = (await lines.boundingBox())!;
+  for (const side of ['x', 'y', 'width', 'height'] as const) expect(still[side]).toBeCloseTo(told[side], 0);
+});
 test('effect marks are off until turned on, then mark cards and players with a tip', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page);
