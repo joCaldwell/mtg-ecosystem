@@ -201,8 +201,8 @@ fn joined_named_and_quoted_activation_costs() {
     run(
         &[record!("be6155de-c5b2-415c-ad83-142f9926462a")],
         "any; 0B Khalni Heart Expedition; 0H Forest*3; libs Island*6",
-        "land 1; choice; opt y; settle; to_main 0; land 2; choice; opt y; settle; chk ctr 0:quest=2; chk can_act 0=n; \
-         to_main 0; land 3; choice; opt y; settle; chk ctr 0:quest=3; chk can_act 0=y; act 0; req; chk reason=0:Priority; chk zone 0=G0; choice",
+        "land 1; choice; chk prompt 0=Put a counter on it?; opt y; settle; to_main 0; land 2; choice; opt y; settle; chk ctr 0:quest=2; chk can_act 0=n; \
+         to_main 0; land 3; choice; opt y; settle; chk ctr 0:quest=3; chk can_act 0=Remove 3 quest counters, sacrifice this: Search=-; act 0; req; chk reason=0:Priority; chk zone 0=G0; choice",
         "reason=0:SearchLibrary",
     );
     run(
@@ -211,7 +211,7 @@ fn joined_named_and_quoted_activation_costs() {
             record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
         ],
         "any; 0B Paladin Danse, Steel Maverick; 0B Ornithopter; 0B Kamahl, Pit Fighter; 0B Grizzly Bears",
-        "act 0; req; chk stack=1; chk zone 0=E; settle",
+        "chk can_act 0=Exile this: Grant ability=-; act 0; req; chk stack=1; chk zone 0=E; settle",
         "has_kw 1=indestructible; has_kw 2=indestructible; no_kw 3=indestructible",
     );
     let mut g = setup(
@@ -221,8 +221,17 @@ fn joined_named_and_quoted_activation_costs() {
         ],
         "any; 0B Hollowhead Sliver; 0B Muscle Sliver; 0H Forest; 0H Unsummon; 0B Island; 0L Mountain",
     );
-    let action = act_grant(g.obj(1), grant_of(&g, 0));
-    Driver::action(&mut g, action);
+    let candidate = Candidate::Action {
+        action: act_grant(g.obj(1), grant_of(&g, 0)),
+    };
+    let d = g.req();
+    let index = d.index(&candidate).unwrap();
+    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    assert_eq!(
+        labels[index as usize].text,
+        "{T}, discard a card: Draw a card"
+    );
+    answer_candidate(&mut g, &d, candidate);
     exec(
         &mut g,
         "pickc 2; req; chk stack=1; chk tap 1=y; chk zone 2=G0; restore; play 3 t=0 pay=4 prio; settle",
