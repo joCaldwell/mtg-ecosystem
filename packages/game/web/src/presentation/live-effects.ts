@@ -1,3 +1,4 @@
+import { counterName } from './counter-name.ts';
 import type { PlayEffect, PlayEffectEnds, PlayEffectMark } from '@multiverse/game-ui';
 import type { View } from './live-play.ts';
 
@@ -272,9 +273,10 @@ function effectBody(effect: Resolved, names: EffectNames, source: string): Said 
       const by = effect.by_object
         ? effect.by_object.current ? names.object(effect.by_object.current) : null
         : effect.by_filter ? nounPhrase(effect.by_filter, 'sources', names, effect.origin.controller) : undefined;
-      if (by === null) return { text: fallback('Prevention', source) };
+      const after = preventionFollowUp(effect, names);
+      if (by === null || after === null) return { text: fallback('Prevention', source) };
       const amount = effect.remaining != null ? `the next ${effect.remaining}` : 'all';
-      const text = `Prevent ${amount} ${damageKind(effect.kind)}damage${by ? ` dealt by ${by}` : ''}`;
+      const text = `Prevent ${amount} ${damageKind(effect.kind)}damage${by ? ` dealt by ${by}` : ''}${after}`;
       const players = effect.to_players ?? (effect.to_player != null ? [effect.to_player] : []);
       if (effect.to_object) return { text, ...one(effect.to_object) };
       // An empty player list protects objects the view does not name.
@@ -652,6 +654,30 @@ function playerAction(action: Arm<'player_restriction'>['action'], names: Effect
     case 'lose_game': return 'can’t lose the game';
     case 'win_game': return 'can’t win the game';
   }
+}
+
+/** CR 615.5. A partial description would hide part of the shield's effect. */
+function preventionFollowUp(effect: Arm<'prevent_damage'>, names: EffectNames): string | null {
+  const body = effect.after;
+  if (!body) return '';
+  const steps = 'seq' in body ? body.seq : [body];
+  if (!steps.length) return null;
+  const phrases: string[] = [];
+  for (const step of steps) {
+    if (!('do' in step)) return null;
+    const action = step.do;
+    if (action.verb === 'gain_life' && action.player.player === 'is' && action.player.who.ref === 'controller'
+      && action.amount.amount === 'var' && action.amount.of.ref === 'event_amount') {
+      const who = effect.origin.controller;
+      phrases.push(`${names.player(who)} ${who === names.viewer ? 'gain' : 'gains'} that much life`);
+    } else if (action.verb === 'put_counters' && action.parts.length === 1 && effect.to_object) {
+      const { on, amount, counter } = action.parts[0]!;
+      if (on.set !== 'one' || on.object.ref !== 'event_object' || on.object.role !== 'damaged'
+        || amount.amount !== 'var' || amount.of.ref !== 'event_amount') return null;
+      phrases.push(`Put that many ${counterName(counter)} counters on it`);
+    } else return null;
+  }
+  return `. ${phrases.join('. ')}`;
 }
 
 function damageKind(kind: Arm<'prevent_damage'>['kind']): string {

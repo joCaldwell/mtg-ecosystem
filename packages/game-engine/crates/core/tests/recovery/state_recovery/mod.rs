@@ -148,7 +148,7 @@ pub(super) fn rich_view() -> PermittedView {
     v["effects"] = json!([{"effect": "continuous", "handle": "effect:雪", "origin": {"source": t, "oracle_id": "source:雪", "controller": 2}, "targets": [t], "changes": [{"change": "power_toughness", "deltas": [{"power": "-2", "toughness": "3"}]}], "duration": {"duration": "end_of_turn", "turn": 777}}]);
     v["combat"] = json!([{"attacker": h, "defender": 3, "blocked": true, "blockers": [h, h]}]);
     (v["active"], v["priority"], v["live_turn_order"]) = (0.into(), 0.into(), json!([3, 1]));
-    v["commanders"] = json!([{"designation": "past:雪", "oracle_id": "commander", "history": {"owner": 2, "color_identity": ["B", "G"], "command_casts": {"2": "11", "10": "-13"}, "combat_damage": {"3": "21"}}}]);
+    v["commanders"] = json!([{"designation": "past:雪", "oracle_id": "commander", "next_tax": "22", "history": {"owner": 2, "color_identity": ["B", "G"], "command_casts": {"2": "11", "10": "-13"}, "combat_damage": {"3": "21"}}}]);
     v["stack"] = json!([{"triggered": {"handle": "trigger", "source": t, "oracle_id": "trigger-source", "ability": VisibleTriggerAbility::<ObjectHandle>::Intrinsic { index: 2 }}, "entity_targets": [{"entity": "player", "player": 1}, {"entity": "object", "object": t}], "handle": "stack", "stack_targets": [{"announced": "past-stack", "current": null, "legal": false}], "spell": h, "ability": {"handle": "ability", "source": t, "oracle_id": "ability-source", "ability": ActivatedAbilityIdentity::<ObjectHandle>::Printed { index: 0 }}, "player_targets": [2], "controller": 1, "cast_complete": true, "targets": [t]}]);
     jval(v)
 }
