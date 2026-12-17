@@ -2,6 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::payments::ManaUse;
+use crate::query::production::{BoardReads, moves_no_counter};
 
 pub(in crate::engine) struct ChosenFunding<'a> {
     pub player: PlayerId,
@@ -37,6 +38,7 @@ struct ManaShortfall {
 struct FundingOption {
     units: Vec<(Color, Quantity)>,
     sacrifices_source: bool,
+    taps_source: bool,
 }
 
 impl ManaShortfall {
@@ -201,46 +203,86 @@ fn search_chosen_funding(
 }
 
 fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
-    use crate::query::production::static_interference;
+    Ok(board_interference(txn, true)?.is_none())
+}
+
+/// CR 601.2g-h, 605.3, 611.3a: what the board lets a payment change, or
+/// `None` when an effect can change production mid-payment. `proof` also
+/// refuses what the funding proof reads exactly but the ceiling bounds:
+/// a move replacement, and battlefield-read productions next to costs
+/// that change the facts they count.
+pub(super) fn board_interference(
+    txn: &RulesTxn,
+    proof: bool,
+) -> Result<Option<BoardReads>, String> {
+    use crate::query::production::{damage_moves_counters, mana_reads_pt, static_interference};
+    use effects::ResolvedEffectKind;
     use mtg_contracts::{
         ManaReplacementCondition,
-        kir::{StaticEffect, Until},
+        kir::{Change, GrantedAbility, StaticEffect, Until},
     };
+    use mtg_view::ResolvedChange;
 
-    use effects::ResolvedEffectKind;
-
+    let mut board = BoardReads::default();
     // CR 611.2c: resolved characteristic and control changes already
     // have fixed recipients, but a condition can end the effect mid-payment.
-    if txn
+    for effect in txn
         .state
         .rules
         .effects
         .iter()
         .chain(&txn.state.rules.pending_effects)
-        .any(|effect| match &effect.kind {
-            ResolvedEffectKind::Continuous { targets, .. } => {
-                matches!(effect.duration.until, Until::AsLongAs { .. })
+    {
+        match &effect.kind {
+            ResolvedEffectKind::Continuous {
+                targets, changes, ..
+            } => {
+                if matches!(effect.duration.until, Until::AsLongAs { .. })
                     && targets
                         .iter()
                         .any(|&target| txn.is_battlefield_object(target))
+                {
+                    return Ok(None);
+                }
+                // A resolved grant is opaque here: it may read P/T.
+                board.reads_pt |= changes
+                    .iter()
+                    .any(|change| matches!(change, ResolvedChange::GrantAbility { .. }));
             }
-            ResolvedEffectKind::MoveReplacement { .. } => true,
-            _ => false,
-        })
-    {
-        return Ok(true);
+            ResolvedEffectKind::MoveReplacement { .. } if proof => return Ok(None),
+            // CR 615.5: a prevention follow-up can put counters.
+            ResolvedEffectKind::PreventDamage { after, .. } => {
+                board.counters_move |= after.is_some();
+            }
+            _ => {}
+        }
     }
     // Read the rules-visible battlefield. In particular a face-down object
     // has its copiable face-down definition, including for its controller.
+    // One pass collects what the board reads, the next what may change it.
+    let battlefield = || {
+        txn.state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.present_on_battlefield())
+    };
+    for object in battlefield() {
+        let definition = txn.copiable_definition(object.id)?;
+        board.reads_pt |= definition.mana_abilities.iter().any(mana_reads_pt);
+        for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
+            board.counters_move |= damage_moves_counters(effect);
+            if let StaticEffect::Continuous { changes, .. } = effect {
+                board.reads_pt |= changes.iter().any(|change| {
+                    matches!(change, Change::GrantAbility { ability: GrantedAbility::Mana(mana) }
+                        if mana_reads_pt(mana))
+                });
+            }
+        }
+    }
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
-    for object in txn
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.present_on_battlefield())
-    {
+    for object in battlefield() {
         let definition = txn.copiable_definition(object.id)?;
         if definition
             .triggered
@@ -250,10 +292,10 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
                 .static_abilities_in(object, FunctioningZone::Battlefield)?
                 .any(|effect| {
                     // Every source may be a producer in the unbounded ceiling.
-                    static_interference(effect, true, |_| Some(())).unwrap_or(true)
+                    static_interference(effect, true, board, |_| Some(())).unwrap_or(true)
                 })
         {
-            return Ok(true);
+            return Ok(None);
         }
         // Costs can remove a color or change a replacement's count.
         // Only combine independent offers when those reads stay valid.
@@ -276,7 +318,7 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
                 .iter()
                 .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }));
     }
-    Ok(reads_battlefield && changes_counted_facts)
+    Ok((!(proof && reads_battlefield && changes_counted_facts)).then_some(board))
 }
 
 fn chosen_funding_options(
@@ -297,12 +339,14 @@ fn chosen_funding_options(
                 .map(|color| FundingOption {
                     units: vec![(color, one.clone())],
                     sacrifices_source: false,
+                    taps_source: true,
                 }),
         );
     }
     for (slot, ability) in txn.current_mana_abilities(source)? {
         let sacrifices_source = ability.costs.has_source_object_cost(Sacrifice);
-        let consumes_source = ability.taps_source() || sacrifices_source;
+        let taps_source = ability.taps_source();
+        let consumes_source = taps_source || sacrifices_source;
         if reserved && consumes_source {
             continue;
         }
@@ -317,6 +361,7 @@ fn chosen_funding_options(
             continue;
         }
         if !consumes_source
+            || !moves_no_counter(&ability.costs)
             || ability.condition.is_some()
             || ability.restriction.is_some()
             || ability.spend_restriction.is_some()
@@ -371,6 +416,7 @@ fn chosen_funding_options(
                 options.extend(colors.iter().map(|&color| FundingOption {
                     units: vec![(color, amount.clone())],
                     sacrifices_source,
+                    taps_source,
                 }));
                 continue;
             }
@@ -387,91 +433,26 @@ fn chosen_funding_options(
                     .map(|color| (color, one.clone()))
                     .collect(),
                 sacrifices_source,
+                taps_source,
             }
         }));
     }
+    // CR 605.3a: a permanent can tap for one ability, then sacrifice
+    // itself for another that doesn't tap it.
+    let both: Vec<_> = options
+        .iter()
+        .filter(|tap| tap.taps_source && !tap.sacrifices_source)
+        .flat_map(|tap| {
+            options
+                .iter()
+                .filter(|sac| !sac.taps_source)
+                .map(|sac| FundingOption {
+                    units: tap.units.iter().chain(&sac.units).cloned().collect(),
+                    sacrifices_source: true,
+                    taps_source: true,
+                })
+        })
+        .collect();
+    options.extend(both);
     Ok(Some(options))
-}
-
-type Bound = (usize, [usize; 6]);
-
-pub(in crate::engine) struct ManaCeiling {
-    pub all: Bound,
-    sources: BTreeMap<ObjectId, Bound>,
-}
-
-impl ManaCeiling {
-    // CR 602.2b, 601.2h: every option counted by chosen_funding_options
-    // taps or sacrifices its source, so none can also pay this tap cost.
-    pub(in crate::engine) fn reserving(&self, source: ObjectId) -> Bound {
-        let (mut total, mut colors) = self.all;
-        if let Some((count, units)) = self.sources.get(&source) {
-            total -= count;
-            for (available, n) in colors.iter_mut().zip(units) {
-                *available -= n;
-            }
-        }
-        (total, colors)
-    }
-}
-
-/// Optimistic totals for display only. Count each source once toward the
-/// total but give it every colour it could make. A priced chain or an
-/// interfering effect leaves the hint unknown, just like chosen funding.
-pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Option<ManaCeiling> {
-    if funding_has_interference(txn).ok()? {
-        return None;
-    }
-    let account = &txn.state.rules.players[player.0 as usize];
-    let mut total = 0usize;
-    let mut colors = [0usize; 6];
-    for (color, amount) in account.mana.iter().chain(
-        account
-            .restricted_mana
-            .iter()
-            .map(|u| (&u.color, &u.amount)),
-    ) {
-        total = total.checked_add(amount.to_usize()?)?;
-        colors[*color as usize] += amount.to_usize()?;
-    }
-    let mut priced = Vec::new();
-    let mut sources = BTreeMap::new();
-    for object in txn
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.present_on_battlefield() && o.controller == player)
-    {
-        let options = chosen_funding_options(txn, player, object.id, None, &mut priced).ok()??;
-        if !priced.is_empty() {
-            return None;
-        }
-        let mut best = 0;
-        let mut per_color = [0; 6];
-        for option in options {
-            let mut count = 0usize;
-            let mut units = [0; 6];
-            for (color, amount) in option.units {
-                let amount = amount.to_usize()?;
-                count = count.checked_add(amount)?;
-                units[color as usize] += amount;
-            }
-            best = best.max(count);
-            for (max, n) in per_color.iter_mut().zip(units) {
-                *max = n.max(*max);
-            }
-        }
-        if best > 0 {
-            sources.insert(object.id, (best, per_color));
-        }
-        total = total.checked_add(best)?;
-        for (available, n) in colors.iter_mut().zip(per_color) {
-            *available += n;
-        }
-    }
-    Some(ManaCeiling {
-        all: (total, colors),
-        sources,
-    })
 }
