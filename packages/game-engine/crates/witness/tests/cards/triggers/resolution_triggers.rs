@@ -18,6 +18,10 @@ const TERASTODON: &str = record!("17975a20-2c13-4325-be1e-0bcda5063a2d");
 const RAMPAGE: &str = record!("5dc34e93-97e3-434b-9f12-f45c6d556f13");
 const PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const RELIC: &str = record!("2bda1fb1-528c-4e66-89f1-bb1a85e9181e");
+const CURSE_OF_THE_SWINE: &str = record!("5669ea7c-c4fc-494c-896b-4bce9b494817");
+const BLOOD_MONEY: &str = record!("75f5d372-4ff9-430c-8302-72472439e0d2");
+const KING_SOLOMONS_FROGS: &str = record!("36396a14-9d0b-4670-bf8a-5c346fdda197");
+const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
 const LOCUST_GOD: &str = record!("e025a714-02da-4b0c-8021-cf3e8dc9b19e");
 const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
 const EERIE_INTERLUDE: &str = record!("0634091a-a74c-4cea-b6d1-7324a725554a");
@@ -183,6 +187,45 @@ fn delayed_and_reflexive_resolution_triggers() {
         created
             .iter()
             .all(|a| a.id.occurrence.batch == created[0].id.occurrence.batch)
+    );
+
+    // CR 608.2h: an exiled permanent, token or not, pays its last controller, in one batch.
+    let mut g = setup(
+        &[CURSE_OF_THE_SWINE, BLOOD_MONEY, RAISE_THE_ALARM],
+        "any; 0H Curse of the Swine; 0H Blood Money; 0H Raise the Alarm; 2>1B Grizzly Bears; 3B Grizzly Bears; 1B Grizzly Bears*2; 0B Plains*2; 0B Island*5; 0B Swamp*7",
+    );
+    exec(&mut g, "play 2 pay=7,8; settle");
+    g.actual_journal = Some(Box::default());
+    exec(&mut g, "cast 0; x 3; t 3,4,T0; pay 9..=13; settle");
+    check(
+        &g,
+        "zone 3=E; zone 4=E; tok 0:Boar Token=1; tok 1=1; tok 2=0; tok 3=1",
+    );
+    let created = crate::actuals::created(g.actual_journal.as_ref().unwrap());
+    assert!(
+        created
+            .iter()
+            .all(|a| a.id.occurrence.batch == created[0].id.occurrence.batch)
+    );
+    // Four tokens and two cards die; only the cards count.
+    exec(&mut g, "play 1 pay=14..=20; settle");
+    check(
+        &g,
+        "tok 0=2; tok 0:Treasure Token=2; tok 1=0; tok 3=0; tap T-1=y",
+    );
+
+    // Each exiled permanent's last controller draws; its owner and an unpicked opponent do not.
+    let mut g = setup(
+        &[KING_SOLOMONS_FROGS, FLINGER],
+        "0H King Solomon's Frogs; 0B Plains*4; 1B Surtland Flinger; 0>2B Surtland Flinger; 3B Surtland Flinger",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=4 prio; to_choice; t 5|6|-; recover; settle",
+    );
+    check(
+        &g,
+        "zone 5=E; zone 6=E; zone 7=B; hand 0=0; hand 1=1; hand 2=1; hand 3=0",
     );
 
     // Only actual graveyard arrivals pay out, to the last controller.

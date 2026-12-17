@@ -792,14 +792,8 @@ fn batch_group_node(node: &kir::Node, count: usize) -> bool {
         } if chooser.is_you() => {
             matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
         }
-        kir::Node::Seq(nodes) => {
-            let mut consumers = nodes
-                .iter()
-                .filter(|child| !kir::target_slots(child).is_empty());
-            consumers
-                .next()
-                .is_some_and(|child| batch_group_node(child, count))
-                && consumers.next().is_none()
+        kir::Node::Seq(steps) => {
+            kir::Node::sole_target_reader(steps).is_some_and(|step| batch_group_node(step, count))
         }
         kir::Node::IfPays {
             payer,

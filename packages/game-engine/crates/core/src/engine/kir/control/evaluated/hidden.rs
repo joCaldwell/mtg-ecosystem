@@ -252,9 +252,16 @@ fn result_cards(
     let (Some(result), verb) = txn.read_result_set_by(task, step)? else {
         return Ok(Resolved::Absent(AbsentReason::NotPerformed));
     };
-    // CR 608.2h: only a destroy or sacrifice result counts permanents as
-    // they last existed; other movers count the card in its new zone (CR 400.7).
-    let read_last_known = matches!(verb, EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice);
+    // CR 109.4, 608.2h: a destroy or sacrifice result counts permanents as
+    // they last existed, and so does a move's whose filter names their
+    // controller, which a card in its new zone no longer has. Any other
+    // reader counts the card in its new zone (CR 400.7).
+    let names_controller = filter
+        .0
+        .iter()
+        .any(|atom| matches!(atom, Atom::ControlledBy { .. }));
+    let read_last_known = matches!(verb, EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)
+        || verb == EvaluatedVerb::Move && names_controller;
     let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));
     let destination = match destination {
         None | Some(ZoneExpr::Graveyards) => None,
