@@ -1416,6 +1416,7 @@ fn begin_spell_announcement(
         chosen_payment: vec![],
         bound: None,
         paid_costs: None,
+        convoked_by: vec![],
         effect_source_handles,
         source_facts: Some(source_facts),
         entity_targets: vec![],

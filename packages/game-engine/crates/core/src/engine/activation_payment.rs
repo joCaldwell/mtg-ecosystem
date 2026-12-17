@@ -1044,12 +1044,13 @@ fn complete_stack_payment(
     let occurrences = payment.settle(txn, order)?;
     if let Some(before) = &before {
         let mut receipt = StackPaymentReceipt::default();
+        let mut convoked_by = vec![];
         for paid in &occurrences {
             let (object, rows) = match paid.proposed {
                 ProposedEvent::Tap { object }
                     if paid.actual.tapped == Some(true) && convokers.contains(&object) =>
                 {
-                    (object, &mut receipt.convoked_by)
+                    (object, &mut convoked_by)
                 }
                 ProposedEvent::Sacrifice { object, .. }
                     if matches!(paid.actual.action, Some(ZoneAction::Sacrifice { .. })) =>
@@ -1073,12 +1074,21 @@ fn complete_stack_payment(
                 name: (!names.is_empty()).then(|| names.join(" // ")),
             });
         }
-        if !receipt.is_empty() {
-            txn.rules_mut()
-                .stack
-                .last_mut()
-                .ok_or("missing paid invocation")?
-                .paid_costs = Some(Box::new(receipt));
+        // CR 608.2h: a creature tapped for convoke may also be sacrificed
+        // for the same cost, before the spell names it.
+        let departed = convoked_by
+            .iter()
+            .filter(|row| txn.current(row.object).is_err())
+            .map(|row| before.object_before(row.object))
+            .collect::<Result<Vec<_>, _>>()?;
+        let rules = txn.rules_mut();
+        for fact in departed {
+            last_known::remember(rules, fact);
+        }
+        if !receipt.is_empty() || !convoked_by.is_empty() {
+            let entry = rules.stack.last_mut().ok_or("missing paid invocation")?;
+            entry.convoked_by = convoked_by;
+            entry.paid_costs = (!receipt.is_empty()).then(|| Box::new(receipt));
         }
     }
     if let Some(removal) = &stack.counter_removal

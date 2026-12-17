@@ -526,8 +526,8 @@ pub trait GameTestkit {
         handle: &TriggerHandle,
     ) -> Result<TriggerId, String>;
 
-    fn retain_source_facts(&mut self, fact: &ObjectBefore);
-    fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String>;
+    fn retain_source_facts(&mut self, fact: &ObjectBefore, departs: bool);
+    fn retain_source_lki(&mut self, object: ObjectId, departs: bool) -> Result<(), String>;
     fn sacrifice_candidates(&self, player: PlayerId, filter: &kir::Pred) -> Vec<ObjectId>;
 
     fn selected_payment_pool(
@@ -1235,11 +1235,11 @@ impl GameTestkit for Game {
         RulesTxn::resolve_trigger_handle(self, viewer, handle)
     }
 
-    fn retain_source_facts(&mut self, fact: &ObjectBefore) {
-        RulesTxn::retain_source_facts(self, fact)
+    fn retain_source_facts(&mut self, fact: &ObjectBefore, departs: bool) {
+        RulesTxn::retain_source_facts(self, fact, departs)
     }
-    fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String> {
-        RulesTxn::retain_source_lki(self, object)
+    fn retain_source_lki(&mut self, object: ObjectId, departs: bool) -> Result<(), String> {
+        RulesTxn::retain_source_lki(self, object, departs)
     }
     fn sacrifice_candidates(&self, player: PlayerId, filter: &kir::Pred) -> Vec<ObjectId> {
         RulesTxn::sacrifice_candidates(self, player, filter)

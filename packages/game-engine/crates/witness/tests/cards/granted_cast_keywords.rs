@@ -27,6 +27,7 @@ const RENDER_SILENT: &str = r7!("3966bd03-a98e-43b6-a0c0-10d4d81c173c");
 const STATUARY: &str = r7!("78b2b68d-6e27-49f3-8373-6e19faf6f679");
 const WAND: &str = r7!("3d175a59-c1b4-43b8-8a1f-f7cbcefe130e");
 const HOUR: &str = r7!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
+const FLING: &str = r7!("24227761-b50e-4b9e-93a2-e82d053b3e3d");
 
 const GRANTORS: &[&str] = &[
     FIRST_SLIVER,
@@ -67,6 +68,7 @@ const ALL_RECORDS: &[&str] = &[
     STATUARY,
     WAND,
     HOUR,
+    FLING,
 ];
 
 fn game(board: &str) -> Game {
@@ -590,4 +592,16 @@ fn granted_convoke_and_improvise_offer_pay_and_spend() {
     exec(&mut g, "cast 5; reserve 1,2; finish; settle");
     check(&g, "zone 5=B; tap 1=y; tap 2=y; tap 3=n");
     assert_eq!(short_casts(&mut g), 1);
+
+    // CR 601.2h, 702.51c: one creature convokes a spell and is sacrificed
+    // for it; the spell still names it as convoking.
+    let mut g = game("0B Wand of the Worldsoul; 0B Grizzly Bears; 0B Mountain; 0H Fling");
+    exec(
+        &mut g,
+        "act 0; settle; cast 3; t p1; reserve 1; pay 2; pickc 1; req; recover",
+    );
+    let view = g.observe_seat(0).view;
+    let paid = view.stack[0].paid_costs.as_ref().unwrap();
+    assert_eq!(paid.convoked_by.len(), 1);
+    assert_eq!(paid.convoked_by, paid.sacrificed);
 }

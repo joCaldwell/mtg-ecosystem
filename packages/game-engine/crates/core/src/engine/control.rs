@@ -173,7 +173,7 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
         txn.exile_without_controller(object, authority.clone())?;
     }
     for fact in prior {
-        txn.retain_source_facts(&fact);
+        txn.retain_source_facts(&fact, true);
     }
     Ok(true)
 }

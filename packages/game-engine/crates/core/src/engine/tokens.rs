@@ -1156,7 +1156,7 @@ fn apply_token_cessation(
         return Err("invalid token cessation".into());
     }
     let from = current.zone;
-    txn.retain_source_lki(object)?;
+    txn.retain_source_lki(object, from == Zone::Battlefield)?;
     // CR 704.5d–e: tokens and spell copies can cease in the graveyard.
     txn.remove_graveyard_member(object, from)?;
     txn.rules_mut().objects.remove(&object.card);

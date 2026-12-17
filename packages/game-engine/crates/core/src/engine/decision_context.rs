@@ -539,7 +539,19 @@ fn object_candidate_text(
     back: bool,
 ) -> String {
     let Ok(id) = txn.resolve_handle(viewer, handle) else {
-        return "Card".into();
+        // CR 701.44c, 701.50b: a permanent that left can still act; it is
+        // named as it was when its cost was paid.
+        let departed = txn.departed_offers().unwrap_or_default();
+        let left = departed.iter().find(|row| {
+            txn.object_handle_id(viewer, row.object)
+                .map(ObjectHandle::from)
+                .is_ok_and(|named| named == *handle)
+        });
+        return match left {
+            Some(row) => row.name.as_deref().unwrap_or("Face-down permanent"),
+            None => "Card",
+        }
+        .into();
     };
     let definition = identified_candidate_object(txn, viewer, id).and_then(|object| {
         if back {

@@ -293,6 +293,18 @@ fn goggles_copy_a_spell_countered_under_the_trigger() {
     check(&g, "life 1=40; life 2=37");
 }
 
+/// CR 702.26d, 603.7e: a producer that phases out hasn't left, so its mana
+/// still reads the permanent itself.
+#[test]
+fn spent_mana_draws_while_its_producer_is_phased_out() {
+    mtg_witness::run(
+        &[GILANRA, record!("82506e51-3fe1-446f-83c9-69e67583cefc")],
+        "0B Gilanra, Caller of Wirewood; 0H Colossal Dreadmaw; 0H Slip Out the Back; 0B Island; 0B Forest*5; libs Forest*4",
+        "mana 0; req; cast 2; t 0; pay 3; pass 4; req; chk phased 0=y; recover; cast 1; pay 4..=8; settle",
+        "hand 0=1",
+    );
+}
+
 /// CR 605.1a: Gilanra's delayed draw is no part of the mana ability, which uses no stack.
 #[test]
 fn gilanra_draws_for_a_spell_of_mana_value_six() {
