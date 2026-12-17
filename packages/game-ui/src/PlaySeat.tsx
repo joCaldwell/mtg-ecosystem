@@ -173,15 +173,13 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   const candidate = host.candidate?.(seat.id) ?? null;
   // Candidates on a board, or in piles, the field does not show: the chip shows it.
   const choices = onShow && !showing ? candidateCount(seat.cards, host) + pileCandidates(seat.piles, host) : 0;
-  // A narrow seat gives its life steps' room to its name (beside the peek),
-  // choices and keywords. The total still edits on click.
+  // A narrow seat gives its life steps' room to its name (beside the peek)
+  // and choices. The total still edits on click.
   // A name beside the peek may still be cut short: its title holds it whole.
   const narrow = width !== undefined && width < FIT.seatNamed;
   const cut = peeking && narrow;
   const whole = seat.commander ? `${seat.name} (${seat.commander})` : cut ? seat.name : undefined;
-  const keywordRoom = keywords.length > 1 ? FIT.seatTwoKeywords : FIT.seatOneKeyword;
-  const tight = width !== undefined && (cut || (width < FIT.seatSteps && (candidate !== null || choices > 0))
-    || (keywords.length > 0 && width < keywordRoom));
+  const tight = width !== undefined && (cut || (width < FIT.seatSteps && (candidate !== null || choices > 0)));
   // Beside the seat's own choice a narrow seat counts its board's below the name, so neither is cut.
   // Its row there always stands, so the name and choice hold still as the count comes and goes.
   const below = candidate !== null && narrow;
@@ -256,9 +254,16 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
           onClick={() => setEditing(true)}>{seat.life}</button>}
       {effects.length > 0 && <span className={styles.lifeMarks}><PlayEffectMarks effects={effects} place="seat"
         onTip={(group, element) => tip(group ? { seat: seat.id, group } : null, element)} /></span>}
+      {/* A player's keywords are one mark in the total's corner, whatever the seat's width: it takes no
+          line and no room, so one gained or lost moves nothing. It names them; a press lists them. */}
+      {keywords.length > 0 && <button type="button" className={styles.keywords} title={keywordList} data-play-keywords=""
+        aria-label={`${seat.name}: ${keywordList}`} aria-haspopup="dialog" aria-expanded={panel !== null}
+        onClick={() => { setMenu(null); setPanel(panel ? null : opened.current); }}>
+        <PlayIcon name="shield" />{keywords.length > 1 && <span>{keywords.length}</span>}
+      </button>}
     </LifeTotal>
     {step(1)}
-    <div className={styles.id} data-keywords={keywords.length ? '' : undefined}>
+    <div className={styles.id}>
       <div className={styles.top}>
         {onShow ? <button ref={nameRef as RefObject<HTMLButtonElement>} type="button" className={styles.name} data-play-name="" aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
@@ -272,9 +277,6 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
         {add && <button type="button" className={styles.add} aria-label={`Create a token for ${seat.name}`}
           title="Create a token" aria-haspopup="dialog" aria-expanded={adapter.addingTo === seat.id} data-play-add="" onClick={add}><PlayIcon name="token" /></button>}
       </div>
-      {keywords.length > 0 && <div className={styles.keywords} role="group" aria-label={`${seat.name}: keywords`}>
-        {keywords.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.counter} />)}
-      </div>}
       {(marks || narrow) && <div className={styles.line}>{marks && <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
         {/* The viewer's own step on hover and toggle off with a click; every
             counter and designation is also in the panel, by keyboard too. */}

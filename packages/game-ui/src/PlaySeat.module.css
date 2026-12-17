@@ -103,7 +103,7 @@
 .more { inline-size: 1.5rem; block-size: 1.5rem; margin-inline-start: .25rem; }
 .seat:is(:hover, :focus-within) .more, .more[aria-expanded='true'] { color: var(--game-text); }
 .more:hover, .more[aria-expanded='true'] { background: rgb(255 255 255 / .1); }
-/* The seat drops its steps below the fit for its name beside the peek (FIT.seatNamed) or its choice or keyword row. */
+/* The seat drops its steps below the fit for its name beside the peek (FIT.seatNamed) or its choice. */
 .seat[data-tight] .step { display: none; }
 /* Without a + step after it (read-only life, or a tight seat) the total keeps
    the same gap before the name. */
@@ -213,13 +213,28 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 }
 .seat .counter > span { padding-block: 0; padding-inline: .375rem .4375rem; }
 .seat .counter[data-tone] svg { color: var(--game-muted); font-size: .75rem; }
-/* Keep keywords visible even when counters fill their own line. */
-.id[data-keywords] { gap: .0625rem; }
-.id[data-keywords] .add { min-block-size: 0; }
-.id[data-keywords] .name { min-block-size: 0; line-height: 1rem; }
-.keywords { display: flex; gap: .1875rem; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
-.keywords .counter { block-size: 1rem; font-size: .6875rem; background: var(--game-control-hover); }
-.keywords .counter > span { padding-inline: .25rem; }
+/* The player's keywords: a mark over the total's upper left corner, clear of
+   its numerals; a stacked cell's mirrors the menu in the other corner. */
+.seat .keywords {
+  position: absolute;
+  inset: -.25rem auto auto -.375rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .0625rem;
+  min-inline-size: 1.25rem;
+  min-block-size: 0;
+  block-size: 1.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--game-soft);
+  font: 650 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.seat .keywords svg { inline-size: .875rem; block-size: .875rem; }
+.seat .keywords:is(:hover, :focus-visible, [aria-expanded='true']) { background: rgb(255 255 255 / .13); color: var(--game-text); }
 .designation {
   flex: none;
   display: inline-grid;
@@ -233,7 +248,7 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   color: #f5d77a;
   font-size: .75rem;
 }
-button.designation { cursor: pointer; }
+.seat button.designation { min-block-size: 0; cursor: pointer; }
 button.designation:hover:not(:disabled) { background: rgb(184 149 58 / .3); }
 button.designation:disabled { cursor: default; }
 .choose, .choices {
@@ -291,8 +306,7 @@ button.designation:disabled { cursor: default; }
    seats: no life steps (the total still edits on click). From
    FIT.seatSide the total, name and menu stay side by side; narrower, the
    cell stacks three fixed 1.25rem lines (total, name, chips) that fill
-   FIT.seatStrip exactly, the menu in its corner, so tags and chips coming
-   and going move nothing. With keywords the chips share the name row. */
+   FIT.seatStrip exactly, the menu in one corner and keywords in the other. */
 .seat[data-form] .step { display: none; }
 .seat[data-form] .life { margin-inline-end: .75rem; }
 .seat[data-form='stack'] { flex-direction: column; justify-content: flex-start; padding: 0 .25rem; }
@@ -308,10 +322,7 @@ button.designation:disabled { cursor: default; }
 .seat[data-form='stack'] .top { max-inline-size: 100%; block-size: 1.25rem; gap: .125rem; }
 .seat[data-form='stack'] .name { min-inline-size: 0; font-size: .75rem; line-height: 1rem; }
 .seat[data-form='stack'] .commander { display: none; }
-.seat[data-form='stack'] .id[data-keywords] { inline-size: calc(100% + .5rem); grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
-.seat[data-form='stack'] .id[data-keywords] .line { grid-area: 1 / 2; max-inline-size: 5rem; }
-.seat[data-form='stack'] .keywords { grid-column: 1 / -1; max-inline-size: 100%; align-self: center; }
-.seat[data-form='stack'] .keywords .counter { font-size: .625rem; letter-spacing: -.02em; }
+.seat[data-form='stack'] .keywords { inset: 0 auto auto -.125rem; }
 .seat[data-form='stack'] .chips { justify-content: center; }
 .seat[data-form='stack'] .line > .choices { align-self: start; block-size: 1.125rem; margin-inline-start: 0; }
 .seat[data-form='stack'] .more { position: absolute; inset-block-start: 0; inset-inline-end: .125rem; inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }

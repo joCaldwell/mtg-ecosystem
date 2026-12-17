@@ -1,4 +1,5 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
+import { playerRules, type EffectNames } from './live-effects.ts';
 import { seatHandle, type View } from './live-play.ts';
 import { latest, type Resolving, type Under } from './log-causes.ts';
 import { alike, both, cardPart, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
@@ -143,13 +144,31 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   const modes = (row?.chosen_mode_labels ?? []).map((label) => label.replace(/\.$/, ''));
   // Targets, modes and X as it went on the stack (CR 601.2b-c); X alone already reads on its Cast line.
   const set = [...(aims.length ? [told('t', ['Targeted ', ...aims], aimed)] : []), ...modes.map((label, i) => told(`m${i}`, [`Mode: ${label}`]))];
-  const details = [...set, ...(row?.x != null && (set.length || caused.length) ? [told('x', [`X = ${row.x}`])] : []), ...caused.map((e) => worded(e, line.player, view, aimed))];
+  const given = row ? rules(before, view, row) : [];
+  const details = [...set, ...given.map((parts, i) => told(`g${i}`, parts)), ...(row?.x != null && (set.length || caused.length) ? [told('x', [`X = ${row.x}`])] : []), ...caused.map((e) => worded(e, line.player, view, aimed))];
   if (!details.length) return line;
   // A card its own effect names is what dealt the damage: the line says so already.
   const own = line.parts[0], mine = (p: LogPart | undefined) => typeof p === 'object' && typeof own === 'object' && idOf(p) !== null && idOf(p) === idOf(own);
   const trimmed = details.map((e) => (e.did?.hits && mine(e.parts[0]) && e.parts[1] === ' dealt' ? { ...e, parts: ['Dealt', ...e.parts.slice(2)] } : e));
   const digest = outcome(caused, line.player, view);
+  // What it gave players, alone, reads on its own line and opens to nothing more.
+  if (!digest.length && given[0]) {
+    const [who, ...does] = given[0], said = [typeof who === 'string' ? lower(who) : who!, ...does];
+    return details.length === 1 ? { ...line, digest: said } : { ...line, details: trimmed.filter((e) => e.key !== `${line.key}.g0`), digest: said };
+  }
   return { ...line, details: trimmed, digest: digest.length ? digest : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
+}
+/** What this stack object's effects give or forbid players, for how long, as
+ * core lists them once it resolved ("You have hexproof this turn"). */
+function rules(before: View, view: View, row: StackRow): LogPart[][] {
+  const own = row.spell ?? row.triggered?.source?.announced, had = new Set((before.effects ?? []).map((e) => e.handle));
+  const players = view.players.map((p) => p.player), nothing = () => null;
+  const names: EffectNames = { viewer: view.viewer, turn: view.turn.number, active: view.active, players, object: nothing, zone: nothing, oracle: nothing,
+    player: (p) => (p === view.viewer ? 'You' : seatWords(view, p)), source: () => ({ name: '' }) };
+  const fresh = (view.effects ?? []).filter((e) => e.effect !== 'delayed_trigger' && e.origin.source.announced === own && !had.has(e.handle));
+  return playerRules(fresh, names).map(({ players: whom, every, does, lasts }) => [
+    ...(every ? ['Players'] : whom.flatMap((p, i): LogPart[] => [...(i ? [i === whom.length - 1 ? ' and ' : ', '] : []), p === view.viewer ? names.player(p) : { word: names.player(p), player: p }])),
+    ` ${does} ${lasts}`]);
 }
 const idOf = (p: LogPart) => (typeof p !== 'object' ? null : 'object' in p ? p.object.oracle_id ?? null : 'oracle_id' in p ? p.oracle_id : null);
 
