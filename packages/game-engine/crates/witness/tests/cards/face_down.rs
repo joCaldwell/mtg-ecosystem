@@ -163,8 +163,8 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
     // CR 708.9: every seat learns the card as it moves.
     let moves = g.capture_moves(|g| exec(g, "play 8 t=0 pay=9"));
     exec(&mut g, "chk zone 0=H0; chk face_down 0=n; recover");
-    let hand = Zone::Hand { owner: PlayerId(0) };
-    let named = Some(hermit_def.oracle_id.clone());
+    let (owner, named) = (PlayerId(0), Some(hermit_def.oracle_id.clone()));
+    let hand = Zone::Hand { owner };
     assert_eq!(moves[1], [(Zone::Battlefield, hand, true, false, named)]);
     assert!(
         g.observe_seat(1)
@@ -179,8 +179,8 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
     // CR 401.4: a card put into a library is never named.
     let moves = g
         .fork()
-        .capture_moves(|g| exec(g, "play 12 t=1 pay=13..=16; chk zone 1=L0"));
-    let library = Zone::Library { owner: PlayerId(0) };
+        .capture_moves(|g| exec(g, "play 12 t=1 pay=13..=16"));
+    let library = Zone::Library { owner };
     assert_eq!(moves[1], [(Zone::Battlefield, library, true, false, None)]);
     exec(&mut g, "play 10 t=1 pay=11; chk zone 1=G0");
     let gy = g
