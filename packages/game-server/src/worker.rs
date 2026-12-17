@@ -1025,8 +1025,8 @@ impl Worker {
                 return Err("orphan command idempotency rows".into());
             }
             // The durable resume rows are exactly the replayed latest
-            // publications; replay already proved each recorded hash after
-            // the snapshot, and rows from before it seeded the cursor.
+            // publications; this comparison is the only recovery check on the
+            // published decision and decision context.
             if store.latest_entries(seat)?
                 != (
                     cursor.host.viewer_cursors[usize::from(seat)],
@@ -1644,6 +1644,9 @@ impl Worker {
             observe_committed(&self.game, seat).is_ok_and(|committed| previous == &committed)
         })
     }
+    fn snapshot_due(&self) -> bool {
+        self.head.sequence >= self.snapshot_sequence + SNAPSHOT_RECORDS
+    }
     /// One broker step (an advance or a clock control), then every automated
     /// decision it exposes. Commits inside the step sync once, before the reply.
     pub fn step(
@@ -1659,9 +1662,8 @@ impl Worker {
         // The step's last record binds the digest of the state it left, and
         // every `SNAPSHOT_RECORDS` that state's snapshot too once every seat's
         // published view matches the committed view.
-        let take_snapshot = self.head.state_sha256.is_none()
-            && self.head.sequence >= self.snapshot_sequence + SNAPSHOT_RECORDS
-            && self.views_match_committed();
+        let take_snapshot =
+            self.head.state_sha256.is_none() && self.snapshot_due() && self.views_match_committed();
         let digest = match self.head.state_sha256 {
             None if take_snapshot => self
                 .game
@@ -1735,7 +1737,7 @@ impl Worker {
                     || started.elapsed() >= self.step_budget);
             match self.host.phase {
                 WorkerPhase::Running => {
-                    let due = self.head.sequence >= self.snapshot_sequence + SNAPSHOT_RECORDS;
+                    let due = self.snapshot_due();
                     if spent && !piloted && !(automated_answered && due) {
                         return Ok(true);
                     }
