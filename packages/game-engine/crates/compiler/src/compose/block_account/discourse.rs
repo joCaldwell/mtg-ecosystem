@@ -491,6 +491,12 @@ impl Walker<'_> {
         if local.is_some() && candidates.is_empty() {
             return Err(no("ref:unrepresented"));
         }
+        // What may restate the replaced half's object names only the
+        // "instead" half's own mention, never an earlier object in its place.
+        let restated = self.restated(anaphor, trigger);
+        if restated.is_some() && candidates.is_empty() {
+            return Err(no("ref:evaluated"));
+        }
         if candidates.is_empty()
             && let Some(entry) = self.group_or_earlier_target(anaphor)?
         {
@@ -498,6 +504,9 @@ impl Walker<'_> {
             return Ok((entry, None));
         }
         let pick = self.salient(anaphor, candidates, &agreement)?;
+        if restated.is_some_and(|base| !within(&format!("{base}/instead"), &pick.at)) {
+            return Err(no("ref:evaluated"));
+        }
         let mut entry = pick.named.map_err(no)?;
         if local.is_some() && !matches!(entry, ResolvedRef::EventObject(_)) {
             return Err(no("ref:unrepresented"));
@@ -591,6 +600,64 @@ impl Walker<'_> {
         Some(pick)
     }
 
+    /// CR 608.2c, 614.15: the self-replacement at whose condition or
+    /// "instead" half `path` lies, when `at` lies in its original. The
+    /// condition is checked before either half happens and only one half
+    /// does, so nothing the original would have selected, found or made is
+    /// there to name ("If this spell was kicked, instead search your library
+    /// for two basic land cards, put them ..."; "If that token is a
+    /// Squirrel, instead create two tokens that are copies of it"). What
+    /// another replacement replaces is an event that "it" does name.
+    fn replaced_half<'p>(&self, at: &'p str, path: &str) -> Option<&'p str> {
+        at.match_indices("/original").find_map(|(end, field)| {
+            let (base, rest) = (&at[..end], &at[end + field.len()..]);
+            let half = path.strip_prefix(base)?;
+            ((rest.is_empty() || rest.starts_with('/'))
+                && (within("/condition", half) || within("/instead", half))
+                && matches!(
+                    self.paths.effect(base),
+                    Some(ast::Effect::SelfReplacement(_))
+                ))
+            .then_some(base)
+        })
+    }
+
+    /// The self-replacement whose hidden original chose or found an object
+    /// the anaphor may restate ("Put a +1/+1 counter on a creature you
+    /// control. If ..., put two +1/+1 counters on it instead"; "Look at the
+    /// top card of your library. If ..., put that card into your hand
+    /// instead"): one it agrees with in noun and number. Outside its own
+    /// instruction an "each" set is a group, so "it deals 4 damage ...
+    /// instead" does not restate one. A token the original would create is
+    /// not there to restate: "instead create two tokens that are copies of
+    /// it" names an earlier object.
+    fn restated(&self, anaphor: &Anaphor<'_>, trigger: Option<&ast::Trigger>) -> Option<&str> {
+        let chosen = self.named.iter().find_map(|(named, at)| {
+            let base = self.replaced_half(at, anaphor.path)?;
+            let one = match self.paths.object(at) {
+                Some(ast::ObjectRef::Each(_)) => Some(false),
+                object => object.and_then(printed_number),
+            };
+            (matches!(named, Named::Selection)
+                && one.is_none_or(|one| one == anaphor.one)
+                && !recipient_as_source(anaphor, at)
+                && self.agrees(anaphor, named, at, trigger))
+            .then_some(base)
+        });
+        chosen.or_else(|| {
+            let cards = Named::Produced {
+                moved: vec![],
+                onto_battlefield: false,
+            };
+            self.paths.nodes().find_map(|(at, node)| {
+                matches!(node, ast::AbilityNode::Effect(effect) if object_evidence::finds(effect))
+                    .then(|| self.replaced_half(at, anaphor.path))
+                    .flatten()
+                    .filter(|_| self.agrees(anaphor, &cards, at, trigger))
+            })
+        })
+    }
+
     /// Stage 1: whether `at`'s mention is visible from the anaphor.
     fn visible(&self, anaphor: &Anaphor<'_>, named: &Named, at: &str) -> Proof<bool> {
         let path = anaphor.path;
@@ -606,6 +673,11 @@ impl Walker<'_> {
         let (option, _) = instruction_scope(path);
         let (at_option, _) = instruction_scope(at);
         if !at_option.is_empty() && at_option != option {
+            return Ok(false);
+        }
+        if matches!(named, Named::Selection | Named::Produced { .. })
+            && self.replaced_half(at, path).is_some()
+        {
             return Ok(false);
         }
         if matches!(named, Named::Selection) {
@@ -640,14 +712,7 @@ impl Walker<'_> {
         {
             return Ok(false);
         }
-        // "It deals 3 damage to target opponent and 3 damage to …": a
-        // recipient is not a later instruction's damage source "it"; "that
-        // creature" restates one ("That creature deals damage equal to its
-        // power to this creature").
-        if matches!(named, Named::Target(_) | Named::Selection)
-            && anaphor.it
-            && at.ends_with("/to/ref")
-            && path.ends_with("/source")
+        if matches!(named, Named::Target(_) | Named::Selection) && recipient_as_source(anaphor, at)
         {
             return Ok(false);
         }
@@ -669,13 +734,8 @@ impl Walker<'_> {
         if matches!(named, Named::Produced { .. }) && !after(at, path) {
             return Ok(false);
         }
-        // CR 608.2c, 614.6: objects an instruction inside a step introduces
-        // exist only for the instructions after it. No part of its own
-        // instruction sees them: a replacement's condition and its original
-        // and "instead" events are all checked before either event happens
-        // ("If the creature had power 4 or greater, create two of those
-        // tokens instead"; "If that token is a Squirrel, instead create two
-        // tokens that are copies of it").
+        // CR 608.2c: objects an instruction inside a step introduces exist
+        // only for the instructions after it, not for its own instruction.
         if self.introduced.iter().any(|introduced| introduced == at) {
             let ((_, at_local), (_, path_local)) = (mode_split(at), mode_split(path));
             let later = instruction(at_local)
@@ -1864,6 +1924,17 @@ impl Walker<'_> {
     }
 }
 
+/// "It deals 3 damage to target opponent and 3 damage to …": a recipient,
+/// alone or in a list, is not a later instruction's damage source "it";
+/// "that creature" restates one ("That creature deals damage equal to its
+/// power to this creature").
+fn recipient_as_source(anaphor: &Anaphor<'_>, at: &str) -> bool {
+    let entry = at.trim_end_matches(|c: char| c.is_ascii_digit());
+    anaphor.it
+        && anaphor.path.ends_with("/source")
+        && (at.ends_with("/to/ref") || (entry != at && entry.ends_with("/to/refs/")))
+}
+
 /// The membership test of an "all" or "each" recipient set.
 fn recipient_filter(object: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
     match object {
@@ -1903,8 +1974,8 @@ fn order(at: &str) -> (bool, Vec<usize>) {
 }
 
 /// The innermost instruction at `p`: a step, a member step, a step of a
-/// trigger an instruction creates, or the instruction a replacement
-/// performs "instead".
+/// trigger an instruction creates, a step of the several a replacement
+/// replaces, or the instruction it performs "instead".
 fn instruction(p: &str) -> Option<&str> {
     let mut end = step_of(p)?.len();
     loop {
@@ -1913,6 +1984,12 @@ fn instruction(p: &str) -> Option<&str> {
             end += inner.len();
         } else if let Some((_, after)) = rest.strip_prefix("/instead/").and_then(index) {
             end = p.len() - after.len();
+        } else if let Some((_, member)) = rest
+            .strip_prefix("/original/sequence/")
+            .and_then(index)
+            .and_then(|(_, sentence)| index(sentence.strip_prefix("/steps/")?))
+        {
+            end = p.len() - member.len();
         } else {
             return Some(&p[..end]);
         }

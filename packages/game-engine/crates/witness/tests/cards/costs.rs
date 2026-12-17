@@ -57,6 +57,7 @@ const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
 const CRUEL_SADIST: &str = record!("9fceca3c-fc10-4e46-a727-122aafcef349");
 const FUMAROLE: &str = record!("a9e33138-e1c0-4b69-b868-1ce8493c073d");
+const BREATH_OF_DARIGAAZ: &str = record!("1954994f-17bf-4ea5-af72-60f9bfcb6569");
 const FLAMEBLAST_DRAGON: &str = record!("3180ee4f-66d7-4b73-bc10-9ee0c790ec18");
 
 /// Core cost mechanics table: Phyrexian life/mana/reversal, kicker, buyback, sacrifice cost,
