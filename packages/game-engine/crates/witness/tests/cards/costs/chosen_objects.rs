@@ -219,7 +219,10 @@ fn announced_x_counts_chosen_object_costs() {
     );
     // Chatterfang adds a Squirrel per Treasure. The cost picks one at a time.
     run(
-        &[record!("f15b3b76-d38a-48db-bb44-3296183c8641"), RAPACIOUS_DRAGON],
+        &[
+            record!("f15b3b76-d38a-48db-bb44-3296183c8641"),
+            RAPACIOUS_DRAGON,
+        ],
         "0B Chatterfang, Squirrel General; 0H Rapacious Dragon; 0B Mountain*5; 0B Swamp; 1B Grizzly Bears; libs Island*6",
         "play 1 pay=2..=6 check; act 0; x 2; t 8; pay 7; req",
         "reason=0:SacrificeCost; prompt 0=Sacrifice a Squirrel",

@@ -781,11 +781,21 @@ pub struct VisibleCostChange<O = ObjectHandle> {
     pub change: mtg_contracts::kir::SpellCostChange,
 }
 
+/// A public player read by a triggered ability (CR 603.3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleBoundPlayer {
+    pub role: mtg_contracts::kir::EventPlayerRole,
+    pub player: PlayerId,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleBound")]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleBound<O = ObjectHandle> {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub players: Vec<VisibleBoundPlayer>,
     pub objects: Vec<VisibleTarget<O>>,
     pub amount: Option<Quantity>,
     /// How the chosen object in `objects` was paid (CR 601.2h): discarded,
@@ -874,6 +884,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
         VisibleStackEntry {
             bound: self.bound.map(|bound| VisibleBound {
                 objects: bound.objects.into_iter().map(|t| t.convert()).collect(),
+                players: bound.players,
                 amount: bound.amount,
                 action: bound.action,
             }),
