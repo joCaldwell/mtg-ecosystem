@@ -401,30 +401,18 @@ fn library_owner(
     }
 }
 
-/// CR 400.7, 608.2c: "that card" / "it" is the one card found.
-pub(super) fn found_card(what: &ast::ObjectRef) -> bool {
-    matches!(what, ast::ObjectRef::It(_))
-        || matches!(what, ast::ObjectRef::That(that)
-            if that.plural.is_none() && card_result::bare_card_filter(&that.filter))
-}
-
-/// CR 406.2: only this instruction's exile. The plural names every
-/// successor still in exile after the cast, including a declined hit.
-fn exiled_cards(what: &ast::ObjectRef, plural: bool) -> bool {
-    use ast::ObjectRefCopyResultNumber::{Plural, Singular};
+/// CR 406.2: "the exiled cards that weren't cast this way" are the
+/// successors of this exile still there after the cast, including a declined hit.
+fn uncast_cards(what: &ast::ObjectRef) -> bool {
     let ast::ObjectRef::Related(related) = what else {
         return false;
     };
     crate::resolution::exile_event_result(related)
         && matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
             if event.scope == ast::ObjectRelationEventResultScope::Contextual)
-        && if plural {
-            related.number == Plural
-                && related.filter.cls == Some(ast::ObjectFilterCls::Card)
-                && crate::operands::present_fields(&related.filter) == ["cls", "not_cast_this_way"]
-        } else {
-            related.number == Singular && card_result::bare_card_filter(&related.filter)
-        }
+        && related.number == ast::ObjectRefCopyResultNumber::Plural
+        && related.filter.cls == Some(ast::ObjectFilterCls::Card)
+        && crate::operands::present_fields(&related.filter) == ["cls", "not_cast_this_way"]
 }
 
 /// CR 608.2g: the next sentence offers just the card found or exiled.
@@ -439,19 +427,23 @@ pub(super) fn casts_hit(sentence: &ast::Sentence) -> bool {
         && play.action == ast::CardPlayInstructionAction::Cast
         && play.from.is_none()
         && play.from_among.is_none()
-        && (found_card(&play.what) || exiled_cards(&play.what, false))
+        && card_result::movement_mention(&play.what, kir::ResultZone::Exile) == Some(false)
 }
 
 /// CR 401.1, 406.2, 608.2c: one library, one free cast and a random
 /// bottom of the same exile's remaining cards, in that order.
 pub(super) fn printed_until(
     cx: &mut StepCx<'_>,
-    scan: &ast::EffectScanLibrary,
+    source: &ast::Effect,
     next: &[&ast::Sentence],
 ) -> Result<Instruction, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Bottom;
     let reject = |why| step("scan-library", why);
+    let ast::Effect::ScanLibrary(scan) = source else {
+        return Err(reject("operation"));
+    };
+    reads_only(source, &["who", "operation", "library", "until"])?;
     let [cast, bottom] = next else {
         return Err(reject("followup"));
     };
@@ -472,14 +464,19 @@ pub(super) fn printed_until(
     else {
         return Err(reject("followup"));
     };
-    if !reveal::plain(bottom) || !exiled_cards(what, true) {
+    if !reveal::plain(bottom)
+        || !uncast_cards(what)
+        || !crate::references::objects_step(what)
+            .is_some_and(|path| crate::references::step_path(source).as_ref() == Some(&path))
+    {
         return Err(reject("followup"));
     }
-    let owner = match scan.who.as_ref() {
-        ast::PlayerRef::You(_) => Owner::Your,
-        ast::PlayerRef::TargetOpponent(_) | ast::PlayerRef::ThatPlayer(_) => Owner::Their,
-        _ => return Err(reject("player")),
-    };
+    if !matches!(
+        *scan.who,
+        ast::PlayerRef::You(_) | ast::PlayerRef::TargetOpponent(_) | ast::PlayerRef::ThatPlayer(_)
+    ) {
+        return Err(reject("player"));
+    }
     let player = pilot_player(cx, &scan.who)?;
     if matches!(*scan.who, ast::PlayerRef::ThatPlayer(_))
         && player != PlayerExpr::event(kir::EventPlayerRole::DamagedPlayer)
@@ -493,16 +490,21 @@ pub(super) fn printed_until(
         }
         _ => false,
     };
-    if !putter
-        || !library::zone_is(&scan.library, ast::Zone::Library, Some(&owner), None)
-        || !(library::zone_is(to, ast::Zone::Library, Some(&owner), Some(Bottom))
-            || library::zone_is(
-                to,
-                ast::Zone::Library,
-                Some(&Owner::ThatPlayer),
-                Some(Bottom),
-            ))
-    {
+    // CR 608.2c: check both possessives against the accounted player,
+    // including "that library" on a move whose subject is implicit.
+    let same = |zone: &ast::ZoneRef, position| {
+        let Some(word) = zone.owner.as_deref() else {
+            return false;
+        };
+        library::zone_is(zone, ast::Zone::Library, Some(word), position)
+            && match word {
+                Owner::Your => player.is_you(),
+                Owner::Their | Owner::ThatPlayer => crate::references::possessive(zone)
+                    .is_some_and(|r| referent::answer(cx, &r).is_ok_and(|p| p == player)),
+                _ => false,
+            }
+    };
+    if !putter || !same(&scan.library, None) || !same(to, Some(Bottom)) {
         return Err(reject("library"));
     }
     if !matches!(scan.until.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) {

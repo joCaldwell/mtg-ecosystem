@@ -226,13 +226,7 @@ fn otherwise_to_hand(otherwise: &ast::SentenceOtherwise) -> Option<(ast::Zone, O
     else {
         return None;
     };
-    let card = match what {
-        ast::ObjectRef::It(_) => true,
-        ast::ObjectRef::That(that) => {
-            that.plural.is_none() && super::card_result::bare_card_filter(&that.filter)
-        }
-        _ => false,
-    };
+    let card = found_card(what, 1);
     (otherwise.on == ast::SentenceOtherwiseOn::ConditionFalse && card)
         .then(|| (*zone, (**owner).clone()))
 }
@@ -451,7 +445,7 @@ fn puts(
                 return None;
             };
             (exile.first_unread_field(&["what"]).is_none()
-                && exile::found_card(&hit.what)
+                && found_card(&hit.what, reveal.count)
                 && rest_bottom(rest)
                 && exile::casts_hit(cast))
             .then(|| (vec![Put::FoundExile, Put::Rest, Put::CastExiled], 2))
@@ -495,6 +489,18 @@ fn puts(
     }
 }
 
+/// "It", "that card" or "those cards", matching the printed number.
+fn found_card(what: &ast::ObjectRef, count: u32) -> bool {
+    match what {
+        ast::ObjectRef::It(_) => count == 1,
+        ast::ObjectRef::That(that) => {
+            super::card_result::bare_card_filter(&that.filter)
+                && that.plural.is_some() == (count > 1)
+        }
+        _ => false,
+    }
+}
+
 /// "Put that card (those cards, it) into your hand (onto the battlefield
 /// [tapped])", of the `count` found cards.
 fn found_put(step: &ast::Effect, count: u32) -> Option<Put> {
@@ -509,14 +515,7 @@ fn found_put(step: &ast::Effect, count: u32) -> Option<Put> {
     else {
         return None;
     };
-    let found = match what {
-        ast::ObjectRef::It(_) => count == 1,
-        ast::ObjectRef::That(that) => {
-            super::card_result::bare_card_filter(&that.filter)
-                && that.plural.is_some() == (count > 1)
-        }
-        _ => false,
-    };
+    let found = found_card(what, count);
     let battlefield = library::zone_is(to, ast::Zone::Battlefield, None, None);
     match tapped {
         _ if !found => None,
@@ -626,12 +625,13 @@ fn found_and_rest(next: &ast::Sentence, count: u32) -> Option<Put> {
         .flatten()
 }
 
-/// CR 608.2c-d: whether a decision printed after a reveal "until" is about
+/// CR 608.2c-d: whether a decision printed after a library scan is about
 /// the found card, so it is read with the reveal and not peeled off first.
 pub(crate) fn until_asks(effects: &[ast::Sentence]) -> bool {
     effects.iter().enumerate().any(|(at, sentence)| {
         if matches!(sentence.steps.as_slice(), [ast::Effect::ScanLibrary(scan)]
             if scan.operation == ast::EffectScanLibraryOperation::Exile)
+            && effects.get(at + 1).is_some_and(exile::casts_hit)
         {
             return true;
         }
@@ -662,11 +662,10 @@ pub(crate) fn until_put(
         && scan.operation == ast::EffectScanLibraryOperation::Exile
     {
         return Some((|| {
-            reads_only(step, &["who", "operation", "library", "until"])?;
             if !rest.is_empty() {
                 return Err(super::step("scan-library", "followup"));
             }
-            Ok((exile::printed_until(cx, scan, next)?, next.len()))
+            Ok((exile::printed_until(cx, step, next)?, next.len()))
         })());
     }
     let reveal = reveal_until(step)?;
@@ -698,8 +697,6 @@ pub(crate) fn until_put(
             Ok(match part {
                 // CR 400.7, 608.2c: after a declined or impossible entry the
                 // found card is still in the library; one that left it isn't.
-                Put::FoundExile => put(found.id(), None, Destination::Exile { counters: vec![] }),
-                Put::CastExiled => exile::cast_exiled(kir::Pred::default()),
                 Put::FoundHand => put(found.id(), None, Destination::OwnerHand),
                 Put::FoundEnters { may, tapped } => {
                     let to = Destination::Battlefield {
@@ -716,6 +713,8 @@ pub(crate) fn until_put(
                         enters
                     }
                 }
+                Put::FoundExile => put(found.id(), None, Destination::Exile { counters: vec![] }),
+                Put::CastExiled => exile::cast_exiled(kir::Pred::default()),
                 Put::AllHand => put(shown.id(), None, Destination::OwnerHand),
                 Put::AllGraveyard => put(shown.id(), None, Destination::OwnerGraveyard),
                 Put::Rest => put(

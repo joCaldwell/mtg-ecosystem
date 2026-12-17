@@ -156,14 +156,15 @@ fn printed_free_cast_from_library() {
     const BOARD: &str =
         "any; 0B Chaos Wand; 0B Island*4; 1L Forest; 1L Lightning Bolt; 1L Mountain";
     const START: &str = "use 0 t=p1 pay=1..=4 prio";
-    for (card, board, start, hit, seat, answer, expected) in [
+    for (card, board, start, hit, seat, top, answer, expected) in [
         (
             WAND,
             BOARD,
             START,
             6,
             1,
-            "recover; pick 1; t p2; settle",
+            7,
+            "recover; pick {cast}; t p2; settle",
             "zone 5=L1; life 2=37; zone 6=G1",
         ),
         (
@@ -172,6 +173,7 @@ fn printed_free_cast_from_library() {
             START,
             6,
             1,
+            7,
             "opt n; settle",
             "zone 5=L1; zone 6=L1; lib 1=3",
         ),
@@ -181,26 +183,28 @@ fn printed_free_cast_from_library() {
             "atk 0->2; blk -",
             3,
             2,
-            "pick 1; t p1; settle",
+            4,
+            "pick {cast}; t p1; settle",
             "zone 1=L1; inc 1=0; zone 2=L2; zone 3=G2; life 1=37",
         ),
         (
             r7!(witness_only "c336b735-3e6b-471e-be7a-84d7402ae2f5"),
-            "any; seed=17; 0H Creative Technique; 0B Mountain*5; 0L Forest; 0L Grizzly Bears; 0L Island",
+            "any; seed=17; 0H Creative Technique; 0B Mountain*5; 0L Sol Ring; 0L Forest; 0L Island",
             "play 0 pay=1..=5 prio; choice; opt n",
-            7,
+            6,
             0,
-            "chk shuffles 0=1; pick 1; settle",
-            "zone 7=B; zone 6=L0; zone 8=L0; zone 0=G0",
+            8,
+            "chk shuffles 0=1; pick {cast}; settle",
+            "zone 6=B; zone 7=L0; zone 8=L0; zone 0=G0",
         ),
     ] {
         let mut g = setup(&[card], board);
         exec(&mut g, start);
-        offer(&mut g, &[hit], Some((hit, false)));
+        let cast = offer(&mut g, &[hit], Some((hit, false)));
         check(&g, &format!("zone {hit}=E"));
-        exec(&mut g, answer);
+        exec(&mut g, &answer.replace("{cast}", &cast.to_string()));
         check(&g, expected);
-        assert_eq!(g.state.rules.libraries[&PlayerId(seat)][0], CardId(hit + 1));
+        assert_eq!(g.state.rules.libraries[&PlayerId(seat)][0], CardId(top));
         g.checked_recoverable();
     }
 }

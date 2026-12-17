@@ -20,6 +20,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 
 use crate::ast;
+use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 
 use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
 
@@ -85,6 +86,7 @@ enum Owned {
     Amount(ast::Amount),
     Filter(ast::ObjectFilter),
     Recipient(ast::EffectGainAbilitiesWhat),
+    ZoneOwner(Owner),
 }
 
 /// A node's kind and address: a field at offset 0 shares its parent's
@@ -250,9 +252,11 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             return;
         };
         let answer = match node {
-            Node::Object(_) | Node::Player(_) | Node::Recipient(_) | Node::Amount(_) => {
-                by_path.get(path)
-            }
+            Node::Object(_)
+            | Node::Player(_)
+            | Node::Recipient(_)
+            | Node::Amount(_)
+            | Node::ZoneOwner(_) => by_path.get(path),
             // CR 608.2c: the account's answer for the filter's printed
             // "that player controls" or "that player owns".
             Node::Filter(_) => by_path.get(format!("{path}/control").as_str()),
@@ -508,6 +512,11 @@ pub(crate) fn filter_control(node: &ast::ObjectFilter) -> Option<Resolved> {
     lookup(Node::Filter(node))
 }
 
+/// CR 401.1: the account's player for a possessive printed directly on a zone.
+pub(crate) fn possessive(zone: &ast::ZoneRef) -> Option<Resolved> {
+    lookup(Node::ZoneOwner(zone.owner.as_deref()?))
+}
+
 /// CR 401.2: the owner printed in "the top N cards of their library".
 pub(crate) fn library_owner(node: &ast::ObjectRef) -> Option<Resolved> {
     BLOCK.with(|block| {
@@ -696,6 +705,7 @@ enum Node<'a> {
     /// `what` field. The pronoun node itself is zero-sized, so every one
     /// has the same address; the field's address is the grant's own.
     Recipient(&'a ast::EffectGainAbilitiesWhat),
+    ZoneOwner(&'a Owner),
 }
 
 impl Node<'_> {
@@ -706,6 +716,7 @@ impl Node<'_> {
             Self::Amount(node) => (2, key(node)),
             Self::Filter(node) => (3, key(node)),
             Self::Recipient(node) => (4, key(node)),
+            Self::ZoneOwner(node) => (5, key(node)),
         }
     }
 
@@ -716,6 +727,7 @@ impl Node<'_> {
             (Self::Amount(a), Self::Amount(b)) => a == b,
             (Self::Filter(a), Self::Filter(b)) => a == b,
             (Self::Recipient(a), Self::Recipient(b)) => a == b,
+            (Self::ZoneOwner(a), Self::ZoneOwner(b)) => a == b,
             _ => false,
         }
     }
@@ -728,6 +740,7 @@ impl Node<'_> {
             (Self::Amount(a), Owned::Amount(b)) => a == b,
             (Self::Filter(a), Owned::Filter(b)) => a == b,
             (Self::Recipient(a), Owned::Recipient(b)) => a == b,
+            (Self::ZoneOwner(a), Owned::ZoneOwner(b)) => a == b,
             _ => false,
         }
     }
@@ -739,6 +752,7 @@ impl Node<'_> {
             Self::Amount(node) => Owned::Amount(node.clone()),
             Self::Filter(node) => Owned::Filter(node.clone()),
             Self::Recipient(node) => Owned::Recipient(node.clone()),
+            Self::ZoneOwner(node) => Owned::ZoneOwner(node.clone()),
         }
     }
 }
@@ -762,6 +776,9 @@ fn typed_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
         ast::AbilityNode::Player(player) => Some(Node::Player(player)),
         ast::AbilityNode::Amount(amount) => Some(Node::Amount(amount)),
         ast::AbilityNode::Filter(filter) => Some(Node::Filter(filter)),
+        ast::AbilityNode::ZoneOwner(owner @ (Owner::Their | Owner::ThatPlayer)) => {
+            Some(Node::ZoneOwner(owner))
+        }
         _ => None,
     }
 }
