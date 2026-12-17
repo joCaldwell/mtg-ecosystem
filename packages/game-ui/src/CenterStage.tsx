@@ -141,13 +141,16 @@ const PICK_BUTTONS = 3;
  * chooses it whole, an empty one too.
  * It holds no rules and sends nothing: the host answers from the
  * placement or the chosen cards. */
-export function CenterStage({ title, source, detail, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, stacked, grouped: moved = false }: {
+export function CenterStage({ title, source, detail, card, copies = () => 1, onSplit, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, stacked, grouped: moved = false }: {
   readonly title: string;
   /** What is asking, such as the trigger's card. */
   readonly source?: string | null | undefined;
   /** What the choice does beyond its title ("The other pile goes to the graveyard."). */
   readonly detail?: string | null | undefined;
   readonly card: (id: string) => PlayCard;
+  /** How many alike cards `id` stands for in an ordered row (1), each taking a place; `onSplit` parts them. */
+  readonly copies?: ((id: string) => number) | undefined;
+  readonly onSplit?: ((id: string) => void) | undefined;
   readonly busy?: boolean | undefined;
   /** The cards are stack objects (triggers to order, spells to target):
    * each shows its kind (a text face has it) and its whole stack line under it. */
@@ -242,10 +245,16 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
 
   const rowOf = (id: string) => rows.find((row) => placement[row.id]?.includes(id))!;
   const room = (row: LibraryRow, id: string) => row.max === undefined || rowOf(id) === row || (placement[row.id]?.length ?? 0) < row.max;
-  const place = (row: LibraryRow, index: number) => !row.ordered ? row.short : index === 0 && row.first ? row.first : `${row.short} ${index + 1}`;
+  const named = (id: string) => `${card(id).face.name}${copies(id) > 1 ? ` ×${copies(id)}` : ''}`;
+  /** A card's places in its row, counted from 1: a pile's are several ("Resolves 5–26"). */
+  const places = (list: readonly string[], index: number) => {
+    const from = list.slice(0, index).reduce((n, id) => n + copies(id), 1), to = from + copies(list[index]!) - 1;
+    return to > from ? `${from}–${to}` : `${from}`;
+  };
+  const place = (row: LibraryRow, index: number) => !row.ordered ? row.short : index === 0 && row.first ? row.first : `${row.short} ${places(placement[row.id]!, index)}`;
   function announce(next: LibraryPlacement, id: string) {
     const row = rows.find((r) => next[r.id]?.includes(id))!, list = next[row.id]!;
-    setSaid(`${card(id).face.name}, ${row.ordered ? `${row.short} ${list.indexOf(id) + 1} of ${list.length}` : row.short}`);
+    setSaid(`${named(id)}, ${row.ordered ? `${row.short} ${places(list, list.indexOf(id))} of ${list.reduce((n, x) => n + copies(x), 0)}` : row.short}`);
   }
   function put(id: string, row: LibraryRow, at?: number) {
     if (busy || !room(row, id)) return;
@@ -354,7 +363,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
       data-dragging={drag?.moved && drag.id === id || undefined}>
       {row && !fixed && !grouped && <span className={styles.place} data-stage-words="">{place(row, index)}</span>}
       <button type="button" className={styles.card} data-face="" data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
-        aria-label={!row || fixed ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
+        aria-label={!row || fixed ? shown.face.name : `${named(id)}, ${place(row, index)}`}
         aria-describedby={describedBy}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
         aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
@@ -368,6 +377,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
           dragged.current = false;
         }} onKeyDown={(e) => key(e, id)}>
         <PlayFaceView face={shown.face} textOnly={textOnly(shown)} priority="high" onFail={onFail} />
+        {copies(id) > 1 && <span className={styles.count} aria-hidden="true">×{copies(id)}</span>}
       </button>
       {noted && <span id={`${notes}${id}`} className={styles.note} data-stage-note="" data-stage-words="">
         {!textOnly(shown) && <span>{shown.face.typeLine}</span>}
@@ -378,6 +388,9 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
       {picks && !asMenu && <span className={styles.pick} data-stage-words="" role="group" aria-label={`${shown.face.name}: put on`}>
         {rows.map((to) => <button key={to.id} type="button" aria-pressed={to === row} disabled={busy || !room(to, id)}
           onClick={() => { if (to !== row) put(id, to); }}><Word word={to.short} /></button>)}
+      </span>}
+      {copies(id) > 1 && onSplit && <span className={styles.pick} data-stage-words="">
+        <button type="button" aria-label={`Split ${named(id)}`} disabled={busy} onClick={() => { refocus.current = id; onSplit(id); }}><Word word="Split" /></button>
       </span>}
       {choose && !whole && <span className={styles.pick} data-stage-words="">
         <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`} aria-describedby={describedBy}
