@@ -425,12 +425,7 @@ fn frozen_event_fact<'a>(txn: &RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> 
         facts,
         token: txn.state.rules.tokens.contains_key(&facts.object.card),
         live: txn.is_live(facts.controller),
-        commander: txn
-            .state
-            .rules
-            .commanders
-            .history(facts.object.card)
-            .map(|h| h.owner),
+        commander: txn.state.rules.commanders.owner(facts.object.card),
     }
 }
 

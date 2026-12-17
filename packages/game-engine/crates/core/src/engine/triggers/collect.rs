@@ -920,6 +920,9 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
         if !matched {
             continue;
         }
+        if spell_copy::freezes_announcement(&definition) {
+            cast.announcement = Some(txn.freeze_spell_announcement(txn.top()?)?);
+        }
         for unit in units {
             let occurrence = TriggerOccurrenceId::ManaSpent(ManaSpentOccurrenceId {
                 cast: cast.stack_id,
