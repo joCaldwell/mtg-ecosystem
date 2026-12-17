@@ -26,6 +26,7 @@ pub(in crate::engine) enum Exit {
 
 pub(in crate::engine) enum Beat {
     PrivateOrder(Vec<Queued>),
+    EffectStarted,
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId),
@@ -229,10 +230,12 @@ impl TableEvents {
             }
             // No facet records a created effect; this one changes what the
             // object is (CR 707.2).
-            if let ProposedEvent::CreateEffect { effect } = &facts.proposed
-                && let ResolvedEffectKind::Copy { target, values } = &effect.kind
-            {
-                push(Beat::BecameCopy(*target, values.clone()));
+            if let ProposedEvent::CreateEffect { effect } = &facts.proposed {
+                if let ResolvedEffectKind::Copy { target, values } = &effect.kind {
+                    push(Beat::BecameCopy(*target, values.clone()));
+                } else if matches!(cause, BatchCause::Instruction { .. }) {
+                    push(Beat::EffectStarted);
+                }
             }
             // CR 120.4b-c: damage is dealt before it is processed into its
             // results (counters, life loss, lifelink) in the same occurrence.
@@ -409,7 +412,7 @@ impl TableEvents {
 
 impl Queued {
     /// Append what `seat` sees of this beat. `marked` is the seat's last marker
-    /// in this projection. The marker follows `visible`, so a seat that sees
+    /// in this projection. Ordinary results are filtered first, so a seat that sees
     /// nothing is never told that something hidden happened.
     fn publish(
         &self,
@@ -419,16 +422,35 @@ impl Queued {
         events: &mut Vec<Event>,
         marked: &mut Option<VisibleBatchCause>,
     ) {
+        let project = |cause: &BatchCause| {
+            visible_cause(cause, |id| {
+                let old = before.stack_handle_for(seat, id);
+                old.or_else(|_| after.stack_handle_for(seat, id)).ok()
+            })
+        };
+        // CR 611.2: every seat already sees every live effect. Only its
+        // start can stand alone, never a hidden step of resolution. A reveal
+        // can separate this effect from a previous result of the same cause.
+        if matches!(self.beat, Beat::EffectStarted) {
+            if let Some(cause @ VisibleBatchCause::Resolution { .. }) =
+                self.cause.as_deref().map(project)
+            {
+                if !matches!(events.last(), Some(Event::Batch { cause: last }) if *last == cause) {
+                    events.push(Event::Batch {
+                        cause: cause.clone(),
+                    });
+                }
+                *marked = Some(cause);
+            }
+            return;
+        }
         let Some(event) = self.beat.visible(before, after, seat) else {
             return;
         };
         if let Some(cause) = &self.cause
             && !matches!(event, Event::Departed { .. })
         {
-            let cause = visible_cause(cause, |id| {
-                let old = before.stack_handle_for(seat, id);
-                old.or_else(|_| after.stack_handle_for(seat, id)).ok()
-            });
+            let cause = project(cause);
             if marked.as_ref() != Some(&cause) {
                 *marked = Some(cause.clone());
                 events.push(Event::Batch { cause });
@@ -498,7 +520,7 @@ impl Beat {
         // Never link a move to a transient search or look into a library.
         let hidden = |zone| matches!(zone, Zone::Library { .. });
         Some(match *self {
-            Self::PrivateOrder(_) => return None,
+            Self::PrivateOrder(_) | Self::EffectStarted => return None,
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;
                 let entry = after.entry(id).ok()?;

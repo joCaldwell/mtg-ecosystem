@@ -195,10 +195,24 @@ fn you_and_that_player_share_the_effect() {
         "play 0 x=2 pay=1,2,3 prio; to_choice; recover; pickp 2; to_choice; pickp 3; settle; recover",
         "tok 0=3; tok 1=0; tok 2=1; tok 3=2; pt T0=2/2",
     );
-    run(
+    let mut g = setup(
         &[record!("911b8849-dd0a-4383-8403-ea80227c5d7d")],
         "0B Diviner Spirit; libs Forest*4",
-        "atk 0->2; blk -; to PostcombatMain",
-        "life 2=38; hand 0=2; hand 1=0; hand 2=2; hand 3=0",
     );
+    for script in ["atk 0->2; blk -; to CombatDamage; req", "recover"] {
+        exec(&mut g, script);
+        for seat in 0..4 {
+            let view = g.observe_seat(seat).view;
+            let bound = view.stack[0].bound.as_ref().unwrap();
+            assert_eq!(
+                bound.players,
+                [mtg_core::VisibleBoundPlayer {
+                    role: mtg_contracts::kir::EventPlayerRole::DamagedPlayer,
+                    player: PlayerId(2)
+                }]
+            );
+        }
+    }
+    exec(&mut g, "to PostcombatMain");
+    check(&g, "life 2=38; hand 0=2; hand 1=0; hand 2=2; hand 3=0");
 }

@@ -87,7 +87,7 @@ fn chosen_mana_sacrifices_undo_tokens_colors_and_rechecks() {
         "any; 0B Skirk Prospector; 1>0B Skirk Prospector; 2B Skirk Prospector; 0B Grizzly Bears; libs Forest*4",
     );
     let [src, stolen] = [0, 1].map(|i| g.obj(i));
-    exec(&mut g, "mana 0");
+    exec(&mut g, "mana 0; req; chk prompt 0=Sacrifice a Goblin");
     assert_eq!(
         g.req().candidates,
         [src, stolen].map(|object| Candidate::Object { object })
