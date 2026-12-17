@@ -149,6 +149,10 @@ pub struct CompletedSpell {
     pub stack_id: StackId,
     pub x: Quantity,
     pub costs: CompletionCosts,
+    /// CR 702.51c, 707.10: the creatures that convoked it, or the original
+    /// of a copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub convoked_by: Vec<ObjectId>,
 }
 
 /// CR 607.2i, 702.33e: the declaration owner and the choices made from it.
@@ -234,6 +238,7 @@ impl CompletedSpell {
                 face,
                 selected: paid_identities(txn, entry),
             },
+            convoked_by: entry.convoked_by.iter().map(|row| row.object).collect(),
         })
     }
 }
@@ -857,6 +862,12 @@ fn validate_completion(
     let invalid = || "snapshot history completing spell movement invariant".to_owned();
     let costs = &spell.costs;
     validate_selections(txn, costs)?;
+    let mut convoked = BTreeSet::new();
+    if !spell.convoked_by.iter().all(|&object| {
+        convoked.insert(object) && resolution_triggers::valid_capture_incarnation(txn, object)
+    }) {
+        return Err(invalid());
+    }
     let matches_owner = |definition: &Definition, face: CardFace| {
         definition.oracle_id == costs.oracle_id && face == costs.face
     };
@@ -1172,6 +1183,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                     binding.role,
                                     Ref::Source
                                         | Ref::Target { .. }
+                                        | Ref::BoundVar { .. }
                                         | Ref::EventObject {
                                             role: mtg_contracts::kir::EventObjectRole::Entered
                                                 | mtg_contracts::kir::EventObjectRole::Attacked

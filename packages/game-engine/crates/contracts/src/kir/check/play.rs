@@ -138,6 +138,7 @@ impl VerbDesc for Play {
                     | SetExpr::Revealed { .. }
                     | SetExpr::Captured {}
                     | SetExpr::EventMembers { .. }
+                    | SetExpr::TappedFor { .. }
                     | SetExpr::Result { .. }
                     | SetExpr::Union { .. } => false,
                 };

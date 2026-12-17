@@ -759,6 +759,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     chosen_payment: vec![],
                     bound: trigger.order_reads.into_bound(),
                     paid_costs: None,
+                    convoked_by: vec![],
                     effect_source_handles: vec![],
                     source_facts: trigger.source_facts.clone(),
                     entity_targets: vec![],

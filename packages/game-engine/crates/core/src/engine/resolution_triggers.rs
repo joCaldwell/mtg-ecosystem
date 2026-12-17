@@ -452,6 +452,12 @@ impl ResolutionTrigger {
         })
     }
 
+    /// The event a live row fired on.
+    pub(super) fn live_witness(&self) -> Option<&TriggerEventWitness> {
+        let firing = self.firing.as_ref().filter(|_| !self.retired)?;
+        Some(&firing.witness)
+    }
+
     pub(super) fn refresh_source(&mut self, facts: &ObjectBefore) {
         if self.source() == Some(facts.object) && self.firing.is_none() && !self.retired {
             self.origin = Origin::Card(Box::new(facts.clone()));

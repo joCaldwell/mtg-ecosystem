@@ -77,7 +77,9 @@ pub(super) fn lower(
         pilot_amount(cx, count)?
     };
     let on = on.as_ref();
-    let on = if is_set(on) {
+    let on = if let Some(set) = referent::tapped_for(cx, on) {
+        set
+    } else if is_set(on) {
         pilot_board_set(cx, on, None)?
     } else if matches!(on, ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
         && crate::references::names_source(on)

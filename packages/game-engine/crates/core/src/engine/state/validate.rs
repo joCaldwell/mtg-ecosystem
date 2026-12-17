@@ -521,14 +521,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_commander_state()?;
     txn.validate_actions_state()?;
 
-    // CR 603.7e: retained producer facts are an earlier incarnation's,
-    // last seen on the battlefield.
-    let ledger = &s.rules.mana_origin_facts;
+    // CR 608.2h: a retained row is an earlier incarnation's, last seen on
+    // the battlefield.
+    let ledger = &s.rules.departed_facts;
     if !ledger
         .windows(2)
         .all(|pair| pair[0].object < pair[1].object)
     {
-        return Err("snapshot mana origin facts invariant".into());
+        return Err("snapshot departed facts invariant".into());
     }
     for fact in ledger {
         let object = fact.object;
@@ -538,10 +538,11 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 .get(&object.card)
                 .is_some_and(|o| o.id == object)
         {
-            return Err("snapshot mana origin facts invariant".into());
+            return Err("snapshot departed facts invariant".into());
         }
         txn.validate_fact_identity(fact)?;
     }
+    last_known::validate_convoked_facts(txn)?;
     for p in &s.rules.players {
         if (p.status == PlayerStatus::Left) != p.last_known.is_some()
             || p.last_known.as_ref().is_some_and(|last| {

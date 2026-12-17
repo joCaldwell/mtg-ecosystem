@@ -292,6 +292,10 @@ impl SampledWorldProjection {
                             stack_id,
                             x: receipt.x.clone(),
                             costs: receipt.costs.clone(),
+                            // Only an entry trigger reads the creatures that
+                            // convoked its spell, and none is pending in a
+                            // capture (`capture` refuses a stack or trigger).
+                            convoked_by: vec![],
                         }
                     }),
                     exiling_instruction: None,

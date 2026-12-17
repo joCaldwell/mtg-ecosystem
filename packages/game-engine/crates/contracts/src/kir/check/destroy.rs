@@ -263,6 +263,7 @@ fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::LinkedExile {}
+        | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. } => {}
     }

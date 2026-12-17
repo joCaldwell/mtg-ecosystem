@@ -953,6 +953,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::EventMembers { .. }
+        | SetExpr::TappedFor { .. }
         | SetExpr::Revealed { .. } => {}
     }
 }
