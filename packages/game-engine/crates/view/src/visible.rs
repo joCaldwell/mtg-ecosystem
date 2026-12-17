@@ -2086,8 +2086,10 @@ pub enum VisibleTableEvent {
         successor: Option<ObjectHandle>,
     },
     /// `oracle_id` names the card only when it was shown to this viewer as it
-    /// moved (CR 701.20a, 701.20e, 708.9), never into a library (CR 401.4);
-    /// the move may then have neither handle.
+    /// moved (CR 701.20a, 701.20e, 708.9). Into a library it names only a
+    /// permanent that was face down, to every seat (CR 708.9), and several at
+    /// once come in no library order (CR 401.4). The move may then have
+    /// neither handle.
     Moved {
         from: Zone,
         to: Zone,
@@ -2134,6 +2136,15 @@ pub enum VisibleTableEvent {
     /// controller's untap step.
     PhasedIn {
         objects: Vec<ObjectHandle>,
+    },
+    /// CR 707.2: a resolved effect made `object` a copy of the printed card
+    /// `copied_oracle_id` names. None for face-down or recipe-token values, or
+    /// when `object` is face down to this seat. Entering as a copy (CR 707.5)
+    /// is the move's own and sends none.
+    BecameCopy {
+        object: ObjectHandle,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copied_oracle_id: Option<String>,
     },
     Drawn {
         player: PlayerId,

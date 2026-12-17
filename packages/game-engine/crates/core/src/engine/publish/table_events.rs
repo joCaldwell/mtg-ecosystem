@@ -42,6 +42,8 @@ pub(in crate::engine) enum Beat {
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
     Phased(Vec<ObjectId>, bool),
+    /// CR 707.2: a resolved copy effect's recipient and the values it took.
+    BecameCopy(ObjectId, CopiedValues),
     Draw(PlayerId),
     Life(LifeChange),
     Reveal(Reveal),
@@ -181,14 +183,15 @@ impl TableEvents {
                 .find(|s| s.kind.is_spell() && s.source == Some(object))
         };
         // CR 701.20a, 701.20e: an inspection shows a card until its body is
-        // done. CR 708.9: every seat sees a face-down permanent as it leaves.
-        // CR 401.4: an order of cards put into a library is never published.
+        // done, but never into a library. CR 708.9: every seat sees a face-down
+        // permanent as it leaves, a library included; CR 401.4 hides only the
+        // order, which `PrivateOrder` keeps.
         let shown = |m: &MoveOutcome| {
             let library = matches!(m.destination, Zone::Library { .. });
             let revealed = m.from == Zone::Battlefield && before.is_face_down(m.previous);
             std::array::from_fn(|seat| {
-                !library
-                    && (revealed || before.inspection_visible(PlayerId(seat as u8), m.previous))
+                revealed
+                    || (!library && before.inspection_visible(PlayerId(seat as u8), m.previous))
             })
         };
         // CR 800.4a: one departure is one event, before its stack objects
@@ -222,6 +225,13 @@ impl TableEvents {
                 if let Some(ids) = ids.filter(|ids| !ids.is_empty()) {
                     push(Beat::Phased(ids.clone(), out));
                 }
+            }
+            // No facet records a created effect; this one changes what the
+            // object is (CR 707.2).
+            if let ProposedEvent::CreateEffect { effect } = &facts.proposed
+                && let ResolvedEffectKind::Copy { target, values } = &effect.kind
+            {
+                push(Beat::BecameCopy(*target, values.clone()));
             }
             // CR 120.4b-c: damage is dealt before it is processed into its
             // results (counters, life loss, lifelink) in the same occurrence.
@@ -608,6 +618,10 @@ impl Beat {
                     (false, false) => Event::PhasedIn { objects },
                 }
             }
+            Self::BecameCopy(id, ref values) => Event::BecameCopy {
+                object: new(id).or_else(|| old(id))?,
+                copied_oracle_id: after.copied_name(seat, id, values).ok()?,
+            },
             Self::Draw(player) => Event::Drawn {
                 player,
                 count: 1.into(),
