@@ -82,10 +82,9 @@ function Card({ card }: { card: PlayLogCard }) {
   return <PlayPanelCard name={card.name} image={card.image} {...hover} />;
 }
 
-function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
+function Thumb({ card, seat, onError }: { card: PlayLogCard; seat: number; onError: () => void }) {
   const hover = useTablePreview(card);
-  const props = { 'data-seat': seat ? '' : undefined, style: seat ? seatTone(seat) : undefined, ...hover };
-  return <PlayImg src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} {...props} fallback={<span className={styles.thumb} {...props} />} />;
+  return <PlayImg src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} data-seat={seat ? '' : undefined} style={seat ? seatTone(seat) : undefined} onError={onError} {...hover} />;
 }
 
 /** Brackets, counts and punctuation that read with the chip beside them: an
@@ -116,8 +115,9 @@ function Line({ line, names, light }: { line: PlayLogLine; names: PlayPanelNames
  * and lines on a tile, each other player's run on their colour. A round opens
  * to its players' turns, the newest open. */
 function Turn({ turn, open, folds, names, light }: { turn: PlayLogTurn; open: boolean; folds: Folds; names: PlayPanelNames | null; light: Light }) {
-  // Only prints show as thumbnails; with none, the counts say what the turn did.
-  const played = turn.played.filter((p) => p.card.image).slice(0, SHOWN);
+  // Only prints that load show as thumbnails; with none, the counts say what the turn did.
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  const played = turn.played.filter((p) => p.card.image && !failed.includes(p.card.image)).slice(0, SHOWN);
   const more = turn.played.length - played.length;
   const runs = open && !turn.turns ? turn.runs() : [];
   const inner = open ? turn.turns ?? [] : [];
@@ -126,7 +126,7 @@ function Turn({ turn, open, folds, names, light }: { turn: PlayLogTurn; open: bo
       summary={turn.summary !== undefined ? <PlayPanelSummary>{turn.summary}</PlayPanelSummary>
         : open || !played.length ? <Counts counts={turn.counts} />
         : <span className={styles.strip}>
-          {played.map((p, i) => <Thumb key={i} card={p.card} seat={p.seat} />)}
+          {played.map((p, i) => <Thumb key={i} card={p.card} seat={p.seat} onError={() => setFailed((was) => [...was, p.card.image!])} />)}
           {more > 0 && <span className={styles.more}>+{more}</span>}
           <span className={styles.hidden}>{countWords(turn.counts).map(([, n, word]) => `${n} ${word}`).join(', ')}</span>
         </span>}>
