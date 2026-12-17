@@ -92,7 +92,8 @@ fn walk(value: &Value, out: &mut Vec<String>) {
                     k.as_str(),
                     "name" | "oracle_id" | "source_labels" | "provenance"
                 ) || (k == "labels" && v.is_object())
-                // A token recipe's labels; a modal spell's are a list.
+                // This skips token recipe labels and any future object-valued
+                // `labels` field. A modal spell's labels are a list.
                 {
                     continue;
                 }
