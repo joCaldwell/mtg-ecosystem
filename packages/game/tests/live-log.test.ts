@@ -321,7 +321,7 @@ test('one resolution\'s like moves from hidden zones read in APNAP order, its to
     'Seat 3: Put [Plain Land] onto the battlefield from the library', 'You: Put [Plain Land] onto the battlefield from the library',
     'Seat 2: Each player shuffled their library', 'Seat 2: [Relic] ability resolved']);
   // The active player's tokens for each player who made one (a later instruction) read after theirs.
-  const made = [card('t2', 'bear', field, 2, { token: true }), card('t1', 'bear', field, 1, { token: true })];
+  const gem = { token: { name: 'Gem', keywords: [] } }, made = [card('t2', 'relic', field, 2, gem), card('t1', 'relic', field, 1, gem)];
   const [, third] = steps(a, view({ ...order, objects: [card('r', 'relic', field, 1), ...made] }));
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...third!, events: [...made.map((t) => ({ kind: 'token_created' as const, object: t.handle, creator: t.controller })),
     { kind: 'departed', handle: 'k', outcome: { result: 'resolved' }, destination: null }] }])).map((l) => l.split(':')[0]), ['Seat 3', 'Seat 2', 'Seat 2']);
