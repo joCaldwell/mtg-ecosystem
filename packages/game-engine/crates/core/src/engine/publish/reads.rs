@@ -99,9 +99,14 @@ impl BoundReads {
     pub(in crate::engine) fn payment(
         txn: &RulesTxn,
         object: ObjectId,
-        sacrifice: bool,
+        action: ChosenCostAction,
         stat: Option<Quantity>,
     ) -> Option<Box<Self>> {
+        // CR 400.7: a returned permanent has only its public receipt.
+        // Never bind the new hand object, even for its owner or a copy.
+        if action == ChosenCostAction::ReturnToHand {
+            return None;
+        }
         let mut handles = txn.issued_object_handles(object);
         for (seat, handle) in handles.iter_mut().enumerate() {
             let viewer = PlayerId(seat as u8);
@@ -118,7 +123,13 @@ impl BoundReads {
             objects: vec![read.clone()],
         });
         // Sacrifices already have a named receipt in paid_costs.
-        Self::new((!sacrifice).then_some(read).into_iter().collect(), amount)
+        Self::new(
+            (action != ChosenCostAction::Sacrifice)
+                .then_some(read)
+                .into_iter()
+                .collect(),
+            amount,
+        )
     }
 
     fn check_witness(&mut self, txn: &RulesTxn) -> bool {

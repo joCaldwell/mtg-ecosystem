@@ -41,16 +41,18 @@ fn token_copy_exceptions_and_referenced_originals() {
     );
     // CR 707.8a: a token copy of Clone has only the copied face and cannot transform.
     let gargoyle = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
+    let cards = [URZA, crate::permanent_copies::CLONE, gargoyle];
+    let board = "0B Urza, Prince of Kroog; 0B Thraben Gargoyle; 0H Clone; 0B Island*16";
     // CR 202.3b: Clone copied only the back face.
     run(
-        &[URZA, crate::permanent_copies::CLONE, gargoyle],
-        "0B Urza, Prince of Kroog; 0B Thraben Gargoyle; 0H Clone; 0B Island*16",
+        &cards,
+        board,
         "use 1 pay=3..=8; settle; play 2 pay=9..=12 prio; choice; pickc 1; settle; restore; use 0 t=2 pay=13..=18; settle; restore",
         "tok 0:Stonewing Antagonizer=1; mv T0=0",
     );
     let g = run(
-        &[URZA, crate::permanent_copies::CLONE, gargoyle],
-        "0B Urza, Prince of Kroog; 0B Thraben Gargoyle; 0H Clone; 0B Island*16",
+        &cards,
+        board,
         "play 2 pay=3..=6 prio; choice; pickc 1; settle; use 0 t=2 pay=7..=12; settle; use T0 pay=13..=18; settle; restore",
         "tok 0:Thraben Gargoyle=1; pt T0=3/3",
     );

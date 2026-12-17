@@ -413,7 +413,7 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
             CONTAGION_ENGINE,
             EXPANSION_ALGORITHM,
         ],
-        "any; profile=r4-keyword-actions; 0H Prologue to Phyresis; 0H Titania's Boon; 0H Contagion Engine; 0H Expansion Algorithm*2; 0B Grizzly Bears*3; 1B Grizzly Bears; 0B Island*14; 0B Forest*4; libs Forest*20",
+        "any; profile=r4-keyword-actions; 0H Prologue to Phyresis; 0H Titania's Boon; 0H Contagion Engine; 0H Expansion Algorithm*2; 0B Grizzly Bears*3; 1B Grizzly Bears; 0B Island*14; 0B Forest*4; 0B Island*4; libs Forest*20",
     );
     exec(
         &mut g,
@@ -461,5 +461,9 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     check(
         &g,
         "ctr 5:+1=3; ctr 6:+1=2; ctr 7:+1=1; zone 8=G1; poison 1=3; poison 2=1; poison 3=1",
+    );
+    exec(
+        &mut g,
+        "act 2; pay 27..=30; choice; chk progress 0={\"chosen\":0,\"total\":2}; pickc 5; choice; pickp 1; choice; chk progress 0={\"chosen\":1,\"total\":2}",
     );
 }

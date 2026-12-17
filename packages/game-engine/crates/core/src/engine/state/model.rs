@@ -455,6 +455,13 @@ pub(in crate::engine) struct PaidPermanent {
 pub(in crate::engine) struct StackPaymentReceipt {
     pub convoked_by: Vec<PaidPermanent>,
     pub sacrificed: Vec<PaidPermanent>,
+    pub returned: Vec<PaidPermanent>,
+}
+
+impl StackPaymentReceipt {
+    pub(in crate::engine) fn is_empty(&self) -> bool {
+        self.convoked_by.is_empty() && self.sacrificed.is_empty() && self.returned.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

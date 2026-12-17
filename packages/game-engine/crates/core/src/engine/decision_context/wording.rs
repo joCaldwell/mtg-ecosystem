@@ -529,6 +529,12 @@ pub(super) fn describe(
         .and_then(|_| subject.map(|i| ctx.candidates[i as usize].text.clone()))
         .or_else(|| source_name(txn, viewer, ctx));
     let optional_yes;
+    let pile_choice = matches!(
+        d.reason,
+        ChooseValue {
+            kind: ValueKind::Instruction
+        }
+    ) && node.is_some_and(|n| n.pile_pair().is_some());
     let mut commit = None;
     let mut empty = None;
     let mut verb = None;
@@ -902,8 +908,10 @@ pub(super) fn describe(
                     "Choose colours"
                 }
                 ValueKind::Colors => "Choose a colour",
-                ValueKind::Instruction if node.is_some_and(|n| n.pile_pair().is_some()) => {
-                    "Choose a pile"
+                ValueKind::Instruction if pile_choice => {
+                    commit = Some("Put in hand");
+                    ctx.detail = Some("The other pile goes to the graveyard.".into());
+                    "Choose the pile that goes to hand"
                 }
                 ValueKind::Instruction => "Choose an outcome",
                 ValueKind::Vote => "Vote for an outcome",
@@ -1136,7 +1144,8 @@ pub(super) fn describe(
     // A pick among cards off the viewer's table (a library, another player's
     // hand, or cards looked at, CR 701.20e) is staged in a panel, so its
     // commit word is published.
-    let library = matches!(d.reason, ChooseInspected | SeparatePiles)
+    let library = pile_choice
+        || matches!(d.reason, ChooseInspected | SeparatePiles)
         || (!d.candidates.is_empty()
             && d.candidates.iter().all(|c| {
                 matches!(c, Candidate::Object { object } if txn

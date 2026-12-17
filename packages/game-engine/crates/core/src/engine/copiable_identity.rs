@@ -249,8 +249,13 @@ impl<'d> CopiableValues<'d, '_> {
     /// CR 202.3b, 712.6d: only a copy of the back face alone overrides
     /// the transforming card's front-face mana value.
     fn mana_value_override(&self) -> Option<Quantity> {
-        (self.copied_face && self.definition.characteristics.front_face_mana_value.is_some())
-            .then(Quantity::zero)
+        (self.copied_face
+            && self
+                .definition
+                .characteristics
+                .front_face_mana_value
+                .is_some())
+        .then(Quantity::zero)
     }
 
     /// CR 707.9b: the characteristics of the face that is up, as the copy

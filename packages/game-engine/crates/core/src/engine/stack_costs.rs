@@ -1146,15 +1146,35 @@ pub(super) fn validate_payment_receipt(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<(), String> {
-    let Some(costs) = &entry.paid_costs else {
-        return Ok(());
-    };
     // CR 707.10. Copies can retain announced choices, but paid nothing.
     if entry.paid.is_none()
         || entry.copy_of.is_some()
         || txn.is_spell_copy(entry)
         || matches!(entry.kind, StackKind::Triggered { .. })
-        || (costs.convoked_by.is_empty() && costs.sacrificed.is_empty())
+    {
+        return if entry.paid_costs.is_none() {
+            Ok(())
+        } else {
+            Err("unexpected stack payment receipt".into())
+        };
+    }
+    let returned = chosen_cost::returned_permanents(txn, entry)?;
+    let Some(costs) = &entry.paid_costs else {
+        return if returned.is_empty() {
+            Ok(())
+        } else {
+            Err("missing returned payment subjects".into())
+        };
+    };
+    if costs.returned.len() != returned.len()
+        || costs
+            .returned
+            .iter()
+            .any(|row| !returned.contains(&row.object))
+    {
+        return Err("invalid returned payment subjects".into());
+    }
+    if costs.is_empty()
         // CR 702.51c: only a spell is convoked. Its convoke may be gone by
         // now (a grantor left); the 601.2h payment checked it.
         || (!costs.convoked_by.is_empty() && !entry.kind.is_spell())
@@ -1176,7 +1196,7 @@ pub(super) fn validate_payment_receipt(
     {
         return Err("invalid sacrificed payment subjects".into());
     }
-    for rows in [&costs.convoked_by, &costs.sacrificed] {
+    for rows in [&costs.convoked_by, &costs.sacrificed, &costs.returned] {
         let mut seen = BTreeSet::new();
         for row in rows {
             if !seen.insert(row.object) || row.handles.iter().any(Option::is_none) {

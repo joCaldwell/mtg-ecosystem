@@ -138,7 +138,10 @@ fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
         let events = g.capture_table_events(|g| {
             exec(g, script);
             if let Some((seat, groups)) = split {
-                let labels = g.observe_seat(seat).decision_context.unwrap().candidates;
+                let ctx = g.observe_seat(seat).decision_context.unwrap();
+                assert_eq!(ctx.prompt, "Choose the pile that goes to hand");
+                assert_eq!(ctx.submit.as_deref(), Some("Put in hand"));
+                let labels = ctx.candidates;
                 let handle = |&id| g.handle_for(PlayerId(seat), g.obj(id)).unwrap();
                 let handles = groups.map(|ids| Some(ids.iter().map(handle).collect()));
                 assert!(labels.into_iter().map(|l| l.objects).eq(handles));

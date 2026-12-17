@@ -26,7 +26,7 @@ impl RulesTxn {
 
     #[inline]
     pub(in crate::engine) fn node_at(&self, task: &Task) -> Result<(&Node, u32), String> {
-        node_at(self, task)
+        node_at(self, task.path())
     }
 
     /// Read the original checked node at a procedure's call site.
@@ -324,7 +324,10 @@ fn kernel_root(txn: &RulesTxn) -> Result<&Resolving, String> {
     }
 }
 
-fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), String> {
+pub(super) fn node_at<'txn>(
+    txn: &'txn RulesTxn,
+    path: &[u32],
+) -> Result<(&'txn Node, u32), String> {
     let frame = txn.kernel_root()?;
     let Some(Instruction::Kernel { node, source_block }) = txn
         .program_for(txn.entry(frame.stack_id)?)?
@@ -333,9 +336,7 @@ fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), 
     else {
         return Err("missing kernel instruction".into());
     };
-    let node = node
-        .at(&task.path)
-        .ok_or("invalid kernel continuation address")?;
+    let node = node.at(path).ok_or("invalid kernel continuation address")?;
     Ok((node, *source_block))
 }
 
