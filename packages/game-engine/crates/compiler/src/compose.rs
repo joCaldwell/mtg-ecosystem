@@ -1938,6 +1938,21 @@ fn compose_face(
                             definition.triggered.push(trigger);
                             labels.triggered.push(label);
                         }
+                        // CR 702.89a: umbra armor appears on Auras.
+                        [one] if one.keyword == "umbra armor" => {
+                            let aura = definition
+                                .characteristics
+                                .subtypes
+                                .iter()
+                                .any(|subtype| subtype == "Aura");
+                            if !aura || text != "Umbra armor" {
+                                return Err(unsupported("keyword", "keyword:umbra armor:source"));
+                            }
+                            definition
+                                .static_abilities
+                                .push(StaticAbility::umbra_armor());
+                            labels.statics.push(label);
+                        }
                         // CR 702.127a: only the half bearing the keyword.
                         [one] if one.keyword == "aftermath" => {
                             if card_source.layout != FaceLayout::Split

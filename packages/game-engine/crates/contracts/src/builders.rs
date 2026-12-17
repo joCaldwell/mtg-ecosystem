@@ -571,6 +571,32 @@ impl StaticAbility {
         }
     }
 
+    /// CR 702.89a: "If enchanted permanent would be destroyed, instead
+    /// remove all damage marked on it and destroy this Aura."
+    pub fn umbra_armor() -> Self {
+        Self::destruction_replacement(
+            kir::Scope::attached(kir::Pred(vec![])),
+            kir::DestroyedInstead::DestroySource,
+        )
+    }
+
+    /// CR 701.19b: "If this permanent would be destroyed, regenerate it."
+    pub fn static_regeneration() -> Self {
+        Self::destruction_replacement(kir::Scope::Source, kir::DestroyedInstead::Regenerate)
+    }
+
+    fn destruction_replacement(affects: kir::Scope, instead: kir::DestroyedInstead) -> Self {
+        Self {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::Replacement {
+                    effect: kir::ReplacementRule::Destroyed { affects, instead },
+                },
+                condition: None,
+            },
+        }
+    }
+
     /// CR 702.94a: "You may reveal this card the first time you draw it."
     /// It functions in hand.
     pub fn miracle() -> Self {

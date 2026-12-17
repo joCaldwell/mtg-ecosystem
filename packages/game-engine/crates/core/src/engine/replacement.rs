@@ -19,7 +19,6 @@
 //! so they apply in instance order without a question.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use batch_settlement::RegenerationPermission;
 use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{
@@ -56,143 +55,6 @@ pub(super) fn next_replacement<C, K: PartialEq>(
         return Err("replacement answer outside its offer".into());
     }
     Ok(Some(eligible.swap_remove(index)))
-}
-
-fn shield_target(effect: &ResolvedEffect) -> Option<ObjectId> {
-    match effect.kind {
-        ResolvedEffectKind::RegenerationShield { target } => Some(target),
-        _ => None,
-    }
-}
-
-impl RulesTxn {
-    /// Preserve the separate rule boundary for a wave with a live shield. No
-    /// per-member choice needs storing because all shields on one object are
-    /// equivalent and the batch will select from its common prior.
-    #[inline]
-    pub(super) fn destruction_wave_has_shield(
-        &self,
-        leaves: &[ProposedEvent],
-    ) -> Result<bool, String> {
-        destruction_wave_has_shield(self, leaves)
-    }
-
-    /// CR 616.1g: settle destruction before considering any replacement of
-    /// the contained move. All admitted shields on this incarnation have
-    /// the same result and expiry, so use the oldest equivalent instance.
-    #[inline]
-    pub(super) fn settle_destruction(
-        &self,
-        object: ObjectId,
-        permission: Option<RegenerationPermission>,
-        before: Option<&PreEventFacts>,
-    ) -> Result<Option<EffectId>, String> {
-        settle_destruction(self, object, permission, before)
-    }
-
-    /// CR 122.1c, 616.1: the effect that replaces an effect's destruction
-    /// of `object`, or a request for its controller to choose one.
-    #[inline]
-    pub(super) fn destroy_replacement(
-        &self,
-        object: ObjectId,
-        permission: Option<RegenerationPermission>,
-        before: Option<&PreEventFacts>,
-    ) -> Result<Option<EffectKey>, RuleError> {
-        destroy_replacement(self, object, permission, before)
-    }
-}
-
-fn destruction_wave_has_shield(txn: &RulesTxn, leaves: &[ProposedEvent]) -> Result<bool, String> {
-    let targets: BTreeSet<_> = leaves
-        .iter()
-        .filter_map(regeneration::destruction_object)
-        .collect();
-    for object in txn.state.rules.effects.iter().filter_map(shield_target) {
-        if targets.contains(&object)
-            && txn.current(object)?.present_on_battlefield()
-            && !txn.has_keyword(object, KeywordAbility::Indestructible)?
-        {
-            return Ok(true);
-        }
-    }
-    // CR 122.1c: only an effect's destruction meets a shield counter;
-    // state-based destruction (CR 704.5g, 704.5h) is no effect.
-    for event in leaves {
-        if let ProposedEvent::DestroyPermanent { object } = event
-            && txn.current(*object).is_ok_and(|o| {
-                o.present_on_battlefield()
-                    && o.counter_count(&CounterKind::Shield) > Quantity::zero()
-            })
-            && !txn.has_keyword(*object, KeywordAbility::Indestructible)?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-fn destroy_replacement(
-    txn: &RulesTxn,
-    object: ObjectId,
-    permission: Option<RegenerationPermission>,
-    before: Option<&PreEventFacts>,
-) -> Result<Option<EffectKey>, RuleError> {
-    let regeneration =
-        settle_destruction(txn, object, permission, before)?.map(|id| EffectKey::Resolved { id });
-    let subject = txn.current(object)?;
-    // CR 701.19c: "can't be regenerated" withholds only the regeneration
-    // shield; the shield counter's effect still applies.
-    let counter = (subject.counter_count(&CounterKind::Shield) > Quantity::zero())
-        .then_some(EffectKey::ShieldCounter { object });
-    let (Some(regeneration), Some(counter)) = (regeneration, counter) else {
-        return Ok(regeneration.or(counter));
-    };
-    let chooser = subject.controller;
-    let request = OrderRequest {
-        chooser,
-        holder: TargetEntity::Object { object },
-        shown: txn.handle_for(chooser, object).is_ok().then_some(object),
-        choice: ReplacementChoice::Destroy {
-            offered: vec![regeneration, counter],
-        },
-    };
-    let ReplacementAnswer::Destroy { effect } = txn.replacement_answer(request)? else {
-        return Err("expected a destruction replacement answer".into());
-    };
-    Ok(Some(effect))
-}
-fn settle_destruction(
-    txn: &RulesTxn,
-    object: ObjectId,
-    permission: Option<RegenerationPermission>,
-    before: Option<&PreEventFacts>,
-) -> Result<Option<EffectId>, String> {
-    let live = txn
-        .state
-        .rules
-        .effects
-        .iter()
-        .find(|effect| shield_target(effect) == Some(object));
-    let Some(live) = live else {
-        return Ok(None);
-    };
-    if !permission
-        .ok_or("regeneration requires its prepared destruction wave")?
-        .allows()
-    {
-        return Ok(None);
-    }
-    let prior = before.ok_or("missing common-prior regeneration shield")?;
-    let candidates = prior
-        .effects
-        .iter()
-        .filter(|effect| shield_target(effect) == Some(object))
-        .map(|effect| effect.id);
-    let settled = next_replacement(candidates, &[], |id| *id, |_| Ok(0))?;
-    if settled != Some(live.id) {
-        return Err("missing common-prior regeneration shield".into());
-    }
-    Ok(settled)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -303,8 +165,9 @@ pub enum ReplacementChoice {
     EntryQuestion {
         question: kir::EntryQuestion,
     },
-    /// CR 616.1: which of a regeneration shield and the permanent's shield
-    /// counters (CR 122.1c) replaces its destruction.
+    /// CR 616.1: which of a regeneration shield, the permanent's shield
+    /// counters (CR 122.1c) and the static rules protecting it (CR 701.19b,
+    /// 702.89a) replaces its destruction.
     Destroy {
         offered: Vec<EffectKey>,
     },
@@ -481,7 +344,10 @@ impl RulesTxn {
 
     /// The recorded answer or a request to suspend the unwritten step.
     #[inline]
-    fn replacement_answer(&self, request: OrderRequest) -> Result<ReplacementAnswer, RuleError> {
+    pub(super) fn replacement_answer(
+        &self,
+        request: OrderRequest,
+    ) -> Result<ReplacementAnswer, RuleError> {
         replacement_answer(self, request)
     }
 
@@ -618,7 +484,7 @@ impl RulesTxn {
 
 /// The functioning unconditional battlefield rules `pick` selects, with
 /// their instance and controller, in instance order (CR 604.1, 611.3a).
-fn live_rules<'t, T>(
+pub(super) fn live_rules<'t, T>(
     txn: &'t RulesTxn,
     pick: impl Fn(&'t StaticRule) -> Option<T>,
 ) -> Result<Vec<(ReplacementKey, PlayerId, T)>, String> {
@@ -1263,6 +1129,7 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
     let live = |key: &ReplacementKey| rules.iter().any(|rule| rule.key == *key);
     order.answers.retain_mut(|answer| {
         let request = &mut answer.request;
+        let holder = request.object();
         txn.is_live(request.chooser)
             && request
                 .shown
@@ -1286,6 +1153,15 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                 (ReplacementChoice::Move { .. }, ReplacementAnswer::Move { .. }) => request
                     .object()
                     .is_some_and(|object| txn.current(object).is_ok()),
+                // CR 616.1: a replacement that left is offered no more. With
+                // one left, the replay applies it without asking.
+                (ReplacementChoice::Destroy { offered }, ReplacementAnswer::Destroy { effect }) => {
+                    holder.is_some_and(|object| {
+                        let live = destruction::live_keys(txn, object).unwrap_or_default();
+                        offered.retain(|key| live.contains(key));
+                        offered.len() > 1 && offered.contains(effect)
+                    })
+                }
                 // CR 303.4g: a chosen host or revealed card that left is
                 // asked about again on the replay.
                 (
@@ -1420,6 +1296,10 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                     && request.shown.is_none()
                     && !matches!(detail, QuantityOrder::GainLife { amount, .. } if *amount <= Quantity::zero())
             }
+            ReplacementChoice::Destroy { offered } => match request.object() {
+                Some(object) => destruction::offer_is_live(txn, object, offered)?,
+                None => false,
+            },
             _ => request.object().is_some(),
         };
         if !valid || requests.contains(&request) {
@@ -1515,6 +1395,9 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                 ReplacementChoice::EntryQuestion { question },
                 ReplacementAnswer::EntryQuestion { given: answer },
             ) => RulesTxn::entry_answer_offered(question, answer),
+            (ReplacementChoice::Destroy { offered }, ReplacementAnswer::Destroy { effect }) => {
+                offered.contains(effect)
+            }
             _ => false,
         };
         if !valid {

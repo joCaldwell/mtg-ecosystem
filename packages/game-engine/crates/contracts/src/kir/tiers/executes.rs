@@ -1283,7 +1283,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     {
         return cell("activated", "announced_mana");
     }
-    let crew = a
+    // CR 702.122a: the keyword alone makes an activation a crew ability.
+    let crew = a.keyword == Some(crate::ActivationKeyword::Crew);
+    let total_power = a
         .cost
         .chosen()
         .is_some_and(|cost| cost.minimum_power.is_some());
@@ -1302,14 +1304,17 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             && !changes.iter().any(|c| matches!(c, kir::Change::SetPowerToughness { power: Some(_), .. })))
         })
     });
-    if crew != (a.keyword == Some(crate::ActivationKeyword::Crew))
+    // The payment of a total-power cost is settled alone.
+    if total_power && a.cost.0.len() != 1 {
+        return cell("activated", "total_power_beside_another_cost");
+    }
+    if crew && !total_power
         || a.keyword == Some(crate::ActivationKeyword::Saddle)
         || crew != statless_animation
         || crew
             && (d.characteristics.subtypes != ["Vehicle"]
                 || a.modal.is_some()
                 || a.restriction.is_some()
-                || a.cost.0.len() != 1
                 || a.program.timing != SpellTiming::Instant
                 || !a.program.targets.is_empty()
                 || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {

@@ -1339,7 +1339,8 @@ impl StaticRule {
             } => std::iter::once(affects).chain(targets).collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
             Self::Replacement { effect } => match effect {
-                ReplacementRule::Move { affects, .. } => vec![affects],
+                ReplacementRule::Move { affects, .. }
+                | ReplacementRule::Destroyed { affects, .. } => vec![affects],
                 ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
             },
             Self::PreventDamage { event, .. }
@@ -1525,6 +1526,13 @@ impl StaticEffect {
                 rule: StaticRule::ModifyQuantity { .. } | StaticRule::ModifyTokens { .. },
                 ..
             } => Capability::QuantityReplacementV1,
+            Self::Rule {
+                rule:
+                    StaticRule::Replacement {
+                        effect: ReplacementRule::Destroyed { .. },
+                    },
+                ..
+            } => Capability::StaticDestructionReplacementV1,
             Self::Rule { .. } => Capability::RuleStaticsV1,
             Self::DefinePowerToughness { .. } => Capability::CharacteristicPowerToughnessV1,
         }
@@ -3390,6 +3398,12 @@ impl crate::StaticAbility {
                                     instead: Destination::Exile { .. },
                                     cause: None,
                                 } => on_battlefield && move_subject(filter),
+                                ReplacementRule::Destroyed { .. } => {
+                                    on_battlefield
+                                        && effect.static_destruction(
+                                            &definition.characteristics.subtypes,
+                                        )
+                                }
                                 _ => false,
                             }
                     }

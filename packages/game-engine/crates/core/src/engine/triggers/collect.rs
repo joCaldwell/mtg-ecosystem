@@ -588,7 +588,7 @@ fn collect_triggers(
             if let Some(proof) = &occurrence.actual.contribution
                 && let TriggerEventWitness::Tapped { payment, .. } = &mut tap
             {
-                *payment = Some(Box::new(proof.witness(txn, member)?));
+                *payment = proof.witness(txn, member)?.map(Box::new);
             }
             witnesses.push(tap);
         }

@@ -15,15 +15,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn destruction_is_prevented(
-        &self,
-        object: ObjectId,
-        before: Option<&PreEventFacts>,
-    ) -> Result<bool, String> {
-        destruction_is_prevented(self, object, before)
-    }
-
-    #[inline]
     pub(crate) fn apply_occurrence(
         &mut self,
         proposed: &ProposedEvent,
@@ -69,7 +60,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn apply_occurrence_leaf(
+    pub(in crate::engine) fn apply_occurrence_leaf(
         &mut self,
         proposed: &ProposedEvent,
         before: Option<&PreEventFacts>,
@@ -433,34 +424,6 @@ fn move_draft(
     Ok(draft)
 }
 
-fn destruction_is_prevented(
-    txn: &RulesTxn,
-    object: ObjectId,
-    before: Option<&PreEventFacts>,
-) -> Result<bool, String> {
-    let Some(before) = before else {
-        return txn.has_keyword(object, KeywordAbility::Indestructible);
-    };
-    // The leaf's facts are produced against its pre-event fork, not supplied
-    // by a caller. Captured characteristics may include layer-4 effects.
-    // Missing facts never mean an unprotected target. Restore verifies the
-    // complete prior payload (including keywords) through boundary replay.
-    let [fact] = before.objects.as_slice() else {
-        return Err("missing or ambiguous destruction prior object".into());
-    };
-    let current = txn.current(object)?;
-    txn.validate_fact_identity(fact)?;
-    if fact.object != object
-        || fact.zone != Zone::Battlefield
-        || current.zone != fact.zone
-        || fact.owner != txn.state.rules.cards[&object.card].owner
-        || fact.controller != current.controller
-    {
-        return Err("mismatched destruction prior object".into());
-    }
-    Ok(fact.keywords.contains(&KeywordAbility::Indestructible))
-}
-
 fn apply_occurrence(txn: &mut RulesTxn, proposed: &ProposedEvent) -> Result<EventFacts, String> {
     txn.apply_occurrence_with_prior(proposed, None)
 }
@@ -503,13 +466,7 @@ fn apply_occurrence_leaf(
     movement: MoveContext<'_>,
 ) -> Result<EventFacts, String> {
     let entry_state = movement.prior;
-    let regeneration = match authority {
-        BatchAuthority::Settlement(batch_settlement::SettlementAuthority::Regeneration(
-            permission,
-        )) => Some(permission),
-        _ => None,
-    };
-    if regeneration::creates_shield(proposed)
+    if destruction::creates_shield(proposed)
         && !matches!(authority, BatchAuthority::CreateRegenerationShield)
     {
         return Err("regeneration shield requires authenticated creation".into());
@@ -687,55 +644,7 @@ fn apply_occurrence_leaf(
             }
         }
         ProposedEvent::DestroyPermanent { object } => {
-            if !_txn
-                .current(*object)
-                .is_ok_and(|o| o.present_on_battlefield())
-            {
-                return Err("invalid destroy permanent event".into());
-            }
-            // CR 702.12b, 701.8b, 614.17c: a forbidden destruction
-            // never reaches Move or its death-to-exile replacement.
-            if _txn.destruction_is_prevented(*object, before)? {
-                return Ok(EventFacts {
-                    object: Some(*object),
-                    replacement: None,
-                    prevented: true,
-                    ..Default::default()
-                });
-            }
-            let replacement = _txn.destroy_replacement(*object, regeneration, before);
-            match _txn.defer_replacement(replacement)? {
-                Some(EffectKey::Resolved { id }) => return _txn.apply_regeneration(*object, id),
-                // CR 122.1c: remove a shield counter instead.
-                Some(EffectKey::ShieldCounter { .. }) => {
-                    _txn.rules_mut()
-                        .objects
-                        .get_mut(&object.card)
-                        .ok_or("missing shielded object")?
-                        .remove_counters(
-                            &mtg_contracts::kir::CounterKind::Shield,
-                            &Quantity::from(1),
-                        );
-                    return Ok(EventFacts {
-                        object: Some(*object),
-                        prevented: true,
-                        ..Default::default()
-                    });
-                }
-                Some(_) => return Err("destruction replaced by a foreign effect".into()),
-                None => {}
-            }
-            _txn.apply_occurrence_leaf(
-                &ProposedEvent::Move {
-                    object: *object,
-                    destination: Zone::Graveyard {
-                        owner: _txn.state.rules.cards[&object.card].owner,
-                    },
-                },
-                before,
-                authority,
-                movement,
-            )?
+            _txn.destroy_permanent(*object, before, authority, movement)?
         }
         ProposedEvent::RemovePlayerCounters {
             player,
@@ -1348,70 +1257,7 @@ fn apply_occurrence_leaf(
             }
         }
         ProposedEvent::StateBasedGraveyard { object, reason } => {
-            let o = _txn.current(*object)?;
-            let facts = match before {
-                Some(prior) => prior
-                    .objects
-                    .iter()
-                    .find(|f| f.object == *object)
-                    .ok_or("missing common-prior SBA object")?
-                    .clone(),
-                None => _txn.object_before(*object)?,
-            };
-            let toughness = facts
-                .characteristics
-                .toughness
-                .as_ref()
-                .ok_or("missing SBA toughness")?;
-            // CR 704.5f-h: these state-based actions apply only to creatures.
-            if !o.present_on_battlefield()
-                || facts.zone != Zone::Battlefield
-                || !facts.characteristics.has_type(CardKind::Creature)
-                || match reason {
-                    CreatureLossReason::ZeroToughness => toughness > &Quantity::zero(),
-                    CreatureLossReason::Deathtouch => {
-                        toughness <= &Quantity::zero() || !facts.deathtouch_damage
-                    }
-                    CreatureLossReason::LethalDamage => {
-                        toughness <= &Quantity::zero() || &facts.marked_damage < toughness
-                    }
-                }
-            {
-                return Err("invalid creature SBA".into());
-            }
-            if *reason != CreatureLossReason::ZeroToughness
-                && facts.keywords.contains(&KeywordAbility::Indestructible)
-            {
-                return Err("indestructible creature ignores destruction SBA".into());
-            }
-            if *reason != CreatureLossReason::ZeroToughness
-                && let Some(shield) = _txn.settle_destruction(*object, regeneration, before)?
-            {
-                return _txn.apply_regeneration(*object, shield);
-            }
-            let destination = Zone::Graveyard {
-                owner: _txn.state.rules.cards[&object.card].owner,
-            };
-            let EventFacts {
-                movement: Some(movement),
-                ..
-            } = _txn.apply_occurrence_leaf(
-                &ProposedEvent::Move {
-                    object: *object,
-                    destination,
-                },
-                before,
-                authority,
-                movement,
-            )?
-            else {
-                return Err("SBA movement".into());
-            };
-            EventFacts {
-                movement: Some(movement),
-                creature_loss: Some(*reason),
-                ..Default::default()
-            }
+            _txn.state_based_graveyard(*object, *reason, before, authority, movement)?
         }
         ProposedEvent::Untap { object } => {
             let o = _txn.current(*object)?;
