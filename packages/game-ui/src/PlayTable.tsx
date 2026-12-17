@@ -667,8 +667,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
   const stack = model.stack;
-  // The stack shows in the drawer only while its list is open: from the peek,
-  // or by itself for triggers to order or a choice among stack objects.
+  // The stack shows in the drawer only while its list is open, and only the
+  // peek opens it: a decision about the stack (triggers to order, a stack
+  // target) shows on the stage, so nothing on the board moves by itself.
   const busy = Boolean(!opening && stack && (stack.cards.length > 0 || (stackOrder?.cards.length ?? 0) > 0));
   const listed = stack && peeking && listOpen && busy ? stack : null;
   const listedRef = useRef(listed);
@@ -676,22 +677,6 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // The open list closes as the stack empties, so a later spell never
   // reopens it over a choice.
   if (listOpen && (!busy || !peeking)) setListOpen(false);
-  // Triggers to order open the list, so their order shows
-  // before it is sent; a list they opened closes once they are stacked.
-  const ordering = peeking && Boolean(stackOrder?.cards.length);
-  const orderOpened = useRef(false);
-  useLayoutEffect(() => {
-    if (ordering && !listOpen) { orderOpened.current = true; setListOpen(true); }
-    else if (!ordering && orderOpened.current) { orderOpened.current = false; setListOpen(false); }
-  }, [ordering]);
-  // So does a choice among stack objects alone (PlayAdapter.stackChoice);
-  // a list the player opened stays theirs.
-  const aiming = peeking && busy && Boolean(adapter.stackChoice);
-  const aimOpened = useRef(false);
-  useLayoutEffect(() => {
-    if (aiming && !listOpen) { aimOpened.current = true; setListOpen(true); }
-    else if (!aiming && aimOpened.current) { aimOpened.current = false; setListOpen(false); }
-  }, [aiming]);
   const peekButton = useRef<HTMLButtonElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const listId = useId();
@@ -721,7 +706,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     focusList.current = false;
   }, [listed]);
   const peek = peeking && stack ? <PlayStackPeek key="peek" zone={stack} order={stackOrder} busy={busy} open={Boolean(listed)} list={listId} button={peekButton}
-    onToggle={(keyboard) => { focusList.current = keyboard && !listed; aimOpened.current = false; setListOpen(!listed); }} /> : null;
+    onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} /> : null;
   // The peek closes the band's first row: one keyed list with the seats, so
   // a row that reflows moves it without remounting it.
   const firstBreak = fit?.seatBreaks.indexOf(true) ?? -1;
@@ -781,7 +766,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           e.preventDefault();
           closeList();
         }
-        else if (e.key === 'Escape' && !e.defaultPrevented && (selected.size || board)) {
+        // An open stage takes Esc for View table; the board under it stays.
+        else if (e.key === 'Escape' && !e.defaultPrevented && !stageOpenNow && (selected.size || board)) {
           e.preventDefault();
           if (selected.size) select([], 'replace');
           else setFocus(null);

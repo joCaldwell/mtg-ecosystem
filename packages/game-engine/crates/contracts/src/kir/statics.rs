@@ -1,6 +1,7 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::BeginningStep;
 use std::borrow::Cow;
 
 #[mtg_de::via_value(crate)]
@@ -414,6 +415,13 @@ pub enum StaticRule {
     /// it; an untap by an effect or a cost does not.
     UntapStep {
         step: UntapStepRule,
+    },
+    /// CR 614.10, 500.11: each of these players' turns proceeds past `step`
+    /// as though it didn't exist. Read only as a turn would proceed into the
+    /// step, so a step that has begun is never skipped.
+    SkipStep {
+        player: PlayerExpr,
+        step: BeginningStep,
     },
 }
 
@@ -1345,6 +1353,7 @@ impl StaticRule {
             | Self::RevealAsDrawn
             | Self::LinkedExileLook
             | Self::AdditionalLandPlays { .. }
+            | Self::SkipStep { .. }
             | Self::ModifyQuantity { .. }
             | Self::ModifyTokens { .. }
             | Self::PlayerRestriction(_)
@@ -3418,6 +3427,10 @@ impl crate::StaticAbility {
                         on_battlefield
                             && player_is_bound(player)
                             && !matches!(allowance, Allowance::Additional { count } if *count <= Quantity::zero())
+                    }
+                    // The turn walk reads a skip only before a draw step.
+                    StaticRule::SkipStep { player, step } => {
+                        on_battlefield && player_is_bound(player) && *step == BeginningStep::Draw
                     }
                     // CR 603.2d: permanents' triggered abilities, counted
                     // where they trigger.

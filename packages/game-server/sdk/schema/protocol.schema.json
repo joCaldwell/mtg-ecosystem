@@ -18765,6 +18765,28 @@
               "step"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.10, 500.11: each of these players' turns proceeds past `step`\nas though it didn't exist. Read only as a turn would proceed into the\nstep, so a step that has begun is never skipped.",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "skip_step",
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/definitions/BeginningStep"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "step"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -42076,6 +42098,28 @@
               "step"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.10, 500.11: each of these players' turns proceeds past `step`\nas though it didn't exist. Read only as a turn would proceed into the\nstep, so a step that has begun is never skipped.",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "skip_step",
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/definitions/BeginningStep"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "step"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -63969,6 +64013,28 @@
             },
             "required": [
               "rule",
+              "step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.10, 500.11: each of these players' turns proceeds past `step`\nas though it didn't exist. Read only as a turn would proceed into the\nstep, so a step that has begun is never skipped.",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "skip_step",
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/definitions/BeginningStep"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
               "step"
             ],
             "type": "object"
