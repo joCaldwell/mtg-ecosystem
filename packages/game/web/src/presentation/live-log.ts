@@ -174,7 +174,11 @@ const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).
 /** What a gap's two views show moving: objects outside the library and the stack. */
 const whereabouts = (v: View) => JSON.stringify([v.objects.flatMap((o) => (o.zone.zone === 'library' ? [] : [[o.handle, o.zone]])), v.stack.map((s) => s.handle)]);
 
-function advance(log: LiveLog, cursor: string, view: View, known: readonly VisibleTableEvent[] | undefined): LiveLog {
+/** Events the log words nothing from: none may split a group or read as a change. */
+const UNWORDED = new Set<string>(['batch', 'keyword_action', 'piles_separated', 'pile_chosen']);
+
+function advance(log: LiveLog, cursor: string, view: View, sent: readonly VisibleTableEvent[] | undefined): LiveLog {
+  const known = sent?.filter((e) => !UNWORDED.has(e.kind));
   const before = log.view, events = known ?? [];
   const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view), view, events, before, !!log.open);
   let { since, rolled, casting } = log;

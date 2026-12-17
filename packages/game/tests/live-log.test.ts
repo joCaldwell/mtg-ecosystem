@@ -276,7 +276,7 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   assert.deepEqual(lines(observeLog(paused, 'match', [{ ...c!, events: [...bears.map(died), done] }])),
     ['You: [Zap] resolved · 3 creatures died', '  Seat 2 lost 2 life (38)', "  Seat 2's [Bear] ×2 died", '  [Elf] died']);
   const [d, e, f] = steps(view(zap), view(zap), view({ objects: left, players: [seat(0, { graveyard: ['g'] } as Partial<Player>), seat(1)] }));
-  const last = { ...f!, events: [{ ...done, successor: 'g' }] };
+  const last = { ...f!, events: [{ kind: 'batch' as const, cause: { kind: 'resolution' as const, stack: 'k' } }, { ...done, successor: 'g' }] };
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, last])), ['You: [Zap] resolved · no visible change']);
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { cursor: e!.cursor, observation: e!.observation }, last])), ['You: [Zap] resolved']);
 });

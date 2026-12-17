@@ -98,7 +98,7 @@ export function PlayPanelLine({ details, open = false, onToggle, children, ...re
 }
 /** A line's outcome in a few faint words after it. */
 export function PlayPanelDigest({ children }: { children: ReactNode }) {
-  return <span className={styles.digest}> ·\u00a0{children}</span>;
+  return <span className={styles.digest}>{' ·\u00a0'}{children}</span>;
 }
 
 /** A row pinned under the feed, such as totals: a label column and a summary. */

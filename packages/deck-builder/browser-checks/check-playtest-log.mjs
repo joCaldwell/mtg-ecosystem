@@ -202,7 +202,8 @@ for (const line of lines) {
   for (const chip of line.chips) assert.ok(chip <= 20, `${line.text}: chip ${chip}px`);
 }
 // A line of several cards opens to them on the same 24px rhythm, and closes again.
-const several = feed.locator('li > button[aria-expanded="false"]').last(), cards = several.locator('xpath=following-sibling::ol');
+const cardsId = await feed.locator('li > button[aria-expanded="false"]').last().getAttribute('aria-controls');
+const several = feed.locator(`[aria-controls="${cardsId}"]`), cards = feed.locator(`[id="${cardsId}"]`);
 assert.equal(await cards.isVisible(), false);
 await several.focus();
 await page.keyboard.press('Enter');

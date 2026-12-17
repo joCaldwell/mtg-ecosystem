@@ -33,6 +33,7 @@
    lines past a long block's, opened in place. */
 button.more {
   display: inline-grid;
+  min-block-size: 0;
   block-size: var(--game-panel-chip);
   margin-block-start: calc((var(--game-panel-line) - var(--game-panel-chip)) / 2);
   border: 0;
