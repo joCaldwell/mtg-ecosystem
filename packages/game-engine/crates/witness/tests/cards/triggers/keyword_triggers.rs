@@ -100,3 +100,49 @@ fn gyre_sage_fails_the_recheck_and_never_evolves_as_a_noncreature() {
         "ctr 0:+1=0; zone 2=B",
     );
 }
+
+// CR 603.4, 702.58, 702.123, 702.43: shared counter actions, distinct choices.
+#[test]
+fn counter_keyword_choices() {
+    run(
+        &[
+            record!(witness_only "92acb789-0e42-465c-ac16-40fefec48805"),
+            record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+        ],
+        "any; 0H Llanowar Reborn; 1H Raise the Alarm; 1B Plains*2; 0H Grizzly Bears; 0B Forest*2",
+        "land 0; req; chk ctr 0:+1=1; pass; play 1 pay=2,3 prio; choice; order 0,1; req; chk stack=2; \
+         choice; chk prompt 0=Move a counter?; recover; flag y; settle; play 4 pay=5,6 prio; pass 4; req",
+        "ctr 0:+1=0; ctr T0:+1=0; ctr T1:+1=1; stack=0",
+    );
+    let angel = [record!(witness_only "28c7f2b6-ba67-4ccf-9e1b-99c89a9d1f72")];
+    let board = "any; 0H Angel of Invention; 0B Plains*5; 0H Lightning Bolt; 0B Mountain";
+    let mut g = setup(&angel, board);
+    exec(&mut g, "play 0 pay=1..=5 prio; choice; recover");
+    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    assert_eq!(labels[1].text, "Create 2 Servos");
+    exec(&mut g, "flag n; settle");
+    check(&g, "ctr 0:+1=0; tok 0:Servo Token=2; has_type T0=Artifact");
+    run(
+        &angel,
+        board,
+        "play 0 pay=1..=5 prio; choice; flag y; settle",
+        "ctr 0:+1=2; tok 0=0",
+    );
+    run(
+        &angel,
+        board,
+        "play 0 pay=1..=5 prio; pass 4; req; chk stack=1; play 6 t=0 pay=7",
+        "zone 0=G0; tok 0:Servo Token=2; pt T0=1/1",
+    );
+    run(
+        &[
+            record!(witness_only "62e7e7b1-9887-4d15-b0e5-a8ddc711bd88"),
+            record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+            record!("e4bcd4ea-e7cd-4471-8f3b-18bb51d3d70c"),
+        ],
+        "any; 0H Arcbound Ravager; 0B Sol Ring; 0B Ornithopter; 1B Darksteel Myr; 0H Pyroclasm; 0B Mountain*4; 0B Darksteel Relic; 1B Colossal Dreadmaw",
+        "play 0 pay=5,6; act 0; pickc 1; settle; chk ctr 0:+1=2; play 4 pay=7,8 prio; choice; \
+         chk offer_count=1; t 3; req; recover; choice; flag y; settle",
+        "zone 0=G0; zone 2=G0; ctr 3:+1=2",
+    );
+}

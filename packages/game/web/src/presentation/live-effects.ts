@@ -54,18 +54,45 @@ export interface EffectNames {
   card?(handle: string): string;
 }
 
+/** What a player has, or can't do, for a while. */
+type PlayerRule = Arm<'player_keywords' | 'maximum_hand_size' | 'player_restriction'>;
+const isPlayerRule = (effect: VisibleEffect): effect is PlayerRule =>
+  effect.effect === 'player_keywords' || effect.effect === 'maximum_hand_size' || effect.effect === 'player_restriction';
+
 /** The ongoing effects, as display rows. Every phrase comes from the
  * structured effect; a shape that cannot be said exactly reads as a short
- * generic phrase naming its source, never a guess. */
+ * generic phrase naming its source, never a guess. What one source gives the
+ * same players for the same time is one row. */
 export function liveEffects(effects: readonly VisibleEffect[], names: EffectNames): PlayEffect[] {
-  return effects.map((effect) => liveEffect(effect, names, effects));
+  return byPlayerRule(effects, names).map(([effect, ...more]) => liveEffect(effect, names, effects, more));
 }
 
-export function liveEffect(effect: VisibleEffect, names: EffectNames, all: readonly VisibleEffect[] = []): PlayEffect {
+/** The effects in order, those one row says together as one group. */
+function byPlayerRule(effects: readonly VisibleEffect[], names: EffectNames): (readonly [VisibleEffect, ...VisibleEffect[]])[] {
+  const rows = new Map<string, [VisibleEffect, ...VisibleEffect[]]>();
+  for (const effect of effects) {
+    const key = isPlayerRule(effect) && playerPredicate(effect, names) !== null
+      ? JSON.stringify([effect.origin, effect.duration, effect.players]) : effect.handle;
+    const row = rows.get(key);
+    if (row) row.push(effect); else rows.set(key, [effect]);
+  }
+  return [...rows.values()];
+}
+
+/** What these effects newly give or forbid players, for the log: whom
+ * (`every`: all of them), what and for how long. Only what reads exactly. */
+export function playerRules(effects: readonly VisibleEffect[], names: EffectNames): { players: readonly number[]; every: boolean; does: string; lasts: string }[] {
+  return byPlayerRule(effects.filter(isPlayerRule), names).flatMap((group) => {
+    const rules = group.filter(isPlayerRule), [first] = rules, does = playerPredicates(rules, names);
+    return first && does !== null ? [{ players: first.players, every: everyPlayer(first.players, names), does, lasts: effectDuration(first, names, '').inline }] : [];
+  });
+}
+
+export function liveEffect(effect: VisibleEffect, names: EffectNames, all: readonly VisibleEffect[] = [], more: readonly VisibleEffect[] = []): PlayEffect {
   if (effect.effect === 'delayed_trigger') return delayedTrigger(effect, names);
   const source = names.source(effect.origin);
   const ends = effectDuration(effect, names, source.name);
-  const said = effectBody(effect, names, source.name);
+  const said = effectBody(effect, names, source.name, more);
   const card = (handle: string) => names.card?.(handle) ?? handle;
   // An effect on its own source alone reads "→ itself", not its name twice.
   const pending = effect.duration.duration === 'as_long_as' && effect.duration.pending;
@@ -85,9 +112,13 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, all: reado
     cards: (said.cards ?? []).map(card),
     seats: (said.players ?? []).map((player) => `seat:${player}`),
     ...(said.table ? { table: true } : {}),
-    mark: effectMark(effect),
+    mark: oneMark([effect, ...more].map(effectMark)),
   };
 }
+
+/** The mark its effects share; a mix is a neutral change mark. */
+const oneMark = ([first, ...rest]: readonly PlayEffectMark[]): PlayEffectMark =>
+  first && rest.every((mark) => mark.icon === first.icon && mark.tone === first.tone) ? first : { icon: 'shift', tone: 'neutral' };
 
 /** Keywords the effect grants that core does not list on its target now, as
  * "no hexproof now". Its cause is named only when another effect on that
@@ -242,7 +273,7 @@ export function fallback(kind: string, source: string): string {
   return `${kind} from ${source}`;
 }
 
-function effectBody(effect: Resolved, names: EffectNames, source: string): Said {
+function effectBody(effect: Resolved, names: EffectNames, source: string, more: readonly VisibleEffect[] = []): Said {
   const one = (target: Target) => target.current ? { cards: [target.current], affects: names.object(target.current) } : { affects: null };
   switch (effect.effect) {
     case 'regeneration_shield':
@@ -304,24 +335,14 @@ function effectBody(effect: Resolved, names: EffectNames, source: string): Said 
       return { text: `${names.player(who)} may play ${n === '1' ? 'an additional land' : `${n} additional lands`}`, players: [who] };
     }
     case 'player_keywords':
-    case 'maximum_hand_size': {
-      const players = effect.players;
-      const who = list(players.map((player) => names.player(player)));
-      const have = players.length === 1 && players[0] !== names.viewer ? 'has' : 'have';
-      if (effect.effect === 'player_keywords') {
-        return { text: `${who} ${have} ${list(effect.keywords.map(keyword))}`, players };
-      }
-      const change = effect.change;
-      if (change === 'unlimited') return { text: `${who} ${have} no maximum hand size`, players };
-      if ('set' in change) return { text: `${who} ${have} a maximum hand size of ${change.set.size}`, players };
-      return { text: `${who} ${have} ${signed(change.adjust.delta)} to maximum hand size`, players };
-    }
+    case 'maximum_hand_size':
     case 'player_restriction': {
-      const every = names.players.length > 0 && names.players.every((player) => effect.players.includes(player));
-      const action = playerAction(effect.action, names, effect.origin.controller);
-      if (action === null) return { text: fallback('Rule', source), players: effect.players, affects: playerList(effect.players, names) };
-      return every ? { text: `Players ${action}`, players: effect.players, affects: 'everyone', table: true }
-        : { text: capital(action), players: effect.players, affects: playerList(effect.players, names) };
+      const { players } = effect;
+      const does = playerPredicates([effect, ...more.filter(isPlayerRule)], names);
+      if (does === null) return { text: fallback('Rule', source), players, affects: playerList(players, names) };
+      if (everyPlayer(players, names)) return { text: `Players ${does}`, players, affects: 'everyone', table: true };
+      if (effect.effect === 'player_restriction' && !more.length) return { text: capital(does), players, affects: playerList(players, names) };
+      return { text: `${list(players.map((player) => names.player(player)))} ${does}`, players };
     }
     case 'damage_cant_be_prevented':
       return { text: capital(`${damageKind(effect.kind)}damage can’t be prevented`), affects: 'everyone', table: true };
@@ -710,6 +731,25 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'permanen
     : (base === 'sources' || base === 'permanents') && either !== null && !kinds.length && !subtypes.length ? alternatives(either.map((kind) => PLURAL[kind]))
     : [...head, base].join(' ');
   return [...before, noun, ...after].join(' ');
+}
+
+const everyPlayer = (players: readonly number[], names: EffectNames) =>
+  names.players.length > 0 && names.players.every((player) => players.includes(player));
+
+/** What the rules say of their players, after the players' names. */
+function playerPredicates(rules: readonly PlayerRule[], names: EffectNames): string | null {
+  const said = rules.map((rule) => playerPredicate(rule, names));
+  return said.some((text) => text === null) ? null : list([...new Set(said)] as string[]);
+}
+
+function playerPredicate(effect: PlayerRule, names: EffectNames): string | null {
+  if (effect.effect === 'player_restriction') return playerAction(effect.action, names, effect.origin.controller);
+  const have = effect.players.length === 1 && effect.players[0] !== names.viewer ? 'has' : 'have';
+  if (effect.effect === 'player_keywords') return `${have} ${list(effect.keywords.map(keyword))}`;
+  const change = effect.change;
+  if (change === 'unlimited') return `${have} no maximum hand size`;
+  if ('set' in change) return `${have} a maximum hand size of ${change.set.size}`;
+  return `${have} ${signed(change.adjust.delta)} to maximum hand size`;
 }
 
 function playerAction(action: Arm<'player_restriction'>['action'], names: EffectNames, controller: number): string | null {

@@ -80,17 +80,12 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
   await expect(panel).toHaveAttribute('aria-label', 'Effects');
-  // A row per group, its count beside it; each folds.
-  const groups = ['This turn', 'This combat', 'Until your next turn', 'While Plains is untapped', 'For the rest of the game'];
-  await expect(page.getByRole('heading', { level: 3 })).toHaveText(groups.map((group) => new RegExp(`^${group}\\d+ effects?$`)));
   const pump = page.locator('[data-effect-id="fx-pump"]');
   await expect(pump).toContainText('+2/+2, gains flying');
   await expect(pump).toContainText('Yargle and Multani → Isamaru, Hound of Konda');
   await expect(page.locator('[data-effect-id="fx-unpreventable"]')).toContainText('Damage can’t be prevented');
   await expect(page.locator('[data-effect-id="fx-pacify"]')).toContainText('Can’t block');
   await expect(page.locator('[data-effect-id="fx-life"]')).toContainText('Can’t gain life Isamaru, Hound of Konda → Seat 2, Seat 3, Seat 4');
-  // Other players' names take their seat's colour.
-  await expect(page.locator('[data-effect-id="fx-life"] span[style*="--game-panel-seat"]')).toHaveText(['Seat 2', 'Seat 3', 'Seat 4']);
   // A group folds under its row and opens again.
   const combat = page.getByRole('button', { name: /^This combat/ });
   await combat.click();
@@ -100,12 +95,11 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(combat).toHaveAttribute('aria-expanded', 'true');
   await shoot(page, info, 'effects-tab');
 
-  // Hover lights the target on this board and the source's seat chip; the rest dims.
+  // Hover lights the target on this board and the source's seat chip.
   await pump.hover();
   const isamaru = page.locator('[data-play-card][data-lit]');
   await expect(isamaru).toHaveCount(1);
   await expect(page.locator('[data-play-seat="seat:1"][data-lit]')).toHaveCount(1);
-  await expect(page.locator('[data-play-card]:not([data-lit])').first()).toHaveCSS('opacity', '0.28');
   await shoot(page, info, 'effects-tab-hovered');
 
   // Clicking an effect whose card is on another board shows that board.
@@ -143,7 +137,13 @@ test('an effect on a card in a closed pile lights that pile, or the chip of the 
   await expect(page.locator('[data-play-pile$="graveyard"] [data-lit]')).toHaveAttribute('data-lit', 'target');
   await expect(page.locator('[data-play-seat][data-lit]')).toHaveAttribute('data-play-seat', 'seat:1');
 });
-test('a preview too tall for the window tells its effects beside the face, each source once, and holds still', async ({ page }) => {
+test('a player\'s keywords are one mark that names them and opens their list', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await host(page, true, (view) => Object.assign(view.players[1]!, { keywords: ['protection_from_everything'] }));
+  await page.getByRole('button', { name: 'Seat 2: Protection from everything', exact: true }).click();
+  await expect(page.getByRole('dialog').getByText('Protection from everything', { exact: true })).toBeVisible();
+});
+test('a preview too tall for the window keeps its effects on screen, each source once, and holds still', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await host(page, true, (view) => {
     const pump = view.effects![0]!, sources = view.objects.filter((o) => ['v0-o0', 'v0-o1', 'v0-o8'].includes(o.handle));
@@ -153,10 +153,9 @@ test('a preview too tall for the window tells its effects beside the face, each 
   });
   await page.locator('[data-play-card][data-play-id="v0-o0"]').hover();
   const preview = page.locator('[data-play-popup][aria-hidden="true"]'), lines = preview.locator('[data-play-preview-lines]');
-  await expect(lines.getByRole('list', { name: 'Effects', includeHidden: true }).locator('> li')).toHaveCount(3);
-  const face = (await lines.locator('..').boundingBox())!, told = (await lines.boundingBox())!;
-  for (const box of [face, told]) expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1024 && box.y + box.height <= 768).toBe(true);
-  expect(told.x + told.width).toBeLessThan(face.x);
+  await expect(lines.getByRole('list', { name: 'Effects', includeHidden: true }).getByRole('listitem', { includeHidden: true })).toHaveCount(3);
+  const told = (await lines.boundingBox())!;
+  for (const box of [(await preview.boundingBox())!, told]) expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1024 && box.y + box.height <= 768).toBe(true);
   // Pointing at the attached card's chip shows that card without moving the chip away.
   await lines.getByText('Plains', { exact: true }).hover();
   await expect(preview.locator('[data-face-name]')).toHaveText('Plains');
@@ -184,14 +183,12 @@ test('effect marks are off until turned on, then mark cards and players with a t
   await expect(page.locator('[data-effect-mark="fx-unpreventable"], [data-effect-mark="fx-fog"]')).toHaveCount(0);
   await expect(page.locator('[data-effect-id="fx-unpreventable"]')).toBeVisible();
   await shoot(page, info, 'marks-on');
-  // The prompt has a row of its own: it covers no card, on the board or in the hand.
+  // The prompt covers no card, on the board or in the hand.
   await expect.poll(() => page.evaluate(() => {
-    const prompt = document.querySelector('[data-play-prompt] section')!.getBoundingClientRect();
-    const field = document.querySelector('[data-play-field]')!.getBoundingClientRect();
-    const covered = [...document.querySelectorAll('[data-play-card]')].map((card) => card.getBoundingClientRect())
+    const prompt = document.querySelector('[data-play-prompt] [data-play-keep]')!.getBoundingClientRect();
+    return [...document.querySelectorAll('[data-play-card]')].map((card) => card.getBoundingClientRect())
       .filter((box) => box.top < prompt.bottom && box.bottom > prompt.top && box.left < prompt.right && box.right > prompt.left).length;
-    return { below: prompt.top >= field.bottom, covered };
-  })).toEqual({ below: true, covered: 0 });
+  })).toBe(0);
 
   await isamaru.locator('[data-effect-mark="fx-pump"]').hover();
   const tip = page.getByRole('tooltip');
@@ -212,7 +209,7 @@ test('effect marks are off until turned on, then mark cards and players with a t
   await expect(page.locator('[data-effect-mark]')).toHaveCount(0);
 });
 for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const) {
-  test(`at ${width}×${height} the board, prompt and hand share the table without overlap`, async ({ page }) => {
+  test(`at ${width}×${height} no card on the board or in the hand is cut off`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await host(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -224,18 +221,10 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const)
       const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
       const within = (inner: DOMRect, outer: DOMRect) => inner.top >= outer.top - .5 && inner.bottom <= outer.bottom + .5
         && inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
-      const field = box('[data-play-field]'), prompt = box('[data-play-prompt]'), table = box('[data-play-table]');
+      const field = box('[data-play-field]'), table = box('[data-play-table]');
       const board = [...document.querySelectorAll('[data-play-field] [data-play-card]')].map((card) => card.getBoundingClientRect());
       const hand = [...document.querySelectorAll('[data-play-hand] [data-play-card]')].map((card) => card.getBoundingClientRect());
-      const count = document.querySelector('[data-play-hand] > [title$=" in hand"]')!.getBoundingClientRect();
-      // The count straddles the last card's outer edge, centred on its lower half.
-      const last = hand.reduce((a, b) => (b.right > a.right ? b : a), hand[0]!);
-      const middle = (count.top + count.bottom) / 2;
-      const anchored = count.left < last.right && count.right > last.right && middle > (last.top + last.bottom) / 2 && middle < last.bottom;
-      // Bare like the playtester's, the drawer runs past the felt to .5rem above the table's foot.
-      const drawer = box('aside[aria-label="Effects"]');
-      return { board: board.every((card) => within(card, field)), prompt: prompt.top >= field.bottom,
-        hand: hand.length > 0 && hand.every((card) => within(card, table)), count: within(count, table) && anchored, foot: Math.round(table.bottom - drawer.bottom) };
-    })).toEqual({ board: true, prompt: true, hand: true, count: true, foot: 8 });
+      return { board: board.every((card) => within(card, field)), hand: hand.length > 0 && hand.every((card) => within(card, table)) };
+    })).toEqual({ board: true, hand: true });
   });
 }

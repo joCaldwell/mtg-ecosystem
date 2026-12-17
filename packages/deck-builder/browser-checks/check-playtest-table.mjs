@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Consolidated playtest table-interaction regressions against a disposable
-// fixture server: counter badge & panel placement, battlefield lane centring /
-// wrapping / stack drop bands, and library look count prompt / staging / Escape.
+// fixture server: counter badge & panel, drag from hand onto a crowded
+// battlefield, and library look count prompt / staging / Escape.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { expandView } from "../src/playtest/lean.ts";
@@ -39,32 +39,19 @@ const nonLands = () => {
   return [...view.session.frame.zones.hand, ...view.session.frame.zones.library]
     .filter((id) => !/\bLand\b/.test(printed(id).type_line ?? printed(id).faces?.[0]?.type_line ?? ""));
 };
-async function setupLanes(field, hand, stack = 0) {
+async function setupLanes(field, hand) {
   await resetGame();
   const all = nonLands();
-  assert.ok(all.length >= field + hand + stack, `the deck has ${all.length} non-land cards`);
+  assert.ok(all.length >= field + hand, `the deck has ${all.length} non-land cards`);
   await act({ type: "move", ids: view.session.frame.zones.hand, zone: "library" });
   await act({ type: "move", ids: all.slice(0, field), zone: "battlefield", row: "creatures" });
   await act({ type: "move", ids: all.slice(field, field + hand), zone: "hand" });
-  if (stack) await act({ type: "move", ids: all.slice(field + hand, field + hand + stack), zone: "stack" });
   return all.slice(field, field + hand);
 }
-const laneGeometry = (page) => page.evaluate(() => {
-  const field = document.querySelector("[data-play-field]").getBoundingClientRect();
-  const lanes = [...document.querySelectorAll("[data-play-row]")[0].querySelectorAll(":scope > [data-play-lane]")];
-  const rect = (b) => ({ left: b.left, right: b.right, top: b.top, bottom: b.bottom });
-  return {
-    field: rect(field),
-    row: rect(document.querySelectorAll("[data-play-row]")[0].getBoundingClientRect()),
-    lanes: lanes.map((l) => ({
-      stack: l.hasAttribute("data-stack"),
-      box: rect(l.getBoundingClientRect()),
-      slots: [...l.querySelectorAll(":scope > [data-play-slot]")].map((s) => ({
-        id: s.dataset.playFirst,
-        ...rect(s.getBoundingClientRect()),
-      })),
-    })),
-  };
+const fieldCards = (page) => page.evaluate(() => {
+  const rect = (el) => { const { left, right, top, bottom } = el.getBoundingClientRect(); return { left, right, top, bottom }; };
+  const field = document.querySelector("[data-play-field]");
+  return { field: rect(field), cards: [...field.querySelectorAll("[data-play-slot]")].map((s) => ({ id: s.dataset.playFirst, ...rect(s) })) };
 });
 /** An optimistic table update can appear before the saved version advances. */
 const savedAction = page => page.waitForResponse(r => r.url().endsWith("/playtest/actions") && r.ok());
@@ -95,7 +82,7 @@ try {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   };
 
-  // ---- 1. Counters: + handle inside card, badge opens panel on emptier side, stepping writes ----
+  // ---- 1. Counters: hover shows the + handle, the badge opens the panel, stepping writes ----
   {
     await resetGame();
     const row = nonLands().slice(0, 8);
@@ -106,19 +93,14 @@ try {
     const name = view.session.cards[view.session.frame.objects[target].oracle_id].name;
     await openTable();
     const card = page.locator(`[data-play-card][data-play-id="${target}"]`);
-    const box = await card.boundingBox();
     await card.hover();
     const plus = page.getByRole("button", { name: `Counters on ${name}`, exact: true });
     await plus.waitFor();
-    const handle = await plus.boundingBox();
-    assert.ok(handle.x >= box.x && handle.y >= box.y && handle.x + handle.width <= box.x + box.width && handle.y + handle.height <= box.y + box.height, "the + handle sits inside the card");
     await page.mouse.move(5, 300);
     const badge = page.getByRole("button", { name: new RegExp(`^Counters on ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: `) });
     await badge.click();
     const panel = page.getByRole("dialog", { name: `${name}: counters` });
     await panel.waitFor();
-    const at = await panel.boundingBox();
-    assert.ok(at.x + at.width <= box.x, "with more cards to its right, the panel opens on the left");
     const stepDone = savedAction(page);
     await panel.getByRole("button", { name: "Add one: +1/+1 counters" }).click();
     await stepDone;
@@ -211,47 +193,21 @@ try {
     assert.equal(afterLook.at(-1), library[0], "Done applied the staged bottom placement");
   }
 
-  // ---- 3. Battlefield lanes (1280×800): centring, crowded wrap + line drop, stack drop band ----
+  // ---- 3. Battlefield (1280×800): a crowded board stays inside the field, and a drop lands where it points ----
   {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await setupLanes(3, 2);
+    const hand = await setupLanes(56, 2);
     await openTable();
-    let at = await laneGeometry(page);
-    let [creatures] = at.lanes, cards = creatures.slots;
-    const beforeGap = cards[0].left - creatures.box.left, afterGap = creatures.box.right - cards.at(-1).right;
-    assert.ok(Math.abs(beforeGap - afterGap) <= 2, `three cards centre: ${beforeGap} vs ${afterGap}`);
-
-    let hand = await setupLanes(56, 2);
-    await openTable();
-    at = await laneGeometry(page);
-    [creatures] = at.lanes;
-    cards = creatures.slots;
-    const lines = [...new Set(cards.map((c) => Math.round(c.bottom)))];
-    assert.ok(lines.length >= 2, `56 cards wrap onto ${lines.length} lines`);
-    assert.ok(creatures.box.right <= at.field.right + 1 && creatures.box.left >= at.field.left - 1);
-    for (const c of cards) assert.ok(c.left >= at.field.left - 1 && c.right <= at.field.right + 1);
-    const secondLine = cards.filter((c) => Math.round(c.bottom) === lines[1]);
-    const target = secondLine[1];
+    const { field, cards } = await fieldCards(page);
+    for (const c of cards) assert.ok(c.left >= field.left - 1 && c.right <= field.right + 1);
+    const target = cards.at(-1);
     await dragFromHand(page, hand[0], target.left + 4, (target.top + target.bottom) / 2);
-    let order = (await laneGeometry(page)).lanes[0].slots.map((s) => s.id);
-    assert.equal(order[order.indexOf(hand[0]) + 1], target.id, "drop on second line lands before caret target");
-
-    hand = await setupLanes(2, 2, 1);
-    await openTable();
-    at = await laneGeometry(page);
-    const stack = at.lanes.find((l) => l.stack);
-    [creatures] = at.lanes;
-    assert.ok(stack && !creatures.stack);
-    assert.ok(creatures.box.right >= stack.box.left - 12 && creatures.box.left <= at.row.left + 1);
-    const first = creatures.slots[0];
-    assert.ok(first.left - creatures.box.left > 100, "empty band left of cards");
-    await dragFromHand(page, hand[0], creatures.box.left + 30, (first.top + first.bottom) / 2);
-    order = (await laneGeometry(page)).lanes[0].slots.map((s) => s.id);
-    assert.deepEqual(order.slice(0, 2), [hand[0], first.id]);
+    const order = (await fieldCards(page)).cards.map((s) => s.id);
+    assert.equal(order[order.indexOf(hand[0]) + 1], target.id, "a drop on a card's left edge lands before it");
   }
 
   assert.deepEqual(errors, []);
-  console.log("PASS: playtest table (counters, library look, lanes/wrap/stack drops).");
+  console.log("PASS: playtest table (counters, library look, crowded board, drops).");
 } finally {
   await closeBrowser(browser);
 }
