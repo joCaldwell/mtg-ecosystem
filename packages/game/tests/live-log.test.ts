@@ -314,6 +314,9 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   assert.deepEqual(lines(paused), ['Seat 2: Lost 2 life (38)']);
   assert.deepEqual(lines(observeLog(paused, 'match', [{ ...c!, events: [by('resolution'), ...bears.map(died), done] }])),
     ['You: [Zap] resolved · 3 creatures died', '  Seat 2 lost 2 life (38)', "  Seat 2's [Bear] ×2 died", '  [Elf] died']);
+  // A sacrifice it makes (Living Death) reads as one, apart from the creatures that died beside it.
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...c!, events: [begun, by('resolution'), ...bears.slice(0, 2).map(died), { ...died(bears[2]!), sacrificed: true }, done] }])).slice(0, 3),
+    ['You: [Zap] resolved · 2 creatures died, sacrificed Elf', "  Seat 2's [Bear] ×2 died", '  Sacrificed [Elf]']);
   const [d, e, f] = steps(view(zap), view(zap), view({ objects: left, players: [seat(0, { graveyard: ['g'] } as Partial<Player>), seat(1)] }));
   const last = { ...f!, events: [by('resolution'), ended('k', { successor: 'g' })] };
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, last])), ['You: [Zap] resolved · no visible change']);
@@ -335,7 +338,7 @@ test('a cost reads under its cast and a death under the damage it follows, even 
   const died = (o: VisibleObject): Event => ({ kind: 'moved', from: field, to: yard(o.owner), previous: o.handle, successor: `x${o.handle}` });
   const gone = (o: VisibleObject) => card(`x${o.handle}`, o.oracle_id!, yard(o.owner), o.owner);
   const [held, cast, done] = steps(view({ objects: at(hand(), [elf, bear, alpha]) }), view({ objects: at(stack, [gone(elf), bear, alpha]), stack: [spell('s', 0, { handle: 'k' })] }), view({ objects: [card('g', 'bolt', yard()), ...[elf, bear, alpha].map(gone)] }));
-  const paid: Event[] = [{ kind: 'pushed', handle: 'k', controller: 0, spell: 's' }, by('cost'), died(elf)];
+  const paid: Event[] = [{ kind: 'pushed', handle: 'k', controller: 0, spell: 's' }, by('cost'), { ...died(elf), sacrificed: true } as Event];
   const burned: Event[] = [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), { kind: 'damage_dealt', source: 's', oracle_id: 'bolt', controller: 0, recipient: { entity: 'object', object: 'b' }, amount: '3', combat: false },
     ended('k', { successor: 'g' }), by('state_based'), died(bear), by('turn'), { kind: 'phased_out', objects: [] }, by('state_based'), died(alpha)];
   const expected = ['You: Cast [Zap] · sacrificed Elf', '  Sacrificed [Elf]', 'You: [Zap] resolved · Bear died', "  Dealt 3 damage to [Bear]", "  Seat 2's [Bear] died", 'You: [Alpha] died'];

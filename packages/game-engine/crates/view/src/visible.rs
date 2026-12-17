@@ -2083,7 +2083,8 @@ pub struct VisiblePile {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleBatchCause {
     /// CR 608.2: an instruction or the completion of the resolving `stack`
-    /// object, costs paid as it resolves included.
+    /// object, costs paid as it resolves included, mana abilities used to
+    /// pay them too (CR 605.3a).
     Resolution { stack: StackHandle },
     /// CR 601.2h, 602.2b: a cost of the spell or ability `stack`.
     Cost { stack: StackHandle },
@@ -2093,8 +2094,9 @@ pub enum VisibleBatchCause {
     StateBased,
     /// CR 502, 504.1, 505.4, 514: a turn-based action or the turn moving on.
     Turn,
-    /// No cause given; never "caused by what came before". Land plays, mana
-    /// abilities and casting reversals read so.
+    /// No cause given; never "caused by what came before". Land plays,
+    /// casting reversals and mana abilities read so, unless they pay for a
+    /// resolving object's cost (then `resolution`).
     Other,
 }
 
@@ -2164,6 +2166,10 @@ pub enum VisibleTableEvent {
         successor: Option<ObjectHandle>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         oracle_id: Option<String>,
+        /// CR 701.21a: the permanent was sacrificed, also when a
+        /// replacement sent it somewhere other than its owner's graveyard.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sacrificed: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replaced: Option<VisibleMoveReplacement>,
     },

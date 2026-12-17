@@ -526,15 +526,16 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const milled = new Set(events.flatMap((e) => (e.kind === 'keyword_action' && e.action.keyword === 'mill' ? e.objects : [])));
   /** A line its card leads ("Bears died"). */
   const leads = (player: number, what: Did['what'], card: Card, ...said: LogPart[]) => lines.add(player, [cardPart(card), ...said], { did: { what, cards: [card], words: said } });
-  // A permanent that paid a cost by going to the graveyard was sacrificed (CR 701.21a).
-  const buried = (from: VisibleObject, o: VisibleObject, why: LogPart[]) => (lines.under(lines.at)?.startsWith('c:') && !why.length ? lines.group(from.controller, 'Sacrificed', o, { what: 'sacrificed' })
+  // CR 701.21a: core marks the move that left the battlefield, found by its battlefield handle even for a token
+  // that ceased to exist. A replaced move keeps its own words.
+  const buried = (from: VisibleObject, o: VisibleObject, why: LogPart[], sacrificed = !!movedFrom.get(from.handle)?.sacrificed) => (sacrificed && !why.length ? lines.group(from.controller, 'Sacrificed', o, { what: 'sacrificed' })
     : isType(from, 'creature') && !why.length ? leads(from.controller, 'died', o, ' died') : leads(from.controller, 'graveyard', o, ' went to the graveyard', ...why));
   // A spell that resolved and whose permanent was gone again by this view: its own line is above, this is its end.
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'moved' || e.from.zone !== 'battlefield' || e.to.zone !== 'graveyard' || !events.some((d) => d.kind === 'departed' && d.successor && d.successor === e.previous)) continue;
     const object = ended(events, e.successor, now);
     lines.at = i;
-    if (object) buried(object, object, instead(e.replaced ?? undefined, [view, before]));
+    if (object) buried(object, object, instead(e.replaced ?? undefined, [view, before]), !!e.sacrificed);
   }
   for (const [o, exiled] of through) {
     const prior = source.get(o);

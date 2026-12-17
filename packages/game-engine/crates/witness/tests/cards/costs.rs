@@ -337,15 +337,15 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
         exec(g, "settle");
     });
     check(&g, "zone 2=G0; zone 3=G1");
-    // CR 601.2h, 608.2: every seat reads the sacrifice as the spell's cost and
-    // the destruction as its resolution.
+    // CR 601.2h, 608.2, 701.21a: every seat reads the sacrifice as the spell's
+    // cost, marked as one, and the destruction, unmarked, as its resolution.
     for (seat, old) in events.iter().zip(&old) {
         use {VisibleBatchCause::*, VisibleTableEvent::*};
         assert!(
             matches!(&seat[..], [
-                Batch { cause: Cost { stack: paid } }, Moved { previous: Some(bears), .. },
+                Batch { cause: Cost { stack: paid } }, Moved { previous: Some(bears), sacrificed: true, .. },
                 Resolving { handle, .. },
-                Batch { cause: Resolution { stack } }, Moved { previous: Some(dreadmaw), .. },
+                Batch { cause: Resolution { stack } }, Moved { previous: Some(dreadmaw), sacrificed: false, .. },
                 Departed { .. },
             ] if [paid, stack] == [handle; 2] && [bears, dreadmaw] == old.each_ref()),
             "{seat:?}"
