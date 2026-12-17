@@ -5,6 +5,22 @@ import { artOf, decisionImage, type PrintedSource } from '../../presentation/liv
 
 /** The order's one row: the first card resolves first. */
 const ORDER_ROW: LibraryRow = { id: 'order', label: 'Order', short: 'Resolves', key: 'o', ordered: true, first: 'Resolves first' };
+/** Triggers in a row that read the same stand as one pile from this many. */
+const PILE = 3;
+const unnumbered = ({ label, ordinal }: TableOption) => (ordinal ? label.replace(` · ${ordinal}`, '') : label);
+/** The shown order with each pile core listed in a row kept as one entry
+ * while it stays together, unless it was split. */
+function pilesOf(shown: readonly number[], options: readonly TableOption[], split: ReadonlySet<number>): readonly (readonly number[])[] {
+  const runs: number[][] = [], said = (o: TableOption) => JSON.stringify([o.object, o.oracle, unnumbered(o), o.detail]);
+  options.forEach((option, i) => { if (i && said(options[i - 1]!) === said(option)) runs.at(-1)!.push(option.index); else runs.push([option.index]); });
+  const piles = new Map(runs.filter((run) => run.length >= PILE && !split.has(run[0]!)).map((run) => [run[0]!, run]));
+  const out: (readonly number[])[] = [];
+  for (let i = 0; i < shown.length; i += out.at(-1)!.length) {
+    const pile = piles.get(shown[i]!);
+    out.push(pile?.every((index, j) => shown[i + j] === index) ? pile : [shown[i]!]);
+  }
+  return out;
+}
 
 /** A decision about the stack as the live table shows it. */
 export interface StackDecision {
@@ -55,6 +71,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   readonly onTake: (options: readonly TableOption[]) => void;
 }): StackDecision {
   const [triggerOrder, setTriggerOrder] = useState<{ readonly identity: string; readonly order: readonly number[] } | null>(null);
+  const [split, setSplit] = useState<{ readonly identity: string; readonly piles: ReadonlySet<number> } | null>(null);
   const [away, setAway] = useState<string | null>(null);
   const shown = ordering ? triggerOrder?.identity === identity ? triggerOrder.order : ordering.options.map((option) => option.index) : null;
   const orderCards = ordering && shown ? shown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
@@ -66,6 +83,13 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const order: PlayStackOrder | null = orderCards && {
     cards: orderCards,
     onChange: (ids) => setTriggerOrder({ identity, order: ids.map((id) => Number(id.slice('order:'.length))) }),
+  };
+  // On the stage a mass return's many alike triggers are one pile, moved together.
+  const apart = split?.identity === identity ? split.piles : new Set<number>();
+  const piles = new Map(ordering && shown ? pilesOf(shown, ordering.options, apart).map((pile) => [`order:${pile[0]}`, pile]) : []);
+  const stageCard = (id: string): PlayCard => {
+    const card = orderCards!.find((c) => c.id === id)!, pile = piles.get(id);
+    return pile && pile.length > 1 ? { ...card, face: { ...card.face, name: unnumbered(ordering!.options.find((option) => option.index === pile[0])!) } } : card;
   };
   // Every candidate a stack object, or a replacement's source on the table;
   // open until a single pick is made.
@@ -101,9 +125,10 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const hidden = away === identity;
   const onToggle = () => setAway(hidden ? null : identity);
   const content = order
-    ? <CenterStage key={identity} title={title} source={source} stacked busy={!current} card={(id) => orderCards!.find((card) => card.id === id)!}
-      rows={[ORDER_ROW]} placement={{ [ORDER_ROW.id]: order.cards.map((card) => card.id) }}
-      onChange={(placement) => order.onChange(placement[ORDER_ROW.id] ?? [])} />
+    ? <CenterStage key={identity} title={title} source={source} stacked busy={!current} card={stageCard}
+      rows={[ORDER_ROW]} placement={{ [ORDER_ROW.id]: [...piles.keys()] }}
+      copies={(id) => piles.get(id)?.length ?? 1} onSplit={(id) => setSplit({ identity, piles: new Set([...apart, piles.get(id)![0]!]) })}
+      onChange={(placement) => setTriggerOrder({ identity, order: (placement[ORDER_ROW.id] ?? []).flatMap((id) => piles.get(id) ?? []) })} />
     : <CenterStage key={identity} title={title} source={source} stacked busy={!current} card={(id) => choices.get(id)!.card}
       choose={{ ids, max: choosing!.single ? 1 : ids.length, chosen,
         onChoose: (next) => { const id = [...next, ...chosen].find((x) => next.includes(x) !== chosen.includes(x)); if (id) onTake(choices.get(id)!.options); } }} />;

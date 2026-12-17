@@ -80,6 +80,11 @@ interface Draft {
   /** It spans several causes, so it nests under none. */
   flat?: boolean;
 }
+/** Parts with neighbouring text joined, so a line of few words has few parts. */
+const joined = (parts: readonly LogPart[]): LogPart[] => parts.reduce((said: LogPart[], part) => {
+  const last = said.at(-1);
+  return typeof part === 'string' && typeof last === 'string' ? [...said.slice(0, -1), last + part] : [...said, part];
+}, []);
 class Lines {
   readonly drafts: Draft[] = [];
   readonly #groups = new Map<string, Draft>();
@@ -155,7 +160,7 @@ class Lines {
     return {
       parts: group.subject ? [...list(group.objects), n === 1 ? group.verb : group.verb.replace(/^ was /, ' were '), ...group.after]
         : n === 1 || alike ? [`${group.verb} `, ...list(group.objects), ...group.after]
-        : [`${group.verb} ${n}${group.after.join('')}: `, ...list(group.objects, group.rest)],
+        : [...joined([`${group.verb} ${n}`, ...group.after, ': ']), ...list(group.objects, group.rest)],
       extra: { ...(group.drawn ? { counts: { drawn: n } } : {}), ...(group.subject ? {} : { adds: true as const }),
         ...(group.what ? { did: { what: group.what, cards: group.objects, n, ...(group.subject ? { words: [group.verb, ...group.after] } : {}) } } : {}) },
     };
@@ -177,9 +182,11 @@ class Lines {
     // player's first, so a reward reads after what earned it.
     const within = (i: number) => this.under(this.drafts[i]!.at);
     const unordered = (i: number) => this.#unordered.has(this.drafts[i]!.at ?? -1);
+    // A grouped line's count is no part of what it says.
+    const says = ([entry, i]: readonly [LogEntry, number, number]) => { const { group } = this.drafts[i]!; return group ? shape([group.verb, ...group.after]) : shape(entry.parts); };
     for (let i = 0, j = 1; i < sorted.length; i = j, j = i + 1) {
       const [first, f] = sorted[i]!, end = within(f), hidden = unordered(f);
-      while (end !== null && j < sorted.length && within(sorted[j]![1]) === end && unordered(sorted[j]![1]) === hidden && sorted[j]![0].turn === first.turn && shape(sorted[j]![0].parts) === shape(first.parts)) j++;
+      while (end !== null && j < sorted.length && within(sorted[j]![1]) === end && unordered(sorted[j]![1]) === hidden && sorted[j]![0].turn === first.turn && says(sorted[j]!) === says(sorted[i]!)) j++;
       if (j - i < 2) continue;
       const run = sorted.slice(i, j), players = run.map(([e]) => e.player);
       const place = !hidden ? (player: number) => players.indexOf(player) : first.turn === this.now ? this.#apnap : this.#apnapEarlier;
@@ -364,6 +371,16 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     const o = arrived.find((a) => a.handle === e.successor), prior = was.get(e.previous);
     if (o && prior && !source.has(o) && free.delete(prior)) source.set(o, prior);
   }
+  // A card exiled and put back within this view: the move that exiled it reads too.
+  const through = new Map<VisibleObject, { readonly at: number; readonly from: ZoneName }>();
+  for (const o of arrived) {
+    const back = events.find((e): e is Moved => e.kind === 'moved' && e.successor === o.handle && e.from.zone === 'exile');
+    const at = back?.previous ? events.findIndex((e) => e.kind === 'moved' && e.to.zone === 'exile' && e.successor === back.previous) : -1, out = events[at];
+    if (o.zone.zone !== 'battlefield' || out?.kind !== 'moved') continue;
+    through.set(o, { at, from: out.from.zone });
+    const prior = out.previous ? was.get(out.previous) : undefined;
+    if (prior && !source.has(o) && free.delete(prior)) source.set(o, prior);
+  }
   const copy = (o: VisibleObject, v: View) => o.zone.zone === 'stack' && !!spellEntry(v, o.handle)?.copy;
   // Without a shared handle, the arrival with the fewest possible sources
   // pairs first, so a land drop beside an identical land dying keeps both.
@@ -530,7 +547,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
     const why = instead(hop(m), [view, before]);
     // Every move to a hand reads one way, a token's (gone at once, CR 704.5d) too.
-    const returned = (card: Card): [LogPart[], Draft['extra']] => [['Returned ', cardPart(card), ` to hand${source !== 'battlefield' ? words : ''}`, ...why], { did: { what: 'returned', cards: [card] } }];
+    const returned = (card: Card) => lines.group((to ?? from!).owner, 'Returned', card, { after: [` to hand${source !== 'battlefield' ? words : ''}`, ...why], what: 'returned' });
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && reported.has(from.handle)) continue;
     if (!to) {
@@ -542,7 +559,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!) || (source !== 'battlefield' && from!.token)) continue;
       if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', from!, { after: why, subject: true, what: 'exiled' });
       else if (where === 'graveyard' && source === 'battlefield') buried(from!, from!, why);
-      else if (where === 'hand') lines.add(from!.owner, ...returned(left));
+      else if (where === 'hand') returned(left);
       else if (where === 'library') leads(from!.owner, 'library', left, ' was put into the library', ...why);
       else leads(source === 'battlefield' ? from!.controller : from!.owner, 'left', from!, ` left ${ZONE_WORDS[source!]}`, ...why);
       continue;
@@ -563,7 +580,17 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         else if (source && landDrop(to) && (source === 'hand' || elsewhere-- > 0)) {
           lines.add(to.controller, ['Played ', { object: to }, ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to }, lines.now);
         }
-        else lines.add(to.controller, ['Put ', { object: to }, ` onto the battlefield${words}`, ...why], { did: { what: 'battlefield', cards: [to] } });
+        else {
+          const exiled = through.get(to), back = lines.at;
+          if (exiled) {
+            lines.at = exiled.at;
+            lines.group(from?.zone.zone === 'battlefield' ? from.controller : to.owner, ` was exiled${exiled.from === 'battlefield' ? '' : ` from ${ZONE_WORDS[exiled.from]}`}`, to, { subject: true, what: 'exiled' });
+            lines.at = back;
+          }
+          // Cards one player gets from several players' graveyards read by whose each left.
+          const whose: LogPart[] = !exiled && source === 'graveyard' && to.owner !== to.controller ? [' onto the battlefield from ', { word: seatOwns(view, to.owner), player: to.owner }, ' graveyard'] : [` onto the battlefield${exiled ? ' from exile' : words}`];
+          lines.group(to.controller, 'Put', to, { after: [...whose, ...why], what: 'battlefield' });
+        }
         break;
       case 'graveyard':
         if (source === 'battlefield') buried(from!, to, why);
@@ -581,13 +608,19 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         break;
       case 'hand':
         // A card that arrives from nowhere in your hand was drawn (above).
-        if (from) lines.add(to.owner, ...returned(to));
+        if (from) returned(to);
         break;
       case 'command':
         leads(to.owner, 'command', to, ' went to the command zone', ...why);
         break;
       case 'library': break;
     }
+  }
+  // Core sends no event as a permanent changes sides (CR 110.2): the two views say who took it from whom.
+  lines.at = undefined;
+  for (const o of now.values()) {
+    const prior = was.get(o.handle);
+    if (prior?.zone.zone === 'battlefield' && o.zone.zone === 'battlefield' && prior.controller !== o.controller) lines.group(o.controller, 'Gained control of', o, { after: [` from ${seatWords(view, prior.controller)}`], what: 'control' });
   }
   for (const token of tokens) {
     lines.at = eventAt(events, (e) => e.kind === 'token_created' && e.object === token.handle);

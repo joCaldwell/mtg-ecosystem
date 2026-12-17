@@ -271,6 +271,18 @@ test('a move the host names reads where it went, even a token\'s that ceased to 
   assert.deepEqual(lines(log), ['You: [Bear] was exiled instead of going to the graveyard (finality counter)',
     'You: [Alpha] was exiled instead of going to the graveyard ([Relic])', 'You: [Bravo] was exiled', 'You: Returned [Gem] to hand']);
 });
+test('cards put onto the battlefield read by whose graveyard each left, and after their exile when they went through it; a new controller reads by whom it came from', () => {
+  const back = ['bear', 'elf', 'bear'].map((oracle, i) => ({ oracle, i, owner: i ? 1 : 0 })), exile: Zone = { zone: 'exile' };
+  const a = view({ objects: [...back.map(({ oracle, i, owner }) => card(`g${i}`, oracle, yard(owner), owner)), card('r1', 'relic', field, 1), card('r2', 'relic', field, 1)] });
+  const b = view({ objects: [...back.map(({ oracle, i, owner }) => card(`b${i}`, oracle, field, owner, { controller: 0 })), card('r1', 'relic', field, 1, { controller: 0 }), card('r2', 'relic', field, 1, { controller: 0 })] });
+  const [first, second] = steps(a, b), taken = 'You: Gained control of [Relic] ×2 from Seat 2';
+  const moved = (from: Zone, to: Zone, previous: string, successor: string) => ({ kind: 'moved' as const, from, to, previous, successor });
+  const told = (events: Event[]) => lines(observeLog(null, 'match', [first!, { ...second!, events }]));
+  assert.deepEqual(told(back.map(({ i, owner }) => moved(yard(owner), field, `g${i}`, `b${i}`))),
+    ['You: Put [Bear] onto the battlefield from the graveyard', "You: Put 2 onto the battlefield from Seat 2's graveyard: [Elf], [Bear]", taken]);
+  assert.deepEqual(told([...back.map(({ i, owner }) => moved(yard(owner), exile, `g${i}`, `e${i}`)), ...back.map(({ i }) => moved(exile, field, `e${i}`, `b${i}`))]),
+    ['You: [Bear] was exiled from the graveyard', 'Seat 2: [Elf], [Bear] were exiled from the graveyard', 'You: Put 3 onto the battlefield from exile: [Bear], [Elf], [Bear]', taken]);
+});
 test('each resolution reads after its own lines, as core sends them, paused or not, even of like cards paired by guess', () => {
   const exile: Zone = { zone: 'exile' };
   const a = view({ objects: [card('b1', 'bear', field), card('b2', 'bear', field), card('s1', 'bolt', stack), card('s2', 'bolt', stack)],

@@ -14,6 +14,8 @@ export interface TableOption {
   readonly action?: string;
   /** The full option text, as the decision context words it. */
   readonly label: string;
+  /** The number in `label` that tells it from options core words the same. */
+  readonly ordinal?: number;
   readonly handle: string | null;
   readonly detail: string;
   readonly object: string | null;
@@ -100,7 +102,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     return { index, slot: i, verb: verb && label?.ordinal ? `${verb} · ${label.ordinal}` : verb ?? option.label, label: option.label,
       ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
-      object: option.object ?? null, oracle: option.oracle ?? null,
+      object: option.object ?? null, oracle: option.oracle ?? null, ...(label?.ordinal ? { ordinal: label.ordinal } : {}),
       ...(oneHit ? { hit: { effect: label!.hit!.effect, source: label!.hit!.effect_source.current ?? null, line: label!.hit!.label ?? null } } : {}),
       ...(option.color ? { color: option.color } : {}) };
   }));
