@@ -1,6 +1,6 @@
 //! Cast & cast-or-copy trigger predicates: announced-X MV + forged history, historic union,
 //! Opus mana-spent shapes, Magecraft copies, and cast-from-zone.
-//! CR 202.3e, 601.2a/h/i, 603.2c/3b, 608.2c/h, 700.6, 702.34a, 702.40a, 707.10.
+//! CR 113.6k, 113.7a, 202.3e, 601.2a/h/i, 603.2c/3b/3d, 608.2c/h, 700.6, 702.34a, 702.40a, 707.10.
 use super::*;
 use mtg_core::HistoryId;
 use mtg_witness::{check, exec, record, run_cases, setup};
@@ -31,6 +31,12 @@ const DEEKAH: &str = record!("6b071146-2f83-4fda-a55a-46fcb74e6f28");
 const BANNER: &str = record!("8cf38025-5821-45a0-9483-266353b7e82d");
 const GWENNA: &str = record!("7d95e72a-461e-4993-a190-847466a4b17c");
 const DUNGROVE: &str = record!("32083c9f-04c6-4b6f-9e24-cc8f3cae3e3e");
+const ARTISAN: &str = record!("19409704-09c4-4a4b-a5a7-f95120b425db");
+const CHRYSALIS: &str = record!("d27bebc9-348d-4b8e-816a-a4da66fb5618");
+const BYGONE: &str = record!("494dc919-e429-491b-b19b-5037499e2dd6");
+const SNUB: &str = record!("b284913e-3530-4a7e-8c75-efb18788dad0");
+const VANGUARD: &str = record!("3da6d24b-ecbd-4a41-a37e-84a19b243414");
+const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 
 fn step_while(g: &mut Game, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
     for _ in 0..64 {
@@ -151,6 +157,58 @@ fn cast_spell_predicates() {
         });
         exec(&mut g, &format!("chk triggers={n}; recover"));
     }
+}
+
+#[test]
+fn self_cast_triggers() {
+    run_cases(&[
+        (
+            "a countered Artisan's trigger still returns its target",
+            &[ARTISAN, COUNTERSPELL],
+            "0H Artisan of Kozilek; 0G Grizzly Bears; 1H Counterspell; 0B Island*9; 1B Island*2",
+            "cast 0; pay 3..=11; choice; recover; t 1; pass; cast 2; t s0; pay 12,13; pass 4; \
+             req; chk zone 0=G0; chk triggers=1; recover; choice; opt y; settle",
+            "zone 1=B",
+        ),
+        (
+            "with no creature card in the graveyard nobody chooses",
+            &[ARTISAN],
+            "0H Artisan of Kozilek; 0G Island; 0B Island*9",
+            "cast 0; pay 2..=10; req; chk reason=0:Priority; chk triggers=0; settle",
+            "zone 0=B",
+        ),
+        (
+            "Chrysalis makes its Spawn before it resolves",
+            &[CHRYSALIS],
+            "0H Writhing Chrysalis; 0B Mountain*2; 0B Forest*2",
+            "cast 0; pay 1..=4; pass 4; req; chk zone 0=S",
+            "tok 0=2",
+        ),
+        (
+            "ten permanent cards copy Bygone Marvels twice, and the seven left copy nothing",
+            &[BYGONE],
+            "0H Bygone Marvels*2; 0G Forest*10; 0B Forest*4",
+            "cast 0; t 2; pay 12,13; choice; recover; t 3; choice; t 4; settle; chk gy 0=7; \
+             cast 1; t 5; pay 14,15; req; chk triggers=0; settle",
+            "zone 0=E; zone 2=H0; zone 3=H0; zone 4=H0; hand 0=4",
+        ),
+        (
+            "Social Snub reads its creature only as it is cast",
+            &[SNUB],
+            "0H Social Snub*2; 0B Grizzly Bears; 1H Lightning Bolt; 0B Plains*4; 0B Swamp*2; 1B Mountain",
+            "cast 0; pay 4,5,8; pass; cast 3; t 2; pay 10; pass 4; req; chk zone 2=G0; choice; \
+             opt y; settle; chk life 0=42; cast 1; pay 6,7,9; req; chk triggers=0; settle",
+            "life 0=43; life 1=37",
+        ),
+        (
+            "Titans' Vanguard triggers once as cast and once as it attacks",
+            &[VANGUARD, ORNITHOPTER],
+            "any; 0H Titans' Vanguard; 0B Ornithopter; 0B Mountain*3; 0B Forest*2; libs Island*9",
+            "cast 0; pay 2..=6; pass 4; req; chk zone 0=S; chk ctr 1:+1=1; settle; \
+             chk ctr 0:+1=0; to_turn 0; atk 0->1; settle",
+            "ctr 0:+1=1; ctr 1:+1=2",
+        ),
+    ]);
 }
 
 #[test]

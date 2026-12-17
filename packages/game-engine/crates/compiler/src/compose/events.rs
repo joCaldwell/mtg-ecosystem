@@ -1518,6 +1518,35 @@ fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern 
     }
 }
 
+/// CR 113.6, 113.6k: the zones the alternatives of `trigger` function from,
+/// in printed order. "When you cast this spell and whenever this creature
+/// attacks" functions on the stack for the first event and on the battlefield
+/// for the second, so it lowers to one ability per zone ([`in_zone`]).
+pub(super) fn zones(card: &Card<'_>, trigger: &ast::Trigger) -> Vec<FunctioningZone> {
+    let mut zones = vec![];
+    // An event no row reads rejects where the ability lowers it.
+    if let Ok((pattern, _)) = pattern(card, trigger) {
+        for zone in pattern
+            .alternatives()
+            .filter_map(EventPattern::functioning_zone)
+        {
+            if !zones.contains(&zone) {
+                zones.push(zone);
+            }
+        }
+    }
+    zones
+}
+
+/// The alternatives of `pattern` that function from `zone` ([`zones`]).
+pub(super) fn in_zone(pattern: &EventPattern, zone: FunctioningZone) -> Option<EventPattern> {
+    pattern
+        .alternatives()
+        .filter(|event| event.functioning_zone() == Some(zone))
+        .cloned()
+        .reduce(event_alternative)
+}
+
 /// CR 700.4, 603.10a: a filtered creature death a typed row admits: a
 /// creature you control, optionally another, nontoken or non-Spirit one.
 fn creature_death(what: &Subject<'_>) -> Option<(Pred, bool)> {
@@ -1823,7 +1852,7 @@ fn gate_reject(detail: &str) -> Failure {
 /// - `look_back`: a death, sacrifice or other leaves-the-battlefield event,
 ///   alone or in a "one or more" group, whose gate would be read before the
 ///   event (CR 603.10a);
-/// - `cast`: a cast event (CR 601.2i);
+/// - `cast`: the cast of a spell other than this one (CR 601.2i);
 /// - `designation`, `source_state` and `predicate`: a player designation
 ///   such as the monarch (CR 726), the source's own status, counters or
 ///   zone, or any other condition the reader can't read at this event.
@@ -1855,7 +1884,7 @@ fn gated(
     if pattern.looks_back() {
         return Err(gate_reject("look_back"));
     }
-    if pattern.observes_cast() {
+    if pattern.observes_cast() && !pattern.casts_source() {
         return Err(gate_reject("cast"));
     }
     let source = |what: &ast::ObjectRef| {

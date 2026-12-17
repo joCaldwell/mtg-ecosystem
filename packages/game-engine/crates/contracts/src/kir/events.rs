@@ -816,12 +816,13 @@ impl EventPattern {
 
     /// CR 603.2, 603.10: a printed "while" is read in the state immediately
     /// after its event. A look-back event ([`Self::looks_back`], CR 603.10a)
-    /// would read it before the event, a cast event as the spell becomes
-    /// cast (CR 601.2i), and a copy event as the copy is put on the stack
-    /// (CR 707.10); none has a gate reader.
+    /// would read it before the event, and a copy event as the copy is put
+    /// on the stack (CR 707.10); neither has a gate reader. A spell's own
+    /// cast reads it as that spell becomes cast (CR 601.2i); another spell's
+    /// cast has no gate reader.
     pub fn supports_trigger_gate(&self) -> bool {
         !self.looks_back()
-            && !self.observes_cast()
+            && (!self.observes_cast() || self.casts_source())
             && !self
                 .alternatives()
                 .any(|event| matches!(event, Self::Copy { .. } | Self::Activates { .. }))

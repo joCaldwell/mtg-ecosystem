@@ -484,10 +484,13 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         }
     }
     let (upkeep, open_s, closed_s) = (EventPattern::your_upkeep(), Scope(true), Scope(false));
+    let own =
+        k(r#"{"event":"cast","caster":$YT,"spell":[{"atom":"is","object":{"ref":"source"}}]}"#);
     let site = |tag: &str| match tag {
         "act" => CondSite::Activation { source: true },
         "act0" => CondSite::Activation { source: false },
         "trig" => CondSite::Trigger { pattern: &upkeep },
+        "cast" => CondSite::Trigger { pattern: &own },
         "dur" => CondSite::Duration {
             recipient: None,
             single: false,
@@ -504,10 +507,10 @@ ok|act,trig|{"cond":"compare","left":{"amount":"history","query":{"window":"turn
 ok|act|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"}
 err|act,trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"0"}
 err|trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"7"}
-ok|trig|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[]}}
+ok|trig,cast|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[]}}
 err|trig|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[{"atom":"token"}]}}
 ok|trig|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
-err|act0|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
+err|act0,cast|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
 ok|act|{"cond":"not","condition":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}}
 err|trig|{"cond":"not","condition":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}}
 ok|dur|{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}}]}}

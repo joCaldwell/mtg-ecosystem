@@ -14,7 +14,15 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectCopyStackObject,
 ) -> Result<Instruction, Failure> {
-    let what = counter::stack_reference(cx, &effect.what)?;
+    // CR 113.7a, 707.10: "copy this spell" in the spell's own cast trigger
+    // names the spell that event cast, even after it has left the stack.
+    let own_cast = cx.event.source_object(kir::EventObjectRole::CastSpell)
+        && crate::references::names_source(&effect.what);
+    let what = if own_cast {
+        Ref::EventStackObject
+    } else {
+        counter::stack_reference(cx, &effect.what)?
+    };
     let copier = player(cx, &effect.who)?;
     let may_retarget = match &effect.retarget {
         Some(retarget) if retarget.optional.is_some() && player(cx, &retarget.who)? == copier => {
