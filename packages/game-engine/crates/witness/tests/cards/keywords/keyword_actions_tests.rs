@@ -108,13 +108,6 @@ fn object_keyword_actions() {
             "zone 0=H0; hand 0=2; ctr 4:+1=1; life 0=43",
         ),
         (
-            "a target and an attacker connive; only a nonland discard adds a counter",
-            &[VILLAINOUS_HIDEOUT, KANG],
-            "0B Villainous Hideout; 0B Kang, Temporal Tyrant; 0B Island*3; 0H Grizzly Bears; libs Forest*8",
-            "act 0; t 1; pay 2,3,4; choice; chk reason=0:ResolveDiscard; recover; pickc 5; settle; atk 1->1; choice; pick 0; settle",
-            "ctr 1:+1=1; zone 5=G0; gy 0=2; hand 0=1; life 0=41; life 1=39",
-        ),
-        (
             "a may move is offered only while the entered creature remains",
             &[
                 AGENTS_TOOLKIT,
@@ -135,6 +128,29 @@ fn object_keyword_actions() {
             "ctr 0:+1=8; ctr 7:+1=2; ctr 1:+1=0",
         ),
     ]);
+
+    // A target and an attacker connive; only a nonland discard adds a counter.
+    // CR 701.50a: every seat reads each completed connive and who connived.
+    let mut g = setup(
+        &[VILLAINOUS_HIDEOUT, KANG],
+        "0B Villainous Hideout; 0B Kang, Temporal Tyrant; 0B Island*3; 0H Grizzly Bears; libs Forest*8",
+    );
+    let script = "act 0; t 1; pay 2,3,4; choice; chk reason=0:ResolveDiscard; recover; pickc 5; settle; atk 1->1; choice; pick 0; settle; recover";
+    let seats = g.capture_table_events(|g| exec(g, script));
+    check(
+        &g,
+        "ctr 1:+1=1; zone 5=G0; gy 0=2; hand 0=1; life 0=41; life 1=39",
+    );
+    for (seat, mut events) in seats.into_iter().enumerate() {
+        let kang = g.object_handle_id(PlayerId(seat as u8), g.obj(1)).unwrap();
+        events.retain(|e| matches!(e, VisibleTableEvent::KeywordAction { .. }));
+        let connived = VisibleTableEvent::KeywordAction {
+            player: PlayerId(0),
+            action: TableKeywordAction::Connive,
+            objects: vec![kang.into()],
+        };
+        assert_eq!(events, [connived.clone(), connived]);
+    }
 }
 
 #[test]
