@@ -1068,25 +1068,6 @@ fn trigger_event(
         triggered_effects(&condition, clause, effects, block, &mut program, vars)?;
     }
     intervening?;
-    // CR 707.10f: the copy of a permanent spell becomes a token, which no
-    // row for a spell's own cast reads.
-    if condition.pattern().casts_source()
-        && !matches!(card.kind, CardKind::Instant | CardKind::Sorcery)
-        && program.instructions.iter().any(|instruction| {
-            let Instruction::Kernel { node, .. } = instruction;
-            node.any_node(&mut |node| {
-                matches!(
-                    node,
-                    kir::Node::Do(kir::Verb::CopyStackObject {
-                        what: Ref::EventStackObject,
-                        ..
-                    })
-                )
-            })
-        })
-    {
-        return Err(trigger_field("cast", "copy_permanent"));
-    }
     let functioning_zone = condition.pattern().functioning_zone().ok_or_else(|| {
         unsupported(
             "abilities.trigger",
