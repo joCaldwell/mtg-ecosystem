@@ -27,8 +27,12 @@ fn reject(detail: &str) -> Failure {
     step("reveal", detail)
 }
 
-/// "The top N cards of your library", N fixed and positive.
-fn your_prefix(reveal: &ast::EffectReveal) -> Result<u32, Failure> {
+/// CR 401.1, 608.2c, 608.2h: the revealing player's own top N cards. For a
+/// target's owner, resolve "their" through the account even after a shuffle.
+fn library_prefix(
+    cx: &mut StepCx<'_>,
+    reveal: &ast::EffectReveal,
+) -> Result<(PlayerExpr, u32), Failure> {
     let ast::ObjectRef::LibraryCards(prefix) = reveal.what.as_ref() else {
         return Err(reject("library_prefix"));
     };
@@ -51,15 +55,33 @@ fn your_prefix(reveal: &ast::EffectReveal) -> Result<u32, Failure> {
     else {
         return Err(reject("library_owner"));
     };
-    if !matches!(reveal.who.as_ref(), ast::PlayerRef::You(_))
-        || owner.as_deref() != Some(&Owner::Your)
-    {
-        return Err(reject("library_owner"));
-    }
-    u32::try_from(count.value)
+    let player = match reveal.who.as_ref() {
+        ast::PlayerRef::You(_) if owner.as_deref() == Some(&Owner::Your) => {
+            PlayerExpr::you(cx.context)
+        }
+        ast::PlayerRef::Owner(relation) if matches!(*relation.of, ast::ObjectRef::Target(_)) => {
+            use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+            // The possessive names the player evaluated at this reveal's
+            // "who". Its path must match this exact player operand.
+            let same = references::library_owner(&reveal.what)
+                .zip(references::player_path(&reveal.who))
+                .is_some_and(|(owner, path)| {
+                    matches!(owner.entry, RefEntry::Ref(row)
+                    if matches!(row.r#ref.as_ref(), ResolvedRef::StepResult(result)
+                        if result.role == StepResultRole::Selection && result.step == path))
+                });
+            if owner.as_deref() != Some(&Owner::Their) || !same {
+                return Err(reject("library_owner"));
+            }
+            pilot_player(cx, &reveal.who)?
+        }
+        _ => return Err(reject("library_owner")),
+    };
+    let count = u32::try_from(count.value)
         .ok()
         .filter(|n| *n > 0)
-        .ok_or_else(|| reject("count"))
+        .ok_or_else(|| reject("count"))?;
+    Ok((player, count))
 }
 
 pub(super) fn plain(sentence: &ast::Sentence) -> bool {
@@ -523,16 +545,15 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
     };
     reads_only(step, &["who", "what"])?;
     let (viewer, source, owner) = if let ast::ObjectRef::LibraryCards(_) = revealed.what.as_ref() {
-        // CR 401.2, 701.20a: the top cards of your library, shown to every
+        // CR 401.2, 701.20a: a library prefix, shown to every
         // player while they stay on top of it.
-        let count = your_prefix(revealed)?;
-        let you = PlayerExpr::you(cx.context);
+        let (player, count) = library_prefix(cx, revealed)?;
         let source = kir::InspectSource::LibraryTop {
-            player: you.clone(),
+            player: player.clone(),
             count,
             until: None,
         };
-        (you.clone(), source, you)
+        (player.clone(), source, player)
     } else if let Some((set, owner)) = referent::inspection(&revealed.what) {
         if !matches!(revealed.who.as_ref(), ast::PlayerRef::You(_)) {
             return Err(reject("revealer"));

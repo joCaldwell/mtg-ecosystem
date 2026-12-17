@@ -112,6 +112,33 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             uncountered()?;
             return Ok(owner_return(cx, set, *tapped == Some(true), attacking));
         }
+        // CR 701.20a, 110.2a: "they put" gives control to the
+        // inspected library's owner only if the account names that player.
+        if let Some((set, owner)) = referent::inspection(what) {
+            let controller = match (who.as_deref(), controller) {
+                (None, None | Some(ast::EffectMoveZoneController::You)) => {
+                    PlayerExpr::you(cx.context)
+                }
+                (Some(actor), None)
+                    if matches!(&set, SetExpr::Revealed { var, .. } if references::library_cards(*var))
+                        && referent::player(cx, actor)?.as_ref() == Some(&owner) =>
+                {
+                    owner
+                }
+                _ => return Err(step("move-zone", "battlefield_entry_modifier")),
+            };
+            uncountered()?;
+            return Ok(cx.act(Verb::Move {
+                what: set,
+                to: Destination::Battlefield {
+                    face_down: false,
+                    controller,
+                    tapped: *tapped == Some(true),
+                    counters: vec![],
+                    attacking,
+                },
+            }));
+        }
         if who.is_some() {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
@@ -149,23 +176,6 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                     tapped: false,
                     counters: vec![],
                     attacking: None,
-                },
-            }));
-        }
-        // CR 701.20a, 110.2a: an inspected card enters under your control.
-        if let Some(set) = referent::inspected(what) {
-            if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
-                return Err(step("move-zone", "battlefield_entry_modifier"));
-            }
-            uncountered()?;
-            return Ok(cx.act(Verb::Move {
-                what: set,
-                to: Destination::Battlefield {
-                    face_down: false,
-                    controller: PlayerExpr::you(cx.context),
-                    tapped: *tapped == Some(true),
-                    counters: vec![],
-                    attacking,
                 },
             }));
         }

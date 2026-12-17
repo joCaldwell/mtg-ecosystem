@@ -184,7 +184,7 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
 /// CR 608.2c-d, 701.20a-b: the condition reads the public card before it moves.
 /// A guarded may can fall back on a decline as well as a failed condition.
 #[test]
-fn otherwise_after_reveal() {
+fn conditional_moves_after_reveal() {
     const PREDATORS: &[&str] = &[record!(witness_only "15fbb7b1-c62d-4f82-9f35-2c10299779f4")];
     const RESHAPER: &[&str] = &[record!(witness_only "38538aff-b6f9-4c30-992e-7fd78da3c44a")];
     let land = "any; 0H Grizzly Bears; 0B Forest*2; 1B Lurking Predators; 1L Plains; 1L Island";
@@ -233,4 +233,18 @@ fn otherwise_after_reveal() {
             "zone 3=H0",
         ),
     ]);
+
+    // CR 110.2a, 608.2h: the target's owner shuffles, reveals and puts,
+    // even though a third player controlled the permanent.
+    for (top, expected) in [
+        ("Sol Ring", "zone 5=B; ctrl 5=1; lib_order 1=4"),
+        ("Lightning Bolt", "lib_order 1=5,4; known 0=0/1:1"),
+    ] {
+        mtg_witness::run(
+            &[record!(witness_only "07a0cba9-8768-4fd9-a3d5-b0f83b4bf8e8")],
+            &format!("any; 0H Chaos Warp; 0B Mountain*3; 1>2B Grizzly Bears; 1L {top}"),
+            "play 0 t=4 pay=1..=3 prio; settle_stack; chk shuffles 1=1",
+            expected,
+        );
+    }
 }
