@@ -332,11 +332,16 @@
 .badges .mark, .badges > [data-effect-mark] { min-block-size: 1.6em; }
 .badges .badge { min-block-size: 1.8em; }
 .badges .badgeBody, .badges .mark .badgeBody { padding: .25em .6em; }
-/* A mark that names a card stays on its own card: past its width the name ends in an ellipsis, whole in the title.
-   Short marks ("Blocked ×2", "Tax 2") are never cut. */
-.badges > .badge.mark { box-sizing: border-box; max-inline-size: max(100%, 4.5rem); }
-.badges > .badge.mark > .badgeBody { min-inline-size: 0; }
-.badges > .badge.mark .badgeShort { min-inline-size: 0; padding-block-end: .2em; margin-block-end: -.2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The card a mark names ("Blocks Yuma") shows whole or, where the card is too
+   narrow for the mark's letters, not at all: the title has it. The width comes
+   from the letter count, so nothing is measured. */
+.badges { --game-mark-room: calc(var(--game-w) - .5rem); }
+.slot[data-tapped] > .badges { --game-mark-room: calc(var(--game-h) - 3.25rem); }
+.badgeNamed {
+  display: inline-block;
+  max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - 2.1em) * 9999, 100vw);
+  overflow-x: clip;
+}
 .badges .badgeIcon { font-size: 1.15em; }
 .badges > [data-effect-mark] { padding: .15em .4em; }
 .badges .count { padding: .15em .5em; }
@@ -437,7 +442,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .badge[data-seat] .badgeShort { color: var(--game-seat); }
 .badgeBody { display: inline-flex; align-items: baseline; gap: .25rem; padding: .1875rem .5rem; }
 .badgeIcon { font-size: .875rem; flex: none; align-self: center; }
-.badgeShort { font-weight: 600; color: var(--game-soft); }
+.badgeShort { font-weight: 600; color: var(--game-soft); white-space: nowrap; }
 .badge[data-tone='loyalty'] .badgeShort { color: #333; }
 .step {
   display: none;

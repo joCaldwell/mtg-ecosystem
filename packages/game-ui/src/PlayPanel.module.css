@@ -1,6 +1,6 @@
 /* One 4/8px grid: the bare drawer insets .5rem and every row another .5rem,
-   so text sits 1rem inside the panel on every side. Rows are one fixed
-   height with fixed columns (label, then a summary, then the chevron), and
+   so text sits 1rem inside the panel on every side. Rows share one
+   least height and fixed columns (label, then a summary, then the chevron), and
    lines keep one rhythm a card chip fits inside. */
 .panel {
   display: flex;
@@ -11,7 +11,7 @@
 }
 .panel[data-fit] { --game-panel-label: minmax(0, max-content); }
 /* A label longer than its row wraps, and its count keeps its room. */
-.panel[data-fit] .head .row { grid-template-columns: var(--game-panel-label) minmax(max-content, 1fr) 1rem; block-size: auto; min-block-size: var(--game-panel-row); padding-block: 4px; }
+.panel[data-fit] .head .row { grid-template-columns: var(--game-panel-label) minmax(max-content, 1fr) 1rem; padding-block: 4px; }
 .panel[data-fit] .head .label { white-space: normal; }
 .feed {
   flex: 1;
@@ -30,7 +30,7 @@
   align-items: center;
   column-gap: 8px;
   inline-size: 100%;
-  block-size: var(--game-panel-row);
+  min-block-size: var(--game-panel-row);
   margin: 0;
   padding: 0 8px;
   border: 0;
@@ -52,7 +52,8 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 [aria-expanded="true"] > .chevron { color: var(--game-muted); transform: none; }
 
 .counts, .summary { display: flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; }
-.counts { gap: 8px; color: var(--game-faint); }
+/* Counts too wide for one line take a second: none is cut. */
+.counts { flex-wrap: wrap; column-gap: 8px; color: var(--game-faint); }
 .counts b { color: var(--game-soft); font-weight: 600; }
 .summary { display: block; text-overflow: ellipsis; color: var(--game-faint); }
 
