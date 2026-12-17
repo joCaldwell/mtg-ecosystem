@@ -598,6 +598,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   lines.at = undefined;
   revealed(lines, before, view, events);
   piled(lines, events);
+  answered(lines, events);
   combat(lines, before, view, was, now, events);
   keyworded(lines, view, was, now, events);
   players(lines, before, view, events);
@@ -811,6 +812,17 @@ function piled(lines: Lines, events: readonly VisibleTableEvent[]): void {
     const said = `Separated ${plural(e.piles.reduce((n, p) => n + p.count, 0), 'card')} into piles of `;
     lines.add(e.player, e.piles.flatMap(({ count, cards }, k): LogPart[] => [`${k ? ' and ' : said}${count}`,
       ...(cards.length ? [' (', ...list(cards.map((oracle_id) => ({ oracle_id }))), ')'] : [])]), { did: { what: 'piles', phrase: [`${lower(said)}${e.piles.map((p) => p.count).join(' and ')}`] } });
+  }
+  lines.at = undefined;
+}
+
+/** Each answer to a "you may" at core's event for it (CR 608.2d). An answer
+ * core does not publish has no event, and no line says it is missing. */
+function answered(lines: Lines, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'optional_answered') continue;
+    lines.at = i;
+    lines.add(e.player, [e.accepted ? 'Said yes' : 'Declined'], { did: { what: e.accepted ? 'accepted' : 'declined' } });
   }
   lines.at = undefined;
 }

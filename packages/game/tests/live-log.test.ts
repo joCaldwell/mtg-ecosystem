@@ -313,6 +313,22 @@ test('a cost reads under its cast and a death under the damage it follows, even 
   // A choice between the damage and the end of its spell parts them into two updates.
   const [, aiming, , paused, end] = steps(held!.observation.view, cast!.observation.view, held!.observation.view, cast!.observation.view, done!.observation.view);
   assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...aiming!, events: paid }, { ...paused!, events: burned.slice(0, 3) }, { ...end!, events: burned.slice(3) }])), expected);
+  // So does an answer, which is the spell's own: the death still reads under it, in one update or two.
+  const asked = [...expected.slice(0, 2), 'You: [Zap] resolved · Bear died, Seat 2 declined', expected[3]!, '  Seat 2 declined', ...expected.slice(4)];
+  const no: Event = { kind: 'optional_answered', player: 1, accepted: false, source: 'k' };
+  assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...cast!, events: paid }, { ...done!, events: [...burned.slice(0, 3), no, ...burned.slice(3)] }])), asked);
+  assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...aiming!, events: paid }, { ...paused!, events: [...burned.slice(0, 3), no] }, { ...end!, events: burned.slice(3) }])), asked);
+});
+test('answers to a "you may" read in turn before what they led to, even to a log that began after the question, and none is said for a player core names none for', () => {
+  const resolving = (events: Event[], players = [seat(0), seat(1), seat(2), seat(3)], begun: Event[] = [{ kind: 'resolving', handle: 'k', passed: [0, 1] }]) => {
+    const [a, b] = steps(view({ players: [seat(0), seat(1), seat(2), seat(3)], stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }), view({ players, objects: [card('g', 'bolt', yard())] }));
+    return lines(observeLog(null, 'match', [a!, { ...b!, events: [...begun, ...events, ended('k', { successor: 'g' })] }]));
+  };
+  const says = (player: number, accepted: boolean): Event => ({ kind: 'optional_answered', player, accepted, source: 'k' });
+  const gains = (player: number): Event => ({ kind: 'life_changed', player, previous: '40', current: '43' });
+  assert.deepEqual(resolving([says(1, true), says(2, false), says(3, true), by('resolution'), gains(3), gains(1)], [seat(0), seat(1, { life: '43' }), seat(2), seat(3, { life: '43' })]),
+    ['You: [Zap] resolved · 2 players gained 3 life each, Seat 3 declined', '  Seat 2 said yes', '  Seat 3 declined', '  Seat 4 said yes', '  Seat 4 gained 3 life (43)', '  Seat 2 gained 3 life (43)']);
+  for (const begun of [undefined, []]) assert.deepEqual(resolving([says(0, false)], undefined, begun), ['You: [Zap] resolved · declined', '  Declined']);
 });
 test('a resolution names its keyword actions once, with the cards they put somewhere', () => {
   const library: Zone = { zone: 'library', owner: 1 }, names = ['alpha', 'bear', 'elf'], yarded = names.map((o, i) => card(`m${i}`, o, yard(1), 1));
