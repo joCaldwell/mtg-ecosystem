@@ -320,6 +320,7 @@ fn permanent_union(filter: &ast::ObjectFilter) -> Option<&[ast::ObjectFilter]> {
 }
 
 const TABLE: &[(&str, KeywordAbility)] = &[
+    ("ascend", KeywordAbility::Ascend),
     ("flash", KeywordAbility::Flash),
     ("defender", KeywordAbility::Defender),
     ("trample", KeywordAbility::Trample),
@@ -621,6 +622,9 @@ pub(super) fn lower(
     }
     let mut lowered = Vec::new();
     for keyword in keywords {
+        if keyword.keyword == "ascend" && matches!(kind, CardKind::Instant | CardKind::Sorcery) {
+            return Err(unsupported("keyword", "keyword:ascend:spell"));
+        }
         if keyword.keyword == "landwalk" {
             lowered.push(landwalk(kind, keyword)?);
             continue;

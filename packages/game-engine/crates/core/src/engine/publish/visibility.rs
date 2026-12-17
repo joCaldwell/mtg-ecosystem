@@ -1706,6 +1706,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     let sources = index.map(|index| index.static_sources.as_slice());
     Ok(VisiblePlayer {
         monarch: txn.state.rules.monarch == Some(player),
+        citys_blessing: txn.state.rules.citys_blessing.contains(&player),
         temptations: p.temptations.clone(),
         poison_counters: p.poison_counters.clone(),
         energy_counters: p.energy_counters.clone(),
@@ -3524,6 +3525,7 @@ fn publish_full(
                 && rules.turn.number == old.rules.turn.number
                 && rules.active == old.rules.active
                 && rules.monarch == old.rules.monarch
+                && rules.citys_blessing == old.rules.citys_blessing
                 && rules
                     .players
                     .iter()
@@ -3705,6 +3707,7 @@ fn publish_full(
     let players_base_clean = previous.as_ref().is_some_and(|old| {
         let rules = &_txn.state.rules;
         rules.monarch == old.rules.monarch
+            && rules.citys_blessing == old.rules.citys_blessing
             && rules.turn.step == old.rules.turn.step
             && Shared::same(&rules.effects, &old.rules.effects)
             && !summary.unresolved

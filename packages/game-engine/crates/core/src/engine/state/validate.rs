@@ -312,6 +312,13 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             return Err("snapshot has an impossible exile permission".into());
         }
     }
+    if s.rules
+        .citys_blessing
+        .iter()
+        .any(|p| usize::from(p.0) >= s.rules.players.len())
+    {
+        return Err("snapshot blessing holder is absent".into());
+    }
     if s.rules.monarch.is_some_and(|player| {
         s.rules
             .players

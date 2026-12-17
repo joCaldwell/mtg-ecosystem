@@ -550,14 +550,16 @@ fn lower_clause(
                 },
             }
         }
-        // CR 726.3: "you're the monarch", "an opponent is the monarch",
-        // "there is no monarch". Only the monarch has state; the other
-        // designations reject until theirs exists.
+        // CR 726.3, 702.131c: test membership, even for a single holder.
         C::Designation(held) => {
             let ast::ConditionDesignation { who, designation } = held.as_ref();
             let designation = match designation {
                 ast::PlayerDesignation::Monarch => kir::PlayerDesignation::Monarch,
-                other => return Err(reject(&format!("designation:{}", other.as_str()))),
+                ast::PlayerDesignation::CitySBlessing => kir::PlayerDesignation::CitysBlessing,
+                other @ (ast::PlayerDesignation::Initiative
+                | ast::PlayerDesignation::EnduringStory) => {
+                    return Err(reject(&format!("designation:{}", other.as_str())));
+                }
             };
             Cond::Designated {
                 designation,
