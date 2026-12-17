@@ -338,7 +338,6 @@ enum AskKind {
     Pick {
         chooser: PlayerId,
         remaining: Vec<ObjectId>,
-        selected: Vec<ObjectId>,
         minimum: usize,
         maximum: usize,
     },
@@ -618,51 +617,50 @@ impl Task {
         Ok(task)
     }
 
-    // CR 608.2d, 701.56a: a bounded battlefield choice, a required
-    // singleton and a cross-zone selection each use one public pick.
-    fn object_pick(&self, node: &Node) -> Option<(PlayerId, &[ObjectId], usize, usize)> {
+    fn object_pick(&self) -> Option<(PlayerId, &[ObjectId], usize, usize)> {
         match &self.stage {
             Stage::Ask(AskKind::Pick {
                 chooser,
                 remaining,
-                selected,
                 minimum,
                 maximum,
-            }) if selected.is_empty()
-                && (node.fixed_battlefield_choice().is_some()
-                    || (*minimum == 1 && *maximum == 1)
-                    // CR 608.2d, 701.17c: up to N of the cards a mill
-                    // moved, in one answer.
-                    || matches!(
-                        node,
-                        Node::Choose {
-                            domain: ChoiceDomain::Objects {
-                                set: SetExpr::LiveResult {
-                                    zone: mtg_contracts::kir::ResultZone::MillDestination,
-                                    ..
-                                },
-                                ..
-                            },
-                            ..
-                        }
-                    )
-                    || (*minimum == 0
-                        && *maximum == remaining.len()
-                        && matches!(
-                            node,
-                            Node::Choose {
-                                domain: ChoiceDomain::Objects {
-                                    set: SetExpr::Union { .. },
-                                    ..
-                                },
-                                ..
-                            }
-                        ))) =>
-            {
-                Some((*chooser, remaining, *minimum, *maximum))
-            }
+            }) => Some((*chooser, remaining, *minimum, *maximum)),
             _ => None,
         }
+    }
+
+    /// CR 608.2c: the nearest enclosing pass, only when its total is known.
+    pub(in crate::engine) fn repeat_progress(&self, txn: &RulesTxn) -> Option<DecisionProgress> {
+        if self.iterations.is_empty()
+            || matches!(
+                self.stage,
+                Stage::Ask(AskKind::ScalarPayment { .. } | AskKind::ObjectPayment { .. })
+            )
+        {
+            return None;
+        }
+        let mut resume = self.resume;
+        for _ in 0..txn.state.rules.frames.len() {
+            let Frame::Kernel { task } = txn.saved_frame(resume).ok()? else {
+                return None;
+            };
+            if let Stage::Repeat { iteration, more } = task.stage {
+                let Node::Repeat {
+                    again: Cond::All { conditions },
+                    ..
+                } = txn.node_at(task).ok()?.0
+                else {
+                    return None;
+                };
+                let total = iteration.checked_add(1)?.checked_add(more?)?;
+                return (conditions.is_empty() && total > 1).then_some(DecisionProgress {
+                    chosen: iteration,
+                    total,
+                });
+            }
+            resume = task.resume;
+        }
+        None
     }
     pub(in crate::engine) fn private_library_prefix(&self) -> Option<(PlayerId, &[ObjectId])> {
         match &self.stage {
@@ -678,10 +676,8 @@ impl Task {
             _ => None,
         }
     }
-    /// CR 608.2d: a choice of objects, whose
-    /// public offer is the remaining candidates still present.
-    pub(in crate::engine) fn has_public_object_choice(&self, node: &Node) -> bool {
-        self.object_pick(node).is_some()
+    pub(in crate::engine) fn has_public_object_choice(&self) -> bool {
+        self.object_pick().is_some()
     }
     pub(in crate::engine) fn has_library_choice(&self) -> bool {
         self.private_library_prefix().is_some() || self.search_progress().is_some()
@@ -811,14 +807,7 @@ impl Task {
                 .all(|option| recipient(option) == Some(object))
                 .then_some(*current);
         }
-        if self.object_pick(node).is_some() {
-            return None;
-        }
-        if let Stage::Ask(AskKind::Pick { remaining, .. }) = &self.stage {
-            remaining.last().copied()
-        } else {
-            None
-        }
+        None
     }
 
     fn chooser(&self) -> Option<PlayerId> {

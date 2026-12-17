@@ -161,6 +161,11 @@ fn public_candidate_order(
         Candidate::Object { object } => Some(*object),
         _ => None,
     };
+    // CR 608.2d, 701.20a: the kernel already ordered this offer by
+    // reveal position or viewer handle. Entry timestamps must not reorder it.
+    if matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_public_object_choice()) {
+        return (candidates, shape);
+    }
     // These choices already present the sequence of cards the viewer
     // looked at (CR 701.20e, 701.22a, 701.25a). Searching a library
     // does not grant that positional information (CR 701.23a).
