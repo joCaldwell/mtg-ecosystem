@@ -665,23 +665,7 @@ fn quoted_costs<'a>(
 }
 
 fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
-    effects
-        .iter()
-        .enumerate()
-        .try_for_each(|(index, sentence)| {
-            // CR 608.2c: the "Otherwise" of the conditional put of a card the
-            // previous sentence revealed lowers with that pair
-            // ([`crate::rules::reveal::tests_revealed`]).
-            let paired = sentence.otherwise.is_some()
-                && index.checked_sub(1).is_some_and(|previous| {
-                    crate::rules::reveal::tests_revealed(&effects[previous], sentence)
-                });
-            if paired {
-                Ok(())
-            } else {
-                direct_sentence(sentence)
-            }
-        })
+    effects.iter().try_for_each(direct_sentence)
 }
 
 /// A direct sentence has no control positioning, fallback or unresolved scope.
@@ -729,9 +713,7 @@ fn core_sentence(
 
 /// Sentence conditions have no block table row; the shared step lowerer
 /// would reject them later, but reject here with a stable reason. X
-/// bindings ("where X is ...") lower in the shared step lowerer, as does
-/// the conditional put of a card the previous sentence revealed and its
-/// "Otherwise" ([`crate::rules::reveal::tests_revealed`]), and a vote's
+/// bindings ("where X is ...") lower in the shared step lowerer, as do a vote's
 /// result sentences after it, which the vote lowerer proves (CR 701.38a).
 fn plain_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
     let voted = |index: usize, s: &ast::Sentence| {
@@ -744,9 +726,6 @@ fn plain_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
     if effects.iter().enumerate().any(|(index, s)| {
         (s.condition.is_some() || s.condition_kind.is_some() || s.otherwise.is_some())
             && !voted(index, s)
-            && !index
-                .checked_sub(1)
-                .is_some_and(|previous| crate::rules::reveal::tests_revealed(&effects[previous], s))
     }) {
         return Err(unsupported(
             "compose.effects",

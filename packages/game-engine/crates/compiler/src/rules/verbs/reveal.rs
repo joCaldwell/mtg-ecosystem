@@ -12,19 +12,6 @@
 //!   ones: one public library-top [`Node::Inspect`] over those moves
 //!   ([`until_put`]).
 //!
-//! * "[player] reveals the top card of their library. If it's a [filter]
-//!   card, [they] put it onto the battlefield": the last step of a sentence
-//!   and the whole next sentence, a public library-top [`Node::Inspect`] of one card over a
-//!   move of the revealed card matching the filter onto the battlefield
-//!   under the revealing player's control (CR 110.2). A card that does not
-//!   match stays revealed on top of the library. The revealing player is
-//!   "you", or the owner or controller of an announced target, whom the
-//!   block account proves "they" names (CR 608.2c); earlier steps of the
-//!   sentence lower first ("The owner of target permanent shuffles it into
-//!   their library, then reveals the top card of their library", whose
-//!   shuffled target is known only by last known information, CR 608.2h).
-//!   [`top_card_pair`] keeps the condition with its reveal.
-//!
 //! Unlike a look (CR 701.20e), every player sees the revealed cards while
 //! they stay where they are (CR 701.20a-b). Any other player, library,
 //! count, consumer sequence, destination or rider rejects under
@@ -40,8 +27,12 @@ fn reject(detail: &str) -> Failure {
     step("reveal", detail)
 }
 
-/// "The top N cards of your library", N fixed and positive.
-fn your_prefix(reveal: &ast::EffectReveal) -> Result<u32, Failure> {
+/// CR 401.1, 608.2c, 608.2h: the revealing player's own top N cards. For a
+/// target's owner, resolve "their" through the account even after a shuffle.
+fn library_prefix(
+    cx: &mut StepCx<'_>,
+    reveal: &ast::EffectReveal,
+) -> Result<(PlayerExpr, u32), Failure> {
     let ast::ObjectRef::LibraryCards(prefix) = reveal.what.as_ref() else {
         return Err(reject("library_prefix"));
     };
@@ -64,15 +55,33 @@ fn your_prefix(reveal: &ast::EffectReveal) -> Result<u32, Failure> {
     else {
         return Err(reject("library_owner"));
     };
-    if !matches!(reveal.who.as_ref(), ast::PlayerRef::You(_))
-        || owner.as_deref() != Some(&Owner::Your)
-    {
-        return Err(reject("library_owner"));
-    }
-    u32::try_from(count.value)
+    let player = match reveal.who.as_ref() {
+        ast::PlayerRef::You(_) if owner.as_deref() == Some(&Owner::Your) => {
+            PlayerExpr::you(cx.context)
+        }
+        ast::PlayerRef::Owner(relation) if matches!(*relation.of, ast::ObjectRef::Target(_)) => {
+            use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+            // The possessive names the player evaluated at this reveal's
+            // "who". Its path must match this exact player operand.
+            let same = references::library_owner(&reveal.what)
+                .zip(references::player_path(&reveal.who))
+                .is_some_and(|(owner, path)| {
+                    matches!(owner.entry, RefEntry::Ref(row)
+                    if matches!(row.r#ref.as_ref(), ResolvedRef::StepResult(result)
+                        if result.role == StepResultRole::Selection && result.step == path))
+                });
+            if owner.as_deref() != Some(&Owner::Their) || !same {
+                return Err(reject("library_owner"));
+            }
+            pilot_player(cx, &reveal.who)?
+        }
+        _ => return Err(reject("library_owner")),
+    };
+    let count = u32::try_from(count.value)
         .ok()
         .filter(|n| *n > 0)
-        .ok_or_else(|| reject("count"))
+        .ok_or_else(|| reject("count"))?;
+    Ok((player, count))
 }
 
 pub(super) fn plain(sentence: &ast::Sentence) -> bool {
@@ -95,247 +104,6 @@ pub(super) fn own_zone(to: &ast::ZoneRef, kind: ast::Zone) -> bool {
             position: None,
         } if *zone == kind && **owner == Owner::Your
     )
-}
-
-/// The owner word of the library a one-card reveal names.
-fn revealed_library_owner(reveal: &ast::EffectReveal) -> Owner {
-    match reveal.who.as_ref() {
-        ast::PlayerRef::You(_) => Owner::Your,
-        _ => Owner::Their,
-    }
-}
-
-/// "[player] reveals the top card of their library": one card of the
-/// revealing player's own library.
-fn top_card(step: &ast::Effect) -> Option<&ast::EffectReveal> {
-    let ast::Effect::Reveal(reveal) = step else {
-        return None;
-    };
-    let ast::ObjectRef::LibraryCards(prefix) = reveal.what.as_ref() else {
-        return None;
-    };
-    let own = revealed_library_owner(reveal);
-    (step.first_unread_field(&["who", "what"]).is_none()
-        && prefix.position == ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top
-        && matches!(prefix.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
-        && matches!(
-            prefix.of.as_ref(),
-            ast::ZoneRef {
-                zone: ast::Zone::Library,
-                owner: Some(owner),
-                depth: None,
-                position: None,
-            } if **owner == own
-        ))
-    .then_some(reveal.as_ref())
-}
-
-/// "If it's a [filter] card, [they] put it onto the battlefield (into
-/// [their] hand)", with an optional "Otherwise, put that card into [their]
-/// hand (graveyard)".
-struct ConditionalPut<'a> {
-    filter: &'a ast::ObjectFilter,
-    /// The player who puts it; `None` for the imperative, which the
-    /// ability's controller performs (CR 608.2c).
-    putter: Option<&'a ast::PlayerRef>,
-    /// `None` onto the battlefield, or the owner word of the printed hand.
-    hand: Option<Owner>,
-    /// The zone and owner word the card otherwise goes to.
-    otherwise: Option<(ast::Zone, Owner)>,
-}
-
-fn put_if_card(next: &ast::Sentence) -> Option<ConditionalPut<'_>> {
-    let ast::Sentence {
-        condition: Some(condition),
-        condition_kind: Some(ast::SentenceConditionKind::If),
-        condition_position: None,
-        otherwise,
-        after_conditional: None,
-        bindings,
-        steps,
-    } = next
-    else {
-        return None;
-    };
-    let otherwise = match otherwise.as_deref() {
-        None => None,
-        Some(otherwise) => Some(otherwise_to_hand(otherwise)?),
-    };
-    let ast::Condition::IsFilter(test) = condition.as_ref() else {
-        return None;
-    };
-    let [movement] = steps.as_slice() else {
-        return None;
-    };
-    let PlainMove {
-        what: ast::ObjectRef::It(_),
-        to:
-            ast::ZoneRef {
-                zone: zone @ (ast::Zone::Battlefield | ast::Zone::Hand),
-                owner,
-                depth: None,
-                position: None,
-            },
-        order: None,
-        tapped: None,
-        controller: None,
-        who,
-    } = plain_move(movement)?
-    else {
-        return None;
-    };
-    let hand = match (zone, owner) {
-        (ast::Zone::Battlefield, None) => None,
-        (ast::Zone::Hand, Some(owner)) if who.is_none() => Some((**owner).clone()),
-        _ => return None,
-    };
-    (bindings.as_ref().is_none_or(Vec::is_empty)
-        && test.time.is_none()
-        && matches!(test.what.as_ref(), ast::ObjectRef::It(_))
-        && test.filter.cls == Some(ast::ObjectFilterCls::Card))
-    .then_some(ConditionalPut {
-        filter: test.filter.as_ref(),
-        putter: who,
-        hand,
-        otherwise,
-    })
-}
-
-/// CR 608.2c: "Otherwise, put that card into [your/their] hand (graveyard)",
-/// read when the test is false: the one revealed card, still in the library,
-/// goes to its owner's hand or graveyard. The printed zone and its owner
-/// word.
-fn otherwise_to_hand(otherwise: &ast::SentenceOtherwise) -> Option<(ast::Zone, Owner)> {
-    let [movement] = otherwise.steps.as_slice() else {
-        return None;
-    };
-    let PlainMove {
-        what,
-        to:
-            ast::ZoneRef {
-                zone: zone @ (ast::Zone::Hand | ast::Zone::Graveyard),
-                owner: Some(owner),
-                depth: None,
-                position: None,
-            },
-        order: None,
-        tapped: None,
-        controller: None,
-        who: None,
-    } = plain_move(movement)?
-    else {
-        return None;
-    };
-    let card = found_card(what, 1);
-    (otherwise.on == ast::SentenceOtherwiseOn::ConditionFalse && card)
-        .then(|| (*zone, (**owner).clone()))
-}
-
-/// CR 608.2c: a sentence ending in a one-card reveal and the conditional
-/// put that tests that card are lowered together, so control leaves the
-/// condition with them.
-pub(crate) fn top_card_pair(effects: &[ast::Sentence]) -> bool {
-    effects
-        .windows(2)
-        .any(|pair| tests_revealed(&pair[0], &pair[1]))
-}
-
-/// `next` is the conditional put of the card `sentence` ends by revealing.
-pub(crate) fn tests_revealed(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
-    sentence.steps.last().and_then(top_card).is_some() && put_if_card(next).is_some()
-}
-
-/// Lower a one-card reveal and the next sentence's conditional put
-/// ([`top_card_pair`]), or `None` when they are not that pair.
-pub(crate) fn top_card_put(
-    cx: &mut StepCx<'_>,
-    step: &ast::Effect,
-    next: &ast::Sentence,
-) -> Option<Result<Instruction, Failure>> {
-    let reveal = top_card(step)?;
-    let ConditionalPut {
-        filter,
-        putter,
-        hand,
-        otherwise,
-    } = put_if_card(next)?;
-    Some((|| {
-        // CR 608.2c: "they" is the revealing player the account proved it
-        // names: the owner or controller of an announced target.
-        let named = match (reveal.who.as_ref(), putter) {
-            (ast::PlayerRef::You(_), None | Some(ast::PlayerRef::You(_))) => true,
-            (
-                ast::PlayerRef::Owner(relation),
-                Some(ast::PlayerRef::They(_) | ast::PlayerRef::ThatPlayer(_)),
-            ) => {
-                matches!(relation.of.as_ref(), ast::ObjectRef::Target(_))
-            }
-            (
-                ast::PlayerRef::Controller(relation),
-                Some(ast::PlayerRef::They(_) | ast::PlayerRef::ThatPlayer(_)),
-            ) => matches!(relation.of.as_ref(), ast::ObjectRef::Target(_)),
-            _ => false,
-        };
-        if !named {
-            return Err(reject("top_card_player"));
-        }
-        let player = pilot_player(cx, &reveal.who)?;
-        let filter = lower_card_filter(filter)?;
-        let own = revealed_library_owner(reveal);
-        let to = match hand {
-            None => Destination::Battlefield {
-                face_down: false,
-                controller: player.clone(),
-                tapped: false,
-                counters: vec![],
-                attacking: None,
-            },
-            Some(hand) if hand == own => Destination::OwnerHand,
-            Some(_) => return Err(reject("top_card_put_owner")),
-        };
-        let shown = cx.vars.bind();
-        let put = Node::Do(Verb::Move {
-            what: SetExpr::Revealed {
-                var: shown.id(),
-                filter,
-                except: None,
-            },
-            to,
-        });
-        // CR 608.2c: otherwise the card, still in the library because the
-        // put found no match, goes to the revealing player's own hand or
-        // graveyard.
-        let body = match otherwise {
-            None => put,
-            Some((zone, owner)) if owner == own => {
-                let to = match zone {
-                    ast::Zone::Hand => Destination::OwnerHand,
-                    _ => Destination::OwnerGraveyard,
-                };
-                let rest = SetExpr::Revealed {
-                    var: shown.id(),
-                    filter: kir::Pred::default(),
-                    except: None,
-                };
-                Node::Seq(vec![put, Node::Do(Verb::Move { what: rest, to })])
-            }
-            Some(_) => return Err(reject("top_card_otherwise_owner")),
-        };
-        Ok(Instruction::Kernel {
-            node: Node::Inspect {
-                var: shown.id(),
-                viewer: player.clone(),
-                source: kir::InspectSource::LibraryTop {
-                    player,
-                    count: 1,
-                    until: None,
-                },
-                visibility: kir::InspectVisibility::Public,
-                body: Box::new(body),
-            },
-            source_block: cx.source_block,
-        })
-    })())
 }
 
 /// "[You may] reveal cards from the top of your library until you reveal N
@@ -777,16 +545,15 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
     };
     reads_only(step, &["who", "what"])?;
     let (viewer, source, owner) = if let ast::ObjectRef::LibraryCards(_) = revealed.what.as_ref() {
-        // CR 401.2, 701.20a: the top cards of your library, shown to every
+        // CR 401.2, 701.20a: a library prefix, shown to every
         // player while they stay on top of it.
-        let count = your_prefix(revealed)?;
-        let you = PlayerExpr::you(cx.context);
+        let (player, count) = library_prefix(cx, revealed)?;
         let source = kir::InspectSource::LibraryTop {
-            player: you.clone(),
+            player: player.clone(),
             count,
             until: None,
         };
-        (you.clone(), source, you)
+        (player.clone(), source, player)
     } else if let Some((set, owner)) = referent::inspection(&revealed.what) {
         if !matches!(revealed.who.as_ref(), ast::PlayerRef::You(_)) {
             return Err(reject("revealer"));
