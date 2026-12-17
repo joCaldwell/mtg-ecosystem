@@ -156,7 +156,7 @@ fn entered_this_turn_and_modified() {
     mtg_witness::run(
         &[NOVIJEN],
         "0B Novijen, Heart of Progress; 0B Forest*2; 0B Island; 0B Grizzly Bears; 0H Llanowar Elves",
-        "cast 5; pay 1; settle; act 0; pay 2,3; settle",
+        "cast 5; pay 1; settle; chk can_act 0={G}{U}, {T}: Put counters=-; act 0; pay 2,3; settle",
         "pt 5=2/2; pt 4=2/2",
     );
     mtg_witness::run(
