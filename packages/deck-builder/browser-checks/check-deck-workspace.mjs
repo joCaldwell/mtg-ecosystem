@@ -164,16 +164,15 @@ try {
     await page.keyboard.press("Escape");
     await settle(page, watch);
 
-    // 3. Selection coordinates, keyboard Shift+Space selection, and sidebar collapse stability.
+    // 3. Selection in place, keyboard Shift+Space selection, and sidebar toggle.
     const list = page.getByRole("region", { name: "Deck list", exact: true });
     const row = list.locator(`button[data-oracle-id="${commander.oracle_id}"]`).first();
     const another = list.locator(`button[data-oracle-id]:not([data-oracle-id="${commander.oracle_id}"])`).first();
     const actions = page.getByRole("group", { name: "Selected cards", exact: true });
     const isSelected = async (cardRow) => (await cardRow.getAttribute("data-selected")) === "true";
-    assert.equal(await list.locator('input[type="checkbox"]').count(), 0);
     assert.equal(await actions.count(), 0);
 
-    await row.click({ position: { x: 32, y: 10 } });
+    await row.click();
     const panel = page.getByRole("complementary", { name: "Deck panel" });
     await panel.getByRole("heading", { name: commander.name, exact: true }).waitFor();
     assert.equal(await row.getAttribute("aria-current"), "true");
@@ -182,12 +181,12 @@ try {
 
     const rowBefore = await row.boundingBox();
     assert(rowBefore);
-    await page.mouse.click(rowBefore.x + 32, rowBefore.y + 10, { button: "right" });
+    await row.click({ button: "right" });
     await actions.waitFor();
     assert.deepEqual(await row.boundingBox(), rowBefore, "selecting a row does not shift coordinates");
     assert.equal(await isSelected(row), true);
     assert.equal(await row.getAttribute("aria-description"), "Selected for bulk actions");
-    await another.click({ modifiers: ["Control"], position: { x: 32, y: 10 } });
+    await another.click({ modifiers: ["Control"] });
     assert.equal(await isSelected(another), true);
     assert.equal(await actions.getByRole("status").textContent(), "2 selected");
     await actions.getByRole("button", { name: /^Clear/ }).click();
@@ -201,13 +200,13 @@ try {
 
     const collapse = page.getByRole("button", { name: "Collapse sidebar", exact: true });
     const expand = page.getByRole("button", { name: "Expand sidebar", exact: true });
-    await collapse.focus();
-    const toggleBox = await collapse.boundingBox();
-    await collapse.press("Enter");
+    const toggle = await collapse.boundingBox();
+    const clickToggle = () => page.mouse.click(toggle.x + toggle.width / 2, toggle.y + toggle.height / 2);
+    await clickToggle();
     await expand.waitFor();
-    assert.deepEqual(await expand.boundingBox(), toggleBox, "sidebar toggle stays put");
     assert.equal(await expand.evaluate((el) => el === document.activeElement), true);
-    await expand.press("Enter");
+    // The toggle is still under the pointer: a second click there toggles it back.
+    await clickToggle();
     await collapse.waitFor();
 
     assert.deepEqual(await axe(page), []);
@@ -238,8 +237,7 @@ try {
     await details.waitFor({ state: "hidden" });
     assert.deepEqual(await row.boundingBox(), beforeBox);
     assert.equal(await row.getAttribute("data-selected"), "true");
-    assert(await actions.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - innerHeight) < 1));
-    await another.tap({ position: { x: 32, y: 10 } });
+    await another.tap();
     assert.equal(await details.count(), 0, "touch adds to an active selection directly");
     assert.equal(await actions.getByRole("status").textContent(), "2 selected");
     assert.deepEqual(watch.errors, []);

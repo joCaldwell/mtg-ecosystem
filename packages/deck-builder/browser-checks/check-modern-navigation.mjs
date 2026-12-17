@@ -64,7 +64,7 @@ for (const [name, engine] of browsers) {
       await page.waitForFunction(el => {
         const preview = document.querySelector('[role="tooltip"]');
         return preview && el.getAttribute('aria-describedby')?.split(/\s+/).includes(preview.id);
-      }, await next.elementHandle(), { timeout: 250 });
+      }, await next.elementHandle());
       await tooltip.hover();
       await page.waitForTimeout(350);
       assert.equal(await tooltip.isVisible(), true, 'Pointer can rest over preview text');

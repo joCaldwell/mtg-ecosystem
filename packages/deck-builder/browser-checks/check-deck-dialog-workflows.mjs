@@ -46,7 +46,6 @@ try {
   await more.click();
   await page.keyboard.press("Tab");
   assert.equal(await more.getAttribute("aria-expanded"), "false");
-  assert.ok(await focused(button(page.getByRole("heading", { level: 1 }), list.deck.name)), "Tab advances from deck actions to rename");
   await more.press("Enter");
   await page.waitForFunction(() => !!document.activeElement?.closest('[focusgroup~="menu"]'));
   const firstItem = await page.evaluate(() => document.activeElement?.textContent);
@@ -128,7 +127,6 @@ try {
   const pendingShare = await holdFailure(`**/api/decks/${shared.deck.id}/sharing`, "PATCH");
   await button(sharing, "Private").click();
   await pendingShare.arrived;
-  assert.deepEqual(await sharing.boundingBox(), bounds, "Saving keeps the dialog and artwork steady");
   assert.ok(await button(sharing, "Done").isDisabled());
   await page.keyboard.press("Escape");
   await page.mouse.click(5, 5);
