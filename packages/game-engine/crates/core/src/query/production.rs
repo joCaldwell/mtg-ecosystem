@@ -321,6 +321,10 @@ fn production_reads_pt(production: &ManaProduction) -> bool {
             amount_reads_pt(count)
         }
         ManaProduction::Choose { amount, .. } => amount_reads_pt(amount),
+        ManaProduction::EachColorAmong { set } => match set {
+            SetExpr::Matching { filter, .. } => pred_reads_pt(filter),
+            _ => true,
+        },
         ManaProduction::Instead {
             condition,
             original,
@@ -352,7 +356,7 @@ fn amount_reads_pt(amount: &Amount) -> bool {
     }
 }
 
-fn pred_reads_pt(filter: &Pred) -> bool {
+pub(crate) fn pred_reads_pt(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
         Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_pt),
         Atom::Power { .. }
