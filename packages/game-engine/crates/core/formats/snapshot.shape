@@ -2766,6 +2766,7 @@ $.state.pending.input.decision_id: number
 $.state.pending.input.player: number
 $.state.pending: null
 $.state.pending_concessions: []
+$.state.pending_triggers[] {ability,binding,controller,enchanted_player,event,id,match_condition,source,source_facts,source_handles,source_key,witness}
 $.state.pending_triggers[] {ability,binding,controller,event,id,match_condition,source,source_facts,source_handles,source_key,witness}
 $.state.pending_triggers[] {ability,binding,controller,event,id,order_reads,source,source_facts,source_handles,source_key,witness}
 $.state.pending_triggers[] {ability,binding,controller,event,id,source,source_facts,source_handles,source_key,witness}
@@ -2893,6 +2894,8 @@ $.state.pending_triggers[].binding.objects.zone_change_successor.facts.zone.zone
 $.state.pending_triggers[].binding.players {controller_of_event_object}
 $.state.pending_triggers[].binding.players.controller_of_event_object: number
 $.state.pending_triggers[].controller: number
+$.state.pending_triggers[].enchanted_player: null
+$.state.pending_triggers[].enchanted_player: number
 $.state.pending_triggers[].event {batch,path}
 $.state.pending_triggers[].event.batch: number
 $.state.pending_triggers[].event.path: []
@@ -2956,15 +2959,14 @@ $.state.pending_triggers[].source_facts.zone.zone: string
 $.state.pending_triggers[].source_handles[]: string
 $.state.pending_triggers[].source_key {card}
 $.state.pending_triggers[].source_key.card: number
-$.state.pending_triggers[].witness {attached_player,attackers,event,per_defender,player}
 $.state.pending_triggers[].witness {attacker,defender,event,outpowered}
+$.state.pending_triggers[].witness {attackers,event,per_defender,player}
 $.state.pending_triggers[].witness {attackers,event,player}
 $.state.pending_triggers[].witness {change,event,holder,member,ordinal}
 $.state.pending_triggers[].witness {change,event,holder,member}
 $.state.pending_triggers[].witness {change,event,member}
 $.state.pending_triggers[].witness {event,members,player}
 $.state.pending_triggers[].witness {event,movement}
-$.state.pending_triggers[].witness.attached_player: number
 $.state.pending_triggers[].witness.attacker {attack_ready,characteristics,control_upkeeps,controller,default_controller,keyword_timestamp,marked_damage,object,owner,tapped,zone}
 $.state.pending_triggers[].witness.attacker.attack_ready: bool
 $.state.pending_triggers[].witness.attacker.characteristics {basic,color_identity,colors,kind,legendary,mana_cost,power,subtypes,toughness}
