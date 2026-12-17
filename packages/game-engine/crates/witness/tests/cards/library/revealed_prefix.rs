@@ -104,19 +104,8 @@ fn coiling_oracle_reveals_a_land_or_nonland_or_skips_an_empty_library() {
 const FACT_OR_FICTION: &str = record!("437b2dab-15e0-4b9a-a204-58622d37a3b3");
 const STEAM_AUGURY: &str = record!("0aa556a6-66aa-42f1-ba41-0001e10c20a4");
 
-#[test]
-fn public_piles_include_the_empty_complement() {
-    run_cases(&[(
-        "controller separates, opponent chooses the empty pile",
-        &[STEAM_AUGURY],
-        "empty; 0H Steam Augury; 0B Island*3; 0B Mountain; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
-        "cast 0; pay 1..=4; choice; chk reason=0:ChooseInspected; pickc 5..=9; choice; pickp 1; choice; chk reason=1:ChooseValue; pick 1; settle",
-        "zone 5=G0; zone 6=G0; zone 7=G0; zone 8=G0; zone 9=G0",
-    )]);
-}
-
 /// CR 701.20a, 701.20e: a card shown as it moves into a hand is named for the
-/// seats that saw it.
+/// seats that saw it. A pile may be empty, so the other holds every card.
 #[test]
 fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
     for (card, board, script, end, named) in [
@@ -126,6 +115,13 @@ fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
             "cast 0; pay 1..=4; choice; pickp 1; choice; chk reason=1:ChooseInspected; chk known 0=0/0:1,0:2,0:3,0:4,0:5; chk known 1=0/0:1,0:2,0:3,0:4,0:5; chk known 2=0/0:1,0:2,0:3,0:4,0:5; chk known 3=0/0:1,0:2,0:3,0:4,0:5; pickc 5,9; choice; chk reason=0:ChooseValue; recover; pick 1; settle",
             "zone 5=G0; zone 6=H0; zone 7=H0; zone 8=H0; zone 9=G0",
             &["Island", "Lightning Bolt", "Forest"][..],
+        ),
+        (
+            STEAM_AUGURY,
+            "empty; 0H Steam Augury; 0B Island*3; 0B Mountain; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
+            "cast 0; pay 1..=4; choice; chk reason=0:ChooseInspected; pickc 5..=9; choice; pickp 1; choice; chk reason=1:ChooseValue; pick 1; settle",
+            "zone 5=G0; zone 6=G0; zone 7=G0; zone 8=G0; zone 9=G0",
+            &[],
         ),
         (
             STOCK_UP,
