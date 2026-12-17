@@ -664,7 +664,9 @@ pub enum Node {
     /// after the body's last step; while it holds, performs `body` again.
     /// Each pass is a new iteration of the body's steps, so its results
     /// and decisions are its own. `more`, read once on entry, caps the
-    /// repeats after the first pass ("repeat this process once"). Without
+    /// repeats after the first pass: a printed count ("repeat this process
+    /// once"), or N - 1 for an action performed a computed N times, where a
+    /// value below zero performs no pass at all (CR 107.1b, 608.2h). Without
     /// it the checker proves every continuing pass shrinks a library
     /// ([`super::check`]); CR 104.4b: the engine never declares a draw.
     Repeat {
@@ -1021,9 +1023,23 @@ impl Node {
     /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
     pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
+        self.performed_at(path, false)
+    }
+
+    /// CR 608.2c, 111.1: [`Self::performed_once_at`], also through a
+    /// repeat's passes, when the node there creates tokens from a fixed
+    /// recipe ([`Verb::fixed_token_recipe`]): every pass makes the same
+    /// tokens, so the address names their recipe.
+    pub fn repeated_recipe_at(&self, path: &[u32]) -> Option<&Self> {
+        self.performed_at(path, true)
+            .filter(|node| node.verb().is_some_and(Verb::fixed_token_recipe))
+    }
+
+    fn performed_at(&self, path: &[u32], through_repeat: bool) -> Option<&Self> {
         let mut node = self;
         for (depth, &index) in path.iter().enumerate() {
             let once = match node {
+                Self::Repeat { .. } => through_repeat,
                 Self::Choose { .. } if depth == 0 && self.distributes_selection() => true,
                 Self::Seq(_)
                 | Self::BindObjects { .. }

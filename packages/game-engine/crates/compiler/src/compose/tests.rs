@@ -1220,8 +1220,6 @@ fn library_prefix_revealed_otherwise_shuffle_replacement_coin_flip_and_keyword_c
     ] {
         assert!(err_r(&ek(act, v)).contains(r));
     }
-    let nf = err_r(fx!("24038629-7c12-45ef-8ec4-0d2bb3e2265c"));
-    assert!(nf.contains("investigate:count_not_fixed"));
     for (act, n) in [("proliferate", 2), ("populate", 3)] {
         let low = lc(&ek(act, n as i64)).unwrap();
         let kir::Node::Seq(ns) = node0(&low.triggered[0].program) else {
