@@ -115,23 +115,77 @@ fn unread(cost: &ast::Cost) -> Failure {
 #[derive(Clone, Copy)]
 pub(super) struct PrintedCosts<'a> {
     pub(super) text: &'a str,
-    pub(super) recorded_costs: &'a BTreeMap<usize, std::ops::Range<usize>>,
+    // canonical_blocks rewrites self to this. Check spelling against the
+    // printed AST, then use the installed canonical tree for references.
+    pub(super) original: &'a [ast::Cost],
+    pub(super) line: &'a SourceLine,
+    pub(super) path: &'a str,
+    pub(super) offset: usize,
 }
 
-impl<'a> From<&'a SourceLine> for PrintedCosts<'a> {
-    fn from(line: &'a SourceLine) -> Self {
-        Self {
+impl<'a> PrintedCosts<'a> {
+    pub(super) fn outer(line: &'a SourceLine, ability: &'a ast::Ability) -> Result<Self, Failure> {
+        let ast::Ability::Activated(activated) = ability else {
+            return Err(unsupported("compose.cost", "missing printed activation"));
+        };
+        Ok(Self {
             text: &line.text,
-            recorded_costs: &line.recorded_costs,
-        }
+            original: &activated.costs,
+            line,
+            path: "",
+            offset: 0,
+        })
+    }
+
+    /// The exact term or operand of this ability, relative to its own text.
+    fn span(&self, index: usize, suffix: &str) -> Option<std::ops::Range<usize>> {
+        let path = format!("{}/costs/{index}{suffix}", self.path);
+        let span = self.line.recorded_costs.get(&path)?;
+        let local = span.start.checked_sub(self.offset)?..span.end.checked_sub(self.offset)?;
+        self.text.get(local.clone())?;
+        Some(local)
     }
 }
 
-/// CR 602.1a: an activated ability is printed "[cost]: [effect]", its cost a
-/// comma-separated list. Each AST term must be the printed term at the same
-/// position: `{T}` for tapping, the same mana symbols for mana, and a
-/// "Sacrifice" phrase for a sacrifice. Chosen terms must instead occupy
-/// their full recorded P6 span in the pinned source.
+/// CR 201.5, 201.5c: the account identifies the source. The normalized
+/// spelling still has to agree with the AST and the functioning zone.
+fn exiles_source(exile: &ast::CostExile) -> bool {
+    crate::references::names_source(&exile.what)
+}
+
+fn printed_source_exile(exile: &ast::CostExile, term: &str) -> bool {
+    let Some(object) = term.strip_prefix("Exile ") else {
+        return false;
+    };
+    let object = match exile.from.as_deref() {
+        Some(from) if your_graveyard(from) => object.strip_suffix(" from your graveyard"),
+        Some(_) => None,
+        None => Some(object),
+    };
+    match &*exile.what {
+        ast::ObjectRef::SelfObject(_) => object == Some("~"),
+        ast::ObjectRef::This(this) => {
+            object.and_then(|o| o.strip_prefix("this ")) == Some(this.noun.as_str())
+                && if exile.from.is_some() {
+                    this.noun == "card"
+                } else {
+                    matches!(
+                        this.noun.as_str(),
+                        "artifact"
+                            | "creature"
+                            | "enchantment"
+                            | "land"
+                            | "planeswalker"
+                            | "permanent"
+                    )
+                }
+        }
+        _ => false,
+    }
+}
+
+/// CR 602.1a: match each AST term at its printed position before the
+/// colon. Only a recorded boundary between terms can introduce a join.
 pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(), Failure> {
     let mismatch = || unsupported("compose.cost", "printed cost differs from the AST");
     let (text, _) = line.text.split_once(": ").ok_or_else(mismatch)?;
@@ -144,16 +198,19 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
         .rsplit_once(" \u{2014} ")
         .map_or(text, |(_, rest)| rest);
     let mut start = end - text.len();
+    let mut joined = false;
     for (index, cost) in costs.iter().enumerate() {
         let chosen = !discards_source(cost)
             && matches!(
                 cost,
                 ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::PutCounters(_)
             )
-            || matches!(cost, ast::Cost::Exile(exile) if !matches!(*exile.what, ast::ObjectRef::This(_)));
+            || matches!(cost, ast::Cost::Exile(exile) if !exiles_source(exile));
         let rest = line.text.get(start..end).ok_or_else(mismatch)?;
+        let more = index + 1 < costs.len();
+        let span = line.span(index, "");
         let term_end = if chosen {
-            let span = line.recorded_costs.get(&index).ok_or_else(mismatch)?;
+            let span = span.as_ref().ok_or_else(mismatch)?;
             // The placement's recorded span starts at its amount, after "Put ".
             let operand_start = if matches!(cost, ast::Cost::PutCounters(_)) {
                 start + "Put ".len()
@@ -164,10 +221,28 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
                 return Err(mismatch());
             }
             span.end
+        } else if more
+            && let Some(span) = &span
+            && span.start == start
+            && line
+                .text
+                .get(span.end..end)
+                .is_some_and(|s| s.starts_with(" and "))
+        {
+            span.end
         } else {
             start + rest.find(", ").unwrap_or(rest.len())
         };
         let term = line.text.get(start..term_end).ok_or_else(mismatch)?;
+        // CR 602.1a: the second sacrifice can share the first verb.
+        // Its recorded object must then occupy the entire second term.
+        let elided = joined
+            && matches!(cost, ast::Cost::Sacrifice(_))
+            && matches!(&costs[index - 1], ast::Cost::Sacrifice(_))
+            && line.span(index, "/what") == Some(start..term_end);
+        if joined && !elided && !chosen && span != Some(start..term_end) {
+            return Err(mismatch());
+        }
         let same = match cost {
             ast::Cost::TapSelf(_) => term == "{T}",
             ast::Cost::Mana(mana) => {
@@ -176,7 +251,11 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
                     .map(|s| format!("{{{s}}}"))
                     .collect::<String>()
             }
-            ast::Cost::Sacrifice(_) => term.starts_with("Sacrifice "),
+            ast::Cost::Sacrifice(_) => {
+                elided
+                    || term.starts_with("Sacrifice ")
+                    || (joined && term.starts_with("sacrifice "))
+            }
             ast::Cost::Return(_) => {
                 term.starts_with("Return ")
                     && (term.ends_with(" to its owner's hand")
@@ -186,26 +265,11 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
             ast::Cost::PayLife(_) => term.starts_with("Pay "),
             ast::Cost::RemoveCounters(_) => term.starts_with("Remove "),
             ast::Cost::PutCounters(_) => chosen && term.starts_with("Put "),
-            ast::Cost::Exile(exile) => match (&*exile.what, exile.from.as_deref()) {
-                (ast::ObjectRef::This(this), Some(from)) => {
-                    this.noun == "card"
-                        && your_graveyard(from)
-                        && term == "Exile this card from your graveyard"
-                }
-                (ast::ObjectRef::This(this), None) => {
-                    term.strip_prefix("Exile this ") == Some(this.noun.as_str())
-                        && matches!(
-                            this.noun.as_str(),
-                            "artifact"
-                                | "creature"
-                                | "enchantment"
-                                | "land"
-                                | "planeswalker"
-                                | "permanent"
-                        )
-                }
-                _ => chosen,
-            },
+            ast::Cost::Exile(_) => {
+                chosen
+                    || matches!(line.original.get(index),
+                Some(ast::Cost::Exile(exile)) if printed_source_exile(exile, term))
+            }
             ast::Cost::Discard(_) if !chosen => term == "Discard this card",
             ast::Cost::Discard(_) | ast::Cost::TapObjects(_) => chosen,
             other => return Err(unread(other)),
@@ -213,16 +277,17 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
         if !same {
             return Err(mismatch());
         }
-        if index + 1 == costs.len() {
-            if term_end != end {
+        let tail = line.text.get(term_end..end).ok_or_else(mismatch)?;
+        if !more {
+            if !tail.is_empty() {
                 return Err(mismatch());
             }
-        } else if line
-            .text
-            .get(term_end..end)
-            .is_some_and(|rest| rest.starts_with(", "))
-        {
+        } else if tail.starts_with(", ") {
+            joined = false;
             start = term_end + 2;
+        } else if tail.starts_with(" and ") && (chosen || span == Some(start..term_end)) {
+            joined = true;
+            start = term_end + " and ".len();
         } else {
             return Err(mismatch());
         }
@@ -265,9 +330,7 @@ pub(super) fn source_zone(
                 ));
             }
         },
-        ast::Cost::Exile(exile) if matches!(*exile.what, ast::ObjectRef::This(_)) => {
-            exile_zone(exile, prefix)?
-        }
+        ast::Cost::Exile(exile) if exiles_source(exile) => exile_zone(exile, prefix)?,
         _ => return Ok(None),
     };
     let mut terms = if prefix.is_empty() {

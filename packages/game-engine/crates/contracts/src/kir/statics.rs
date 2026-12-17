@@ -2421,8 +2421,9 @@ fn creature_type_scope(scope: &Scope, d: &crate::Definition) -> bool {
 /// ability on the stack is independent of the grant (CR 113.7a), so a
 /// condition that stops holding while costs are paid changes nothing, and
 /// only a recipient filter that tapping could change is refused. A chosen
-/// tap cost (crew, CR 702.122a) or sacrifice (CR 118.3, 701.21a) is paid
-/// from the stack entry like a printed one's. A restriction
+/// tap (CR 702.122a), sacrifice (CR 701.21a) or discard from the
+/// activating player's hand (CR 701.9a) is paid from the stack entry
+/// like a printed one's. A restriction
 /// keyed by use rows, a cost change, X, hybrid symbols, modes and other
 /// chosen or counter costs need their own admission rows.
 pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility) -> bool {
@@ -2436,7 +2437,9 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && a.cost.chosen().is_none_or(|c| {
             matches!(
                 c.action,
-                crate::ChosenCostAction::Tap | crate::ChosenCostAction::Sacrifice
+                crate::ChosenCostAction::Tap
+                    | crate::ChosenCostAction::Sacrifice
+                    | crate::ChosenCostAction::Discard
             )
         })
         && a.cost.removed_counters().is_none()
