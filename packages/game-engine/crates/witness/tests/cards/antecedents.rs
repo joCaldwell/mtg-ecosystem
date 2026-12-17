@@ -76,6 +76,27 @@ fn arcane_x_and_the_identity_of_the_blocking_creature() {
 fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
     run_cases(&[
         (
+            "only the declared creature returns to its owner's hand when it dies this turn",
+            &[record!("36b19ec0-d581-4213-bfae-1d7808a2f60d")],
+            "any; 0H Together Forever; 0B Plains*3; 0B Grizzly Bears; 1B Grizzly Bears; 0H Lightning Bolt*2; 0B Mountain*2; libs Forest*4",
+            "cast 0; pay 1,2; choice; recover; t 4,5; settle; act 0; recover; t 5; pay 3; settle; recover; play 6 t=4 pay=8 check; play 7 t=5 pay=9 check",
+            "zone 4=G0; zone 5=H1",
+        ),
+        (
+            "the declared opponent's artifacts alone determine the number of Beasts",
+            &[record!("e6f2e363-e361-4571-af37-6c63da04bdbf")],
+            "any; 0H Curious Herd; 0B Forest*4; 1B Sol Ring; 2B Darksteel Relic*2; libs Forest*4",
+            "cast 0; recover; t p2; pay 1..=4; settle",
+            "tok 0:Beast=2; pt T0=3/3",
+        ),
+        (
+            "Emry grants a cast only for the chosen artifact and only this turn",
+            &[record!("da3e7d3d-2ca0-40c3-9602-fca37c92f507")],
+            "any; 0B Emry, Lurker of the Loch; 0G Sol Ring*2; 0B Island; libs Forest*5",
+            "act 0; recover; t 1; settle; chk can_cast 2=n; play 1 pay=3 check; to_main 0; use 0 t=2 check; chk can_cast 2=y; to_main 0",
+            "zone 1=B; zone 2=G0; can_cast 2=n",
+        ),
+        (
             "the addendum grants vigilance and counters to the original recipients",
             &[record!("97435e03-2fff-4fe0-8fa9-69ab0a046a33")],
             "0H Unbreakable Formation; 0B Plains*3; 0B Grizzly Bears*2; 1B Grizzly Bears; libs Plains*5",
