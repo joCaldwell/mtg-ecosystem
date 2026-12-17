@@ -31,14 +31,11 @@ pub(super) fn announce<'a>(
         // The later instruction acting on “the chosen cards” expands
         // a mandatory counted group into its printed target slots.
         ObjectRef(object) if target_group::counted(object) => Some(object.as_ref()),
-        ObjectRef(object) => {
-            if printed_target_zone(object).is_some() {
-                graveyard_target(cx, object, false)?;
-            } else {
-                printed_target(cx, object, TargetRequirement::Permanent)?;
-            }
+        ObjectRef(object) if matches!(**object, ast::ObjectRef::Target(_)) => {
+            zoned_target(cx, object, TargetRequirement::Permanent)?;
             None
         }
+        ObjectRef(_) => return Err(reject()),
         PlayerRef(player) => {
             match &**player {
                 ast::PlayerRef::TargetOpponent(_) | ast::PlayerRef::TargetPlayer(_) => {

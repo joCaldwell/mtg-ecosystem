@@ -1,8 +1,8 @@
 //! CR 406.3, 611.2a-b: "you may play/cast [the exiled card(s)] this turn"
 //! after exiling the top of your own library, or a permission on cards
-//! in your graveyard. The permission names the
-//! exact exiled incarnations (CR 400.7): leaving exile ends it, so "for as
-//! long as it remains exiled" is an indefinite permission on that object.
+//! in your graveyard. A grant on an object ends when it changes zones
+//! (CR 400.7), so "for as long as it remains exiled" is an indefinite
+//! permission on that object.
 //! Playing a land this way is still a land play and casting still follows
 //! the card's timing and costs (CR 305.2, 601.2, 601.3).
 //! Other permission holders, alternative or extra costs, timing riders,
@@ -144,7 +144,11 @@ fn from_graveyard(
     let what = match (from, what) {
         // CR 400.7, 608.2b-c: “that card” names the announced
         // incarnation. Never choose a replacement on resolution.
-        (None, ast::ObjectRef::That(_)) if action == kir::PlayAction::Cast => {
+        (None, ast::ObjectRef::That(mention))
+            if action == kir::PlayAction::Cast
+                && mention.plural.is_none()
+                && card_result::bare_card_filter(&mention.filter) =>
+        {
             let slot = referent::own_graveyard_card(cx, what)?
                 .ok_or_else(|| operand("play_permission_subject", variant(what)))?;
             SetExpr::target(slot)

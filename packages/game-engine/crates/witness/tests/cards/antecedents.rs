@@ -87,7 +87,7 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
             &[record!("e6f2e363-e361-4571-af37-6c63da04bdbf")],
             "any; 0H Curious Herd; 0B Forest*4; 1B Sol Ring; 2B Darksteel Relic*2; libs Forest*4",
             "cast 0; recover; t p2; pay 1..=4; settle",
-            "tok 0:Beast=2; pt T0=3/3",
+            "tok 0:Beast Token=2; pt T0=3/3",
         ),
         (
             "Emry grants a cast only for the chosen artifact and only this turn",
