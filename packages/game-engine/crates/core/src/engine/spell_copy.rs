@@ -1003,18 +1003,21 @@ fn target_alternatives(
                         TargetingSpell::Live(entry) => {
                             txn.object_target_legal_for(entry, row.id, spec, pick)?
                         }
-                        TargetingSpell::Copy(copy) => txn.object_target_legal_by(
-                            row.id,
-                            controller,
-                            copy.characteristics(),
-                            None,
-                            spec,
-                            XBound::Entry(copy.announcement.x.as_ref()),
-                            removal::TargetBinding {
-                                event: copy.event(),
-                                pick,
-                            },
-                        )?,
+                        TargetingSpell::Copy(copy) => {
+                            let ability = copy.ability();
+                            txn.object_target_legal_by(
+                                row.id,
+                                controller,
+                                copy.characteristics(),
+                                ability.and_then(|entry| entry.source),
+                                spec,
+                                XBound::Entry(copy.announcement.x.as_ref()),
+                                removal::TargetBinding {
+                                    entry: ability,
+                                    pick,
+                                },
+                            )?
+                        }
                     };
                     if legal {
                         candidates.push(Candidate::Object { object: row.id });
@@ -1450,12 +1453,13 @@ impl Copies<'_> {
         }
     }
 
-    /// CR 707.10: a triggered ability's copy has its event, so its targets
-    /// read the same bound players.
-    fn event(&self) -> Option<&triggers::EventBinding> {
+    /// CR 113.7a, 707.10: an ability's copy has its source and event, so its
+    /// targets read the same ones. A copied spell is its own source, which
+    /// has no identity yet.
+    fn ability(&self) -> Option<&StackInstance> {
         match &self.copied {
             Copied::Spell { .. } => None,
-            Copied::Ability { entry, .. } => entry.kind.event_binding().ok(),
+            Copied::Ability { entry, .. } => Some(entry),
         }
     }
 }

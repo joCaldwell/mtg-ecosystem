@@ -436,7 +436,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.cost.chosen_counter_removal().is_some(),
                 false,
                 a.only_in_combat(),
-                false,
+                super::statics::entry_choice(d, false),
             )?;
         }
     }

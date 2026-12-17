@@ -111,7 +111,19 @@ pub(super) fn lower(
                 _ => Err(step("return-to-hand", "optional")),
             };
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, what, true, cx.x.is_none())?;
+        let slot = match what {
+            // CR 400.3: from the battlefield, the hand is its owner's too.
+            ast::ObjectRef::Target(target)
+                if target
+                    .filter
+                    .zone
+                    .as_deref()
+                    .is_some_and(crate::operands::battlefield) =>
+            {
+                printed_target(cx, what, TargetRequirement::Permanent)?
+            }
+            _ => graveyard_target(cx, what, true)?,
+        };
         let movement = Instruction::move_target(slot, Destination::OwnerHand, cx.source_block);
         return match optional {
             None => Ok(movement),
@@ -181,17 +193,7 @@ pub(super) fn lower(
             to: Destination::OwnerHand,
         }));
     }
-    let what = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
-        SetExpr::target(bind_graveyard_target(
-            cx.program,
-            cx.slots,
-            what,
-            false,
-            cx.x.is_none(),
-        )?)
-    } else {
-        printed_set(cx, what, TargetRequirement::SpellOrPermanent)?
-    };
+    let what = zoned_target(cx, what, TargetRequirement::SpellOrPermanent)?;
     Ok(cx.act(Verb::Move {
         what,
         to: Destination::OwnerHand,

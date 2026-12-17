@@ -66,13 +66,29 @@ impl TargetSpec {
         self.computed_bounds().any(kir::bound_reads_announced_x)
     }
 
-    /// CR 601.2b-c: only the graveyard target's mana-value ceiling
-    /// supplies a minimum for choosing X before announcing targets.
-    pub fn mana_value_at_most_announced_x(&self) -> bool {
-        matches!(
+    /// CR 601.2b-c: how a graveyard target's mana value compares with X,
+    /// when it needs an X of at least that mana value. Its cards supply a
+    /// minimum for choosing X before announcing targets.
+    pub fn announced_x_mana_value(&self) -> Option<kir::Cmp> {
+        let graveyard = matches!(
             self.domain,
-            TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
-        ) && self.has_announced_x_bound()
+            TargetDomain::OwnGraveyardCard
+                | TargetDomain::OwnGraveyardCreatureCard
+                | TargetDomain::GraveyardCard { .. }
+        );
+        let predicate = self.filter.as_ref().filter(|_| graveyard)?;
+        predicate
+            .predicate
+            .iter()
+            .flat_map(|p| &p.0)
+            .find_map(|atom| match atom {
+                kir::Atom::ManaValue { cmp, value }
+                    if *cmp != kir::Cmp::AtLeast && value.is_announced_x() =>
+                {
+                    Some(*cmp)
+                }
+                _ => None,
+            })
     }
 
     /// CR 601.2c, 115.1: the controller announces one target for `slot` as the

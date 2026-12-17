@@ -577,8 +577,7 @@ fn revealed_objects(
     // CR 608.2c-d: an enclosing choice's value, and CR 607.2d, 113.7a: the
     // source's linked choice, as last known once the source has left.
     let bound = bound_values(task, filter)?;
-    let linked = bound.with_source_choice(None);
-    let filter = if linked == bound {
+    let filter = if !bound.reads_source_type() {
         bound
     } else {
         let chosen = txn
