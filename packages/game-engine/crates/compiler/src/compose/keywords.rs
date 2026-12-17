@@ -1771,7 +1771,7 @@ pub(super) fn mode_cost_instance(
                 .is_some_and(|text| text.starts_with(action))
                 || !line
                     .recorded_costs
-                    .get(&0)
+                    .get("/keywords/0/cost/0")
                     .is_some_and(|span| span.start == prefix.len() && Some(span.end) == end)
             {
                 return Err(unsupported(path, "keyword:mode-cost:printed"));
