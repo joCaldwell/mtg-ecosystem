@@ -273,7 +273,7 @@ fn granted_equip_crew_and_resolved_effect_grants() {
     exec(&mut g, "act 0; pay 1..=4; settle; chk pt 0=1/4");
     for want in ["pt 0=4/1", "pt 0=1/4"] {
         let land = g.obj(0);
-        let grant = g.granted_activated_abilities(land)[0].clone();
+        let grant = g.granted_activated_abilities(land)[0];
         Driver::action(&mut g, act_grant(land, grant));
         exec(&mut g, "settle; recover");
         check(&g, want);
