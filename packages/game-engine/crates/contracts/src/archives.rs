@@ -135,7 +135,8 @@ pub fn registered_manifest<'a>(
     Ok(a)
 }
 
-fn validate_header(m: &serde_json::Value, a: &AcceptedArchive) -> Result<(), String> {
+#[doc(hidden)]
+pub fn validate_header(m: &serde_json::Value, a: &AcceptedArchive) -> Result<(), String> {
     const R7_FIELDS: &[&str] = &[
         "artifactKind",
         "baseline",
@@ -202,41 +203,4 @@ pub fn accepted_provenance(manifest_sha256: &str, parser_sha256: &str) -> bool {
             a.manifest_sha256 == manifest_sha256 && a.parser_source_sha256 == parser_sha256
         })
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn r7_header_pins_its_d0_baseline_and_carries_no_binder_summary() {
-        let r7 = accepted_archives().unwrap().first().unwrap();
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures")
-            .join(&r7.manifest_file);
-        let header = std::fs::read_to_string(path).unwrap();
-        assert_eq!(accepted_manifest(&header).unwrap(), r7);
-        assert!(accepted_provenance(
-            &r7.manifest_sha256,
-            &r7.parser_source_sha256
-        ));
-        assert!(!accepted_provenance(&r7.manifest_sha256, &"0".repeat(64)));
-        assert!(accepted_manifest(&format!("{header}\n")).is_err());
-
-        let m: serde_json::Value = strict_read(&header).unwrap();
-        assert!(validate_header(&m, r7).is_ok());
-        let bad_edits: [fn(&mut serde_json::Value); 6] = [
-            |m| m["baseline"]["manifestSha256"] = "0".repeat(64).into(),
-            |m| m["baseline"]["fileSha256"] = "0".repeat(64).into(),
-            |m| m["baseline"]["cut"] = "unknown".into(),
-            |m| m["cut"] = "unknown".into(),
-            |m| m["legacy"] = serde_json::json!({}),
-            |m| m["bindingSummary"] = serde_json::json!({}),
-        ];
-        for edit in bad_edits {
-            let mut bad = m.clone();
-            edit(&mut bad);
-            assert!(validate_header(&bad, r7).is_err());
-        }
-    }
 }

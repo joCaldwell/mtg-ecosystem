@@ -1240,7 +1240,11 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
 /// before the first of them draws in APNAP order (CR 121.2c, 608.2h).
 pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
     let member = |player: &PlayerExpr| matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if *id == var);
-    let attacks_member = |attack: &Option<AttackEntry>| matches!(attack, Some(AttackEntry::Player { player: Ref::BoundVar { id } }) if *id == var);
+    let attacks_member = |attack: &Option<AttackEntry>| {
+        matches!(attack,
+            Some(AttackEntry::Player { player: Ref::BoundVar { id } }
+                | AttackEntry::Chosen { player: Some(Ref::BoundVar { id }) }) if *id == var)
+    };
     let steps = match body {
         Node::Seq(steps) => steps.as_slice(),
         body => std::slice::from_ref(body),
@@ -1250,7 +1254,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
             let Node::Do(verb) = step else { return false };
             match verb {
                 // CR 608.2c: each member creates its tokens, or you create
-                // tokens attacking that member (CR 508.4).
+                // tokens attacking that member or their planeswalker (CR 508.4).
                 Verb::CreateTokens {
                     controller,
                     parts,

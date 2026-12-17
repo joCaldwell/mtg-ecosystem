@@ -619,18 +619,3 @@ pub fn validate_selected_mana_cost(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn exact_spending_rejects_overpayment() {
-        let cost = ManaCost {
-            generic: 1.into(),
-            colored: vec![],
-        };
-        assert!(
-            validate_selected_mana_cost(&cost, &BTreeMap::from([(Color::G, 2.into())])).is_err()
-        );
-    }
-}

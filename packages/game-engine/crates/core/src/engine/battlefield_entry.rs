@@ -287,7 +287,7 @@ impl RulesTxn {
     /// A forced tapped entry still offers an open entry choice and enters
     /// tapped either way (CR 614.1c, 614.12).
     #[inline]
-    pub(in crate::engine) fn begin_battlefield_entry(
+    pub fn begin_battlefield_entry(
         &mut self,
         object: ObjectId,
         cause: BatchCause,
@@ -1293,6 +1293,36 @@ fn finish_battlefield_entry(
     }
     Ok(())
 }
+#[cfg(feature = "testkit")]
+std::thread_local! {
+    static ALLOW_FIXTURE_ENTRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(feature = "testkit")]
+pub(crate) fn with_fixture_entry_allowed<R>(f: impl FnOnce() -> R) -> R {
+    ALLOW_FIXTURE_ENTRY.with(|flag| {
+        let prev = flag.replace(true);
+        struct Reset(bool);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ALLOW_FIXTURE_ENTRY.with(|f| f.set(self.0));
+            }
+        }
+        let _reset = Reset(prev);
+        f()
+    })
+}
+
+#[cfg(feature = "testkit")]
+fn fixture_entry_allowed() -> bool {
+    ALLOW_FIXTURE_ENTRY.with(std::cell::Cell::get)
+}
+
+#[cfg(not(feature = "testkit"))]
+fn fixture_entry_allowed() -> bool {
+    false
+}
+
 fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
     let Frame::BattlefieldEntry { entry } = &txn.state.rules.frame else {
         return Ok(());
@@ -1331,7 +1361,7 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
             }
         }
         // A future resolving caller must validate its own saved continuation.
-        BatchCause::Fixture if cfg!(test) => {}
+        BatchCause::Fixture if fixture_entry_allowed() => {}
         _ => return Err("invalid suspended battlefield entry cause".into()),
     }
     if let Ok(object) = txn.current(entry.object) {
@@ -1347,100 +1377,4 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
         return Err("missing suspended battlefield entrant".into());
     }
     Ok(())
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tests {
-    use super::*;
-    use crate::testkit::{Board, Driver, FixtureCatalog};
-
-    #[test]
-    fn forced_tapped_entry_still_offers_the_payment_and_enters_tapped() {
-        let mut cat = FixtureCatalog::Witness.get().clone();
-        let land = cat
-            .definitions
-            .iter_mut()
-            .find(|d| d.name == "Forest")
-            .unwrap();
-        land.source_labels = None;
-        land.static_abilities.push(StaticAbility {
-            functioning_zone: FunctioningZone::Battlefield,
-            effect: StaticEffect::PayLifeOrEnterTapped { amount: 2.into() },
-        });
-        land.capabilities = land.requirements();
-        for pay in [true, false] {
-            let b = Board::new(cat.clone(), "entry-replacement-move")
-                .step(TurnStep::PrecombatMain)
-                .card("Forest", 0, 0, Zone::Library { owner: PlayerId(0) })
-                .libraries("Forest", 4);
-            let mut g = Game::new(b.prepare());
-            let obj = Driver::object(&g, 0);
-            let before = g.state_digest().unwrap();
-            assert_eq!(
-                g.move_object(obj, Zone::Battlefield).unwrap_err(),
-                "payable entry requires a battlefield entry continuation"
-            );
-            assert_eq!(g.state_digest().unwrap(), before);
-            let mut life = g.state.rules.players[0].life.clone();
-            g.begin_battlefield_entry(obj, BatchCause::Fixture, Frame::Priority, true)
-                .unwrap();
-            g.refresh_visibility().unwrap();
-            let d = Driver::request(&mut g, u64::MAX);
-            assert_eq!(d.reason, Reason::OptionalEffect);
-            let Shape::Pick { slots, .. } = &d.shape else {
-                panic!()
-            };
-            assert_eq!(
-                slots[0].subject.map(|i| d.candidates[i as usize].clone()),
-                Some(Candidate::Object { object: obj })
-            );
-            let QueryResult::Complete(QueryValue::Observation(mine)) =
-                g.observe(PlayerId(0), Budget::unlimited())
-            else {
-                panic!()
-            };
-            let Candidate::Object { object: handle } =
-                &mine.decision.as_ref().unwrap().candidates[2]
-            else {
-                panic!()
-            };
-            assert!(
-                mine.view
-                    .objects
-                    .iter()
-                    .any(|o| &o.handle == handle && matches!(o.zone, Zone::Library { .. }))
-            );
-            let QueryResult::Complete(QueryValue::Observation(theirs)) =
-                g.observe(PlayerId(1), Budget::unlimited())
-            else {
-                panic!()
-            };
-            assert!(
-                theirs
-                    .view
-                    .objects
-                    .iter()
-                    .all(|o| !matches!(o.zone, Zone::Library { .. }))
-            );
-            g.validate_state().unwrap();
-            let flag = if pay { Flag::Accept } else { Flag::Decline };
-            g.respond(
-                d.player,
-                d.id,
-                d.pick_one(&Candidate::Flag { flag }).unwrap(),
-            )
-            .unwrap();
-            let _ = Driver::request(&mut g, u64::MAX);
-            if pay {
-                life.subtract(&2.into());
-            }
-            let succ = g.current(Driver::object(&g, 0)).unwrap();
-            assert!(
-                succ.zone == Zone::Battlefield
-                    && succ.tapped
-                    && g.state.rules.players[0].life == life
-            );
-            g.validate_state().unwrap();
-        }
-    }
 }

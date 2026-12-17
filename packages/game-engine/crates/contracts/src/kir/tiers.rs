@@ -18,6 +18,16 @@ use crate::{
 
 mod executes;
 pub use executes::Route as TargetRoute;
+#[doc(hidden)]
+pub fn check_executes_program(
+    p: &SpellProgram,
+    context: Context,
+    zone: FunctioningZone,
+    event: Option<&TriggerCondition>,
+    announced_x: bool,
+) -> Result<(), String> {
+    executes::program(p, context, zone, event, announced_x)
+}
 pub(super) use executes::validate_resolution_targets;
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every

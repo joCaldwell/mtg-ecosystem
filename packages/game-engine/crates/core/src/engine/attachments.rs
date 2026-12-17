@@ -197,6 +197,18 @@ impl RulesTxn {
         damage_target_legal(self, target, controller, planeswalker_only, characteristics)
     }
 
+    /// CR 704.5m-p: check a single candidate permanent already screened by
+    /// the stabilization sweep, preserving exact object-table order.
+    #[inline]
+    pub(crate) fn attachment_sba_for(
+        &self,
+        object: &Object,
+        current: &Characteristics,
+        occurrences: &mut Vec<ProposedEvent>,
+    ) -> Result<(), String> {
+        attachment_sba_for(self, object, current, occurrences)
+    }
+
     #[inline]
     pub(crate) fn attachment_sbas(
         &self,
@@ -613,50 +625,66 @@ fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Resu
         // CR 704.5m-p: classify by current types; a permanent that is no
         // longer an Aura or Equipment (CR 205.1a) becomes unattached.
         let current = txn.structural_characteristics(o.id)?;
-        let attachment = |name: &str| current.subtypes.iter().any(|s| s == name);
-        let (aura, equipment) = (attachment("Aura"), attachment("Equipment"));
-        if !aura && !equipment {
-            if o.attached_to.is_some() {
-                occurrences.push(ProposedEvent::Attach {
-                    object: o.id,
-                    target: None,
-                });
-            }
-            continue;
-        }
-        let printed = &txn.copiable_definition(o.id)?.characteristics;
-        let subtypes = &printed.subtypes;
-        let legal = match o.attached_to {
-            Some(AttachmentHost::Player { player }) => {
-                aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
-                    && txn.is_live(player)
-            }
-            Some(AttachmentHost::Object(target)) => {
-                target != o.id
-                    && txn
-                        .current(target)
-                        .is_ok_and(|t| t.present_on_battlefield() && txn.is_live(t.controller))
-                    && txn.attachment_legal(o.id, target)?
-                    && !txn.protected_from(target, txn.color_layer(o.id)?.as_ref())?
-            }
-            None => false,
-        };
-        if legal {
-            continue;
-        }
-        if printed.has_supported_aura_subtypes() && aura {
-            occurrences.push(ProposedEvent::Move {
-                object: o.id,
-                destination: Zone::Graveyard {
-                    owner: txn.state.rules.cards[&o.id.card].owner,
-                },
-            });
-        } else if subtypes == &["Equipment"] && equipment && o.attached_to.is_some() {
+        attachment_sba_for(txn, o, &current, occurrences)?;
+    }
+    Ok(())
+}
+
+fn attachment_sba_for(
+    txn: &RulesTxn,
+    o: &Object,
+    current: &Characteristics,
+    occurrences: &mut Vec<ProposedEvent>,
+) -> Result<(), String> {
+    if o.attached_to.is_none()
+        && !current.has_type(CardKind::Enchantment)
+        && !current.has_type(CardKind::Artifact)
+    {
+        return Ok(());
+    }
+    let attachment = |name: &str| current.subtypes.iter().any(|s| s == name);
+    let (aura, equipment) = (attachment("Aura"), attachment("Equipment"));
+    if !aura && !equipment {
+        if o.attached_to.is_some() {
             occurrences.push(ProposedEvent::Attach {
                 object: o.id,
                 target: None,
             });
         }
+        return Ok(());
+    }
+    let printed = &txn.copiable_definition(o.id)?.characteristics;
+    let subtypes = &printed.subtypes;
+    let legal = match o.attached_to {
+        Some(AttachmentHost::Player { player }) => {
+            aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
+                && txn.is_live(player)
+        }
+        Some(AttachmentHost::Object(target)) => {
+            target != o.id
+                && txn
+                    .current(target)
+                    .is_ok_and(|t| t.present_on_battlefield() && txn.is_live(t.controller))
+                && txn.attachment_legal(o.id, target)?
+                && !txn.protected_from(target, txn.color_layer(o.id)?.as_ref())?
+        }
+        None => false,
+    };
+    if legal {
+        return Ok(());
+    }
+    if printed.has_supported_aura_subtypes() && aura {
+        occurrences.push(ProposedEvent::Move {
+            object: o.id,
+            destination: Zone::Graveyard {
+                owner: txn.card_owner(o.id.card).ok_or("missing aura owner")?,
+            },
+        });
+    } else if subtypes == &["Equipment"] && equipment && o.attached_to.is_some() {
+        occurrences.push(ProposedEvent::Attach {
+            object: o.id,
+            target: None,
+        });
     }
     Ok(())
 }

@@ -9,8 +9,8 @@ pub enum CaptureOutcome {
     Rejected(SearchRejection),
 }
 pub struct CaptureWork {
-    executor: Arc<()>,
-    state_token: Arc<()>,
+    executor: u64,
+    state_token: u64,
     viewer: PlayerId,
     query: Option<Box<Work>>,
     context: Option<Box<CapturedSearchContext>>,
@@ -134,8 +134,8 @@ fn capture_admitted_root(txn: &RulesTxn, viewer: PlayerId, budget: Budget) -> Ca
     };
     txn.resume_search_capture(
         CaptureWork {
-            executor: txn.executor.clone(),
-            state_token: txn.state_token.clone(),
+            executor: txn.executor,
+            state_token: txn.state_token,
             viewer,
             query: Some(Box::new(query)),
             context: None,
@@ -154,9 +154,7 @@ fn resume_search_capture(
     mut work: CaptureWork,
     mut budget: Budget,
 ) -> CaptureOutcome {
-    if !Arc::ptr_eq(&work.executor, &txn.executor)
-        || !Arc::ptr_eq(&work.state_token, &txn.state_token)
-    {
+    if work.executor != txn.executor || work.state_token != txn.state_token {
         return CaptureOutcome::Rejected(SearchRejection::StaleWork);
     }
     while budget.consume() {

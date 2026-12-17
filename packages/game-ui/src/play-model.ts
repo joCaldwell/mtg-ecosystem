@@ -78,6 +78,9 @@ export interface PlayFace {
   readonly text?: string | null;
   /** Printed power/toughness or loyalty, as printed. */
   readonly stats?: string | null;
+  /** A colour indicator (CR 204): the colours an object has that its
+   * printing does not show, such as an eternalized token's (CR 702.128a). */
+  readonly colors?: readonly PlayManaColor[] | null;
 }
 
 export interface PlayCard {

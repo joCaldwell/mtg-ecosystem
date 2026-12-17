@@ -3,7 +3,8 @@ use std::{
     io,
 };
 
-pub(crate) struct FileLock(File);
+#[doc(hidden)]
+pub struct FileLock(File);
 
 impl FileLock {
     pub(crate) fn try_lock(file: File) -> Result<Self, TryLockError> {
@@ -16,7 +17,8 @@ impl FileLock {
         Ok(Self(file))
     }
 
-    pub(crate) fn file(&self) -> &File {
+    #[doc(hidden)]
+    pub fn file(&self) -> &File {
         &self.0
     }
 }
