@@ -208,8 +208,9 @@ fn convoking_creatures_connive_in_turn() {
             DIREGRAF_GHOUL,
             record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb"),
         ],
-        "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 0H Twincast; 0B Island*2; 1B Grizzly Bears; libs Grizzly Bears*8",
+        "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 0H Twincast; 0B Island*2; 1B Grizzly Bears; 0H Grizzly Bears; libs Grizzly Bears*8",
     );
+    let ghoul = [0, 1, 2, 3].map(|seat| g.handle_for(PlayerId(seat), g.obj(1)).unwrap());
     exec(
         &mut g,
         "cast 0; t 8; reserve 1,2,3,4; finish; cast 5; t s0; pay 6,7; pass 4; choice; pickc 1; req; recover",
@@ -226,18 +227,42 @@ fn convoking_creatures_connive_in_turn() {
         &mut g,
         "choice; chk offer_count=4; chk prompt 0=Choose the next creature to connive; recover",
     );
-    // The creature the copy destroyed is offered by the name it had.
-    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
-    let mut named = labels
-        .iter()
-        .map(|label| (label.text.as_str(), label.ordinal));
-    assert_eq!(named.next_back(), Some(("Diregraf Ghoul", Some(2))));
+    let ctx = g.observe_seat(0).decision_context.unwrap();
+    let left = ctx.candidates.last().unwrap();
+    assert_eq!(
+        (left.text.as_str(), left.ordinal),
+        ("Diregraf Ghoul", Some(2))
+    );
+    assert_eq!(
+        left.departed_oracle_id.as_deref(),
+        Some("6048fc70-0dcc-4b54-977d-16e240225f82")
+    );
     reject_forged(
         &g,
         |state| drop(state.as_object_mut().unwrap().remove("departed_facts")),
         "a convoking creature has no facts",
     );
-    exec(&mut g, "pickc 2; choice; pickc 3; choice; pickc 4; req");
+    exec(&mut g, "pick 3; choice; chk reason=0:ResolveDiscard");
+    let ctx = g.observe_seat(0).decision_context.unwrap();
+    assert_eq!((ctx.name.as_str(), ctx.about), ("Diregraf Ghoul", None));
+    let seats = g.capture_table_events(|g| exec(g, "pick 1; choice"));
+    for (events, handle) in seats.iter().zip(ghoul) {
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, VisibleTableEvent::KeywordAction {
+            action: TableKeywordAction::Connive, objects, ..
+        } if objects == &[handle.clone()]))
+        );
+    }
+    exec(&mut g, "pickc 3; choice; restore");
+    let ctx = g.observe_seat(0).decision_context.unwrap();
+    assert_eq!(ctx.name, "Grizzly Bears");
+    assert_eq!(ctx.about, g.handle_for(PlayerId(0), g.obj(3)).ok());
+    exec(
+        &mut g,
+        "pick 1; choice; pickc 2; choice; pick 1; choice; pick 1; req",
+    );
     check(
         &g,
         "stack=1; zone 1=G0; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=1; gy 0=6",

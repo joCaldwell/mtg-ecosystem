@@ -120,7 +120,14 @@ fn counter_keyword_choices() {
     exec(&mut g, "play 0 pay=1..=5 prio; choice; recover");
     let labels = g.observe_seat(0).decision_context.unwrap().candidates;
     assert_eq!(labels[1].text, "Create 2 Servos");
-    exec(&mut g, "flag n; settle");
+    let events = g.capture_table_events(|g| exec(g, "flag n; settle"));
+    assert!(
+        events[1]
+            .iter()
+            .any(|e| matches!(e, VisibleTableEvent::OptionalAnswered {
+        accepted: false, answer: Some(words), ..
+    } if words == "Create 2 Servos"))
+    );
     check(&g, "ctr 0:+1=0; tok 0:Servo Token=2; has_type T0=Artifact");
     run(
         &angel,
@@ -142,7 +149,7 @@ fn counter_keyword_choices() {
         ],
         "any; 0H Arcbound Ravager; 0B Sol Ring; 0B Ornithopter; 1B Darksteel Myr; 0H Pyroclasm; 0B Mountain*4; 0B Darksteel Relic; 1B Colossal Dreadmaw",
         "play 0 pay=5,6; act 0; pickc 1; settle; chk ctr 0:+1=2; play 4 pay=7,8 prio; choice; \
-         chk offer_count=1; t 3; req; recover; choice; flag y; settle",
+         chk offer_count=1; t 3; req; recover; choice; chk prompt 0=Put counters on Darksteel Myr?; flag y; settle",
         "zone 0=G0; zone 2=G0; ctr 3:+1=2",
     );
 }

@@ -1051,8 +1051,95 @@ fn decline_action(choice: &Node, step: &Node) -> Option<String> {
     action_words(step).map(|(_, action, _)| action.to_owned())
 }
 
-/// The specific wording of an optional node, or `None` when it has none.
-fn optional_node(task: &kir::Task, node: &Node) -> Option<Offer> {
+/// CR 608.2d: only printed instructions supply public answer words.
+/// A decline can have its own action even without a named acceptance.
+pub(in crate::engine) fn answer_words(
+    node: &Node,
+    decline: Option<&Node>,
+) -> (Option<(&'static str, &'static str)>, Option<String>) {
+    let words = match node {
+        Node::Optional { chooser, up_to, .. } if chooser.is_group() || *up_to => Some((
+            if *up_to {
+                "Draw how many?"
+            } else {
+                "Draw a card?"
+            },
+            "Draw",
+            "Skip draw",
+        )),
+        _ => optional_step(node).and_then(action_words),
+    };
+    let no = decline
+        .and_then(|step| decline_action(node, step))
+        .or_else(|| words.map(|(_, _, no)| no.to_owned()));
+    (words.map(|(prompt, yes, _)| (prompt, yes)), no)
+}
+
+fn optional_step(node: &Node) -> Option<&Node> {
+    match node {
+        Node::Optional { node, .. }
+        | Node::Choose {
+            chooser: ChoiceBy::Each { .. },
+            domain: ChoiceDomain::Players { .. },
+            body: node,
+            ..
+        } => Some(first_step(node)),
+        _ => None,
+    }
+}
+
+// CR 115.1, 400.7: the pronoun names the verb's own announced
+// operand, never a host or another target of the same instruction.
+fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> Option<String> {
+    let stem = prompt.strip_suffix(" it?")?;
+    let verb = optional_step(node)?.verb()?;
+    let set = match verb {
+        Verb::Destroy { what, .. } => Some(what),
+        Verb::PutCounters { .. } => Some(&verb.sole_counter_part()?.on),
+        _ => None,
+    };
+    let slot = match (verb, set) {
+        (
+            Verb::Attach {
+                what: Ref::Target { slot },
+                ..
+            },
+            _,
+        )
+        | (
+            _,
+            Some(SetExpr::One {
+                object: Ref::Target { slot },
+            }),
+        ) => *slot,
+        (_, Some(SetExpr::Targets { slots })) if slots.len() == 1 => slots[0],
+        _ => return None,
+    };
+    let frame = txn.kernel_root().ok()?;
+    let entry = txn.entry(frame.stack_id).ok()?;
+    if frame.legal_targets.get(slot as usize) != Some(&true)
+        || (txn
+            .program_for(entry)
+            .ok()?
+            .variable_target_count()
+            .is_some()
+            && entry.targets.len() != 1)
+    {
+        return None;
+    }
+    let id = *txn.bound_object_target(entry, slot as usize)?;
+    if entry.source == Some(id)
+        || identified_candidate_object(txn, viewer, id)?.zone != Zone::Battlefield
+    {
+        return None;
+    }
+    let handle = txn.handle_for(viewer, id).ok()?;
+    let name = object_candidate_text(txn, viewer, &handle, false);
+    let named = format!("{stem} {name}?");
+    (named.chars().count() <= 36).then_some(named)
+}
+
+fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
     Some(match node {
         Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => {
             let decline = match node {
@@ -1088,17 +1175,6 @@ fn optional_node(task: &kir::Task, node: &Node) -> Option<Offer> {
                 decline.as_deref().unwrap_or("Don't pay"),
             )
         }
-        // CR 608.2d: "each player may [act]" asks each member the same.
-        Node::Optional { node, .. }
-        | Node::Choose {
-            chooser: ChoiceBy::Each { .. },
-            domain: ChoiceDomain::Players { .. },
-            body: node,
-            ..
-        } => {
-            let (prompt, yes, no) = action_words(first_step(node))?;
-            offer(prompt, yes, no)
-        }
         _ => return None,
     })
 }
@@ -1131,13 +1207,6 @@ pub(super) fn optional(
                 )
             );
         entry(choice, tapped, d, ctx)
-    } else if matches!(d.reason, Reason::OptionalResolution { .. }) {
-        show_instruction = true;
-        if matches!(d.shape, Shape::Number { .. }) {
-            offer("Draw how many?", "Draw", "Skip draw")
-        } else {
-            offer("Draw a card?", "Draw", "Skip draw")
-        }
     } else {
         match frame {
             Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
@@ -1172,12 +1241,18 @@ pub(super) fn optional(
                     }
                     play_offer(txn, task, d, ctx, *any_number)
                 } else {
-                    let (prompt, yes, no) =
-                        optional_node(task, node).unwrap_or_else(|| use_source(txn, d.player, ctx));
-                    let alternative = task
-                        .on_decline(txn)
-                        .and_then(|step| decline_action(node, step));
-                    (prompt, yes, alternative.unwrap_or(no))
+                    let (words, decline) = answer_words(node, task.on_decline(txn));
+                    let (prompt, yes, no) = if let Some((prompt, yes)) = words {
+                        (
+                            named_prompt(txn, d.player, node, prompt)
+                                .unwrap_or_else(|| prompt.into()),
+                            yes.into(),
+                            String::new(),
+                        )
+                    } else {
+                        payment_offer(task, node).unwrap_or_else(|| use_source(txn, d.player, ctx))
+                    };
+                    (prompt, yes, decline.unwrap_or(no))
                 }
             }
             _ => match request(frame) {
