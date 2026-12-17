@@ -1098,7 +1098,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }
   // Scry, surveil, orders and a few looked-at cards show on the centred
   // stage, titled by count or by core's prompt; the table, set aside, keeps the draft.
-  const stageAs = library?.stage && shelved ? library.stage : null;
+  // Answered, it closes: the draft outlives its decision while another player acts.
+  const stageAs = library?.stage && shelved && request ? library.stage : null;
   const onStage = stageAs && library;
   const stageTitle = stageAs ? stageAs.title ?? explanation?.prompt ?? '' : '';
   // A lone card whose every row has a move takes it straight from the bar.
@@ -1110,14 +1111,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pileTitle = (pile: PlayPile) => pile.seat ? `${chipNames.get(pile.seat) ?? 'Seat'}, ${pile.label}` : pile.label;
   const browsed = browse ? allPiles.find((pile) => pile.id === browse.pile) ?? null : null;
   const galleryIds = useMemo(() => {
-    if (!pick || !asked || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
+    if (!pick || !asked || !request || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
     const seen = new Set<string>();
     for (const c of asked.candidates) {
       const id = c.candidate === 'object' ? aliases.get(c.object) ?? c.object : null;
       if (id && !reachable.has(id) && cardAt(id)) seen.add(id);
     }
     return [...seen];
-  }, [pick, asked, passing, forcing, pairing, sources, running, aliases, reachable, cards]);
+  }, [pick, asked, request, passing, forcing, pairing, sources, running, aliases, reachable, cards]);
   // Core's identical search candidates (one oracle card and face) show as
   // one tile ×N, the group's first; a pick takes any copy.
   const galleryGroups = useMemo(() => {
