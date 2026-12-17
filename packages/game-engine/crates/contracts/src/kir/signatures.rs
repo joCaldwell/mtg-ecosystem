@@ -1377,6 +1377,7 @@ fn member_recipient(var: u32, to: &DamageTo) -> bool {
         who: Ref::BoundVar { id: var },
     };
     match to {
+        DamageTo::Attacked { .. } => false,
         DamageTo::Ref {
             who: Ref::BoundVar { id },
         } => *id == var,
@@ -1424,6 +1425,7 @@ pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
 pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
     match node {
         Node::Do(verb) => Some((verb, None)),
+        Node::Choose { body, .. } if node.tap_choice().is_some() => Some((body.verb()?, Some(0))),
         Node::Optional { node, .. }
         | Node::IfPays { node, .. }
         | Node::If {
@@ -1820,6 +1822,7 @@ pub fn records_decision(node: &Node) -> bool {
     match node {
         // "Draw up to N" records a count, not a decision (CR 107.1c).
         Node::Optional { chooser, up_to, .. } => !chooser.is_group() && !*up_to,
+        Node::Choose { .. } => node.tap_choice().is_some(),
         Node::IfPays { .. } | Node::UnlessPays { .. } => true,
         _ => false,
     }

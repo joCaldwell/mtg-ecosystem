@@ -217,43 +217,8 @@ fn printed_set(
     }
 }
 
-/// CR 608.2c-d, 609.3: keep the binding in scope through this step.
-/// Only "up to" changes the minimum. The control peel owns "you may".
-fn choose_permanents(
-    cx: &mut StepCx<'_>,
-    selection: &ast::ObjectRefFilter,
-    chooser: PlayerExpr,
-) -> Result<Ref, Failure> {
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to,
-        group_constraints: None,
-        random: None,
-    } = selection
-    else {
-        return Err(operand("permanent_choice", "qualified"));
-    };
-    if cx.choice.is_some() {
-        return Err(operand("permanent_choice", "multiple"));
-    }
-    let n = crate::operands::fixed_count(count)
-        .filter(|n| *n > 0)
-        .map(i64::from)
-        .ok_or_else(|| operand("permanent_choice", "count"))?;
-    let domain = kir::ChoiceDomain::Objects {
-        set: SetExpr::battlefield(if chooser.is_you() {
-            board_filter(filter, cx.context, false)?
-        } else {
-            named_board_filter(cx, filter)?
-        }),
-        minimum: Amount::fixed(if *up_to == Some(true) { 0 } else { n }),
-        maximum: Amount::fixed(n),
-    };
-    let id = cx.vars.bind().hold();
-    cx.choice = Some((id, chooser, domain));
-    Ok(Ref::BoundVar { id })
-}
+use tap::choose_permanents;
+pub(crate) use tap::tap_x;
 
 /// CR 601.2c, 608.2b: a printed target, with the player its filter's
 /// "that player" or "defending player" resolved to.
@@ -1715,6 +1680,9 @@ pub(crate) fn append_spell_effects(
             // CR 614.15: an alternative lowers as though its original never
             // happened, since only one of them does; the original's own
             // instruction then precedes it again.
+            if cx.x.is_none() && reads_x(s) && !matches!(s, ast::Effect::Variant105(_)) {
+                cx.x = tap::result_x(&mut cx, s)?;
+            }
             let original = set_aside_original(&mut cx, s);
             let instruction = lower_step(&mut cx, s);
             cx.program.instructions.extend(original);

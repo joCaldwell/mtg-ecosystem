@@ -2071,6 +2071,14 @@ fn bind_pick(
     var: u32,
     selected: Vec<ObjectId>,
 ) -> Result<(), String> {
+    // CR 107.1c, 118.12: choosing zero declines without performing a step.
+    if txn.node_at(&task)?.0.tap_choice().is_some() {
+        if selected.is_empty() {
+            txn.record_decision(&task, StepDecision::Declined)?;
+            return txn.return_kernel(task.resume);
+        }
+        txn.record_decision(&task, StepDecision::Accepted)?;
+    }
     // CR 701.54d: save the selection even when the designation already holds.
     if choosing_for_action(txn, &task)?
         && let Frame::Kernel { task: parent } = txn.saved_frame_mut(task.resume)?

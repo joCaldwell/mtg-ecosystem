@@ -1217,6 +1217,26 @@ impl Node {
         (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
     }
 
+    /// CR 107.1c, 608.2d: one pick of any number, tapping just that pool.
+    pub fn tap_choice(&self) -> Option<&PlayerExpr> {
+        let Self::Choose {
+            var,
+            chooser: ChoiceBy::Decision { player },
+            domain:
+                ChoiceDomain::Objects {
+                    set,
+                    minimum,
+                    maximum: Amount::Count { set: counted },
+                },
+            body,
+        } = self
+        else {
+            return None;
+        };
+        (minimum.as_fixed() == Some(&Quantity::zero()) && set == counted &&
+            matches!(body.verb(), Some(Verb::Tap { what: SetExpr::Pool { pool: Ref::BoundVar { id } } }) if id == var)).then_some(player)
+    }
+
     /// CR 608.2d, 609.3: a single public selection of exactly or up to
     /// a fixed number of battlefield objects, before capping to availability.
     pub fn fixed_battlefield_choice(&self) -> Option<(&SetExpr, &Quantity, &Quantity)> {

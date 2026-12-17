@@ -1324,6 +1324,18 @@ fn nested_continuous_kind(
             Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
                 step: txn.grant_step(txn.kernel_root()?.stack_id, |step| step == verb)?,
             },
+            // CR 608.2h, 611.2c: save a settled count as the effect begins.
+            Change::PowerToughness { power, toughness } if !change.fixed_amounts() => {
+                let (Resolved::Present(power), Resolved::Present(toughness)) = (
+                    txn.evaluated_amount(task, power)?,
+                    txn.evaluated_amount(task, toughness)?,
+                ) else {
+                    return Ok(None);
+                };
+                ResolvedChange::PowerToughness {
+                    deltas: vec![VisiblePtDelta { power, toughness }; targets.len()],
+                }
+            }
             change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("nested continuous amount")?,
         });
@@ -1354,20 +1366,7 @@ fn nested_continuous(
         ResolvedEffectKind::Copy { target, .. } => std::slice::from_ref(target),
         _ => return Err("unexpected nested continuous effect".into()),
     };
-    let mut result = StepResult {
-        amount: Some(Quantity::from(targets.len() as i64)),
-        ..StepResult::default()
-    };
-    for &object in targets {
-        result.objects.push(ResultObject {
-            prior: object,
-            successor: None,
-            controller_before: txn.current(object)?.controller,
-            destination: None,
-            public_card: None,
-            last_known: None,
-        });
-    }
+    let result = battlefield_result(txn, targets)?;
     let frame = txn.kernel_root()?.clone();
     let actual = txn.create_resolved_effect((&frame, &task.path), kind, until, block)?;
     txn.complete_evaluated(
@@ -2137,10 +2136,22 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     {
         return txn.grant_play(task, what, action, until, block);
     }
+    if let Evaluated::TapStatus { what, tap } = operands {
+        let objects = match txn.evaluated_objects(&task, what)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => {
+                return txn.complete_evaluated(
+                    &task,
+                    None,
+                    [InstructionOutcome::Effect { actual: None }],
+                );
+            }
+        };
+        return kernel_tap_objects(txn, &task, objects, tap, block);
+    }
     if matches!(
         operands,
-        Evaluated::TapStatus { .. }
-            | Evaluated::PhaseOut { .. }
+        Evaluated::PhaseOut { .. }
             | Evaluated::ChangeFace { .. }
             | Evaluated::Counter { .. }
             | Evaluated::Destroy { .. }
@@ -2396,4 +2407,64 @@ fn stat_of(txn: &RulesTxn, facts: &ObjectBefore, stat: mtg_contracts::kir::Stat)
         Stat::Toughness => facts.characteristics.toughness.clone().unwrap_or_default(),
         Stat::ManaValue => txn.mana_value_of(facts.object, &facts.characteristics),
     }
+}
+
+/// CR 608.2h: retain the exact battlefield incarnations and their settled count.
+fn battlefield_result(txn: &RulesTxn, targets: &[ObjectId]) -> Result<StepResult, String> {
+    let mut result = StepResult {
+        amount: Some(Quantity::from(targets.len() as i64)),
+        ..StepResult::default()
+    };
+    for &object in targets {
+        result.objects.push(ResultObject {
+            prior: object,
+            successor: None,
+            controller_before: txn.current(object)?.controller,
+            destination: None,
+            public_card: None,
+            last_known: None,
+        });
+    }
+    Ok(result)
+}
+
+fn kernel_tap_objects(
+    txn: &mut RulesTxn,
+    task: &Task,
+    objects: Vec<ObjectId>,
+    tap: bool,
+    source_block: u32,
+) -> Result<(), String> {
+    let mut occurrences = Vec::new();
+    for object in objects.into_iter().collect::<BTreeSet<_>>() {
+        let Ok(current) = txn.current(object) else {
+            continue;
+        };
+        if current.present_on_battlefield() && current.tapped != tap {
+            occurrences.push(if tap {
+                ProposedEvent::Tap { object }
+            } else {
+                ProposedEvent::Untap { object }
+            });
+        }
+    }
+    let mut changed = vec![];
+    if !occurrences.is_empty() {
+        let batch = txn.commit_batch(
+            txn.instruction_cause(txn.kernel_root()?, source_block)?,
+            EventGroup::Simultaneous { occurrences },
+        )?;
+        // CR 701.26a-b: project committed status changes, never the offered pool.
+        for receipt in batch.occurrences {
+            if receipt.actual.tapped == Some(tap) {
+                changed.push(receipt.actual.object.ok_or("missing tap object")?);
+            }
+        }
+    }
+    let result = battlefield_result(txn, &changed)?;
+    txn.complete_evaluated(
+        task,
+        Some(result),
+        [InstructionOutcome::Effect { actual: None }],
+    )
 }

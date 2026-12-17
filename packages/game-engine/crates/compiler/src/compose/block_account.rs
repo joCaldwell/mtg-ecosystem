@@ -1918,6 +1918,7 @@ fn refs(
         },
         _ => false,
     };
+    let counter_x = counter_x.or_else(|| crate::rules::tap_x(typed));
     let payment_x = match (
         typed,
         evidence.x_symbols.iter().collect::<Vec<_>>().as_slice(),

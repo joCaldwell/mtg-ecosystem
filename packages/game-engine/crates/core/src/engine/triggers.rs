@@ -2289,18 +2289,6 @@ fn event_object_handle_roles(ability: &TriggeredAbility) -> BTreeSet<EventObject
                 .instructions
                 .iter()
                 .filter_map(|instruction| match instruction.verb() {
-                    Some(kir::Verb::Damage { hits, .. }) => hits
-                        .iter()
-                        .flat_map(|hit| &hit.to)
-                        .find_map(|part| match part {
-                            kir::DamageTo::Attacked {
-                                attacker: Ref::EventObject { role },
-                            } => Some(*role),
-                            kir::DamageTo::Attacked { .. }
-                            | kir::DamageTo::Ref { .. }
-                            | kir::DamageTo::Objects { .. }
-                            | kir::DamageTo::Players { .. } => None,
-                        }),
                     Some(kir::Verb::Continuous {
                         what:
                             kir::SetExpr::One {

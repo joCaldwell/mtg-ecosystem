@@ -455,6 +455,17 @@ fn acted_result(
     let pool = |id| SetExpr::Pool {
         pool: Ref::BoundVar { id },
     };
+    if node.tap_choice().is_some() && index + 1 == len && result.step.ends_with("/what") {
+        if !claim(cx, index) {
+            return Err(operand("result", "multiple_projections"));
+        }
+        return Ok(Some(SetExpr::Pool {
+            pool: Ref::StepResult {
+                step: 0,
+                role: kir::StepRole::Objects,
+            },
+        }));
+    }
     if let Some(id) = cx.vars.named(&result.step) {
         if !matches!(node, kir::Node::BindObjects { var, .. } if *var == id) {
             return Err(operand("result", "selection_snapshot"));

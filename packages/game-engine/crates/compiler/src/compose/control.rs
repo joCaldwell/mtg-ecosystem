@@ -1927,6 +1927,7 @@ fn decider_of(node: &Node) -> Option<&PlayerExpr> {
     let (node, _) = kir::decided_step(node)?;
     match node {
         Node::Optional { chooser, .. } => Some(chooser),
+        Node::Choose { .. } => node.tap_choice(),
         Node::IfPays { payer, .. } | Node::UnlessPays { payer, .. } => Some(payer),
         _ => None,
     }
@@ -2472,6 +2473,10 @@ fn wrap(
         // numbering, so a member in it reading any step would be readdressed.
         // An alternative's single members are each a control body instead.
         if end - start > 1
+            // A decision over tap readers distributes over them below:
+            // no new sequence or renumbering.
+            && !(matches!(wrap.kind, Kind::Condition { condition: ast::Condition::YouDo(_), unless: false, otherwise: None, .. })
+                && members[..start].last().is_some_and(|node| node.tap_choice().is_some()))
             && !matches!(wrap.kind, Kind::Instead { .. })
             && members[start..end]
                 .iter()
@@ -2557,7 +2562,26 @@ fn wrap(
             if let Some(child) = children.next_if(|c| c.start == at) {
                 let body = in_sequence(child, members, offset, site)?;
                 let node = wrap(child, body, &nodes, &mut uses_result, site)?;
-                nodes.push(node);
+                // CR 608.2c: keep the readers siblings of their tap. Each
+                // reads the same recorded decision, in printed order.
+                if let Node::If {
+                    condition: condition @ Cond::Decision { step, .. },
+                    then,
+                    otherwise: None,
+                } = &node
+                    && nodes
+                        .get(*step as usize)
+                        .is_some_and(|n: &Node| n.tap_choice().is_some())
+                    && let Node::Seq(readers) = &**then
+                {
+                    nodes.extend(readers.iter().cloned().map(|reader| Node::If {
+                        condition: condition.clone(),
+                        then: Box::new(reader),
+                        otherwise: None,
+                    }));
+                } else {
+                    nodes.push(node);
+                }
                 at = child.end;
             } else {
                 nodes.push(members[at - offset].clone());
@@ -2894,6 +2918,10 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
     // choice performs nothing.
     if !matches!(chooser, PlayerExpr::Is { .. }) && !own_library(&node, &chooser) {
         return reject("optional_chooser");
+    }
+    // CR 107.1c: the empty selection declines this one offer.
+    if node.tap_choice() == Some(&chooser) {
+        return Ok(*node);
     }
     // CR 608.2d, 402.3: "you may put/return [cards] from your
     // hand or graveyard" is the one choice of those cards, where
