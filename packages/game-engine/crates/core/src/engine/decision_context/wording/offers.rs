@@ -701,9 +701,10 @@ fn entry(
     }
 }
 
-fn action_words(step: &Node) -> Selection {
+/// The specific words for a step's action, or `None` when it has none.
+fn action_words(step: &Node) -> Option<Selection> {
     use Verb::*;
-    match step.verb() {
+    Some(match step.verb() {
         Some(Draw { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1i64)) => {
             ("Draw a card?", "Draw", "Skip draw")
         }
@@ -736,8 +737,8 @@ fn action_words(step: &Node) -> Selection {
         {
             ("Choose an outcome?", "Choose", "Skip choice")
         }
-        _ => ("Use this effect?", "Use effect", "Skip effect"),
-    }
+        _ => return None,
+    })
 }
 
 fn play_offer(
@@ -786,11 +787,28 @@ fn play_offer(
     offer(&prompt, verb, decline)
 }
 
-fn optional_node(task: &kir::Task, node: &Node) -> Offer {
-    if task.candidate(node).is_some() {
-        return offer("Include this permanent?", "Include", "Leave out");
+/// The generic offer names the source this player may identify, and leaves
+/// what it does to the printed line in `detail`.
+fn use_source(txn: &RulesTxn, viewer: PlayerId, ctx: &mut DecisionContext) -> Offer {
+    let prompt = source_name(txn, viewer, ctx)
+        .map(|name| format!("Use {name}?"))
+        .filter(|prompt| prompt.chars().count() <= 36);
+    if ctx.detail.is_none() {
+        ctx.detail = ctx.instruction.as_ref().map(|i| i.text.clone());
     }
-    match node {
+    offer(
+        prompt.as_deref().unwrap_or("Use this effect?"),
+        "Use",
+        "Skip",
+    )
+}
+
+/// The specific wording of an optional node, or `None` when it has none.
+fn optional_node(task: &kir::Task, node: &Node) -> Option<Offer> {
+    if task.candidate(node).is_some() {
+        return Some(offer("Include this permanent?", "Include", "Leave out"));
+    }
+    Some(match node {
         Node::IfPays { payment, node, .. } | Node::UnlessPays { payment, node, .. } => {
             if let Some(cost) = payment.chosen_object() {
                 let (verb, skip, item) = object_terms(cost);
@@ -801,7 +819,7 @@ fn optional_node(task: &kir::Task, node: &Node) -> Offer {
                     }) if let Some(amount) = n.as_fixed() => format!("Discard {amount}"),
                     _ => skip.into(),
                 };
-                return offer(&format!("{verb} {article} {item}?"), verb, &decline);
+                return Some(offer(&format!("{verb} {article} {item}?"), verb, &decline));
             }
             if let Some(n) = task.scalar_payment() {
                 let action = match payment {
@@ -810,7 +828,7 @@ fn optional_node(task: &kir::Task, node: &Node) -> Offer {
                     }
                     _ => format!("Pay {n} life"),
                 };
-                return offer(&format!("{action}?"), &action, "Pay nothing");
+                return Some(offer(&format!("{action}?"), &action, "Pay nothing"));
             }
             offer("Pay this cost?", "Pay", "Don't pay")
         }
@@ -822,11 +840,11 @@ fn optional_node(task: &kir::Task, node: &Node) -> Offer {
             body: node,
             ..
         } => {
-            let (prompt, yes, no) = action_words(first_step(node));
+            let (prompt, yes, no) = action_words(first_step(node))?;
             offer(prompt, yes, no)
         }
-        _ => offer("Use this effect?", "Use effect", "Skip effect"),
-    }
+        _ => return None,
+    })
 }
 
 pub(super) fn optional(
@@ -901,7 +919,7 @@ pub(super) fn optional(
                     }
                     play_offer(txn, task, d, &ctx.candidates, *any_number)
                 } else {
-                    optional_node(task, node)
+                    optional_node(task, node).unwrap_or_else(|| use_source(txn, d.player, ctx))
                 }
             }
             _ => match request(frame) {
@@ -1053,7 +1071,7 @@ pub(in crate::engine::decision_context) fn activation(
                     _ => "Change types",
                 }
             }
-            _ => action_words(step).1,
+            _ => action_words(step).map_or("Use effect", |words| words.1),
         }
     } else {
         "Activate ability"
