@@ -1498,7 +1498,7 @@ fn apply_occurrence_leaf(
             }
             // CR 506.4: a permanent that stops being a creature leaves combat.
             if !_txn.is_battlefield_creature(*object)? {
-                _txn.remove_from_combat(*object);
+                combat::remove_creature_from_combat(_txn, *object);
             }
             EventFacts {
                 object: Some(*object),
