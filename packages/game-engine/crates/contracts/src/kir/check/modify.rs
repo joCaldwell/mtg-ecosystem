@@ -363,6 +363,12 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
+            Change::QualityProtection { qualities } => {
+                if !Pred::valid_protection(qualities) {
+                    return kind("protection qualities");
+                }
+                Ok(())
+            }
             // CR 702.16a: distinct colours, at least one.
             Change::ColorProtection {
                 colors: ColorsValue::Listed { colors },
@@ -606,7 +612,7 @@ impl Walk<'_, '_> {
         {
             if self.counted_pool == Some(*id)
                 && !self.graveyard_pools.contains(id)
-                && matches!(changes, [change] if change.grants_keywords() && crate::supported_temporary_keywords(&change.possible_keywords()))
+                && matches!(changes, [change] if matches!(change, Change::QualityProtection { .. }) || change.grants_keywords() && crate::supported_temporary_keywords(&change.possible_keywords()))
                 && *until == Until::EndOfTurn
             {
                 return Ok(Tiers::EXECUTES);
@@ -812,7 +818,8 @@ impl Walk<'_, '_> {
                 Change::AddKeywords { keywords } => {
                     !keywords.contains(&crate::KeywordAbility::Haste)
                 }
-                Change::ColorProtection {
+                Change::QualityProtection { .. }
+                | Change::ColorProtection {
                     colors: ColorsValue::Listed { .. },
                 } => true,
                 Change::SetPowerToughness { power, toughness } => [power, toughness]
@@ -877,6 +884,10 @@ impl Walk<'_, '_> {
                     // A source's entry choice is read only by a static.
                     ColorsValue::SourceChosen {} => false,
                 },
+                Change::QualityProtection { .. } => {
+                    grants = true;
+                    true
+                }
                 change if change.grants_keywords() => {
                     grants = true;
                     crate::supported_temporary_keywords(&change.possible_keywords())
@@ -972,7 +983,7 @@ impl Walk<'_, '_> {
     /// source's host, a trigger's permanent or a checked board set.
     /// The keyword's own rules govern its operation (CR 702).
     fn audit_temporary_grant(&self, what: &SetExpr, changes: &[Change]) -> Result<Tiers, KirError> {
-        let granted = changes.iter().take_while(|c| c.grants_keywords()).count();
+        let granted = changes.iter().take_while(|c| c.grants_unquoted()).count();
         let quotes = &changes[granted..];
         let keywords: Vec<KeywordAbility> = changes[..granted]
             .iter()
@@ -987,6 +998,12 @@ impl Walk<'_, '_> {
                 ..
             }
         ) {
+            if changes
+                .iter()
+                .any(|c| matches!(c, Change::QualityProtection { .. }))
+            {
+                return unaudited("exiled card protection");
+            }
             return match keywords.as_slice() {
                 [] | [KeywordAbility::Suspend] => Ok(Tiers::EXECUTES),
                 _ => unaudited("exiled card keywords"),
@@ -1610,6 +1627,9 @@ fn creature_subtypes(subtypes: &[String]) -> bool {
 fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTreeSet<Capability>) {
     for change in changes {
         match change {
+            Change::QualityProtection { .. } => {
+                out.insert(Capability::QualityProtectionV1);
+            }
             change if change.grants_keywords() => {
                 grant_capabilities(&change.possible_keywords(), out)
             }

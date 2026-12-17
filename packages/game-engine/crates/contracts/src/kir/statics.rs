@@ -1484,6 +1484,7 @@ impl StaticEffect {
                     Change::PowerToughness { power, toughness } => [power, toughness]
                         .iter()
                         .all(|n| n.as_fixed().is_some_and(|n| !n.is_negative())),
+                    Change::QualityProtection { .. } => true,
                     change if change.grants_keywords() => change
                         .possible_keywords()
                         .iter()
@@ -2557,7 +2558,7 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                         Change::AddSupertype {
                             supertype: Supertype::Legendary,
                         } => true,
-                        change if change.grants_keywords() => true,
+                        change if change.grants_unquoted() => true,
                         Change::PowerToughness { power, toughness } => {
                             power.as_fixed().is_some() && toughness.as_fixed().is_some()
                         }
@@ -2737,7 +2738,7 @@ fn graveyard_grant(affects: &Scope, changes: &[Change], condition: Option<&Cond>
             && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
         && condition.is_none_or(guard)
         && changes.iter().all(|c| {
-            c.grants_keywords()
+            c.grants_unquoted()
                 || matches!(
                     c,
                     Change::GrantAbility {
@@ -3079,6 +3080,10 @@ impl crate::StaticAbility {
                             colors_within(colors, 1, 5) && creature_type_scope(affects, definition)
                         }
                         Change::ColorProtection { .. } => false,
+                        Change::QualityProtection { qualities } => {
+                            Pred::valid_protection(qualities)
+                                && creature_type_scope(affects, definition)
+                        }
                         Change::AddKeywords { keywords } => {
                             !keywords.is_empty()
                                 && keywords.iter().all(|k| {
@@ -3114,7 +3119,7 @@ impl crate::StaticAbility {
                         }
                         Change::RemoveAllAbilities { except_own_grants } => {
                             let grants = changes.iter().any(|c| {
-                                c.grants_keywords() || matches!(c, Change::GrantAbility { .. })
+                                c.grants_unquoted() || matches!(c, Change::GrantAbility { .. })
                             });
                             *except_own_grants == grants
                         }

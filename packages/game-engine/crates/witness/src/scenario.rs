@@ -25,7 +25,7 @@
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
-//!   `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
+//!   `qualities <c>=<name,...|->`, `blocks <blocker>=<attacker|!attacker>`, `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
 //!   `can_cast[_grant] <c>=<y|n|text=mana[=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
@@ -203,6 +203,11 @@ fn parts(spec: &str) -> impl Iterator<Item = &str> {
 
 fn items(list: &str) -> impl Iterator<Item = &str> {
     list.split(',').map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Expected list with a dash for no values.
+fn values(s: &str) -> impl Iterator<Item = &str> {
+    items(if s == "-" { "" } else { s })
 }
 
 fn split_eq(s: &str) -> (&str, &str) {
@@ -1065,13 +1070,8 @@ fn check_one(g: &Game, raw: &str) {
     let context = || g.observe_seat(parse_u8(arg)).decision_context.unwrap();
     let obj = || g.current(resolve_obj(g, arg)).unwrap();
     let permission = |name: &str| (name != "-").then(|| oracle_id(&g.prepared.catalog, name));
-    let keywords = |s: &str| -> Vec<_> {
-        if s == "-" {
-            vec![]
-        } else {
-            items(s).map(parse_keyword).collect()
-        }
-    };
+    let keywords = |s: &str| values(s).map(parse_keyword).collect::<Vec<_>>();
+    let colors = || values(rhs).map(parse_color).collect::<Vec<_>>();
     match key {
         "life" => {
             let seat = parse_u8(arg);
@@ -1236,10 +1236,27 @@ fn check_one(g: &Game, raw: &str) {
             want.sort();
             assert_eq!(got, want, "{raw}");
         }
-        "kw_changes" => {
+        "blocks" => {
+            let attacker = resolve_obj(g, rhs.trim_start_matches('!'));
+            assert_eq!(
+                g.can_block(obj().id, attacker),
+                !rhs.starts_with('!'),
+                "{raw}"
+            );
+        }
+        "kw_changes" | "qualities" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
+            if key == "qualities" {
+                let names = row
+                    .protection_qualities
+                    .iter()
+                    .map(|q| q.protection_name().unwrap())
+                    .collect::<Vec<_>>();
+                assert_eq!(names, values(rhs).collect::<Vec<_>>(), "{raw}");
+                return;
+            }
             match &row.keyword_changes {
                 None => assert_eq!(rhs, "-", "{raw}"),
                 Some(changes) => {
@@ -1255,11 +1272,7 @@ fn check_one(g: &Game, raw: &str) {
         }
         "col" => {
             let got = g.characteristics(resolve_obj(g, arg)).unwrap().colors;
-            let want: Vec<Color> = if rhs == "-" {
-                Vec::new()
-            } else {
-                items(rhs).map(parse_color).collect()
-            };
+            let want = colors();
             assert_eq!(got, want, "{raw}");
         }
         // `mv O=N`: O's mana value (CR 202.3).
@@ -1286,11 +1299,7 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(pool, want, "{raw}");
         }
         "mana_abils" => {
-            let want: Vec<Color> = if rhs == "-" {
-                Vec::new()
-            } else {
-                items(rhs).map(parse_color).collect()
-            };
+            let want = colors();
             assert_eq!(
                 g.mana_abilities(resolve_obj(g, arg)).unwrap(),
                 want,
@@ -1298,14 +1307,7 @@ fn check_one(g: &Game, raw: &str) {
             );
         }
         "subtypes" => {
-            let want: Vec<String> = if rhs == "-" {
-                Vec::new()
-            } else {
-                rhs.split(',')
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            };
+            let want: Vec<_> = values(rhs).collect();
             assert_eq!(
                 g.characteristics(resolve_obj(g, arg)).unwrap().subtypes,
                 want,

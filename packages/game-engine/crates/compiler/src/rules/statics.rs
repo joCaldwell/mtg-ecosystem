@@ -3489,73 +3489,8 @@ fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
     .map_err(|_| gap(&format!("keyword:{keyword}")))
 }
 
-/// CR 702.16a, 702.16g: a granted protection from named colors, or from
-/// each color, is one independent protection keyword per color, read by
-/// the protection runtime as a printed one is. Any other quality keeps a
-/// located `modifier:protection:<quality>`. `Ok(None)` is protection from
-/// the colors of each recipient itself ("from its own colors"): the
-/// account resolves that object to the effect's own member, and
-/// [`own_color_protection`] lowers it per color. Every other grant is
-/// [`keyword`]'s.
-fn granted_keywords(
-    grant: &ast::GainedAbility,
-    what: &ast::ObjectRef,
-) -> Result<Option<Change>, Failure> {
-    let one = |k| Change::AddKeywords { keywords: vec![k] };
-    let ast::GainedAbility::Keyword(g) = grant else {
-        return keyword(grant).map(|k| Some(one(k)));
-    };
-    let ast::GainedAbilityKeyword {
-        keyword: k,
-        protection_attachment_exception,
-        cost_definition,
-    } = &**g;
-    // CR 702.16c-d: "This effect doesn't remove <this Aura>" exempts an
-    // attachment from the protection's SBA, which the printed keyword's
-    // runtime has no exception for; a defined cost is a cost no keyword
-    // here reads.
-    if protection_attachment_exception.is_some() {
-        return Err(gap("modifier:protection:attachment-exception"));
-    }
-    if cost_definition.is_some() {
-        return Err(gap("modifier:grant:cost-definition"));
-    }
-    let k = &**k;
-    let (true, Some(from)) = (k.keyword == "protection", k.from.as_deref()) else {
-        return keyword(grant).map(|k| Some(one(k)));
-    };
-    let mut bare = k.clone();
-    bare.from = None;
-    if !bare_keyword(&bare, "protection") {
-        return Err(gap("modifier:parameterized-keyword"));
-    }
-    use ast::ProtectionScope as P;
-    match from {
-        [P::ColorsOf(of)] => {
-            let Some(crate::references::Resolved {
-                entry: crate::resolution::RefEntry::Ref(entry),
-            }) = crate::references::object(&of.what)
-            else {
-                return Err(gap("modifier:protection:colors-of"));
-            };
-            match &*entry.r#ref {
-                crate::resolution::ResolvedRef::BoundVar(bound)
-                    if crate::references::path(what).as_deref() == Some(bound.id.as_str()) =>
-                {
-                    Ok(None)
-                }
-                _ => Err(gap("modifier:protection:colors-of")),
-            }
-        }
-        scopes => crate::compose::keywords::fixed_color_grant(scopes)
-            .map(|colors| {
-                Some(Change::ColorProtection {
-                    colors: kir::ColorsValue::Listed { colors },
-                })
-            })
-            .map_err(|reason| gap(&format!("modifier:protection:{reason}"))),
-    }
-}
+mod protection;
+use protection::granted_keywords;
 
 /// CR 702.16a, 105.2, 613.1e-f: "each creature has protection from its own
 /// colors". A recipient's colors are settled in layer 5, before this
@@ -3796,6 +3731,7 @@ fn modify(
                 plain!(m);
                 // CR 113.10, 613.1f: one layer-6 effect may add keywords and
                 // quoted abilities; each kind is its own change.
+                let mut qualities = vec![];
                 let (mut keywords, mut quoted, mut protection) =
                     (Vec::new(), Vec::new(), Vec::new());
                 for grant in &m.abilities {
@@ -3819,34 +3755,44 @@ fn modify(
                                 quoted.push(ability);
                                 continue;
                             }
-                            match granted_keywords(other, &x.what)? {
-                                Some(Change::AddKeywords { keywords: granted }) => {
-                                    keywords.extend(granted)
+                            if let Some(grants) = granted_keywords(other, &x.what)? {
+                                for grant in grants {
+                                    match grant {
+                                        Change::AddKeywords { keywords: granted } => {
+                                            keywords.extend(granted)
+                                        }
+                                        Change::ColorProtection {
+                                            colors: kir::ColorsValue::Listed { colors },
+                                        } => protection.extend(colors),
+                                        Change::QualityProtection { qualities: granted } => {
+                                            qualities.extend(granted)
+                                        }
+                                        _ => return Err(gap("modifier:grant")),
+                                    }
                                 }
-                                Some(Change::ColorProtection {
-                                    colors: kir::ColorsValue::Listed { colors },
-                                }) => protection.extend(colors),
-                                Some(_) => return Err(gap("modifier:grant")),
-                                None => own_colors = true,
+                            } else {
+                                own_colors = true;
                             }
                         }
                     }
                 }
-                // One change per quoted ability: each is a grant of its own.
-                changes.extend(
-                    quoted
-                        .into_iter()
-                        .map(|ability| Change::GrantAbility { ability }),
-                );
+                if !keywords.is_empty() {
+                    changes.push(Change::AddKeywords { keywords });
+                }
                 if !protection.is_empty() {
                     changes.push(Change::ColorProtection {
                         colors: kir::ColorsValue::Listed { colors: protection },
                     });
                 }
-                if keywords.is_empty() {
-                    continue;
+                if !qualities.is_empty() {
+                    changes.push(Change::QualityProtection { qualities });
                 }
-                Change::AddKeywords { keywords }
+                changes.extend(
+                    quoted
+                        .into_iter()
+                        .map(|ability| Change::GrantAbility { ability }),
+                );
+                continue;
             }
             M::Colors(m) => {
                 plain!(m);

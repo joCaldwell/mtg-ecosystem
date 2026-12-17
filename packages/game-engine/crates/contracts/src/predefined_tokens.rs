@@ -50,6 +50,7 @@ impl PrintedAbilities {
             && self.triggered == definition.triggered
             && self.static_abilities == definition.static_abilities
             && self.keywords == definition.keywords
+            && definition.protection_qualities.is_empty()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -686,6 +687,7 @@ fn token_definition(
         triggered: vec![],
         static_abilities: vec![],
         keywords: vec![],
+        protection_qualities: vec![],
         capabilities: BTreeSet::new(),
         provenance: SourceProvenance {
             printing_id: String::new(),

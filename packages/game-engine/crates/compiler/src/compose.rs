@@ -1293,7 +1293,11 @@ fn compose_card(
             .chain(&back.keywords)
             .copied()
             .collect();
-        keywords::printed(&card.source, &keywords)?;
+        keywords::printed(
+            &card.source,
+            &keywords,
+            !front.protection_qualities.is_empty() || !back.protection_qualities.is_empty(),
+        )?;
         match card.layout {
             // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
@@ -1647,11 +1651,7 @@ fn compose_face(
                                 return Err(unsupported("keyword", "keyword:ward:printed"));
                             }
                             if !keywords.is_empty() {
-                                definition
-                                    .keywords
-                                    .extend(keywords::lower_triggered_companion(
-                                        card.kind, &keywords,
-                                    )?);
+                                keywords::lower(&mut definition, &keywords, None)?;
                             }
                             keywords::ward_printed(&names, &wards, text)?;
                             for ward in &wards {
@@ -2041,9 +2041,7 @@ fn compose_face(
                             }
                             definition.characteristics.all_creature_types = true;
                             if !rest.is_empty() {
-                                definition
-                                    .keywords
-                                    .extend(keywords::lower(card.kind, &rest, text)?);
+                                keywords::lower(&mut definition, &rest, Some(text))?;
                             }
                         }
                         // CR 702.108a, 702.45a, 702.135a, 702.46a:
@@ -2053,9 +2051,7 @@ fn compose_face(
                             let (triggers, rest): (Vec<_>, Vec<_>) =
                                 keywords.iter().cloned().partition(keywords::is_triggered);
                             if !rest.is_empty() {
-                                definition
-                                    .keywords
-                                    .extend(keywords::lower_triggered_companion(card.kind, &rest)?);
+                                keywords::lower(&mut definition, &rest, None)?;
                             }
                             keywords::triggered_printed(&keywords, text, &card_source.source)?;
                             for keyword in &triggers {
@@ -2078,9 +2074,7 @@ fn compose_face(
                                 }
                             }
                         }
-                        _ => definition
-                            .keywords
-                            .extend(keywords::lower(card.kind, &keywords, text)?),
+                        _ => keywords::lower(&mut definition, &keywords, Some(text))?,
                     }
                 }
                 ast::Ability::Static(ability) => {
