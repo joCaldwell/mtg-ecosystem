@@ -1,6 +1,7 @@
 //! Resolving keyword actions (CR 701.14, 701.16, 701.34, 701.36).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::compose::vars::BoundId;
 
 /// CR 701.41a: support defines its targets at announcement.
 pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
@@ -389,24 +390,24 @@ fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Fai
 }
 
 /// The variable each member of a group is bound to, and the group.
-type Group = Option<(u32, SetExpr)>;
+type Group<'a> = Option<(BoundId<'a>, SetExpr)>;
 
 /// The one permanent that performs a keyword action, or the variable bound
 /// to each member of the group that does.
-fn performer(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<(Ref, Group), Failure> {
+fn performer<'a>(cx: &mut StepCx<'a>, what: &ast::ObjectRef) -> Result<(Ref, Group<'a>), Failure> {
     let Some(set) = referent::tapped_for(cx, what) else {
         return Ok((pilot_object(cx, what)?, None));
     };
-    let id = cx.vars.bind().id();
-    Ok((Ref::BoundVar { id }, Some((id, set))))
+    let member = cx.vars.bind();
+    Ok((Ref::BoundVar { id: member.id() }, Some((member, set))))
 }
 
 /// CR 701.44d, 701.50c: a group's members act one at a time.
-fn each_in_turn(group: Group, once: kir::Node) -> kir::Node {
+fn each_in_turn(group: Group<'_>, once: kir::Node) -> kir::Node {
     match group {
         None => once,
-        Some((var, set)) => kir::Node::ForEach {
-            var,
+        Some((member, set)) => kir::Node::ForEach {
+            var: member.id(),
             over: kir::Domain::Objects { set },
             body: Box::new(once),
         },
