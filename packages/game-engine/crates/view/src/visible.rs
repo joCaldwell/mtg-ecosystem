@@ -2085,7 +2085,8 @@ pub enum VisibleTableEvent {
     /// this delivery's events; the same cause may repeat. `pushed`,
     /// `resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated` and
     /// `pile_chosen` stand on their own: a `batch` says nothing about them and
-    /// they do not end it. Sent only before a result this seat sees.
+    /// they do not end it. Sent only before a result this seat sees,
+    /// or when a continuous effect begins.
     Batch {
         cause: VisibleBatchCause,
     },

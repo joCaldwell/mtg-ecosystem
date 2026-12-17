@@ -291,17 +291,25 @@ type PilotedAnswer = (
 );
 type TableEvents = [Vec<VisibleTableEvent>; 4];
 /// Keep a pathological resolution from growing a private queue across
-/// advances. Drop the whole animation, never a prefix. `batch` markers are not
-/// counted: at most one goes before each event.
+/// advances. Drop the whole animation, never a prefix. Discount only a marker paired
+/// with the following result, even across advances (at most 2,048 entries).
 #[doc(hidden)]
 pub fn buffer_table_events(mut buffers: TableEvents, suffix: TableEvents) -> Option<TableEvents> {
-    let counted = |events: &[VisibleTableEvent]| {
-        let marker = |e: &&VisibleTableEvent| matches!(e, VisibleTableEvent::Batch { .. });
-        events.len() - events.iter().filter(marker).count()
-    };
     for (buffer, suffix) in buffers.iter_mut().zip(suffix) {
-        if counted(buffer) + counted(&suffix) > 1024 {
-            return None;
+        let mut events = buffer.iter().chain(&suffix).peekable();
+        let mut count = 0;
+        while let Some(event) = events.next() {
+            if matches!(event, VisibleTableEvent::Batch { .. })
+                && events
+                    .peek()
+                    .is_some_and(|next| !matches!(next, VisibleTableEvent::Batch { .. }))
+            {
+                continue;
+            }
+            count += 1;
+            if count > 1024 {
+                return None;
+            }
         }
         buffer.extend(suffix);
     }
