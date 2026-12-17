@@ -251,44 +251,11 @@ impl Site<'_> {
                 {
                     return reject("condition:target_branch_scope");
                 }
-                let (then, otherwise) = match otherwise {
-                    None => (node, None),
-                    Some(on) => {
-                        let base = path.strip_suffix("/condition").expect("sentence condition");
-                        let refs = self.resolution.block_refs(self.index)?;
-                        for branch in ["steps", "otherwise/steps"] {
-                            let prefix = format!("{base}/{branch}/");
-                            if names_result_of(refs, &prefix, |at| !at.starts_with(&prefix)) {
-                                return reject("otherwise:branch_read");
-                            }
-                        }
-                        let Node::Seq(nodes) = *node else {
-                            return reject("otherwise:instructions");
-                        };
-                        let Ok([first, fallback]) = <[Node; 2]>::try_from(nodes) else {
-                            return reject("otherwise:instructions");
-                        };
-                        let first = match on {
-                            ast::SentenceOtherwiseOn::ConditionFalse => first,
-                            ast::SentenceOtherwiseOn::ConditionTrue => {
-                                return reject("otherwise:condition-true");
-                            }
-                            ast::SentenceOtherwiseOn::ActionNotPerformed => {
-                                // C false never offers the action. C true reads its
-                                // decision locally, before leaving the branch.
-                                if !matches!(first, Node::Optional { .. })
-                                    || !kir::records_decision(&first)
-                                    || [&first, &fallback].iter().any(|n| {
-                                        kir::step_reads(n).is_none_or(|reads| !reads.is_empty())
-                                    })
-                                {
-                                    return reject("otherwise:action_decision");
-                                }
-                                on_decline(first, fallback.clone())
-                            }
-                        };
-                        (Box::new(first), Some(Box::new(fallback)))
-                    }
+                let (then, otherwise) = if let Some(on) = otherwise {
+                    let (first, fallback) = self.branches(path, *on, *node)?;
+                    (Box::new(first), Some(Box::new(fallback)))
+                } else {
+                    (node, None)
                 };
                 Node::If {
                     condition: if *unless {
@@ -303,5 +270,60 @@ impl Site<'_> {
                 }
             }
         })
+    }
+
+    /// CR 608.2b-c: keep the two printed ranges distinct. The condition
+    /// precedes both, and neither supplies a result to the other or to a
+    /// later sentence. An illegal target supplies no information, so its
+    /// absence must never select the fallback.
+    fn branches(
+        &self,
+        path: &str,
+        on: ast::SentenceOtherwiseOn,
+        body: Node,
+    ) -> Result<(Node, Node), Failure> {
+        let base = path.strip_suffix("/condition").expect("sentence condition");
+        let refs = self.resolution.block_refs(self.index)?;
+        let test = format!("{path}/");
+        if refs.iter().any(|entry| {
+            resolution::entry_path(entry).starts_with(&test)
+                && matches!(
+                    referent(entry),
+                    Some(ResolvedRef::Target(_) | ResolvedRef::SpellTarget(_))
+                )
+        }) {
+            return reject("condition:target_branch_scope");
+        }
+        for branch in ["steps", "otherwise/steps"] {
+            let prefix = format!("{base}/{branch}/");
+            if names_result_of(refs, &prefix, |at| !at.starts_with(&prefix))
+                || refs.iter().any(|entry| {
+                    !resolution::entry_path(entry).starts_with(&prefix)
+                        && matches!(referent(entry), Some(ResolvedRef::BoundVar(var)) if var.id.starts_with(&prefix))
+                })
+            {
+                return reject("otherwise:branch_read");
+            }
+        }
+        let Node::Seq(nodes) = body else {
+            return reject("otherwise:instructions");
+        };
+        let Ok([mut first, fallback]) = <[Node; 2]>::try_from(nodes) else {
+            return reject("otherwise:instructions");
+        };
+        if on == ast::SentenceOtherwiseOn::ActionNotPerformed {
+            // C false never offers the action. C true reads its decision
+            // locally. The new Seq must not readdress an existing step read.
+            if !matches!(first, Node::Optional { .. })
+                || !kir::records_decision(&first)
+                || [&first, &fallback]
+                    .iter()
+                    .any(|n| kir::step_reads(n).is_none_or(|reads| !reads.is_empty()))
+            {
+                return reject("otherwise:action_decision");
+            }
+            first = on_decline(first, fallback.clone());
+        }
+        Ok((first, fallback))
     }
 }
