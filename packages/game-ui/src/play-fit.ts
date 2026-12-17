@@ -58,6 +58,8 @@ export interface FitInput {
 
 export interface FitResult {
   readonly card: number;
+  /** What the board's rows could still give at FIT.min, in px: room a notice may take (PlayTable). */
+  readonly spare: number;
   readonly hand: number;
   /** Distance from one hand card's start to the next; below the card width the hand overlaps. */
   readonly handStep: number;
@@ -332,7 +334,7 @@ export function fitCards(input: FitInput): FitResult {
   const free = unprompted - nominal * RATIO - band;
   const plain = Math.floor((rowShare(free, input.rows.length) - FIT.laneBlock) / RATIO);
   const rows = setting === 2 || (setting === 'auto' && plain < FIT.readable) ? joinRows(input.rows, 2) : joinRows(input.rows, input.rows.length);
-  if (input.opening) return { card: base, gaps: rows.map((row) => row.map(() => FIT.slotGap)), wraps: rows.map(() => false), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
+  if (input.opening) return { card: base, spare: 0, gaps: rows.map((row) => row.map(() => FIT.slotGap)), wraps: rows.map(() => false), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   // The prompt's row comes out of the board first; once the board's rows
   // at FIT.min are still too tall, out of the hand, by at most the prompt's
   // own height and never under FIT.handMin (a board that overflows without
@@ -353,5 +355,5 @@ export function fitCards(input: FitInput): FitResult {
     const smaller = laneGaps(rows, width, size);
     if (!smaller.wraps.some(Boolean)) { card = size; gaps = smaller; }
   }
-  return { card, ...gaps, ...seatResult, rows: rows.length, ...result };
+  return { card, spare: Math.max(0, board(hand.hand) - least), ...gaps, ...seatResult, rows: rows.length, ...result };
 }

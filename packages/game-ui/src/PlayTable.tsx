@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
 import { dragQuiet, SLIDE, useDragControl, useDrop } from './play-drag.tsx';
-import { attachmentTree, bandSeats, boardSeats, candidateCount, candidateSplit, closedIds, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, playerAttachments, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandSeats, boardSeats, candidateCount, candidateSplit, closedIds, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, playerAttachments, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayStackSplit, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
 import { PlayRevealNotice, type PlayReveal } from './PlayRevealNotice.tsx';
 import { TableDice } from './TableThrow.tsx';
@@ -389,6 +389,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // The row eases to a bar's new height (a second row, a tray), so the board
   // above slides and resizes to fit rather than snapping.
   const promptRow = useEase(prompted ? promptHeight : 0);
+  // A reveal over the board's cards: the board makes room under it, easing in and out.
+  const revealShown = revealNotice && !rollNotice && !overlay && !opening ? revealNotice.reveal.id : null;
+  const [revealRoom, setRevealRoom] = useState<{ id: number; px: number } | null>(null);
+  const onRevealRoom = useCallback((id: number, px: number) => setRevealRoom((was) => was?.id === id && was.px === px ? was : { id, px }), []);
+  // Never more than the board can give at its smallest cards (fit.spare, past
+  // the room it already gives), so no card goes under the prompt.
+  const [noticeRoom, setNoticeRoom] = useState(0);
+  const noticeRow = useEase(noticeRoom, true);
   // Every player has a chip in the band, the viewer's among them, in an order
   // that never changes: showing another seat's board only marks its chip.
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
@@ -437,8 +445,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const split = candidateSplit(adapter);
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
-      prompt: promptRow, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
-  }, [box, model, adapter, opening, seats, shownSeat, promptRow, settings.rows, peeking, tableWidth]);
+      prompt: promptRow + noticeRow, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
+  }, [box, model, adapter, opening, seats, shownSeat, promptRow, noticeRow, settings.rows, peeking, tableWidth]);
+  const roomWanted = revealRoom && revealRoom.id === revealShown ? revealRoom.px : 0;
+  const roomCap = fit ? fit.spare + noticeRow : 0;
+  useLayoutEffect(() => setNoticeRoom(Math.min(roomWanted, Math.floor(roomCap))), [roomWanted, roomCap]);
   const plain = usePlainSeats(band, seats.map(({ seat }, i) => {
     const offer = adapter.candidate?.(seat.id);
     return [seat.id, offer?.short ?? offer?.label ?? '', fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : candidateCount(seat.cards, adapter) + pileCandidates(seat.piles, adapter)].join(':');
@@ -446,6 +457,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const sizing = {
     ...fit ? { '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px` } : {},
     ...promptRow ? { '--game-prompt-row': `${promptRow}px` } : {},
+    ...noticeRow ? { '--game-notice-room': `${noticeRow}px` } : {},
   } as CSSProperties;
 
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
@@ -828,7 +840,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {hand}
           {prompt && <div className={styles.openingPrompt} data-play-opening-prompt=""><TableVoid>{prompt}</TableVoid></div>}
         </div> : <>
-          <Battlefield seat={board}>
+          <Battlefield seat={board} order={[front, ...rest].flat().map((lane) => `${lane.id}=${laneOrder(lane, candidateSplit(adapter))}`).join('|')}>
             {joinRows([front, ...rest], fit?.rows ?? (settings.rows === 2 ? 2 : 3))
               .map((row, r) => <div key={r} className={styles.row} data-play-row="">
                 {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r]?.[i]} wrap={fit?.wraps[r]} />)}
@@ -860,7 +872,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           diceLanded={landedDiceId === rollNotice.outcome.id} onLand={rollNotice.onLand} onDone={rollNotice.onDone} />}
         {/* A reveal waits for a roll, and for an open zone chooser it would cover. */}
         {revealNotice && !rollNotice && !overlay && <PlayRevealNotice key={revealNotice.reveal.id} frame={layout} reveal={revealNotice.reveal}
-          announce={announceRoll} onDone={revealNotice.onDone} />}
+          announce={announceRoll} onDone={revealNotice.onDone} onRoom={onRevealRoom} />}
         {(rollNotice !== undefined || revealNotice !== undefined) && <div className={styles.rollAnnouncement} role="status" aria-live="polite" aria-atomic="true">
           {rollAnnouncement && <span key={rollAnnouncement.id}>{rollAnnouncement.message}</span>}
         </div>}
@@ -962,11 +974,15 @@ function indexCards(model: PlayTableModel, seats: readonly PlaySeat[]): Map<stri
 }
 
 /** The battlefield background: a drag-box selects, a plain click clears. */
-function Battlefield({ children, seat }: { children: ReactNode; seat?: PlaySeat | undefined }) {
+function Battlefield({ children, seat, order }: { children: ReactNode; seat?: PlaySeat | undefined;
+  /** Every lane's slots in order (laneOrder): a change slides the whole board's cards. */
+  order: string }) {
   const { select } = usePlay();
   // Dropped between lanes (in a row gap), the host picks the card's row.
   const drop = useDrop(seat ? { zone: 'battlefield', seat: seat.id } : { zone: 'battlefield' }, false);
   const field = drop.ref;
+  // Board-wide, as a lane that grows narrows the one beside it.
+  useSlide(field, order, FIELD_SLOTS);
   const start = useRef<{ x: number; y: number; additive: boolean } | null>(null);
   const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   function local(x0: number, y0: number, x1: number, y1: number) {
@@ -1028,7 +1044,6 @@ function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, seat }:
   const drop = useDrop({ zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const { adapter } = usePlay();
   const groups = groupCards(lane.cards, candidateSplit(adapter));
-  useSlide(drop.ref, groups.map(({ ids, cards }) => `${ids[0]}:${cards.filter((c) => c.tapped).length}`).join(' '));
   // Tapping part of a stack splits its slot (and untapping merges it),
   // replacing the focused card's node: focus follows the card to its new slot.
   const focused = useRef<string | null>(null);
@@ -1071,16 +1086,24 @@ function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, seat }:
   </div>;
 }
 
-/** Each slot's left edge in its lane, by its first card. */
-function slotLefts(lane: HTMLElement) {
-  const origin = lane.getBoundingClientRect().left;
-  return new Map(Array.from(lane.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'),
+/** A lane's slot order, by each slot's first card and its tapped count. */
+function laneOrder(lane: PlayLane, split: PlayStackSplit | undefined) {
+  return groupCards(lane.cards, split).map(({ ids, cards }) => `${ids[0]}:${cards.filter((c) => c.tapped).length}`).join(' ');
+}
+
+/** The slots a field's slide moves: each lane's own. */
+const FIELD_SLOTS = ':scope [data-play-lane] > [data-play-slot]';
+
+/** Each slot's left edge in `scope`, by its first card. */
+function slotLefts(scope: HTMLElement, slots: string) {
+  const origin = scope.getBoundingClientRect().left;
+  return new Map(Array.from(scope.querySelectorAll<HTMLElement>(slots),
     (slot) => [slot.dataset.playFirst ?? '', slot.getBoundingClientRect().left - origin]));
 }
 
 /** Each card's place, by the cards its slot holds, and whether it is tapped. */
-function cardPlaces(lane: HTMLElement) {
-  return Array.from(lane.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]'), (slot) => {
+function cardPlaces(scope: HTMLElement) {
+  return Array.from(scope.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]'), (slot) => {
     const node = slot.querySelector<HTMLElement>(':scope > [data-play-card]');
     const rect = node?.getBoundingClientRect();
     return { slot, node, ids: decodeHandles(slot.dataset.playIds), tapped: slot.hasAttribute('data-tapped'),
@@ -1088,23 +1111,25 @@ function cardPlaces(lane: HTMLElement) {
   });
 }
 
-/** A centred lane that gains, loses, reorders, taps or untaps cards slides
- * the rest to their new places (FLIP) rather than jumping; the old places are
- * read during render, before React changes the lane. A card that comes to a
- * new slot, such as part of a stack turning behind the rest, slides there
- * from where its cards were, turning if they tapped or untapped. */
-function useSlide(lane: { readonly current: HTMLElement | null }, order: string) {
+/** Centred cards (a hand, or a board whose lanes share rows) that gain,
+ * lose, reorder, tap or untap slide to their new places (FLIP) rather than
+ * jumping, those that only move as a lane beside theirs grows or narrows
+ * among them; the old places are read during render, before React changes
+ * the cards. A card that comes to a new slot, such as part of a stack turning
+ * behind the rest, slides there from where its cards were, turning if they
+ * tapped or untapped. `slots` selects the slots that slide, in `scope`. */
+function useSlide(scope: { readonly current: HTMLElement | null }, order: string, slots = ':scope > [data-play-slot]') {
   const committed = useRef(order);
   const first = useRef<{ lefts: Map<string, number>; cards: ReturnType<typeof cardPlaces> } | null>(null);
-  if (order !== committed.current && lane.current && !first.current) first.current = { lefts: slotLefts(lane.current), cards: cardPlaces(lane.current) };
+  if (order !== committed.current && scope.current && !first.current) first.current = { lefts: slotLefts(scope.current, slots), cards: cardPlaces(scope.current) };
   useLayoutEffect(() => {
-    const from = first.current, element = lane.current;
+    const from = first.current, element = scope.current;
     committed.current = order;
     first.current = null;
     if (!from || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     // Every new place is read before any slide starts, as a slide moves what it measures.
-    const to = slotLefts(element), cards = cardPlaces(element), shifts = new Map<HTMLElement, number>();
-    for (const slot of element.querySelectorAll<HTMLElement>(':scope > [data-play-slot]')) {
+    const to = slotLefts(element, slots), cards = cardPlaces(element), shifts = new Map<HTMLElement, number>();
+    for (const slot of element.querySelectorAll<HTMLElement>(slots)) {
       const was = from.lefts.get(slot.dataset.playFirst ?? ''), now = to.get(slot.dataset.playFirst ?? '');
       shifts.set(slot, was !== undefined && now !== undefined && Math.abs(was - now) > .5 ? was - now : 0);
     }
@@ -1118,7 +1143,7 @@ function useSlide(lane: { readonly current: HTMLElement | null }, order: string)
       const source = sources.find((was) => was.tapped !== card.tapped) ?? sources[0];
       if (!source) return [];
       let outer: HTMLElement | null = card.slot;
-      while (outer && outer.parentElement !== element) outer = outer.parentElement;
+      while (outer && outer !== element && !shifts.has(outer)) outer = outer.parentElement;
       // A slot that is itself the lane's takes this slide in place of the lane's.
       const lane = outer && outer !== card.slot ? shifts.get(outer) ?? 0 : 0;
       if (outer === card.slot) shifts.set(outer, 0);
@@ -1134,15 +1159,16 @@ function useSlide(lane: { readonly current: HTMLElement | null }, order: string)
 }
 
 /** `target`, reached over EASE_MS when it changes from one height to another;
- * at once when either is 0 (the row comes or goes) or motion is reduced. */
-function useEase(target: number): number {
+ * at once when motion is reduced, or when either is 0 (the row comes or goes)
+ * unless `edges`. */
+function useEase(target: number, edges = false): number {
   const [value, setValue] = useState(target);
   const now = useRef(target);
   useLayoutEffect(() => {
     const from = now.current;
     if (from === target) return;
     const set = (to: number) => { now.current = to; setValue(to); };
-    if (!from || !target || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) { set(target); return; }
+    if ((!edges && (!from || !target)) || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) { set(target); return; }
     let frame = 0, start: number | null = null;
     const step = (time: number) => {
       start ??= time;
@@ -1155,7 +1181,7 @@ function useEase(target: number): number {
     return () => cancelAnimationFrame(frame);
   }, [target]);
   // The row coming or going applies in this very render.
-  return target && value ? value : target;
+  return edges || (target && value) ? value : target;
 }
 const EASE_MS = 220;
 
