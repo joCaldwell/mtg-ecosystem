@@ -38,7 +38,7 @@ pub(super) fn lower(
     let joined = continuation.is_some();
     let (instructions, used) = library::search(cx, &sentence.steps[at], tail, joined && defined)?;
     if joined {
-        if defined && tail.iter().any(reads_x) {
+        if tail.iter().any(reads_x) {
             return Err(unsupported("bindings", "unconsumed count binding"));
         }
         if used != tail.len() {
