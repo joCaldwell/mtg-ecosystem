@@ -345,6 +345,10 @@ fn read_immediate_mana_count(
             count.multiply(factor);
             Ok(count)
         }
+        // CR 903.4f: read only as an activation's locked life cost.
+        Amount::CommanderIdentityColors { .. } => {
+            Err("commander identity colors outside an activation's life cost".into())
+        }
         _ => Err("unaudited mana amount".into()),
     }
 }
