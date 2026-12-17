@@ -105,7 +105,14 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     // under your control, tapped when the move specifies it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if library::zone_is(to, ast::Zone::Battlefield, None, None) {
-        if order.is_some() || who.is_some() || *tapped == Some(false) {
+        if order.is_some() || *tapped == Some(false) {
+            return Err(step("move-zone", "battlefield_entry_modifier"));
+        }
+        if let Some(set) = owners_set(cx, who.as_deref(), what, controller.as_ref())? {
+            uncountered()?;
+            return Ok(owner_return(cx, set, *tapped == Some(true), attacking));
+        }
+        if who.is_some() {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
         if let Some(set) = card_result::counted_group(cx, what) {
@@ -173,7 +180,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             }
             uncountered()?;
             if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
-                return Ok(owner_return(cx, false, None));
+                return Ok(owner_return(cx, SetExpr::Captured {}, false, None));
             }
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::Captured {},
@@ -195,7 +202,12 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 return Err(step("move-zone", "captured_entry_operand"));
             }
             uncountered()?;
-            return Ok(owner_return(cx, *tapped == Some(true), attacking));
+            return Ok(owner_return(
+                cx,
+                SetExpr::Captured {},
+                *tapped == Some(true),
+                attacking,
+            ));
         }
         if let Some((what, slot)) = card_result::step_result(cx, what)? {
             let controller = match controller {
@@ -257,7 +269,10 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             attacking,
         };
         if let Some(set) = graveyard_set(cx, what)? {
-            if !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
+            // CR 110.2a: your graveyard's cards, or every graveyard's.
+            if !matches!(&set, SetExpr::Matching { zone, .. }
+                if *zone == kir::ZoneExpr::Graveyards
+                    || matches!(zone, kir::ZoneExpr::Graveyard { of } if of.is_you()))
             {
                 return Err(operand("set", "graveyard_entry_owner"));
             }
@@ -415,10 +430,39 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     Ok(cx.act(Verb::Move { what, to }))
 }
 
-/// CR 110.2a, 608.2f: each captured member returns under its owner's
+/// CR 110.2a, 608.2f: the cards of every graveyard, or the ones "each
+/// player" exiled this way, that this move puts onto the battlefield under
+/// their owners' control: "under their owners' control", or each player
+/// moving the cards they own. `None` for every other move.
+fn owners_set(
+    cx: &mut StepCx<'_>,
+    who: Option<&ast::PlayerRef>,
+    what: &ast::ObjectRef,
+    controller: Option<&ast::EffectMoveZoneController>,
+) -> Result<Option<SetExpr>, Failure> {
+    use ast::EffectMoveZoneController::Owner as OwnerControl;
+    match (who, what, controller) {
+        (Some(who), ast::ObjectRef::All(set), None) => {
+            if let Some(exiled) = card_result::exiled_by_each(cx, who, &set.filter)? {
+                return Ok(Some(exiled));
+            }
+            if !referent::each_graveyard(who, what) {
+                return Ok(None);
+            }
+            graveyard_filter(cx, &set.filter, Some(PlayerExpr::EachPlayer))
+        }
+        (None, _, Some(OwnerControl)) => Ok(graveyard_set(cx, what)?.filter(|set| {
+            matches!(set, SetExpr::Matching { zone, .. } if *zone == kir::ZoneExpr::Graveyards)
+        })),
+        _ => Ok(None),
+    }
+}
+
+/// CR 110.2a, 608.2f: each member of `set` enters under its owner's
 /// control, all in one entry event.
 fn owner_return(
     cx: &mut StepCx<'_>,
+    set: SetExpr,
     tapped: bool,
     attacking: Option<kir::AttackEntry>,
 ) -> Instruction {
@@ -427,9 +471,7 @@ fn owner_return(
     Instruction::Kernel {
         node: kir::Node::ForEach {
             var: member.id(),
-            over: kir::Domain::Objects {
-                set: SetExpr::Captured {},
-            },
+            over: kir::Domain::Objects { set },
             body: Box::new(kir::Node::Do(Verb::Move {
                 what: SetExpr::One { object },
                 to: Destination::Battlefield {

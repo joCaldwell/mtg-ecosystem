@@ -64,8 +64,9 @@ impl RulesTxn {
     /// CR 608.2c: the sequence whose earlier steps a reader at `task` reads,
     /// and the reader's member index in it. The reader is a member of that
     /// sequence, or sits inside one member through single-child control
-    /// bodies only (`If`, `Optional`, `IfPays`, `UnlessPays`); it never
-    /// reads across another sequence, a `ForEach` or a `Choose`.
+    /// bodies only (`If`, `Optional`, `IfPays`, `UnlessPays`) or an owner
+    /// return; it never reads across another sequence, any other `ForEach`
+    /// or a `Choose`.
     #[inline]
     pub(super) fn enclosing_seq(&self, task: &Task) -> Option<(Task, u32)> {
         enclosing_seq(self, task)
@@ -510,6 +511,9 @@ fn enclosing_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
             node if node.reads_outer_capture() => {}
             Node::Seq(_) => return Some((parent, current)),
             node if node.attachment_operands().is_some() => {}
+            // CR 110.2a, 608.2f: one action at one address, with no member
+            // iteration, whose set may be an earlier step's result.
+            node if node.returned_to_owners().is_some() => {}
             Node::If { .. }
             | Node::Optional { .. }
             | Node::IfPays { .. }
