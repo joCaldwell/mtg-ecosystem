@@ -748,7 +748,7 @@ fn play_offer(
     txn: &RulesTxn,
     task: &kir::Task,
     d: &Decision<Viewer>,
-    labels: &[CandidateLabel],
+    ctx: &mut DecisionContext,
     any_number: bool,
 ) -> Offer {
     // CR 305.1: a mixed offer is a choice of plays. Only a nonempty
@@ -756,7 +756,7 @@ fn play_offer(
     let actions: Vec<_> = d
         .candidates
         .iter()
-        .zip(labels)
+        .zip(&ctx.candidates)
         .filter_map(|(row, label)| {
             let Candidate::Action { action } = row else {
                 return None;
@@ -787,6 +787,11 @@ fn play_offer(
         }
         _ => format!("{verb} a card?"),
     };
+    if prompt.chars().count() > 36 {
+        // Keep the named question in preference to the printed instruction.
+        ctx.detail = Some(prompt);
+        return offer(&format!("{verb} this card?"), verb, decline);
+    }
     offer(&prompt, verb, decline)
 }
 
@@ -918,7 +923,7 @@ pub(super) fn optional(
                     if let PlayCost::Alternative { mana: cost } = cost {
                         mana = Some(cost.clone());
                     }
-                    play_offer(txn, task, d, &ctx.candidates, *any_number)
+                    play_offer(txn, task, d, ctx, *any_number)
                 } else {
                     optional_node(task, node).unwrap_or_else(|| use_source(txn, d.player, ctx))
                 }
