@@ -227,7 +227,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "",
             "",
             Some(0),
-            "pickc 1; pickc 2; settle",
+            "pickc 1,2; settle",
             "zone 1=H0; zone 2=H0",
         ),
         (

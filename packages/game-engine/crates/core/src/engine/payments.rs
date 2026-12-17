@@ -814,11 +814,13 @@ fn stack_spell_payment(
     {
         return Ok(None);
     }
-    txn.check_sacrifice_payment(stack, cast)?;
+    if !txn.sacrifice_payable(stack, cast) {
+        return Ok(None);
+    }
     let mut terms = txn.spell_cost_terms(stack)?;
     let subjects = if let Some(chosen) = txn.invocation_chosen_cost(stack)? {
         if !txn.chosen_cost_payable(player, source, &chosen, false, selected)? {
-            return Err("chosen-object cost is not payable".into());
+            return Ok(None);
         }
         // Retrace and escape provide the chosen term at invocation.
         if !terms

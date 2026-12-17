@@ -533,6 +533,9 @@ fn check_picks(slots: &[Slot], rules: &[JointRule], picks: &[Vec<u32>]) -> Resul
             JointRule::PickedAtMost { candidates, count } => candidates.iter().all(|candidate| {
                 picks.iter().flatten().filter(|i| *i == candidate).count() <= *count as usize
             }),
+            JointRule::WeightAtLeast { weights, min } => {
+                crate::pick_search::picked_weight(weights, picks).is_some_and(|sum| sum >= *min)
+            }
             JointRule::Total { min, max } => within(picks.iter().map(Vec::len).sum(), *min, *max),
             JointRule::Filled { slots, min, max } => within(
                 slots

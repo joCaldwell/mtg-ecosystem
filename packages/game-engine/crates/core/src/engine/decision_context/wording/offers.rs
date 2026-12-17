@@ -305,12 +305,17 @@ pub(super) fn chosen(
         if cost.minimum_power.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
             if program.is_some_and(|p| p.keyword == Some(ActivationKeyword::Crew)) {
-                return ("Tap creatures to crew".into(), "Crew", "Finish crew");
+                return ("Tap creatures to crew".into(), "Crew", "Use mana");
             }
-            return (object_cost_name(&cost), "Tap", "Finish tapping");
+            return (object_cost_name(&cost), "Tap", "Use mana");
         }
-        let (verb, _, item) = object_terms(&cost, true);
-        let mut prompt = single_object(verb, &item, cost.another);
+        let count = if matches!(frame, Frame::ChosenObjectCost { .. }) {
+            cost.locked_count().unwrap_or(1)
+        } else {
+            1
+        };
+        let (verb, _, item) = object_terms(&cost, count == 1);
+        let mut prompt = object_prompt(verb, count, &item, cost.another);
         prompt.push_str(match action {
             ReturnToHand => " to hand",
             Exile {
@@ -571,11 +576,15 @@ fn article(item: &str) -> &'static str {
 
 pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String {
     let item = filter.map_or_else(|| "permanent".into(), |p| noun(p, "permanent", n == 1));
+    object_prompt("Sacrifice", n, &item, another)
+}
+
+fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> String {
     if n == 1 {
-        single_object("Sacrifice", &item, another)
-    } else {
-        counted("Sacrifice", n, &item)
+        return single_object(verb, item, another);
     }
+    let other = if another { "other " } else { "" };
+    counted(verb, n, &format!("{other}{item}"))
 }
 
 fn single_object(verb: &str, item: &str, another: bool) -> String {
@@ -585,7 +594,8 @@ fn single_object(verb: &str, item: &str, another: bool) -> String {
 
 fn object_cost_name(cost: &ChosenObjectCost) -> String {
     if let Some(power) = cost.minimum_power {
-        return format!("Tap creatures with total power {power} or greater");
+        let other = if cost.another { "other " } else { "" };
+        return format!("Tap {other}creatures with total power {power} or greater");
     }
     let single = cost.fixed_count() == Some(1);
     let (verb, _, item) = object_terms(cost, single);

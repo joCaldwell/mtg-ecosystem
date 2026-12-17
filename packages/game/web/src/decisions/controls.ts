@@ -532,6 +532,17 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
     }
   }
 }
+/** Sum the signed decimal weights in every slot. A missing entry invalidates the pick. */
+export function pickedWeight(weights: readonly string[], picks: readonly (readonly number[])[]): bigint | null {
+  let sum = 0n;
+  for (const slot of picks) for (const id of slot) {
+    const weight = weights[id];
+    if (weight === undefined) return null;
+    sum += BigInt(weight);
+  }
+  return sum;
+}
+
 /** Whether picks fit the supplied slots and joint rules: shape only, never
  * legality, which core decides. */
 export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, picks: readonly (readonly number[])[]): string | null {
@@ -559,6 +570,9 @@ export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, 
         })
       )
         return `Choose each marked candidate at least ${rule.count} times or leave it unused.`;
+    } else if (rule.rule === 'weight_at_least') {
+      const sum = pickedWeight(rule.weights, picks);
+      if (sum === null || sum < BigInt(rule.min)) return 'Selection is outside the supplied total.';
     } else if (rule.rule === 'total') {
       const n = picks.flat().length;
       if (n < rule.min || n > rule.max) return 'Selection is outside the supplied total.';

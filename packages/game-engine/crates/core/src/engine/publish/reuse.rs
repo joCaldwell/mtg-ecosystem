@@ -74,7 +74,7 @@ impl Frame {
                 | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost {
                     cast: _,
-                    selected: _,
+                    counter_source: _,
                 }
                 | Frame::ResolutionPayment {
                     frame: _,

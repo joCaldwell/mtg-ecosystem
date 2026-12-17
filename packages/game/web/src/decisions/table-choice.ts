@@ -1,5 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, pickError, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
+import { candidateObject, candidateOption, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
 
 export { seatHandle };
 
@@ -103,7 +103,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
   const subject = about == null ? null
     : { label: candidateOption(request, labels, context, about).label, handle: candidateHandle(request.candidates[about], context, about) };
-  return { options, subject, single: !ordered && only?.max === 1, ordered, pass: pass?.index ?? null };
+  return { options, subject, single: !ordered && only?.max === 1 && !shape.rules.some(rule => rule.rule === 'weight_at_least'), ordered, pass: pass?.index ?? null };
 }
 
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}{}+-]+/gu, ' ').trim();
@@ -352,6 +352,11 @@ export function tableMost(request: Decision): number {
  * requirement and fits the slot's fixed width. */
 export function tableProgress(request: Decision, draft: TableDraft): string {
   const shape = tableShape(request);
+  const threshold = shape?.rules.find(rule => rule.rule === 'weight_at_least');
+  if (threshold) {
+    const power = request.reason.reason === 'chosen_object_cost' && request.reason.action === 'tap';
+    return `${power ? 'Power ' : ''}${pickedWeight(threshold.weights, draft) ?? '–'} of ${threshold.min}`;
+  }
   const slots = shape?.slots ?? [];
   const filledSlots = (of: readonly number[]) => of.filter((i) => (draft[i]?.length ?? 0) > 0).length;
   const joint = shape?.rules.find((rule) => rule.rule === 'filled' && slots.every((_, i) => rule.slots.includes(i)));

@@ -1467,13 +1467,16 @@ impl Strategy<'_> {
                 | Reason::ResolveDiscard
                 | Reason::LibraryPartition { .. }
                 | Reason::ResolveEntityChoice,
-                Shape::Pick { slots, .. },
-            ) => Answer::Pick {
-                picks: slots
-                    .iter()
-                    .map(|s| s.allowed.iter().take(s.min as usize).copied().collect())
-                    .collect(),
-            },
+                Shape::Pick { slots, rules },
+            ) => {
+                let mut picks = vec![vec![]; slots.len()];
+                for i in 0..slots.len() {
+                    if !mtg_core::first_legal_pick(slots, rules, &mut picks, i) {
+                        return Err("no legal choice".into());
+                    }
+                }
+                Answer::Pick { picks }
+            }
             _ => return Err("unrecognized policy decision".into()),
         };
         if let Some((choices, cost, plan)) = declaration_plan {
