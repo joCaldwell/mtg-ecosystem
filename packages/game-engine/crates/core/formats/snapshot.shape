@@ -2894,7 +2894,6 @@ $.state.pending_triggers[].binding.objects.zone_change_successor.facts.zone.zone
 $.state.pending_triggers[].binding.players {controller_of_event_object}
 $.state.pending_triggers[].binding.players.controller_of_event_object: number
 $.state.pending_triggers[].controller: number
-$.state.pending_triggers[].enchanted_player: null
 $.state.pending_triggers[].enchanted_player: number
 $.state.pending_triggers[].event {batch,path}
 $.state.pending_triggers[].event.batch: number

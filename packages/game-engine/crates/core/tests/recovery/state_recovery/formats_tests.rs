@@ -1809,11 +1809,10 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         {"event": "attack_declared", "player": 0, "attackers": [m], "per_defender": true}
     ]);
     for w in wits.as_array().unwrap() {
-        ts["state"]["pending_triggers"][0]["enchanted_player"] = if w["per_defender"] == true {
-            json!(1)
-        } else {
-            Value::Null
-        };
+        let mut ts = ts.clone();
+        if w["per_defender"] == true {
+            ts["state"]["pending_triggers"][0]["enchanted_player"] = json!(1);
+        }
         let wit: TriggerEventWitness = jval(w.clone());
         ts["state"]["pending_triggers"][0]["witness"] = json!(wit);
         out.push(jstr(&ts));
