@@ -370,7 +370,7 @@ fn departs(event: &ProposedEvent, permanent: ObjectId) -> bool {
 
 /// CR 701.19a-b, 122.1c, 702.89a: the state change a replacement makes to
 /// the permanent itself.
-fn replace_destruction(
+fn apply_chosen_replacement(
     txn: &mut RulesTxn,
     object: ObjectId,
     by: Replacement,
@@ -495,7 +495,7 @@ fn destroy_permanent(
             });
         }
         Fate::Replaced(by) => {
-            return replace_destruction(txn, object, by, movement.prior.is_some());
+            return apply_chosen_replacement(txn, object, by, movement.prior.is_some());
         }
         Fate::Proceeds => {}
     }
@@ -560,7 +560,7 @@ fn state_based_graveyard(
     let prior = movement.prior.unwrap_or(txn);
     let fate = fate(prior, &event, permission(authority), before);
     if let Fate::Replaced(by) = txn.defer_replacement(fate)? {
-        return replace_destruction(txn, object, by, movement.prior.is_some());
+        return apply_chosen_replacement(txn, object, by, movement.prior.is_some());
     }
     let destination = Zone::Graveyard {
         owner: txn.state.rules.cards[&object.card].owner,
