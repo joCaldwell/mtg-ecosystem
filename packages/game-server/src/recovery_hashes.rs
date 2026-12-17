@@ -11,36 +11,49 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-pub(crate) const BATCH_SIZE: usize = 6;
+#[doc(hidden)]
+pub const BATCH_SIZE: usize = 6;
 const LANES: usize = 3;
 
-pub(crate) struct AfterHashJob {
-    pub(crate) expected: Head,
-    pub(crate) game: Game,
+#[doc(hidden)]
+pub struct AfterHashJob {
+    pub expected: Head,
+    pub game: Game,
 }
-struct ActualHash {
-    sequence: u64,
-    boundary: u64,
-    digest: Result<String, String>,
+#[doc(hidden)]
+pub struct ActualHash {
+    pub sequence: u64,
+    pub boundary: u64,
+    pub digest: Result<String, String>,
 }
-enum Processed {
+#[doc(hidden)]
+pub enum Processed {
     Complete(ActualHash),
-    #[cfg(test)]
     Disconnected,
 }
-type Processor = Arc<dyn Fn(AfterHashJob) -> Processed + Send + Sync>;
-type Task = Box<dyn FnOnce() + Send + 'static>;
-struct Lane {
-    input: Option<SyncSender<AfterHashJob>>,
+#[doc(hidden)]
+pub type Processor = Arc<dyn Fn(AfterHashJob) -> Processed + Send + Sync>;
+#[doc(hidden)]
+pub type Task = Box<dyn FnOnce() + Send + 'static>;
+#[doc(hidden)]
+pub struct Lane {
+    #[doc(hidden)]
+    pub input: Option<SyncSender<AfterHashJob>>,
     output: Receiver<ActualHash>,
-    thread: Option<JoinHandle<()>>,
+    #[doc(hidden)]
+    pub thread: Option<JoinHandle<()>>,
 }
-pub(crate) struct AfterHashPool {
-    lanes: Vec<Lane>,
-    pending: Vec<Head>,
-    stopped: bool,
+#[doc(hidden)]
+pub struct AfterHashPool {
+    #[doc(hidden)]
+    pub lanes: Vec<Lane>,
+    #[doc(hidden)]
+    pub pending: Vec<Head>,
+    #[doc(hidden)]
+    pub stopped: bool,
 }
-fn actual_hash(job: AfterHashJob) -> Processed {
+#[doc(hidden)]
+pub fn actual_hash(job: AfterHashJob) -> Processed {
     Processed::Complete(ActualHash {
         sequence: job.expected.sequence,
         boundary: job.game.rule_boundary(),
@@ -67,13 +80,13 @@ fn run_lane(input: Receiver<AfterHashJob>, output: SyncSender<ActualHash>, proce
                     break;
                 }
             }
-            #[cfg(test)]
             Processed::Disconnected => break,
         }
     }
 }
 impl AfterHashPool {
-    pub(crate) fn new() -> Result<Self, String> {
+    #[doc(hidden)]
+    pub fn new() -> Result<Self, String> {
         Self::start(Arc::new(actual_hash), |lane, task| {
             thread::Builder::new()
                 .name(format!("mtg-recovery-sha-{lane}"))
@@ -81,7 +94,8 @@ impl AfterHashPool {
                 .map_err(|_| "recovery hash worker startup failed".into())
         })
     }
-    fn start(
+    #[doc(hidden)]
+    pub fn start(
         process: Processor,
         mut spawn: impl FnMut(usize, Task) -> Result<JoinHandle<()>, String>,
     ) -> Result<Self, String> {
@@ -113,7 +127,8 @@ impl AfterHashPool {
         }
         Ok(pool)
     }
-    pub(crate) fn enqueue(&mut self, job: AfterHashJob) -> Result<(), String> {
+    #[doc(hidden)]
+    pub fn enqueue(&mut self, job: AfterHashJob) -> Result<(), String> {
         if self.stopped {
             return Err("recovery hash pool already stopped".into());
         }
@@ -134,7 +149,8 @@ impl AfterHashPool {
         self.pending.push(expected);
         Ok(())
     }
-    pub(crate) fn barrier(&mut self) -> Result<(), String> {
+    #[doc(hidden)]
+    pub fn barrier(&mut self) -> Result<(), String> {
         if self.stopped {
             return Err("recovery hash pool already stopped".into());
         }
@@ -185,7 +201,8 @@ impl AfterHashPool {
             Ok(())
         }
     }
-    pub(crate) fn finish(mut self) -> Result<(), String> {
+    #[doc(hidden)]
+    pub fn finish(mut self) -> Result<(), String> {
         self.barrier()?;
         self.shutdown()
     }
@@ -193,118 +210,5 @@ impl AfterHashPool {
 impl Drop for AfterHashPool {
     fn drop(&mut self) {
         let _ = self.shutdown();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use mtg_contracts::Catalog;
-    use mtg_core::{MatchConfig, PlayerId, Prepared};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn game() -> Game {
-        let catalog = Catalog::read(include_str!(
-            "../../game-engine/tests/fixtures/expected-match-ir.json"
-        ))
-        .unwrap();
-        Game::new(
-            Prepared::admit_pod(
-                catalog,
-                MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap(),
-            )
-            .unwrap(),
-        )
-    }
-    fn job(game: &Game, sequence: u64) -> AfterHashJob {
-        AfterHashJob {
-            expected: Head {
-                sequence,
-                boundary: game.rule_boundary(),
-                state_sha256: Some(game.state_digest().unwrap()),
-            },
-            game: game.fork(),
-        }
-    }
-    fn pool(process: Processor) -> AfterHashPool {
-        AfterHashPool::start(process, |_, task| {
-            thread::Builder::new()
-                .spawn(task)
-                .map_err(|e| e.to_string())
-        })
-        .unwrap()
-    }
-    fn counted(count: Arc<AtomicUsize>) -> Processor {
-        Arc::new(move |job| {
-            count.fetch_add(1, Ordering::SeqCst);
-            actual_hash(job)
-        })
-    }
-    #[test]
-    fn every_record_in_full_and_partial_batches_is_actually_hashed_even_if_state_identical() {
-        let game = game();
-        for length in [0, 1, 5, 6, 7, 12, 13] {
-            let count = Arc::new(AtomicUsize::new(0));
-            let mut pool = pool(counted(count.clone()));
-            for index in 1..=length {
-                pool.enqueue(job(&game, index)).unwrap();
-                assert!(pool.pending.len() <= BATCH_SIZE);
-                if index % 6 == 0 {
-                    pool.barrier().unwrap();
-                }
-            }
-            pool.finish().unwrap();
-            assert_eq!(
-                count.load(Ordering::SeqCst),
-                usize::try_from(length).unwrap()
-            );
-        }
-    }
-    #[test]
-    fn failed_hash_identity_digest_panic_and_disconnect_all_fail_closed_and_join() {
-        let game = game();
-        for variant in 0..6 {
-            let count = Arc::new(AtomicUsize::new(0));
-            let process: Processor = {
-                let count = count.clone();
-                Arc::new(move |job| {
-                    count.fetch_add(1, Ordering::SeqCst);
-                    if job.expected.sequence != 2 {
-                        return actual_hash(job);
-                    }
-                    if variant == 4 {
-                        panic!("injected hash panic");
-                    }
-                    if variant == 5 {
-                        return Processed::Disconnected;
-                    }
-                    let Processed::Complete(mut result) = actual_hash(job) else {
-                        unreachable!()
-                    };
-                    match variant {
-                        0 => result.sequence += 1,
-                        1 => result.boundary += 1,
-                        2 => result.digest = Ok("0".repeat(64)),
-                        3 => result.digest = Err("injected serialization failure".into()),
-                        _ => unreachable!(),
-                    }
-                    Processed::Complete(result)
-                })
-            };
-            let mut pool = pool(process);
-            for sequence in 1..=3 {
-                pool.enqueue(job(&game, sequence)).unwrap();
-            }
-            assert!(pool.barrier().is_err());
-            assert!(pool.stopped);
-            assert!(
-                pool.lanes
-                    .iter()
-                    .all(|lane| lane.input.is_none() && lane.thread.is_none())
-            );
-            assert_eq!(count.load(Ordering::SeqCst), 3);
-            assert!(pool.enqueue(job(&game, 4)).is_err());
-            assert!(pool.finish().is_err());
-        }
     }
 }

@@ -188,7 +188,7 @@ impl SampleBuildWork {
             knowledge.namespace = Some("hypothesis-v1".into());
         }
         game.state.knowledge.visibility[view.viewer.0 as usize].own_knowledge =
-            data.own_knowledge.clone();
+            Shared::new(data.own_knowledge.clone());
         for row in &view.players {
             let history = &projection.players[usize::from(row.player.0)];
             game.rules_mut()

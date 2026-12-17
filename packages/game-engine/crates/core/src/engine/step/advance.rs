@@ -62,8 +62,8 @@ impl Game {
         &mut self,
         receipt: ValidatedResponse,
     ) -> Result<(), RuleError> {
-        if !Arc::ptr_eq(&receipt.executor, &self.executor)
-            || !Arc::ptr_eq(&receipt.state_token, &self.state_token)
+        if receipt.executor != self.executor
+            || receipt.state_token != self.state_token
             || receipt.revision != self.state.rules.revision
             || self.state.rules.pending.is_some()
         {

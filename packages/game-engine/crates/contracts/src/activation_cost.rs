@@ -75,6 +75,7 @@ pub struct ChosenObjectCost {
     pub another: bool,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "subject", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ObjectCost {
@@ -86,6 +87,7 @@ pub enum ObjectCost {
 }
 
 /// CR 118.1, 601.2h: counters go on the bound battlefield incarnation.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "subject", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterPlacementSubject {
@@ -140,6 +142,7 @@ impl SpellCostTerm {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "term", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CostTerm<M = ManaCost, A = Quantity> {
@@ -265,6 +268,7 @@ impl<M, A> CostTerm<M, A> {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub struct ActivationCost(pub Vec<CostTerm>);

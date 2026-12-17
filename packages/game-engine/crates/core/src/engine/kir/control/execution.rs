@@ -1200,14 +1200,18 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Node::Seq(nodes) => {
             txn.schedule(task.resume, (0..nodes.len() as u32).map(|i| task.child(i)))?
         }
-        // CR 608.2c: a capped repeat fixes its count as it begins.
+        // CR 608.2c, 608.2h: a capped repeat fixes its count as it begins.
+        // CR 107.1b: a computed count below zero (an action performed N <= 0
+        // times) performs no pass at all.
         Node::Repeat { more, .. } => {
             let more = match more {
-                Some(more) => Some(
-                    txn.control_amount(&task, more)?
-                        .to_u32()
-                        .unwrap_or(u32::MAX),
-                ),
+                Some(more) => {
+                    let more = txn.signed_control_amount(&task, more)?;
+                    if more.is_negative() {
+                        return txn.return_kernel(task.resume);
+                    }
+                    Some(more.to_u32().unwrap_or(u32::MAX))
+                }
                 None => None,
             };
             return repeat_pass(txn, task, 0, more);

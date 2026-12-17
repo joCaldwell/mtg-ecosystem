@@ -16,6 +16,7 @@ pub enum DeclarationPaymentStage {
     Spend,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum LockedDeclaration {

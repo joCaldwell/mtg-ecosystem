@@ -4341,7 +4341,7 @@ mod tests {
     }
 
     fn run_static(v: Value) -> Result<Vec<StaticAbility>, String> {
-        let e: ast::StaticEffect = serde_json::from_value(v).unwrap();
+        let e = ast::decode_static_effect_value(v).unwrap();
         let site = StaticSite {
             quoted: &|_| panic!("quoted"),
             keyword: &|_, _| Ok(None),
@@ -4358,7 +4358,7 @@ mod tests {
                 j(r#"{"amount":"target-count","of":{"ref":"this","noun":"spell"},"beyond":1}"#),
                 j(ex),
             );
-            let ast::Amount::TargetCount(c) = serde_json::from_value(v).unwrap() else {
+            let ast::Amount::TargetCount(c) = ast::decode_amount_value(v).unwrap() else {
                 panic!()
             };
             c
@@ -4396,7 +4396,7 @@ mod tests {
             let (raw, needle) = row.split_once('|').unwrap();
             let d = format!(
                 "{:?}",
-                game_prohibition(&serde_json::from_str(raw).unwrap())
+                game_prohibition(&ast::decode_game_prohibition_str(raw).unwrap())
                     .unwrap()
                     .effect
             );

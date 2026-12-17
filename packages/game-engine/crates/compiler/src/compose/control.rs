@@ -47,6 +47,8 @@ use super::*;
 use kir::{Cmp, Cond, Node, Ref, ResolutionCost};
 use resolution::vocabulary::{RefEntry, ResolvedRef};
 
+mod group_may;
+
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
 }
@@ -852,6 +854,15 @@ macro_rules! may_fields {
     }};
 }
 
+/// CR 608.2d: a typed action's printed "may" and its chooser: `Some(None)`
+/// is decided by the action's own subject.
+pub(crate) fn may_decider(step: &ast::Effect) -> Option<Option<&ast::PlayerRef>> {
+    let (optional, chooser) =
+        may_fields!(step, effect => (&effect.optional, effect.decided_by.as_deref()), return None);
+    optional.as_ref()?;
+    Some(chooser)
+}
+
 /// CR 608.2d: peel the generic may from the typed actions that reach the
 /// shared resolution-control check. Destroy, draw, life changes, discard
 /// and mill keep their own typed optional rows.
@@ -1200,6 +1211,11 @@ impl Site<'_> {
         Ok(match kind {
             Kind::Instead { .. } | Kind::Branch => unreachable!("handled before wrapping"),
             Kind::Optional { who } => {
+                if let Some(path) = who
+                    && let Some(group) = group_may::chooser(self, path)
+                {
+                    return group_may::lower(self.vars, group, *node);
+                }
                 let chooser = match who {
                     Some(path) => self.player(path)?,
                     None => PlayerExpr::you(self.context),
@@ -3085,7 +3101,7 @@ mod tests {
         peel(Vec::leak(
             effects
                 .iter()
-                .map(|v| ast::Sentence::deserialize(v).unwrap())
+                .map(|v| ast::decode_sentence_value(v.clone()).unwrap())
                 .collect(),
         ))
     }
@@ -3100,7 +3116,7 @@ mod tests {
             json!({"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1}});
         let peeled = Peeled {
             sentences: crate::references::Copied::new(vec![
-                ast::Sentence::deserialize(json!({"steps": vec![step; 4]})).unwrap(),
+                ast::decode_sentence_value(json!({"steps": vec![step; 4]})).unwrap(),
             ]),
             wraps: vec![Wrap {
                 sentence: 0,
@@ -3117,7 +3133,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let typed = ast::Ability::deserialize(json!({"kind":"spell","effects":[]})).unwrap();
+        let typed = ast::decode_ability_value(json!({"kind":"spell","effects":[]})).unwrap();
         let site = Site {
             resolution: &res,
             index: 0,

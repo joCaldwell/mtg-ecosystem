@@ -63,6 +63,23 @@ pub(super) fn record_number(
     )
 }
 
+/// CR 608.2c, 608.2d: the players who chose to act, read by "for each
+/// [player] who does".
+pub(super) fn record_players(
+    txn: &mut RulesTxn,
+    task: &Task,
+    players: Vec<PlayerId>,
+) -> Result<(), String> {
+    operands::record_evaluated_result(
+        txn,
+        task,
+        StepResult {
+            players,
+            ..StepResult::default()
+        },
+    )
+}
+
 // JSON cannot encode the compound addresses as map keys.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Vec<(StepKey, StepResult)>")]
@@ -129,6 +146,7 @@ pub(super) struct DamageRow {
     pub(super) hits: Vec<u32>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "progress", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum StepProgress {

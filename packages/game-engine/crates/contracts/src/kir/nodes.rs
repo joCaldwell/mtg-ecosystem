@@ -7,6 +7,7 @@ use crate::{CardKind, ColorHybridSymbol, CostTerm, HybridPayment, ManaCost, Spel
 // ---------------------------------------------------------------------------
 
 /// Conditions evaluated against the current invocation and its results.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "cond", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cond {
@@ -115,6 +116,7 @@ pub enum StepDecision {
     Unable,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "over", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Domain {
@@ -181,6 +183,7 @@ impl ResolutionCost {
 }
 
 /// Who settles a resolving [`Node::Choose`].
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceBy {
@@ -229,6 +232,7 @@ impl ChoiceBy {
 }
 
 /// CR 608.2d: what a resolving [`Node::Choose`] chooses from.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceDomain {
@@ -278,6 +282,7 @@ pub enum ChoiceDomain {
 }
 
 /// The kinds of value a resolution choice names.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ValueDomain {
@@ -418,6 +423,7 @@ impl CardTypeName {
 
 /// A value a player chose (CR 608.2d, 614.12): what an object must have
 /// to be "of the chosen type", or the colors an effect sets.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChosenValue {
@@ -511,6 +517,7 @@ pub struct RevealUntil {
 }
 
 /// CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InspectSource {
@@ -543,6 +550,7 @@ pub enum InspectVisibility {
 }
 
 /// Control over verbs. A node is performed in written order (CR 608.2c).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Node {
@@ -656,7 +664,9 @@ pub enum Node {
     /// after the body's last step; while it holds, performs `body` again.
     /// Each pass is a new iteration of the body's steps, so its results
     /// and decisions are its own. `more`, read once on entry, caps the
-    /// repeats after the first pass ("repeat this process once"). Without
+    /// repeats after the first pass: a printed count ("repeat this process
+    /// once"), or N - 1 for an action performed a computed N times, where a
+    /// value below zero performs no pass at all (CR 107.1b, 608.2h). Without
     /// it the checker proves every continuing pass shrinks a library
     /// ([`super::check`]); CR 104.4b: the engine never declares a draw.
     Repeat {
@@ -667,6 +677,7 @@ pub enum Node {
     },
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "performed", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReflexiveWhen {
@@ -826,6 +837,19 @@ impl Node {
             }
             _ => None,
         }
+    }
+
+    /// CR 608.2c, 608.2d: "each player may [act]" exposes only the players
+    /// who said yes to later siblings ("for each player who does").
+    pub fn projects_players(&self) -> bool {
+        matches!(
+            self,
+            Self::Choose {
+                chooser: ChoiceBy::Each { .. },
+                domain: ChoiceDomain::Players { .. },
+                ..
+            }
+        )
     }
 
     /// CR 608.2c: these control steps expose only a number to later siblings.
@@ -1012,9 +1036,23 @@ impl Node {
     /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
     pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
+        self.performed_at(path, false)
+    }
+
+    /// CR 608.2c, 111.1: [`Self::performed_once_at`], also through a
+    /// repeat's passes, when the node there creates tokens from a fixed
+    /// recipe ([`Verb::fixed_token_recipe`]): every pass makes the same
+    /// tokens, so the address names their recipe.
+    pub fn repeated_recipe_at(&self, path: &[u32]) -> Option<&Self> {
+        self.performed_at(path, true)
+            .filter(|node| node.verb().is_some_and(Verb::fixed_token_recipe))
+    }
+
+    fn performed_at(&self, path: &[u32], through_repeat: bool) -> Option<&Self> {
         let mut node = self;
         for (depth, &index) in path.iter().enumerate() {
             let once = match node {
+                Self::Repeat { .. } => through_repeat,
                 Self::Choose { .. } if depth == 0 && self.distributes_selection() => true,
                 Self::Seq(_)
                 | Self::BindObjects { .. }

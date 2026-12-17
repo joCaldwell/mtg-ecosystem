@@ -131,7 +131,7 @@ pub(in crate::engine) mod ability_layers;
 pub use ability_layers::granted_triggered;
 mod damage_rules;
 pub mod effects;
-pub(in crate::engine) mod layers;
+pub mod layers;
 mod prevention_follow_up;
 pub use crate::build_id;
 // Cargo profile of this test build, recorded by build.rs for diagnostic receipts.
@@ -211,7 +211,7 @@ pub use actuals::{
 };
 pub use events::*;
 pub use trace::*;
-mod battlefield_entry;
+pub(crate) mod battlefield_entry;
 mod designations;
 mod emblems;
 mod linked_returns;
@@ -226,6 +226,7 @@ pub use multiplayer::*;
 #[cfg(feature = "testkit")]
 pub use publish::permitted_history;
 pub use publish::permitted_history::PermittedHistory;
+pub use publish::stored_history::{CommittedObservation, json_integers_js_safe};
 pub use publish::{stored_history, visibility};
 pub mod decision_context;
 

@@ -35,5 +35,7 @@
 .keep > * { min-inline-size: 0; }
 /* A stop right after a chip sits against its name ("Token,"). */
 .keep[data-stop] > :last-child { padding-inline-end: 2px; }
+/* So does an opener before an imageless chip ("(Future Sight)"). */
+.keep[data-open] > :first-child > span:first-child { margin-inline-start: 0; }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .empty { margin: 0; padding: 0 8px; color: var(--game-faint); font-size: var(--game-panel-meta); line-height: var(--game-panel-row); }

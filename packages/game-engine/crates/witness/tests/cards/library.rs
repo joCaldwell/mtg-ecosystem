@@ -28,7 +28,7 @@ const BEACON_OF_DESTRUCTION: &str = record!("15feb59b-bbbe-462a-8d38-d20735bbc2f
 const IMPULSE: &str = record!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01");
 const FARSEEK: &str = record!("495e52e6-4c2b-4574-9474-eadbdcc8b4ac");
 const FERTILID: &str = record!("21f1c6d7-8289-44b2-b88f-c09e202be200");
-const FIELD_OF_RUIN: &str = record!("f825c98f-a327-440b-8c0d-ebe02e23bfb7");
+const VETERAN_EXPLORER: &str = record!("fa9677d2-1535-4c57-baa8-c0408e15da47");
 const HALLOWED_FOUNTAIN: &str = record!("f1750962-a87c-49f6-b731-02ae971ac6ea");
 const ZUR_THE_ENCHANTER: &str = record!("d7950018-d744-48a8-81aa-0d8384703f48");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
@@ -135,11 +135,11 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "zone 0=E; zone 3=G0; shuffles 0=1; shuffles 1=0",
         ),
         (
-            "each player picks privately in APNAP order; a departed searcher's pick stays behind",
-            &[FIELD_OF_RUIN, HALLOWED_FOUNTAIN],
-            "profile=r4-library-witness; unstarted; empty; 0B Field of Ruin; 0B Island*2; 1B Hallowed Fountain; 0L Forest; 0L Grizzly Bears; 1L Swamp; 1L Grizzly Bears; 2L Plains; 3L Grizzly Bears",
-            "use 0 t=3 pay=1,2 prio; pass; choice; chk reason=0:SearchLibrary; chk zone 3=G1; chk private 0=2; pickc 4; choice; chk private 1=2; chk zone 4=L0; pickc 6; choice; chk private 2=1; concede 1; recover; pickc 8; choice; chk private 3=1; pickc -; settle",
-            "zone 4=B; ctrl 4=0; zone 8=B; ctrl 8=2; zone 9=L3; live 1=n; shuffles 0=1; shuffles 2=1; shuffles 3=1",
+            "each player may search: yes or no in APNAP order, then the yes-sayers search; a departed searcher finds nothing",
+            &[VETERAN_EXPLORER, MURDER],
+            "any; unstarted; empty; 0B Veteran Explorer; 0H Murder; 0B Swamp*3; 0L Forest; 0L Plains; 0L Grizzly Bears; 1L Grizzly Bears; 2L Island; 3L Mountain",
+            "play 1 t=0 pay=2..=4 prio; choice; chk reason=0:OptionalEffect; flag y; choice; chk reason=1:OptionalEffect; flag y; choice; chk reason=2:OptionalEffect; flag y; choice; chk reason=3:OptionalEffect; flag n; choice; chk reason=0:SearchLibrary; chk private 0=3; pickc 5,6; choice; chk reason=1:SearchLibrary; chk private 1=1; pickc -; choice; chk reason=2:SearchLibrary; concede 2; recover; settle",
+            "zone 5=B; ctrl 5=0; zone 6=B; zone 7=L0; zone 8=L1; zone 10=L3; live 2=n; shuffles 0=1; shuffles 1=1; shuffles 3=0",
         ),
         (
             "a target player searches their own library and controls the land",

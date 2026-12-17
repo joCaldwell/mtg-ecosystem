@@ -41,6 +41,7 @@ pub struct VisibleCounter {
 }
 
 /// A CR 614.1c choice attached to one public battlefield incarnation.
+#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -153,6 +154,7 @@ impl<H, O, E> VisibleAbility<H, O, E> {
 #[serde(transparent)]
 pub struct TriggerHandle(pub String);
 /// Public origin uses only already captured public/historical handles.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
@@ -322,6 +324,27 @@ impl<O> VisiblePlayer<O> {
             total.entry(unit.color).or_default().add(&unit.amount);
         }
         total
+    }
+    pub fn convert_ref<T: for<'a> From<&'a O>>(&self) -> VisiblePlayer<T> {
+        VisiblePlayer {
+            monarch: self.monarch,
+            exile: self.exile.iter().map(T::from).collect(),
+            graveyard: self.graveyard.iter().map(T::from).collect(),
+            library_shuffles: self.library_shuffles,
+            temptations: self.temptations.clone(),
+            poison_counters: self.poison_counters.clone(),
+            energy_counters: self.energy_counters.clone(),
+            player: self.player,
+            status: self.status,
+            life: self.life.clone(),
+            mana: self.mana.clone(),
+            restricted_mana: self.restricted_mana.clone(),
+            emptying_mana: self.emptying_mana.clone(),
+            hand_count: self.hand_count,
+            library_count: self.library_count,
+            restrictions: self.restrictions.clone(),
+            keywords: self.keywords.clone(),
+        }
     }
     pub fn convert<T: for<'a> From<&'a O>>(self) -> VisiblePlayer<T> {
         VisiblePlayer {
@@ -545,7 +568,56 @@ impl<H, E> VisibleObject<H, E> {
             tapped: self.tapped,
         }
     }
+    pub fn map_handles_ref<T, F>(
+        &self,
+        mut convert: impl FnMut(&H) -> T,
+        mut effect: impl FnMut(&E) -> F,
+    ) -> VisibleObject<T, F> {
+        VisibleObject {
+            faces: self.faces.clone(),
+            face_down: self.face_down,
+            exiled_by: self.exiled_by.as_ref().map(&mut convert),
+            exile_permission: self.exile_permission,
+            phased_out: self.phased_out,
+            entry_selection: self.entry_selection.clone(),
+            entered_this_turn: self.entered_this_turn,
+            mana_ability_used: self.mana_ability_used,
+            attached_to: self.attached_to.as_ref().map(&mut convert),
+            attached_player: self.attached_player,
+            attachments: self.attachments.iter().map(&mut convert).collect(),
+            keywords: self.keywords.clone(),
+            keyword_changes: self.keyword_changes.clone(),
+            granted_abilities: self
+                .granted_abilities
+                .iter()
+                .map(|a| a.map_handles_ref(&mut convert, &mut effect))
+                .collect(),
+            statics: self.statics.clone(),
+            gained_abilities: self.gained_abilities.clone(),
+            copy_exceptions: self.copy_exceptions.clone(),
+            restrictions: self.restrictions.clone(),
+            activation_ban: self.activation_ban,
+            token: self.token.clone(),
+            plus_one_counters: self.plus_one_counters.clone(),
+            loyalty_counters: self.loyalty_counters.clone(),
+            loyalty_used_this_turn: self.loyalty_used_this_turn,
+            counters: self.counters.clone(),
+            characteristics: self.characteristics.clone(),
+            names: self.names.clone(),
+            marked_damage: self.marked_damage.clone(),
+            attack_ready: self.attack_ready,
+            handle: convert(&self.handle),
+            oracle_id: self.oracle_id.clone(),
+            copied_oracle_id: self.copied_oracle_id.clone(),
+            owner: self.owner,
+            controller: self.controller,
+            zone: self.zone,
+            designations: self.designations.clone(),
+            tapped: self.tapped,
+        }
+    }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleEmblem {
@@ -557,6 +629,7 @@ pub struct VisibleEmblem {
     /// Earned ability text, or the quoted grant for an anonymous emblem.
     pub abilities: Vec<String>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCommander {
@@ -603,12 +676,14 @@ impl<H> VisibleStackTarget<H> {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayerTargetEntity {
     Player { player: PlayerId },
     Object { object: ObjectHandle },
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(rename = "VisibleEntityTarget")]
@@ -935,6 +1010,7 @@ pub struct PermittedView<O = ObjectHandle> {
     pub objects: Vec<VisibleObject>,
     pub stack: Vec<VisibleStackEntry>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Observation {
@@ -1130,6 +1206,7 @@ pub struct VisibleSetupPlayer {
     /// Accepted declaration rule-steps, including the current round before redraw.
     pub mulligans_taken: u8,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleSetup {
@@ -1228,6 +1305,7 @@ pub struct RandomOutcomeSource {
 
 /// One resolved random instruction, public to every seat. `id` is unique
 /// in the game and never reused; `turn` is the turn it happened in.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RandomOutcome {
@@ -1286,6 +1364,7 @@ pub struct TriggerSourceRef {
 }
 
 /// An event operand read by a trigger, as permitted for the chooser.
+#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -1400,6 +1479,7 @@ pub struct DeclarationProduction {
     pub exit: bool,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionContext {
@@ -1438,6 +1518,7 @@ pub struct DecisionProgress {
     pub chosen: u32,
     pub total: u32,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleToken {
@@ -1465,6 +1546,7 @@ pub struct VisibleToken {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_oracle_id: Option<String>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Zone {
@@ -1534,6 +1616,7 @@ pub enum PlayerStatus {
 /// The intrinsic ability for a basic land type, an index into this source's
 /// printed mana abilities, or a mana ability a battlefield static grants it
 /// now, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
@@ -1567,6 +1650,7 @@ impl<O, E> ManaAbilityIdentity<O, E> {
 /// `VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part
 /// of the copiable values (layer 1), not a grant (layer 6); only an action
 /// names one, and its stack item names the printed ability it is.
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -1631,6 +1715,7 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
 ///   of the face whose instruction created it, and that step's change.
 ///   Once the effect ends, its handle no longer resolves; an ability on the
 ///   stack still stands alone (CR 113.7a).
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -1680,6 +1765,32 @@ impl<O, E> GrantedAbilityId<O, E> {
                 effect: effect(id),
                 step,
                 change,
+            },
+        }
+    }
+    pub fn map_handles_ref<T, F>(
+        &self,
+        convert: impl FnOnce(&O) -> T,
+        effect: impl FnOnce(&E) -> F,
+    ) -> GrantedAbilityId<T, F> {
+        match self {
+            Self::Static {
+                grantor,
+                static_ability,
+                change,
+            } => GrantedAbilityId::Static {
+                grantor: convert(grantor),
+                static_ability: *static_ability,
+                change: *change,
+            },
+            Self::Effect {
+                effect: id,
+                step,
+                change,
+            } => GrantedAbilityId::Effect {
+                effect: effect(id),
+                step: *step,
+                change: *change,
             },
         }
     }
@@ -1748,6 +1859,17 @@ impl<O, E> VisibleGrantedAbility<O, E> {
             text: self.text,
         }
     }
+    pub fn map_handles_ref<T, F>(
+        &self,
+        convert: impl FnOnce(&O) -> T,
+        effect: impl FnOnce(&E) -> F,
+    ) -> VisibleGrantedAbility<T, F> {
+        VisibleGrantedAbility {
+            id: self.id.map_handles_ref(convert, effect),
+            ability: self.ability.clone(),
+            text: self.text.clone(),
+        }
+    }
 }
 
 /// CR 707.9a: an activated ability a copy exception added to copiable
@@ -1785,6 +1907,7 @@ impl From<&EffectHandle> for EffectHandle {
 
 /// CR 608.2a–b, 701.6a–b. Removed includes spells returned without being countered.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleStackOutcome {
@@ -1808,6 +1931,7 @@ pub struct VisibleMoveReplacement {
 
 /// CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other
 /// effect names its source only when this viewer can see it.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleMoveReason {
@@ -1839,6 +1963,7 @@ pub struct VisibleBlock {
 }
 
 /// Cosmetic events local to one viewer's delta, in rules order.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleTableEvent {
@@ -1867,6 +1992,9 @@ pub enum VisibleTableEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         successor: Option<ObjectHandle>,
     },
+    /// `oracle_id` names the card only when it was shown to this viewer as it
+    /// moved (CR 701.20a, 701.20e, 708.9), never into a library (CR 401.4);
+    /// the move may then have neither handle.
     Moved {
         from: Zone,
         to: Zone,
@@ -1874,6 +2002,8 @@ pub enum VisibleTableEvent {
         previous: Option<ObjectHandle>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         successor: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oracle_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replaced: Option<VisibleMoveReplacement>,
     },

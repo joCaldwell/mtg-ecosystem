@@ -1,0 +1,17 @@
+[package]
+name = "mtg-de"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Zero-dependency proc-macro crate: replaces generic `#[derive(Deserialize)]`
+# and internally-tagged `serde::private::de::content` expansion with a
+# non-generic `serde_json::Value` boundary in each type's own defining crate.
+[lib]
+proc-macro = true
+test = false
+doctest = false
+
+[lints]
+workspace = true

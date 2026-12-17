@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
-  TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus,
+  TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMinor, TableBarPrimaryMore, TableBarRule, TableBarStatus,
   TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
 } from '@multiverse/game-ui';
 import {
   COMBAT_STEPS, CONDITION_LABELS, STOP_STEPS, presetName, stepName, stopConditionOf, toggleStop, yieldLabel,
   type PriorityStops, type PriorityYield, type StopStep, type TurnStep,
 } from '../../decisions/priority-stops.ts';
+import { passParts } from '../../presentation/your-move.ts';
 import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
 import styles from './LiveBar.module.css';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
@@ -405,6 +406,7 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
   const { open, setOpen, menu } = offers;
   const cue = useCue(true);
   const offered = primary.offers.length > 0 && !primary.disabled;
+  const label = passParts(primary.label);
   useEffect(() => { if (open && !offered) setOpen(false); }, [open, offered, setOpen]);
   useEffect(() => {
     if (!offered) return;
@@ -432,7 +434,9 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
   ];
   return <>
     <TableBarPrimary keys={['Space']} aria-keyshortcuts="Space" disabled={primary.disabled} onClick={primary.onPass} cue={cue}
-      title={primary.label} tone={full ? 'warn' : undefined}>{primary.label}</TableBarPrimary>
+      title={primary.label} aria-label={primary.label} tone={full ? 'warn' : undefined}>
+      {label.name}{label.title && <TableBarPrimaryMinor>{label.title}</TableBarPrimaryMinor>}{label.kind && <TableBarPrimaryMinor fit>{label.kind}</TableBarPrimaryMinor>}
+    </TableBarPrimary>
     {/* Kept, disabled, with nothing to offer, as the command's one end. */}
     {offered ? <TableBarPrimaryMore label="Pass until" aria-keyshortcuts="Y" tone={full ? 'warn' : undefined} {...offers.trigger} />
       : <TableBarPrimaryMore label="Pass until" disabled tone={full ? 'warn' : undefined} />}

@@ -213,7 +213,7 @@ fn read_rest(
     you: bool,
 ) -> Result<(SpellTiming, Option<ActivationRestriction>), Failure> {
     let r = raw
-        .map(ast::ActivationRestriction::deserialize)
+        .map(ast::decode_activation_restriction_value)
         .transpose()
         .map_err(|e| unsupported("r", e.to_string()))?;
     let p = if you {
@@ -239,10 +239,10 @@ fn turn_facts_history_and_event_gates() {
     let arc = accepted_manifest(CURRENT).unwrap();
     let cond_at = |raw, ptr| {
         ingest::verify_current_fixture(arc, raw).unwrap();
-        ast::Condition::deserialize(j(raw).pointer(ptr).unwrap()).unwrap()
+        ast::decode_condition_value(j(raw).pointer(ptr).unwrap().clone()).unwrap()
     };
-    let fact = |v| {
-        turn_facts::lower(&ast::Condition::deserialize(v).unwrap(), &|w| {
+    let fact = |v: Value| {
+        turn_facts::lower(&ast::decode_condition_value(v).unwrap(), &|w| {
             unsupported("c", w)
         })
     };
@@ -674,7 +674,8 @@ fn triggered_combat_and_printed_keywords() {
     let m2 = retext(MARSH, "This land enters tapped.", "Prowess, prowess");
     assert!(err_r(&m2) == "keyword:triggered:printed_instances");
     let fly: Vec<ast::Ability> =
-        serde_json::from_str(r#"[{"kind":"keywords","keywords":[{"keyword":"flying"}]}]"#).unwrap();
+        ast::decode_abilities_str(r#"[{"kind":"keywords","keywords":[{"keyword":"flying"}]}]"#)
+            .unwrap();
     let e = keywords::triggered_instances_printed(
         &["Other Allies you control have menace and prowess.".into()],
         &fly,
@@ -694,7 +695,7 @@ fn triggered_combat_and_printed_keywords() {
             false,
         ),
     ] {
-        let mut k = serde_json::from_str(s).unwrap();
+        let mut k = ast::decode_keyword_instance_str(s).unwrap();
         keywords::admit(&mut k).unwrap();
         let h = keywords::Holder::of(&Card {
             kind,
@@ -783,7 +784,7 @@ fn turn_history_condition_sites_and_resolving_life_gain() {
         (draw, false, true),
     ] {
         let iv = events::intervening(
-            &ast::Condition::deserialize(&c).unwrap(),
+            &ast::decode_condition_value(c.clone()).unwrap(),
             &EventPattern::self_enters(),
             None,
         );
@@ -865,7 +866,7 @@ fn delayed_and_reflexive_triggers() {
     );
     let lower_del = |d: &Value| {
         let mut p = SpellProgram::instructions(SpellTiming::Instant);
-        let s = ast::Sentence::deserialize(json!({"steps": [&tok, d]})).unwrap();
+        let s = ast::decode_sentence_value(json!({"steps": [&tok, d]})).unwrap();
         direct_sentence(&s)?;
         append_effects(
             &mut p,
@@ -1114,7 +1115,7 @@ fn library_prefix_revealed_otherwise_shuffle_replacement_coin_flip_and_keyword_c
         }
         let s = cp
             .iter()
-            .map(|v| ast::Sentence::deserialize(v).unwrap())
+            .map(|v| ast::decode_sentence_value(v.clone()).unwrap())
             .collect();
         let copied = crate::references::copied_sentences(&spell.effects, s);
         let mut p = SpellProgram::instructions(SpellTiming::MainPhase);
@@ -1219,8 +1220,6 @@ fn library_prefix_revealed_otherwise_shuffle_replacement_coin_flip_and_keyword_c
     ] {
         assert!(err_r(&ek(act, v)).contains(r));
     }
-    let nf = err_r(fx!("24038629-7c12-45ef-8ec4-0d2bb3e2265c"));
-    assert!(nf.contains("investigate:count_not_fixed"));
     for (act, n) in [("proliferate", 2), ("populate", 3)] {
         let low = lc(&ek(act, n as i64)).unwrap();
         let kir::Node::Seq(ns) = node0(&low.triggered[0].program) else {

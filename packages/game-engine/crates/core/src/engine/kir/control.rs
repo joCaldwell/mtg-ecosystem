@@ -233,6 +233,7 @@ fn pool_exclusions(
     Ok(excluded)
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 enum Stage {
@@ -268,6 +269,7 @@ enum Stage {
     Ask(AskKind),
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 enum AskKind {
@@ -296,7 +298,9 @@ enum AskKind {
     },
     /// CR 101.4, 101.4c: the members still to choose, in APNAP order, the
     /// current member's slot, and every object kept so far, once (CR 101.4b).
-    /// A `decider` answers for every member.
+    /// A `decider` answers for every member. For a yes or no of each member
+    /// (CR 608.2d), `accepted` is the earlier members who said yes, in
+    /// APNAP order.
     #[serde(rename = "choose_for_each")]
     Each {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -304,6 +308,8 @@ enum AskKind {
         remaining: Vec<PlayerId>,
         slot: usize,
         picks: Vec<(PlayerId, ObjectId)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        accepted: Vec<PlayerId>,
     },
     #[serde(rename = "scalar_payment")]
     ScalarPayment {

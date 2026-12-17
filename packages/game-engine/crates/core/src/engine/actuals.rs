@@ -129,6 +129,7 @@ pub enum MoveKind {
 }
 
 /// CR 122.1: a counter belongs to a particular incarnation or player.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "holder", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterHolder {
@@ -204,6 +205,7 @@ pub struct LifeChange {
 
 /// The action that caused a movement (CR 701.9, 701.17, 701.21, 702.29).
 /// A cycle is one discard with an additional predicate on that same member.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ZoneAction {
@@ -600,7 +602,7 @@ impl RulesTxn {
     /// step results. Every step runs whether or not anything matches, and
     /// none reads the trace.
     #[inline]
-    pub(super) fn publish_actuals(
+    pub fn publish_actuals(
         &mut self,
         before: &RulesTxn,
         cause: &BatchCause,

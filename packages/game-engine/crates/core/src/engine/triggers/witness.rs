@@ -1,6 +1,85 @@
 use super::*;
 use mtg_contracts::kir::{Scope, StaticRule};
 
+impl PendingTrigger {
+    /// Visits every committed occurrence id this trigger was captured with.
+    pub(in crate::engine) fn visit_occurrences(&mut self, visit: &impl Fn(&mut OccurrenceId)) {
+        match &mut self.event {
+            TriggerOccurrenceId::Batch(id) => visit(id),
+            TriggerOccurrenceId::Cast(_)
+            | TriggerOccurrenceId::Target(_)
+            | TriggerOccurrenceId::Copy(_)
+            | TriggerOccurrenceId::ManaSpent(_)
+            | TriggerOccurrenceId::Activation(_)
+            | TriggerOccurrenceId::Random(_) => {}
+        }
+        self.witness.visit_occurrences(visit);
+    }
+}
+
+impl TriggerEventWitness {
+    /// The witness's share of [`PendingTrigger::visit_occurrences`].
+    fn visit_occurrences(&mut self, visit: &impl Fn(&mut OccurrenceId)) {
+        match self {
+            Self::Grouped { members, .. } => {
+                for member in members {
+                    visit(&mut member.id.occurrence);
+                    member.witness.visit_occurrences(visit);
+                }
+            }
+            Self::CounterChanged { member, change, .. } => {
+                visit(&mut member.occurrence);
+                if let Some(entry) = &mut change.with_entry {
+                    visit(&mut entry.occurrence);
+                }
+            }
+            Self::ManaProduced {
+                member, production, ..
+            } => {
+                visit(&mut member.occurrence);
+                if let Some(tap) = production.activation.as_mut().and_then(|a| a.tap.as_mut()) {
+                    visit(&mut tap.occurrence);
+                }
+            }
+            Self::Tapped { payment, .. } => {
+                if let Some(proof) = payment {
+                    visit(&mut proof.member.occurrence);
+                }
+            }
+            Self::CardDrawn { member, .. }
+            | Self::LifeGained { member, .. }
+            | Self::Discarded { member, .. }
+            | Self::Milled { member, .. }
+            | Self::StaticApplied { member, .. }
+            | Self::KeywordAction { member, .. }
+            | Self::LandPlayed { member, .. }
+            | Self::ZoneChange { member, .. } => visit(&mut member.occurrence),
+            Self::Entered { .. }
+            | Self::DamageDealt { .. }
+            | Self::CreatureAttacked { .. }
+            | Self::AttackDeclared { .. }
+            | Self::AttackerUnblocked { .. }
+            | Self::BecameTarget { .. }
+            | Self::CoinFlip { .. }
+            | Self::Blocked { .. }
+            | Self::BecameBlocked { .. }
+            | Self::BlockedCreature { .. }
+            | Self::BlockedByCreature { .. }
+            | Self::PermanentDamaged { .. }
+            | Self::Sacrificed { .. }
+            | Self::SpellCast { .. }
+            | Self::SpellCopied { .. }
+            | Self::AbilityActivated { .. }
+            | Self::TokenEntered { .. }
+            | Self::BecameStatus { .. }
+            | Self::PermanentLeftGame { .. }
+            | Self::ResolutionPaid { .. }
+            | Self::ResolutionPerformed { .. }
+            | Self::StepBegan { .. } => {}
+        }
+    }
+}
+
 impl RulesTxn {
     #[inline]
     pub(super) fn collect_trigger_witness(
@@ -51,7 +130,7 @@ fn collect_trigger_witness_staged(
     event: TriggerOccurrenceId,
     witness: TriggerEventWitness,
 ) -> Result<(), String> {
-    let after = txn.fork();
+    let after = txn.pre_event();
     // CR 601.2i: the paid cast has its own occurrence id. Mana spent
     // shares the cast witness but must not fire the watch again.
     if matches!(event, TriggerOccurrenceId::Cast(_)) {
@@ -158,6 +237,9 @@ fn collect_pass(
         .iter()
         .filter(|_| !source_status)
         .map(Holder::Emblem);
+    let summary = observers.static_summary();
+    let may_have_granted_triggers =
+        summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
     for holder in objects.chain(emblems) {
         let (object, you, abilities) = match holder {
             // CR 113.6m, 702.29c: a card in a graveyard observes through its
@@ -179,13 +261,17 @@ fn collect_pass(
                     // CR 702.62a, 108.4a: a face-up exiled card observes
                     // through its exile abilities under its owner.
                     Zone::Exile if object.exiled_face_down.is_none() => {
+                        if !may_have_granted_triggers
+                            && observers
+                                .copiable_definition(object.id)?
+                                .triggered
+                                .is_empty()
+                        {
+                            continue;
+                        }
                         observers
-                            .state
-                            .rules
-                            .cards
-                            .get(&object.id.card)
+                            .card_owner(object.id.card)
                             .ok_or("missing exiled card")?
-                            .owner
                     }
                     // CR 603.11, 607.2a: a hand card observes only the
                     // event naming it, under its owner.
@@ -196,6 +282,15 @@ fn collect_pass(
                         owner
                     }
                     _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
+                        if !may_have_granted_triggers
+                            && object.zone != Zone::Stack
+                            && observers
+                                .copiable_definition(object.id)?
+                                .triggered
+                                .is_empty()
+                        {
+                            continue;
+                        }
                         object.controller
                     }
                     _ => continue,

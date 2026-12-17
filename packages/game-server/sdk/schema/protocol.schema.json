@@ -15301,7 +15301,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c: \"repeat this process\". Performs the sequence `body`, then\nreads `again` over that pass's own steps, as a condition printed\nafter the body's last step; while it holds, performs `body` again.\nEach pass is a new iteration of the body's steps, so its results\nand decisions are its own. `more`, read once on entry, caps the\nrepeats after the first pass (\"repeat this process once\"). Without\nit the checker proves every continuing pass shrinks a library\n([`super::check`]); CR 104.4b: the engine never declares a draw.",
+            "description": "CR 608.2c: \"repeat this process\". Performs the sequence `body`, then\nreads `again` over that pass's own steps, as a condition printed\nafter the body's last step; while it holds, performs `body` again.\nEach pass is a new iteration of the body's steps, so its results\nand decisions are its own. `more`, read once on entry, caps the\nrepeats after the first pass: a printed count (\"repeat this process\nonce\"), or N - 1 for an action performed a computed N times, where a\nvalue below zero performs no pass at all (CR 107.1b, 608.2h). Without\nit the checker proves every continuing pass shrinks a library\n([`super::check`]); CR 104.4b: the engine never declares a draw.",
             "properties": {
               "repeat": {
                 "additionalProperties": false,
@@ -36599,7 +36599,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c: \"repeat this process\". Performs the sequence `body`, then\nreads `again` over that pass's own steps, as a condition printed\nafter the body's last step; while it holds, performs `body` again.\nEach pass is a new iteration of the body's steps, so its results\nand decisions are its own. `more`, read once on entry, caps the\nrepeats after the first pass (\"repeat this process once\"). Without\nit the checker proves every continuing pass shrinks a library\n([`super::check`]); CR 104.4b: the engine never declares a draw.",
+            "description": "CR 608.2c: \"repeat this process\". Performs the sequence `body`, then\nreads `again` over that pass's own steps, as a condition printed\nafter the body's last step; while it holds, performs `body` again.\nEach pass is a new iteration of the body's steps, so its results\nand decisions are its own. `more`, read once on entry, caps the\nrepeats after the first pass: a printed count (\"repeat this process\nonce\"), or N - 1 for an action performed a computed N times, where a\nvalue below zero performs no pass at all (CR 107.1b, 608.2h). Without\nit the checker proves every continuing pass shrinks a library\n([`super::check`]); CR 104.4b: the engine never declares a draw.",
             "properties": {
               "repeat": {
                 "additionalProperties": false,
@@ -58406,7 +58406,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c: \"repeat this process\". Performs the sequence `body`, then\nreads `again` over that pass's own steps, as a condition printed\nafter the body's last step; while it holds, performs `body` again.\nEach pass is a new iteration of the body's steps, so its results\nand decisions are its own. `more`, read once on entry, caps the\nrepeats after the first pass (\"repeat this process once\"). Without\nit the checker proves every continuing pass shrinks a library\n([`super::check`]); CR 104.4b: the engine never declares a draw.",
+            "description": "CR 608.2c: \"repeat this process\". Performs the sequence `body`, then\nreads `again` over that pass's own steps, as a condition printed\nafter the body's last step; while it holds, performs `body` again.\nEach pass is a new iteration of the body's steps, so its results\nand decisions are its own. `more`, read once on entry, caps the\nrepeats after the first pass: a printed count (\"repeat this process\nonce\"), or N - 1 for an action performed a computed N times, where a\nvalue below zero performs no pass at all (CR 107.1b, 608.2h). Without\nit the checker proves every continuing pass shrinks a library\n([`super::check`]); CR 104.4b: the engine never declares a draw.",
             "properties": {
               "repeat": {
                 "additionalProperties": false,
@@ -69336,6 +69336,7 @@
           },
           {
             "additionalProperties": false,
+            "description": "`oracle_id` names the card only when it was shown to this viewer as it\nmoved (CR 701.20a, 701.20e, 708.9), never into a library (CR 401.4);\nthe move may then have neither handle.",
             "properties": {
               "from": {
                 "$ref": "#/definitions/Zone"
@@ -69343,6 +69344,12 @@
               "kind": {
                 "const": "moved",
                 "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "previous": {
                 "type": [

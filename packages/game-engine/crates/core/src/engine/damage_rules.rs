@@ -20,6 +20,7 @@ use mtg_contracts::kir::{
 /// CR 609.7a, 615.1: the sources whose damage a resolved prevention
 /// prevents: one announced incarnation, or every source matching `filter`
 /// when the damage would be dealt.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "sources", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PreventedSources {

@@ -111,7 +111,6 @@ pub(super) fn lower(
     // address (core `TokenOrigin`). A later performance chooses anew and sees
     // what the earlier ones did; nothing is checked between them, since
     // state-based actions wait until the ability has resolved (CR 704.3).
-    // "X times", "that many times" and a computed count stay refused by name.
     let count = match times {
         None => 1,
         Some(ast::Amount::Fixed(n)) if n.value >= 2 => usize::try_from(n.value)
@@ -119,8 +118,24 @@ pub(super) fn lower(
         Some(ast::Amount::Fixed(_)) => {
             return Err(step("keyword-action", &format!("{action}:count")));
         }
-        Some(_) => {
-            return Err(step("keyword-action", &format!("{action}:count_not_fixed")));
+        // CR 608.2c, 608.2h, 107.1b: a computed count ("X times", "that many
+        // times") is read once as the action begins; the repeat performs one
+        // pass and then N - 1 more, each pass complete before the next, and
+        // N <= 0 performs none.
+        Some(n) => {
+            let n = pilot_amount(cx, n)?;
+            let body = once(cx);
+            return Ok(Instruction::Kernel {
+                source_block: cx.source_block,
+                node: kir::Node::Repeat {
+                    body: Box::new(kir::Node::Seq(vec![body])),
+                    again: kir::Cond::All { conditions: vec![] },
+                    more: Some(Amount::Difference {
+                        minuend: Box::new(n),
+                        subtrahend: Box::new(Amount::fixed(1)),
+                    }),
+                },
+            });
         }
     };
     let mut nodes: Vec<kir::Node> = (0..count).map(|_| once(cx)).collect();

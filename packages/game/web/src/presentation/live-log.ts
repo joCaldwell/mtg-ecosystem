@@ -450,10 +450,15 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     }
     // Another player's hand and library are counts. A spell or a land drop
     // left their hand; other arrivals left it while it shrank, else the library.
+    // A spell cast while their hand held steady and their library lost a card
+    // no draw or named move explains was cast from the library (a permission
+    // such as Future Sight's, CR 601.2a), never drawn first.
     let fromHand = 0, fromLibrary = 0;
+    let unexplained = handGain < 0 ? 0 : libraryLoss - drawing - arrivals.filter((m) => m.source === 'library').length;
     for (const m of arrivals) {
       if (m.source === 'hand') fromHand++;
       else if (m.source === 'library') fromLibrary++;
+      else if (m.to!.zone.zone === 'stack' && unexplained-- > 0) { m.source = 'library'; m.guessed = true; fromLibrary++; }
       else if (m.to!.zone.zone === 'stack' || landDrop(m.to!)) { m.source = 'hand'; m.guessed = true; fromHand++; }
     }
     let handLeft = Math.max(0, -handGain) - fromHand;
@@ -668,9 +673,9 @@ function abilities(lines: Lines, prior: PreviousStack, view: View, was: Readonly
 }
 
 /** Counters put on or taken off a permanent, at core's event for them
- * (CR 122.1); a player's poison reads from the view (players). Like counters
- * on copies of one card in one resolution read as one line at the first
- * ("Spike Feeder ×2 got 2 +1/+1 counters each"). */
+ * (CR 122.1); a player's read in players. Like counters on copies of one
+ * card in one resolution read as one line at the first ("Spike
+ * Feeder ×2 got 2 +1/+1 counters each"). */
 function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   const said: { readonly key: string; readonly words: string; readonly objects: VisibleObject[]; readonly draft: Draft }[] = [];
   let resolution = 0;
@@ -777,7 +782,7 @@ function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string,
 }
 
 const amount = (value: string | undefined) => { const n = Number(value ?? 0); return Number.isFinite(n) ? n : 0; };
-/** Life, poison, the monarch, shuffles and leaving the game, by player. */
+/** Life, counters, the monarch, shuffles and leaving the game, by player. */
 function players(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
   shuffles(lines, before, view, events);
   for (const player of view.players) {
@@ -792,9 +797,19 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
     for (const { i, change, total } of changes) { lines.at = i; said(change, total); }
     lines.at = undefined;
     if (!changes.length) said(amount(player.life) - amount(prior.life), player.life);
-    const poison = amount(player.poison_counters) - amount(prior.poison_counters);
-    lines.at = eventAt(events, (e) => e.kind === 'counters_changed' && e.holder.entity === 'player' && e.holder.player === id && e.counter.counter === 'named' && e.counter.name === 'poison');
-    if (poison) lines.add(id, [`${poison > 0 ? 'Got' : 'Lost'} ${Math.abs(poison)} poison counter${Math.abs(poison) === 1 ? '' : 's'}`]);
+    // Like life, each kind of counter a player got or lost (CR 122.1): one line
+    // at core's first event for it, else the net change of the kinds a view states.
+    const counts = new Map<string, { at?: number; delta: number; name: string }>();
+    for (const [i, e] of events.entries()) {
+      if (e.kind !== 'counters_changed' || e.holder.entity !== 'player' || e.holder.player !== id) continue;
+      const delta = amount(e.current) - amount(e.previous), name = counterName(e.counter), key = `${name} ${delta > 0}`, prior = counts.get(key);
+      counts.set(key, { at: prior?.at ?? i, name, delta: (prior?.delta ?? 0) + delta });
+    }
+    if (!counts.size) for (const name of ['poison', 'energy'] as const) counts.set(name, { name, delta: amount(player[`${name}_counters`]) - amount(prior[`${name}_counters`]) });
+    for (const { at, delta, name } of counts.values()) {
+      lines.at = at;
+      if (delta) lines.add(id, [`${delta > 0 ? 'Got' : 'Lost'} ${plural(Math.abs(delta), `${name} counter`)}`]);
+    }
     lines.at = undefined;
     if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
     const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
