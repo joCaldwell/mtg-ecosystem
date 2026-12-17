@@ -218,7 +218,7 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "play 1 t=p1 pay=2 prio",
             "chk chosen_costs 1=Pay 1 life, exile a blue card; t s0",
             Some(0),
-            "pickc 3; settle",
+            "req; chk prompt 0=Exile a blue card from hand; pickc 3; settle",
             "life 0=39; life 1=40; zone 3=E",
         ),
         (
