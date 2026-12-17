@@ -237,5 +237,6 @@ export function decisionBudget(queue: readonly StackBeat[], seen: ReadonlySet<st
 
 /** The beats left can no longer show: less than a frame each before the
  * decision's deadline. Played anyway, they would redraw the table several
- * times each in one go and freeze the page. One beat always plays out. */
-export const overdue = (queued: number, left: number): boolean => queued > 1 && left < queued * 16;
+ * times each in one go and freeze the page. A few beats cost little, so they
+ * play out and what they changed still shows. */
+export const overdue = (queued: number, left: number): boolean => queued > 6 && left < queued * 16;

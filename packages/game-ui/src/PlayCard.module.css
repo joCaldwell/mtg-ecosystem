@@ -336,7 +336,7 @@
    Short marks ("Blocked ×2", "Tax 2") are never cut. */
 .badges > .badge.mark { box-sizing: border-box; max-inline-size: max(100%, 4.5rem); }
 .badges > .badge.mark > .badgeBody { min-inline-size: 0; }
-.badges > .badge.mark .badgeShort { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badges > .badge.mark .badgeShort { min-inline-size: 0; padding-block-end: .2em; margin-block-end: -.2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badges .badgeIcon { font-size: 1.15em; }
 .badges > [data-effect-mark] { padding: .15em .4em; }
 .badges .count { padding: .15em .5em; }

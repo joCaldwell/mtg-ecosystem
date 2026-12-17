@@ -244,8 +244,8 @@ test('a trigger the host and bots pass in one page arrives and resolves at speed
   assert.deepEqual(beats.map((b) => b.arrives), [true, false, false]);
   assert.ok(decisionBudget(beats, new Set(), 'normal', false) > 1000);
   assert.equal(decisionBudget(beats, new Set(['k9']), 'normal', false), 250);
-  // Beats with no frame left to show in are dropped, not all played in one freeze; the last still plays.
-  assert.deepEqual([overdue(30, 1000), overdue(30, 400), overdue(30, -5), overdue(1, -5)], [false, true, true, false]);
+  // Beats with no frame left to show in are dropped, not all played in one freeze; the last few still play.
+  assert.deepEqual([overdue(30, 1000), overdue(30, 400), overdue(30, -5), overdue(2, -5)], [false, true, true, false]);
 });
 
 test('on another seat\'s turn, its player\'s first losses read under the turn\'s label, other players\' under their own name, yours under You', () => {

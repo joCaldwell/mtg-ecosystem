@@ -2034,7 +2034,9 @@ function withPairs(model: PlayTableModel, pairing: TablePairing, asked: Decision
       const short = c?.candidate === 'player' ? `→ ${c.player + 1}` : `→ ${partner.label}`;
       at(subject).attack = { seat: seat ?? '', short, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0 };
     } else {
-      at(subject).marks.push({ key: `pair:${partner.index}`, short: pairing.role === 'block' ? `Blocks ${commanderShort(partner.label)}` : `→ ${partner.label}`,
+      // A copy's number ("Saproling · 2") stays whole beside a name that is cut.
+      const [name = '', copy] = partner.label.split(' · ');
+      at(subject).marks.push({ key: `pair:${partner.index}`, short: pairing.role === 'block' ? `Blocks ${commanderShort(name)}` : `→ ${name}`, ...(copy ? { value: copy } : {}),
         label: `${pairing.role === 'block' ? 'Will block' : 'Paired with'} ${partner.label}`, tone: 'accent' });
     }
     if (partner.handle && !partner.handle.startsWith('seat:')) into.set(partner.handle, [...(into.get(partner.handle) ?? []), slot.subject.label]);
