@@ -559,7 +559,14 @@ fn short_casts(g: &mut Game) -> usize {
 /// payable twin isn't.
 #[test]
 fn short_casts_count_every_source_that_could_pay() {
-    let cards = [ARCANE_SIGNET, EZURI, COURSER, ALPHA_MYR, WILD_CANTOR, CRYPTOLITH_RITE];
+    let cards = [
+        ARCANE_SIGNET,
+        EZURI,
+        COURSER,
+        ALPHA_MYR,
+        WILD_CANTOR,
+        CRYPTOLITH_RITE,
+    ];
     let ezuri = "0C! Ezuri, Renegade Leader";
     for (board, taxed, marked) in [
         // Centaur Courser and Ezuri ({1}{G}{G}) are short; Bears isn't.
@@ -568,9 +575,21 @@ fn short_casts_count_every_source_that_could_pay() {
             false,
             2,
         ),
-        ("0B Izzet Signet; 0B Forest; 0H Alpha Myr; 0H Centaur Courser", false, 1),
-        ("0B Yavimaya Coast; 0B Forest; 0H Grizzly Bears; 0H Centaur Courser", false, 1),
-        ("0B Cryptolith Rite; 0B Wild Cantor; 0H Grizzly Bears; 0H Centaur Courser", false, 1),
+        (
+            "0B Izzet Signet; 0B Forest; 0H Alpha Myr; 0H Centaur Courser",
+            false,
+            1,
+        ),
+        (
+            "0B Yavimaya Coast; 0B Forest; 0H Grizzly Bears; 0H Centaur Courser",
+            false,
+            1,
+        ),
+        (
+            "0B Cryptolith Rite; 0B Wild Cantor; 0H Grizzly Bears; 0H Centaur Courser",
+            false,
+            1,
+        ),
         (&*format!("{ezuri}; 0B Forest*4"), true, 1),
         (&*format!("{ezuri}; 0B Forest*5"), true, 0),
     ] {
@@ -578,7 +597,9 @@ fn short_casts_count_every_source_that_could_pay() {
         if taxed {
             let owner = PlayerId(0);
             let ledger = &mut g.state.rules.commanders;
-            ledger.record_cast(CardId(0), owner, Zone::Command { owner }).unwrap();
+            ledger
+                .record_cast(CardId(0), owner, Zone::Command { owner })
+                .unwrap();
         }
         assert_eq!(short_casts(&mut g), marked, "{board}");
     }

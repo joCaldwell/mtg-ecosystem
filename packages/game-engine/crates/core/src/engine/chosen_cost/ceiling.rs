@@ -45,7 +45,10 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             .iter()
             .map(|u| (&u.color, &u.amount)),
     ) {
-        add(&mut all, (amount.to_usize()?, unit(*color, amount.to_usize()?)))?;
+        add(
+            &mut all,
+            (amount.to_usize()?, unit(*color, amount.to_usize()?)),
+        )?;
     }
     let mut taps = BTreeMap::new();
     for object in txn
@@ -96,12 +99,15 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
                     .mana_ability_quote(player, id, &ability)
                     .ok()?
                     .unwrap_or_else(|| ability.costs.fixed_mana());
-                total = total.saturating_sub(
-                    price.generic.to_usize()?.checked_add(price.colored.len())?,
-                );
+                total = total
+                    .saturating_sub(price.generic.to_usize()?.checked_add(price.colored.len())?);
             }
             join(
-                if taps_source { &mut tap } else { &mut sacrifice },
+                if taps_source {
+                    &mut tap
+                } else {
+                    &mut sacrifice
+                },
                 (total, colors),
             );
         }
@@ -140,7 +146,13 @@ fn production_bound(
         bound
     };
     // An unlisted choice may be any colour.
-    let any = |colors: &[Color]| if colors.is_empty() { WUBRG.to_vec() } else { colors.to_vec() };
+    let any = |colors: &[Color]| {
+        if colors.is_empty() {
+            WUBRG.to_vec()
+        } else {
+            colors.to_vec()
+        }
+    };
     Some(match production {
         ManaProduction::Fixed { symbols } => tally(symbols)?,
         ManaProduction::Bundles { options } => {
