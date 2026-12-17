@@ -213,6 +213,7 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
   assert.equal(c({ change: 'set_power_toughness', power: '4' }), 'base power 4');
   assert.equal(c({ change: 'set_power_toughness', toughness: '4' }), 'base toughness 4');
   assert.equal(c({ change: 'set_power_toughness' }), null);
+  assert.equal(c({ change: 'switch_power_toughness' }), 'power and toughness switched');
   assert.equal(c({ change: 'add_keywords', keywords: ['protection_from_everything'] }), 'gains protection from everything');
   assert.equal(c({ change: 'add_keywords', keywords: ['flying', 'first strike', 'protection_from_red'] }), 'gains flying, first strike and protection from red');
   assert.equal(c({ change: 'add_keywords', keywords: ['flying', 'protection_from_white', 'protection_from_blue'] }), 'gains flying and protection from white and from blue');

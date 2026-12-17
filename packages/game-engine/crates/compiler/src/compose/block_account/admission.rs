@@ -249,6 +249,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Search(_)
                 | E::SelfReplacement(_)
                 | E::SetPt(_)
+                | E::SwitchPt(_)
                 | E::Shuffle(_)
                 | E::ShuffleIntoLibrary(_)
                 | E::Simultaneous(_)

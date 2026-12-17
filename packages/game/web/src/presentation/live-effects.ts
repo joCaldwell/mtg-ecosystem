@@ -485,6 +485,7 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
       const p = change.power, t = change.toughness;
       return p != null && t != null ? `base power and toughness ${p}/${t}` : p != null ? `base power ${p}` : t != null ? `base toughness ${t}` : null;
     }
+    case 'switch_power_toughness': return 'power and toughness switched';
     case 'add_keywords':
       return change.keywords.length ? `${verb('gains', 'gain')} ${list(granted(change.keywords))}` : null;
     case 'remove_keywords':

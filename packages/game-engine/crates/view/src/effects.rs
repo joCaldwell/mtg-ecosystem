@@ -24,6 +24,9 @@ pub enum ResolvedChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toughness: Option<Quantity>,
     },
+    /// Layer 7d (CR 613.4d): each target's power and toughness trade values
+    /// after every other layer-7 effect and counter, so two switches cancel.
+    SwitchPowerToughness,
     /// Layer 6.
     AddKeywords { keywords: Vec<KeywordAbility> },
     /// Layer 6 (CR 113.10, 613.1f, 613.7b): remove these keywords at this timestamp.

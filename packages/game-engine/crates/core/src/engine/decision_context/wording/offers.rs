@@ -1035,6 +1035,7 @@ pub(in crate::engine::decision_context) fn activation(
                         "Change power and toughness"
                     }
                     Some(Change::SetPowerToughness { .. }) => "Set power and toughness",
+                    Some(Change::SwitchPowerToughness) => "Switch power and toughness",
                     Some(Change::Controller { .. }) => "Change control",
                     Some(change)
                         if change.grants_keywords()

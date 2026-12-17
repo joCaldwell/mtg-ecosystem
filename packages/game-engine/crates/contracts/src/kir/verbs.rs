@@ -569,6 +569,9 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toughness: Option<Amount>,
     },
+    /// Layer 7d (CR 613.4d): the recipient's power and toughness trade
+    /// values, after every 7a-7c effect and counter.
+    SwitchPowerToughness,
     /// Layer 6. Never a fixed-colour protection keyword: those are
     /// [`Change::ColorProtection`].
     AddKeywords { keywords: Vec<KeywordAbility> },
@@ -806,10 +809,11 @@ impl Change {
         }
     }
 
-    /// The one layer this change belongs to (CR 613.1, 613.4).
+    /// The one layer this change belongs to (CR 613.1, 613.4). A switch is
+    /// in layer 7d, which applies straight after 7c's changes.
     pub fn layer(&self) -> Layer {
         match self {
-            Self::PowerToughness { .. } => Layer::PowerToughnessModify,
+            Self::PowerToughness { .. } | Self::SwitchPowerToughness => Layer::PowerToughnessModify,
             Self::SetPowerToughness { .. } => Layer::PowerToughnessSet,
             Self::AddKeywords { .. }
             | Self::ColorProtection { .. }
@@ -889,14 +893,18 @@ impl Verb {
         }
     }
 
-    /// A signed P/T change or a keyword grant, alone, for a duration its
-    /// [`ContinuousKind`] admits (CR 611.2a-c, 613.1f, 613.4c, 514.2).
+    /// A signed P/T change, a P/T switch or a keyword grant, alone, for a
+    /// duration its [`ContinuousKind`] admits (CR 611.2a-c, 613.1f,
+    /// 613.4c-d, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
             Self::Continuous { what, changes, .. } => match changes.as_slice() {
                 [change]
                     if change.grants_keywords()
-                        || matches!(change, Change::PowerToughness { .. }) =>
+                        || matches!(
+                            change,
+                            Change::PowerToughness { .. } | Change::SwitchPowerToughness
+                        ) =>
                 {
                     Some((what, change))
                 }
@@ -1089,7 +1097,7 @@ pub enum Until {
 pub enum ContinuousKind {
     /// CR 613.1b: control alone.
     Control,
-    /// CR 613.4c: one signed power/toughness change alone.
+    /// CR 613.4c-d: one signed power/toughness change or switch alone.
     Pump,
     /// CR 613.1f: one keyword grant, quoted ability grants, or both.
     Grant,
@@ -1115,7 +1123,7 @@ impl ContinuousKind {
         }
         match changes {
             [Change::Controller { .. }] => Self::Control,
-            [Change::PowerToughness { .. }] => Self::Pump,
+            [Change::PowerToughness { .. } | Change::SwitchPowerToughness] => Self::Pump,
             _ => Self::Setter,
         }
     }
@@ -1199,6 +1207,10 @@ impl ContinuousKind {
             && matches!(changes, [change] if change.grants_keywords())
         {
             return None;
+        }
+        // CR 613.4d, 514.2: a switch is printed only "until end of turn".
+        if changes.contains(&Change::SwitchPowerToughness) && *until != Until::EndOfTurn {
+            return Some("power and toughness switch duration");
         }
         if !kind.admits_until(until) {
             return Some(match kind {
