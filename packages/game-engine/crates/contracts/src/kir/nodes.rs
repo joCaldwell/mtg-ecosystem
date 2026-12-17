@@ -1063,7 +1063,7 @@ impl Node {
                 Self::Repeat { .. } => through_repeat,
                 // CR 608.2d: one chosen opponent; the next node is its `ForEach`.
                 Self::Choose { .. } if chosen => true,
-                Self::ForEach { .. } if choice => true,
+                Self::ForEach { .. } if choice || node.creates_after_controller_declines() => true,
                 Self::Choose { .. } if depth == 0 && self.distributes_selection() => true,
                 Self::Seq(_)
                 | Self::BindObjects { .. }
