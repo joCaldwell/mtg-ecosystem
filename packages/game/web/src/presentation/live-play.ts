@@ -195,7 +195,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const attached = (object.attachments ?? []).map((handle) => byHandle.get(handle)).filter((o): o is VisibleObject => !!o && o.zone.zone === 'battlefield');
     const c = object.characteristics;
     const faces = object.faces;
-    const isCommander = commanderOf(object);
+    const commander = commanderOf(object);
+    const tax = commander && object.zone.zone !== 'stack' ? commanderTaxMark(commander.next_tax) : null;
     // A foretold card may be cast from the turn after (CR 702.143a); every seat sees the mark.
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
@@ -212,7 +213,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       object.designations?.monstrous ? 'Monstrous' : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
-      isCommander ? 'Commander' : null,
+      commander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
       exiler ? `Exiled by ${faceOf(exiler, printed, images).name}` : null,
@@ -263,6 +264,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         // Keywords core says it lost (CR 613.1f), struck through over its printed face.
         ...(object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword)),
         ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
+        ...(tax ? [tax] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}),
@@ -471,17 +473,6 @@ export const keywordText = (keywords: readonly string[]) => keywords.length ? wo
 const TYPE_ORDER = ['kindred', 'enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
 const cardTypes = (c: NonNullable<VisibleObject['characteristics']>) =>
   [c.kind, ...(c.additional_types ?? [])].sort((a, b) => TYPE_ORDER.indexOf(a) - TYPE_ORDER.indexOf(b));
-type Counter = Extract<VisibleTableEvent, { kind: 'counters_changed' }>['counter'];
-/** A counter kind as the table names it: "+1/+1", "-1/-1", "flying", "oil". */
-export function counterName(counter: Counter): string {
-  switch (counter.counter) {
-    case 'plus_one_plus_one': return '+1/+1';
-    case 'minus_one_minus_one': return '-1/-1';
-    case 'keyword': return counter.keyword.replaceAll('_', ' ');
-    case 'named': return counter.name;
-    default: return counter.counter;
-  }
-}
 export const COLOR_WORDS: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
 const RESTRICTION_WORDS: Record<string, string> = {
   cant_attack: "Can't attack", cant_block: "Can't block", cant_be_blocked: "Can't be blocked", cant_attack_or_block: "Can't attack or block",
@@ -731,7 +722,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.x != null ? `X = ${entry.x}` : null,
     paidLine('Convoked by', entry.paid_costs?.convoked_by),
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
-    bound?.length ? `Bound: ${bound.join(', ')}${amount != null ? ` · Amount: ${amount}` : ''}`
+    // Only a paid object binds here, a copy's being the original's (CR 707.10);
+    // the entry does not say how it was paid (discarded, exiled, tapped).
+    bound?.length ? `${entry.copy ? 'Original paid' : 'Paid'} with ${bound.join(', ')}${amount != null ? ` · Amount: ${amount}` : ''}`
       : amount != null ? `Amount: ${amount}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,

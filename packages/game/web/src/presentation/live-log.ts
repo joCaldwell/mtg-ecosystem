@@ -1,3 +1,4 @@
+import { counterName } from './counter-name.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair, rollLine } from '@multiverse/game-ui/badges';
@@ -5,7 +6,7 @@ import type { PresentationArtifact } from '../../../generated/presentation.d.ts'
 import { revealsIn } from './reveal-feed.ts';
 import { fileLines, lit, missed, type OpenResolution, type Placed } from './live-log-details.ts';
 import { alike, amount, cardKey, cardPart, isType, list, plural, sameCard, seatOwns, seatWords, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
-import { COLOR_WORDS, counterName, faceOf, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
+import { COLOR_WORDS, faceOf, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
 /* The live table's log, read from the committed views this page saw. The wire
  * carries no event log (PermittedView), so each line is the difference between

@@ -1921,7 +1921,7 @@ interface Row {
   readonly progress?: string | null;
   readonly prompt?: string | null;
   readonly about?: string | null | undefined;
-  /** What accepting it does, under the prompt. */
+  /** What the choice does, under the prompt. */
   readonly note?: string | null;
   readonly alert?: string | null;
   readonly options: readonly RowOption[];

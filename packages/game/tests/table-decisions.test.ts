@@ -216,12 +216,14 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
 });
 
-test('an offer shows what it does unless that repeats its question, and no name its question already says', () => {
+test('an offer or a choice of player shows what it does unless that repeats its question, and no name its question already says', () => {
   const offer = (flags: ('accept' | 'decline')[]) => ({ candidates: flags.map((flag) => ({ candidate: 'flag', flag })) }) as unknown as Decision;
   const prompt = "Use Agent's Toolkit?", detail = 'You may move a counter from this artifact onto that creature.';
   assert.equal(offerNote(offer(['accept', 'decline']), { prompt, detail }), detail);
   assert.equal(offerNote(offer(['accept', 'decline']), { prompt: 'Draw a card?', detail: 'Draw a card.' }), null);
   assert.equal(offerNote(offer(['decline']), { prompt, detail }), null);
+  const seats = { candidates: [{ candidate: 'player', player: 1 }] } as unknown as Decision, text = 'Choose an opponent. You and that player each draw a card.';
+  assert.deepEqual(['Choose an opponent', 'Choose a target'].map((prompt) => offerNote(seats, { prompt, instruction: { source_block: 0, text } })), ['You and that player each draw a card.', null]);
   assert.deepEqual([saysName(prompt, "Agent's Toolkit"), saysName('Choose an option', 'Opt')], [true, false]);
 });
 

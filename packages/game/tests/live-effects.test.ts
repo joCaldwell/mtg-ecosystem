@@ -100,9 +100,18 @@ test('every effect arm is said from its structure', () => {
   assert.equal(fog.text, 'Prevent all combat damage');
   assert.equal(fog.table, true);
   assert.equal(fog.affects, 'everyone');
-  const shieldN = say(effect('prevent_damage', { kind: 'all', to_object: target('a'), remaining: '3' }));
-  assert.equal(shieldN.text, 'Prevent the next 3 damage');
+  const amount = { amount: 'var', of: { ref: 'event_amount' } } as const;
+  const gain = { do: { verb: 'gain_life', player: { player: 'is', who: { ref: 'controller', role: 'spell_controller' } }, amount } } as const;
+  assert.equal(say(effect('prevent_damage', { kind: 'combat', after: gain }, thisTurn, 1)).text, 'Prevent all combat damage. Seat 2 gains that much life');
+  const counters = { do: { verb: 'put_counters', parts: [
+    { on: { set: 'one', object: { ref: 'event_object', role: 'damaged' } }, counter: { counter: 'plus_one_plus_one' }, amount },
+  ] } } satisfies NonNullable<Arm<'prevent_damage'>['after']>;
+  const protection = { kind: 'all', to_object: target('a'), remaining: '3' } as const;
+  const shieldN = say(effect('prevent_damage', { ...protection, after: counters }));
+  assert.equal(shieldN.text, 'Prevent the next 3 damage. Put that many +1/+1 counters on it');
   assert.deepEqual(shieldN.cards, ['card-a']);
+  assert.equal(say(effect('prevent_damage', { ...protection, after: { seq: [counters, gain] } })).text, `${shieldN.text}. You gain that much life`);
+  assert.equal(say(effect('prevent_damage', { ...protection, after: { seq: [gain, { seq: [] }] } })).text, 'Prevention from Source Card');
   const byObject = say(effect('prevent_damage', { kind: 'noncombat', to_player: 1, by_object: target('b') }));
   assert.equal(byObject.text, 'Prevent all noncombat damage dealt by Bravo');
   assert.deepEqual(byObject.seats, ['seat:1']);

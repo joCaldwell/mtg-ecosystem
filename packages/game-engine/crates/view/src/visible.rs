@@ -652,6 +652,9 @@ pub struct VisibleEmblem {
 pub struct VisibleCommander {
     pub designation: String,
     pub oracle_id: String,
+    /// CR 903.8. Tax alone for the owner's next cast from the command zone,
+    /// excluding other increases and reductions to the total cost.
+    pub next_tax: Quantity,
     pub history: CommanderHistory,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
