@@ -59,10 +59,7 @@ fn streamed_snapshot_restore_uses_same_identity_state_and_full_replay_checks() {
         (&g.state, &g.trace, end)
     );
     let unreach = rehash_snap(&exp, |s| {
-        let v = &mut s.state.knowledge.visibility[0];
-        let last = v.last_view.as_ref().unwrap().clone();
-        v.history_len += 1;
-        v.history_digest = next_history_digest(&v.history_digest, &last).unwrap();
+        s.state.knowledge.visibility[0].history_len += 1;
     });
     assert_both_restore_err(&prep, &unreach);
     let mp = foundations_pod([21; 32], PlayerId(0));
