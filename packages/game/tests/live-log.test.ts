@@ -5,7 +5,7 @@ import test from 'node:test';
 import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
-import { decisionBudget, enqueue, heldSeat, owedBy, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
+import { decisionBudget, enqueue, heldSeat, overdue, owedBy, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, observeLog, voteProgress, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import type { View } from '../web/src/presentation/live-play.ts';
@@ -244,6 +244,8 @@ test('a trigger the host and bots pass in one page arrives and resolves at speed
   assert.deepEqual(beats.map((b) => b.arrives), [true, false, false]);
   assert.ok(decisionBudget(beats, new Set(), 'normal', false) > 1000);
   assert.equal(decisionBudget(beats, new Set(['k9']), 'normal', false), 250);
+  // Beats with no frame left to show in are dropped, not all played in one freeze; the last few still play.
+  assert.deepEqual([overdue(30, 1000), overdue(30, 400), overdue(30, -5), overdue(2, -5)], [false, true, true, false]);
 });
 
 test('on another seat\'s turn, its player\'s first losses read under the turn\'s label, other players\' under their own name, yours under You', () => {

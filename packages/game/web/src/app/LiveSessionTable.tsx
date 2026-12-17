@@ -175,8 +175,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // still "deciding" would only mislead.
   const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `Seat ${outcome.player + 1} wins`
     : stopped ?? null;
-  // Before a table shows: still on the way to one, or stopped.
-  const waiting = waitingMessage(snapshot);
+  // Before a table shows: still on the way to one, or stopped (a game that ended says who won).
+  const waiting: ReturnType<typeof waitingMessage> = stopped ? { title: stopped, busy: false } : waitingMessage(snapshot);
   // The row above the hand says what needs saying: a connection that is not
   // ready, the rules outcome and the choice status. The rest sits in ⋯.
   const notes = [
@@ -224,6 +224,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
           {!waiting.busy && <Heading>{waiting.title}</Heading>}
           {waiting.detail && <p>{waiting.detail}</p>}
           {waiting.httpStatus && <small>HTTP {waiting.httpStatus}</small>}
-          {waiting.canRetry && !stopped && emptyActions}
+          {waiting.canRetry && emptyActions}
         </section></>}</GameSurface></TableMinWidth>;
 }
