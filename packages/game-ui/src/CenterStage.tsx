@@ -299,12 +299,13 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
 
   const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
     const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && !whole && rows.length > 1;
-    const chosen = !!choose?.chosen.includes(whole ? row!.id : id), line = noted ? stackLine(shown) : null;
+    const chosen = !!choose?.chosen.includes(whole ? row!.id : id), line = noted ? stackLine(shown) : null, describedBy = choose && noted ? `${notes}${id}` : undefined;
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined}>
       {row && !fixed && !grouped && <span className={styles.place}>{place(row, index)}</span>}
       <button type="button" className={styles.card} data-face="" data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
         aria-label={!row || fixed ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
+        aria-describedby={describedBy}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
         aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
         onPointerEnter={(e) => { if (!drag) play.hover(shown, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
@@ -329,7 +330,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
           onClick={() => { if (to !== row) put(id, to); }}>{to.short}</button>)}
       </span>}
       {choose && !whole && <span className={styles.pick}>
-        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`} aria-describedby={noted ? `${notes}${id}` : undefined}
+        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`} aria-describedby={describedBy}
           disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}>Choose</button>
       </span>}
     </div>;

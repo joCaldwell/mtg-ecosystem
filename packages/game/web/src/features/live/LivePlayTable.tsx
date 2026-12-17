@@ -1105,7 +1105,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Answered, it closes: the draft outlives its decision while another player acts.
   const stageAs = library?.stage && shelved && request ? library.stage : null;
   const onStage = stageAs && library;
-  const stageTitle = stageAs ? stageAs.title ?? explanation?.prompt ?? '' : '';
+  const stageTitle = stageAs ? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
   // Where the pile not chosen goes, under the question.
   const stageDetail = onStage && onStage.piles && explanation ? detailNote(explanation) : null;
   // A lone card whose every row has a move takes it straight from the bar.
@@ -1173,7 +1173,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
   if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
     && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
-  const words = explanation && { name: explanation.name, prompt: asked && !galleryShown ? askedPrompt(asked, explanation) : explanation.prompt,
+  const words = explanation && { name: explanation.name, prompt: asked && !galleryOpen ? askedPrompt(asked, explanation) : explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const answers = answersSoFar(view, chipNames);
   const ownRow: Row | null = (() => {
