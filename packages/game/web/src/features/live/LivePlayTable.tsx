@@ -1209,7 +1209,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
           { id: 'done', label: explanation.submit ?? 'Confirm', disabled: none || !first.length || !tableDraftComplete(asked, shelfDraft), onSelect: () => libraryDone() }] };
       }
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
-        progress: moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen), busy: !current || !!carried,
+        progress: moves ? null : costStep(explanation.progress) ?? (onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [view],
         commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
@@ -1338,9 +1338,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ];
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    // Core counts a multi-object cost's steps (CR 601.2h): "1 of 2", then "2 of 2".
-    const costStep = explanation.progress && `${explanation.progress.chosen + 1} of ${explanation.progress.total}`;
-    const progress = ballots ?? (back ? null : costStep ?? (pick.single || !most ? null : tableProgress(asked, state.picks)));
+    const progress = ballots ?? (back ? null : costStep(explanation.progress) ?? (pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress, ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
@@ -1856,6 +1854,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     <TableMenu label="Stack object" open={stackMenu !== null} anchor={stackMenu?.anchor ?? null} enter={stackEnter} align="start" manual
       onClose={() => setStackMenu(null)} items={stackItems()} />
   </div>;
+}
+
+/** Core counts a multi-object cost's steps (CR 601.2h): "1 of 2", then "2 of 2". */
+function costStep(progress: { readonly chosen: number; readonly total: number } | null | undefined): string | null {
+  return progress ? `${progress.chosen + 1} of ${progress.total}` : null;
 }
 
 /** The library panel's commit: core's empty answer label while nothing is
