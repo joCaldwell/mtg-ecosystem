@@ -129,7 +129,7 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
   className?: string | undefined;
 }) {
   const adjust = badge.adjustable && onAdjust;
-  return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat}
+  return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat} data-choice={badge.choice ? '' : undefined}
     style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined} data-struck={badge.struck || undefined}
     data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
@@ -325,7 +325,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // A text-only face holds its badges in one row in its foot, an art face in
   // a column under its top, and a split's tapped part in a column on its edge:
   // the ones that do not fit, from the end, fold into a "⋯N" chip that opens
-  // the preview, so marks (such as tax) give way before counters, and those before the decision's own. The seat it attacks (or the player it is attached to) folds only as a split aim too wide for the badges.
+  // the preview, so marks (such as tax) give way before counters, and those before the decision's own, which an art face's column keeps. The seat it attacks (or the player it is attached to) folds only as a split aim too wide for the badges.
   const badgesRef = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(0);
   // The sizes whose badges sit beside the card (not in it, not hidden).
@@ -347,12 +347,12 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       const wide = (column ? parseFloat(style.maxInlineSize) : row.clientWidth) + .5, chip = parseFloat(style.fontSize) * 2.6 + gap;
       // The aim stays out; only a split aim too wide for the badges beside the chip folds like the rest.
       const aim = (item: HTMLElement) => item.hasAttribute('data-aim') && (!item.hasAttribute('data-split') || item.offsetWidth <= (column ? wide : wide - chip));
-      const kept = items.filter((item) => aim(item) || (column && item.hasAttribute('data-identity')));
+      const kept = items.filter((item) => aim(item) || (column && (item.hasAttribute('data-identity') || (!edge && item.hasAttribute('data-choice')))));
       const rest = items.filter((item) => !kept.includes(item));
       let over: HTMLElement[];
       if (column) {
-        // A column (an art face's, or the edge's): its count and aim
-        // show; another badge (on the edge the power/toughness too) wider than
+        // A column (an art face's, or the edge's): its count and aim (and on
+        // an art face the decision's marks) show; another badge (on the edge the power/toughness too) wider than
         // the column folds, and from the first that passes its height (less the
         // chip's, a badge high), the rest.
         const high = parseFloat(style.maxBlockSize) + .5;
@@ -381,7 +381,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       resize.disconnect();
       for (const item of row.querySelectorAll('[data-over]')) item.removeAttribute('data-over');
     };
-  }, [folds, column, badgeKey, stats]);
+  }, [folds, column, edge, badgeKey, stats]);
   // On a split's edge the power/toughness is the column's first badge, folding like the rest.
   const statsPill = stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>;
   // A hand card carries its badges inside it, so they turn and rise with
