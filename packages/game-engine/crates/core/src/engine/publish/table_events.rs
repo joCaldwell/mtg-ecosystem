@@ -40,6 +40,8 @@ pub(in crate::engine) enum Beat {
     Reveal(Reveal),
     /// CR 701.1: who completed the action, and the objects it names.
     KeywordAction(PlayerId, TableKeywordAction, Vec<ObjectId>),
+    PilesSeparated(PlayerId, kir::Shown, Vec<VisiblePile>),
+    PileChosen(PlayerId, u8),
     Attacks(Vec<(ObjectId, PlayerId, Option<ObjectId>)>),
     Blocks(Vec<(ObjectId, ObjectId)>),
     /// CR 800.4a: a player's owned objects outside the stack leave the game
@@ -81,6 +83,39 @@ pub(in crate::engine) fn push_reveal(
             cards,
             source,
         }));
+    }
+    Ok(())
+}
+
+/// CR 700.3a,c,d: keep each pile in look order, including an empty pile.
+pub(in crate::engine) fn push_piles(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    audience: kir::Shown,
+    offered: &[ObjectId],
+    chosen: &[ObjectId],
+) -> Result<(), String> {
+    if txn.table_events.is_none() {
+        return Ok(());
+    }
+    let mut piles = vec![
+        VisiblePile {
+            count: 0,
+            cards: Vec::new()
+        };
+        2
+    ];
+    for id in offered {
+        let pile = &mut piles[usize::from(!chosen.contains(id))];
+        // The decision already bounded the offered count to u32.
+        pile.count += 1;
+        pile.cards
+            .push(txn.card_definition(id.card)?.oracle_id.clone());
+    }
+    if let Some(events) = &mut txn.table_events {
+        events
+            .pending
+            .push(Beat::PilesSeparated(player, audience, piles));
     }
     Ok(())
 }
@@ -545,6 +580,22 @@ impl Beat {
                 }
                 Event::BlockersDeclared { blocks }
             }
+            Self::PilesSeparated(player, audience, ref piles) => {
+                let shown = audience == kir::Shown::All || audience == kir::Shown::Only(seat);
+                let piles = piles
+                    .iter()
+                    .map(|pile| VisiblePile {
+                        count: pile.count,
+                        cards: if shown {
+                            pile.cards.clone()
+                        } else {
+                            Vec::new()
+                        },
+                    })
+                    .collect();
+                Event::PilesSeparated { player, piles }
+            }
+            Self::PileChosen(player, pile) => Event::PileChosen { player, pile },
             Self::Reveal(ref r) => {
                 if r.audience != kir::Shown::All && r.audience != kir::Shown::Only(seat) {
                     return None;

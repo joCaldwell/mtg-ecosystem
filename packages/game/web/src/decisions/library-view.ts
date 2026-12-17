@@ -57,9 +57,8 @@ const PILE_2: LibraryRow = { id: 'pile2', label: 'Pile 2', short: 'Pile 2', key:
 
 /** The panel layout for a library decision, or null when the decision is
  * not one or a candidate is not a card the client can show. `piled`: the
- * card sits in a library, graveyard or exile. `pile`: core words the pick
- * as a pile's. */
-export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean, pile = false): LibraryLayout | null {
+ * card sits in a library, graveyard or exile. */
+export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean): LibraryLayout | null {
   const handles = request.candidates.map((c) => c.candidate === 'object' && shown(c.object) ? c.object : null);
   if (!handles.length || handles.some((h) => h === null)) return null;
   const ids = handles as string[];
@@ -81,10 +80,9 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
   }
   // Separating looked-at cards into two piles (CR 700.3): core asks for
   // any number of them, every one allowed, as the first pile; the rest are
-  // the second. Core marks no pile reason; an "up to N" look has the same
-  // shape, so only core's pile wording tells them apart.
+  // the second.
   const split = shape.shape === 'pick' && shape.slots.length === 1 ? shape.slots[0]! : null;
-  if (pile && reason === 'choose_inspected' && split && ids.length > 1 && split.min === 0 && split.max === ids.length && split.allowed.length === ids.length) {
+  if (reason === 'separate_piles' && split && ids.length > 1 && split.min === 0 && split.max === ids.length && split.allowed.length === ids.length) {
     const draft = (p: LibraryPlacement): TableDraft => [(p.pile1 ?? []).map(index).sort((a, b) => a - b)];
     return { mode: 'arrange', label: 'Revealed cards', stage: CARDS, piles: true, rows: [PILE_1, PILE_2], start: { pile1: [], pile2: ids },
       draft, progress: () => null, staged: () => null };
@@ -103,11 +101,12 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
   }
   // A few looked-at or found cards, or a few to pick among in piles (a mill's
   // results), show on the stage; more, and any search, are table picks in the Gallery.
-  const few = reason === 'choose_inspected' || reason === 'search_split_battlefield' || (reason !== 'search_library' && ids.every(piled));
+  const inspected = reason === 'choose_inspected' || reason === 'separate_piles';
+  const few = inspected || reason === 'search_split_battlefield' || (reason !== 'search_library' && ids.every(piled));
   if (few && ids.length < STAGE_PICKS && shape.shape === 'pick' && shape.slots.length === 1) {
     const slot = shape.slots[0]!;
     const draft = (chosen: readonly string[]): TableDraft => [chosen.map(index)];
-    const label = reason === 'choose_inspected' ? 'Cards you looked at' : reason === 'search_split_battlefield' ? 'Cards you found' : 'Cards to choose from';
+    const label = inspected ? 'Cards you looked at' : reason === 'search_split_battlefield' ? 'Cards you found' : 'Cards to choose from';
     return { mode: 'choose', label, stage: CARDS, ids: slot.allowed.map((i) => ids[i]!), max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
   }
   return null;

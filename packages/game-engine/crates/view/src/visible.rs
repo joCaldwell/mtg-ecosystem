@@ -1420,6 +1420,10 @@ pub struct ChoiceGroup {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateLabel {
+    /// None for no card list or if the decider cannot identify every card.
+    /// An empty pile is Some([]) (CR 700.3d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<Vec<ObjectHandle>>,
     /// Nonmana terms of the graveyard route or permission, excluding the
     /// spell's own additional costs (CR 601.2f, 118.8).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2010,6 +2014,14 @@ impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
     }
 }
 
+/// CR 700.3: each seat sees the size, only seats shown the pool see oracle ids.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisiblePile {
+    pub count: u32,
+    pub cards: Vec<String>,
+}
+
 /// Cosmetic events local to one viewer's delta, in rules order.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -2137,6 +2149,16 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         action: TableKeywordAction,
         objects: Vec<ObjectHandle>,
+    },
+    /// CR 700.3a,d: selected pile first, then the remainder, each in look order.
+    PilesSeparated {
+        player: PlayerId,
+        piles: Vec<VisiblePile>,
+    },
+    /// Zero-based index into the separated piles.
+    PileChosen {
+        player: PlayerId,
+        pile: u8,
     },
     /// CR 800.4a, 104.5: `player` left the game, and the objects they owned
     /// outside the stack left with it. One per departing player, after the

@@ -1392,6 +1392,7 @@ impl Strategy<'_> {
                 Reason::SearchLibrary
                 | Reason::SearchSplitBattlefield
                 | Reason::ChooseInspected
+                | Reason::SeparatePiles
                 | Reason::ResolveCardChoice
                 | Reason::ChooseForEach { .. },
                 Shape::Pick { slots, .. },
