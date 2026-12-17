@@ -18,18 +18,6 @@ const AWAKENING_ZONE: &str = record!("f955bc96-d602-4142-a9a2-87009cc7028c");
 const ARGOTHIAN_OPPORTUNIST: &str = record!("cc9d3868-9814-4506-80b3-660bc462ff98");
 const FLESH_CARVER: &str = record!("8fcaaf1c-c99b-4f28-bf95-7115a11e803d");
 
-fn token_row(g: &Game, seat: u8, obj: ObjectId) -> VisibleToken {
-    let h = g.handle_for(PlayerId(seat), obj).unwrap();
-    g.observe_seat(seat)
-        .view
-        .objects
-        .into_iter()
-        .find(|r| r.handle == h)
-        .unwrap()
-        .token
-        .unwrap()
-}
-
 fn mana_tmpl(g: &Game, seat: u8, obj: ObjectId) -> Option<PredefinedToken> {
     token_row(g, seat, obj).mana_template
 }
@@ -143,12 +131,20 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     };
+    // CR 111.10g: the rule's text, offered, and kept on the stack row once
+    // the token paid for itself.
+    let text = "{1}, {T}, Discard a card, Sacrifice this token: Draw a card.";
     let d = g.req();
     assert!(
         d.candidates.contains(&act)
             && g.respond(PlayerId(1), d.id, d.pick_one(&act).unwrap())
                 .is_err()
     );
+    let offers = crate::checked_decision_labels(&g, &d).decision_context;
+    assert!(offers.unwrap().candidates.iter().any(|offer| {
+        let source = offer.source.as_ref();
+        source.is_some_and(|source| source.text == text)
+    }));
     let mut opp = g.fork();
     exec(&mut opp, "pass");
     let od = opp.req();
@@ -180,8 +176,13 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
     check(&g, "title 0=Blood Token");
     finish_discard(&mut g, 4);
     check(&g, "zone 4=E; hand 0=0");
-    let blood_use = g.observe_seat(1).view.stack.remove(0).ability.unwrap();
+    let row = g.observe_seat(1).view.stack.remove(0);
+    let fountain = Some(g.state.rules.cards[&CardId(0)].oracle_id.clone());
+    let (blood_use, bound) = (row.ability.unwrap(), row.bound.unwrap());
     assert_eq!(blood_use.source_name.as_deref(), Some("Blood Token"));
+    assert_eq!(blood_use.creator_oracle_id, fountain);
+    assert_eq!(blood_use.text.as_deref(), Some(text));
+    assert_eq!(bound.action, Some(CostChoiceAction::Discard));
     let recs = &g.state.rules.history.records;
     assert!(g.object_id(blood.card).is_none()
         && recs.iter().filter(|r| r.player == PlayerId(0) && matches!(r.fact, HistoryFact::Discarded { cycled: false })).count() == 1
