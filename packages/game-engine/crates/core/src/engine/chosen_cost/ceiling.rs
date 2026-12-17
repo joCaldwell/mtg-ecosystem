@@ -33,10 +33,25 @@ impl ManaCeiling {
 /// The most each colour and all sources together could add. A source
 /// counts its best tapping ability plus its best that only sacrifices it,
 /// whatever condition, restriction, rider or extra cost those have; a
-/// flexible one counts toward every colour it could make. `None` (no
-/// hint) when production could rise during the payment or isn't bounded.
+/// flexible one counts toward every colour it could make. A cost that
+/// moves counters (CR 122.1) is counted too, at its best output; then no
+/// count or static that reads counters is trusted. `None` (no hint) when
+/// production could rise during the payment or isn't bounded.
 pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Option<ManaCeiling> {
-    let board = board_interference(txn, false).ok()??;
+    let mut sources = vec![];
+    for object in txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.present_on_battlefield() && o.controller == player)
+    {
+        sources.push((object.id, txn.current_mana_abilities(object.id).ok()?));
+    }
+    let counters_move = (sources.iter())
+        .flat_map(|(_, abilities)| abilities)
+        .any(|(_, ability)| !moves_no_counter(&ability.costs));
+    let board = board_interference(txn, false, counters_move).ok()??;
     let account = &txn.state.rules.players[player.0 as usize];
     let mut all = (0usize, [0usize; 6]);
     for (color, amount) in account.mana.iter().chain(
@@ -51,14 +66,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         )?;
     }
     let mut taps = BTreeMap::new();
-    for object in txn
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.present_on_battlefield() && o.controller == player)
-    {
-        let id = object.id;
+    for (id, abilities) in sources {
         // CR 602.5: a published ban outlasts this payment.
         if txn.activation_forbidden(player, id, true).ok()? {
             continue;
@@ -74,11 +82,9 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         {
             join(&mut tap, (1, unit(color, 1)));
         }
-        for (slot, ability) in txn.current_mana_abilities(id).ok()? {
+        for (slot, ability) in abilities {
             let taps_source = ability.taps_source();
-            if (!taps_source && !ability.costs.has_source_object_cost(Sacrifice))
-                || !moves_no_counter(&ability.costs)
-            {
+            if !taps_source && !ability.costs.has_source_object_cost(Sacrifice) {
                 return None;
             }
             // Tapped, summoning sick or used up: unusable all payment.
@@ -176,7 +182,14 @@ fn production_bound(
         }
         // One mana of each colour in the set (CAP-272 resolves it from the
         // full state); an unreadable set gives no hint.
-        ManaProduction::EachColorAmong { .. } => {
+        // A placed counter could add a member, so only a set read the
+        // same either way stands while counters move.
+        ManaProduction::EachColorAmong { set } => {
+            if board.counters_move
+                && !matches!(set, SetExpr::Matching { filter, .. } if tap_stable(filter, true))
+            {
+                return None;
+            }
             tally(&txn.mana_colors(player, production, Some(source)).ok()?)?
         }
         // CR 700.5: one colour, as many as the devotion to it.
