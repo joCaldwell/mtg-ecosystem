@@ -27,9 +27,9 @@ impl RulesTxn {
         source: &Characteristics,
         source_object: Option<ObjectId>,
         selected: &[String],
-        event: Option<&triggers::EventBinding>,
+        entry: Option<&StackInstance>,
     ) -> Result<bool, String> {
-        modal_has_selection(self, modal, player, source, source_object, selected, event)
+        modal_has_selection(self, modal, player, source, source_object, selected, entry)
     }
 
     /// The printed mode declaration of this stack occurrence's spell or
@@ -129,7 +129,7 @@ fn modal_allows_optional_cost(
         &source,
         Some(entry.source_id()?),
         Some(entry),
-        entry.kind.event_binding().ok(),
+        true,
     )
     .next()
     .transpose()
@@ -143,7 +143,7 @@ fn modal_has_selection(
     source: &Characteristics,
     source_object: Option<ObjectId>,
     selected: &[String],
-    event: Option<&triggers::EventBinding>,
+    entry: Option<&StackInstance>,
 ) -> Result<bool, String> {
     let evidence = mode_condition(txn, modal, player, selected)?;
     legal_selections(
@@ -153,8 +153,8 @@ fn modal_has_selection(
         player,
         source,
         source_object,
-        None,
-        event,
+        entry,
+        false,
     )
     .next()
     .transpose()
@@ -220,6 +220,8 @@ fn mode_condition(
         .transpose()
 }
 
+/// The selections with legal targets, and with a payable mode cost for
+/// `entry` when `payable`.
 fn legal_selections<'a>(
     txn: &'a RulesTxn,
     modal: &'a ModalSpell,
@@ -228,7 +230,7 @@ fn legal_selections<'a>(
     source: &'a Characteristics,
     source_object: Option<ObjectId>,
     entry: Option<&'a StackInstance>,
-    event: Option<&'a triggers::EventBinding>,
+    payable: bool,
 ) -> impl Iterator<Item = Result<u8, String>> + 'a {
     let condition_holds = evidence.is_some_and(|e| e.passed);
     modal.selections.iter().filter_map(move |(&key, program)| {
@@ -236,16 +238,9 @@ fn legal_selections<'a>(
             return None;
         }
         let legal = txn
-            .has_target_domain(
-                program,
-                player,
-                source,
-                source_object,
-                event,
-                entry.map(|e| e.id),
-            )
+            .has_target_domain(program, player, source, source_object, entry)
             .and_then(|has_targets| match entry {
-                Some(entry) if has_targets => can_pay_mode(txn, entry, key),
+                Some(entry) if payable && has_targets => can_pay_mode(txn, entry, key),
                 _ => Ok(has_targets),
             });
         match legal {
@@ -427,7 +422,7 @@ fn mode_offer(
         &source,
         Some(entry.source_id()?),
         Some(entry),
-        entry.kind.event_binding().ok(),
+        true,
     ) {
         let key = key?;
         let indices = choices[&key].iter().map(|&i| i as u8).collect();

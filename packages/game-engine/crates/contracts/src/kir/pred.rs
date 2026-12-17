@@ -462,6 +462,15 @@ impl Pred {
         self.0.iter().all(Atom::is_characteristic)
     }
 
+    /// Whether the predicate tests the creature type its source chose.
+    pub fn reads_source_type(&self) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::SourceChosenCreatureType {} => true,
+            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::reads_source_type),
+            _ => false,
+        })
+    }
+
     /// CR 607.2d: the predicate with the source's linked "as this enters,
     /// choose a creature type" answer read in, through [`ChosenValue::atom`].
     /// A source with no answer is of no chosen type, so the term matches

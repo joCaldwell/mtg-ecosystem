@@ -243,6 +243,24 @@ impl Checker<'_> {
                 _ => self.player(players),
             },
             Cond::Among { player, players } => match self.site {
+                // CR 508.5, 603.4: one recorded defender per attacker.
+                // A grouped declaration need not name that player.
+                CondSite::Trigger { pattern }
+                    if *player == PlayerExpr::event(EventPlayerRole::DefendingPlayer)
+                        && *players == PlayerExpr::you(Context::Triggered) =>
+                {
+                    require(
+                        pattern.alternatives().all(|event| {
+                            matches!(
+                                event,
+                                EventPattern::Attacks { .. }
+                                    | EventPattern::AttacksUnblocked { .. }
+                                    | EventPattern::BecomesBlocked { .. }
+                            )
+                        }),
+                        "player",
+                    )
+                }
                 CondSite::Resolution { scope } => scope.membership(player, players, negated),
                 _ => Err(unread("player_membership")),
             },

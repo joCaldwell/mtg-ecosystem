@@ -65,18 +65,24 @@ impl TargetFacts {
         )
     }
 }
-/// CR 601.2c, 603.3d, 608.2b: the players a target filter's bound
-/// controller terms read: a trigger's frozen event binding and the player a
-/// per-player pick was made for.
+/// CR 601.2c, 603.3d, 608.2b: what a target's description reads beyond its
+/// source: the targeting spell or ability once it is on the stack (its
+/// event and the source's last known facts) and the player a per-player
+/// pick was made for.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TargetBinding<'a> {
-    pub(crate) event: Option<&'a triggers::EventBinding>,
+    pub(crate) entry: Option<&'a StackInstance>,
     pub(crate) pick: Option<PlayerId>,
 }
 
 impl<'a> TargetBinding<'a> {
-    pub(crate) fn event(event: Option<&'a triggers::EventBinding>) -> Self {
-        Self { event, pick: None }
+    pub(crate) fn entry(entry: Option<&'a StackInstance>) -> Self {
+        Self { entry, pick: None }
+    }
+
+    /// The triggered ability's frozen event.
+    pub(crate) fn event(&self) -> Option<&'a triggers::EventBinding> {
+        self.entry?.kind.event_binding().ok()
     }
 }
 
@@ -331,7 +337,7 @@ fn permanent_spec_matches(
                     },
             } => {
                 let player = binding
-                    .event
+                    .event()
                     .and_then(|event| event.role_player(*role))
                     .ok_or_else(|| format!("target controller {role:?} outside its trigger"))?;
                 Ok(Some((current.controller == player).into()))

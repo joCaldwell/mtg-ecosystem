@@ -346,3 +346,57 @@ fn attacking_targets() {
     );
     check(&g, "has_type 2=Land; zone 0=B; zone 1=E");
 }
+
+/// CR 118.12a, 508.5, 603.4, 608.2h: the defender is recorded, the deciding controller is measured.
+#[test]
+fn event_controller_decides() {
+    const KAZUUL: &str = record!(witness_only "f8bf3d91-cb50-48ce-88c6-cdcb37b64b57");
+    const EDRIC: &str = record!(witness_only "9a1de7e4-9930-4db3-a8f3-d146d0abf38b");
+    use mtg_witness::run;
+    let attack = "0B Grizzly Bears; 1B Kazuul, Tyrant of the Cliffs; 0B Forest*3; 1B Jace Beleren";
+    for (script, result) in [
+        (
+            "atk 0->1; to_choice; chk reason=0:OptionalEffect; flag n; settle_stack",
+            "tok 1:Ogre Token=1; pt T0=3/3",
+        ),
+        (
+            "to Attackers; pickc 5; to_choice; flag n; settle_stack",
+            "tok 1:Ogre Token=1",
+        ),
+        (
+            "atk 0->1; to_choice; flag y; pay 2..=4; settle_stack",
+            "tok 1=0; tap 4=y",
+        ),
+        ("atk 0->2; req", "stack=0"),
+    ] {
+        run(&[KAZUUL, JACE], attack, script, result);
+    }
+    run(
+        &[KAZUUL, crate::token_controllers::ACT_OF_AGGRESSION],
+        "any; 0B Grizzly Bears; 1B Kazuul, Tyrant of the Cliffs; 2H Act of Aggression; 2B Mountain*8",
+        "atk 0->1; pass 2; cast 2; hyb R,R; t 0; pay 3..=7; to_choice; chk reason=2:OptionalEffect; flag y; restore; pay 8..=10; settle_stack",
+        "tok 1=0; ctrl 0=2; tap 10=y",
+    );
+    // After damage seat 3 can steal the dealer before it dies. Its
+    // owner and event-time controller are both still seat 0.
+    for (response, seat) in [
+        ("", 0),
+        (
+            "to CombatDamage; pass 3; cast 6; hyb R,R; t 0; pay 7..=11; pass 4; req; chk ctrl 0=3; play 2 t=0 pay=3..=5 prio;",
+            3,
+        ),
+    ] {
+        run(
+            &[EDRIC, crate::token_controllers::ACT_OF_AGGRESSION],
+            "any; 0B Grizzly Bears; 1B Edric, Spymaster of Trest; 0H Murder; 0B Swamp*3; 3H Act of Aggression; 3B Mountain*5; libs Island*5",
+            &format!(
+                "atk 0->2; {response} to_choice; chk reason={seat}:OptionalEffect; flag y; settle_stack"
+            ),
+            if seat == 0 {
+                "hand 0=2"
+            } else {
+                "zone 0=G0; hand 3=1"
+            },
+        );
+    }
+}

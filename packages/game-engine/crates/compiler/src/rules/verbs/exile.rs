@@ -294,17 +294,7 @@ fn exile_object(
             to: Destination::Exile { counters: vec![] },
         }));
     }
-    let what = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
-        SetExpr::target(bind_graveyard_target(
-            cx.program,
-            cx.slots,
-            what,
-            false,
-            cx.x.is_none(),
-        )?)
-    } else {
-        printed_set(cx, what, TargetRequirement::Permanent)?
-    };
+    let what = zoned_target(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Move {
         what,
         to: Destination::Exile { counters: vec![] },
