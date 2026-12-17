@@ -9294,6 +9294,20 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: colors outside the controller's combined commander identity.",
+            "properties": {
+              "value": {
+                "const": "outside_commander_identity",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "The printed colors.",
             "properties": {
               "colors": {
@@ -14342,6 +14356,24 @@
       "ManaProduction": {
         "description": "CR 106.1, 106.4: the mana added by one resolving instruction.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: one simultaneous bundle of the colors present.",
+            "properties": {
+              "mana": {
+                "const": "each_color_among",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              }
+            },
+            "required": [
+              "mana",
+              "set"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -29663,6 +29695,20 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: colors outside the controller's combined commander identity.",
+            "properties": {
+              "value": {
+                "const": "outside_commander_identity",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "The printed colors.",
             "properties": {
               "colors": {
@@ -35892,6 +35938,24 @@
       "ManaProduction": {
         "description": "CR 106.1, 106.4: the mana added by one resolving instruction.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: one simultaneous bundle of the colors present.",
+            "properties": {
+              "mana": {
+                "const": "each_color_among",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              }
+            },
+            "required": [
+              "mana",
+              "set"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -52126,6 +52190,20 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: colors outside the controller's combined commander identity.",
+            "properties": {
+              "value": {
+                "const": "outside_commander_identity",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "The printed colors.",
             "properties": {
               "colors": {
@@ -58355,6 +58433,24 @@
       "ManaProduction": {
         "description": "CR 106.1, 106.4: the mana added by one resolving instruction.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: one simultaneous bundle of the colors present.",
+            "properties": {
+              "mana": {
+                "const": "each_color_among",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              }
+            },
+            "required": [
+              "mana",
+              "set"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

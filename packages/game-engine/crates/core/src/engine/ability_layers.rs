@@ -1404,7 +1404,11 @@ fn ability_rows<'a>(
                         colors,
                         mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {}
                     ) {
-                        let controller = txn.current(key.source.object()?)?.controller;
+                        // CR 109.4c, 109.5: "your" follows the static source.
+                        let controller = match key.source {
+                            StaticSource::Object(id) => txn.current(id)?.controller,
+                            StaticSource::Emblem(timestamp) => txn.emblem(timestamp)?.owner,
+                        };
                         let Some(identity) = crate::query::commander_colors(
                             txn.state.rules.commanders.records.values(),
                             controller,
