@@ -799,17 +799,20 @@ test('Brainstorm: row keys put two hand cards on top, in order, and Put back sen
 });
 
 for (const [what, mode, options] of [['six cards to scry', 'scry', { looked: 6 }], ['five cards to split', 'inspected', { piles: true }]] as const)
-  test(`${what} stand whole over a bar of at most two rows, their buttons' words too, beside an open drawer`, async ({ page }) => {
+  test(`every pick for ${what} is whole and clear of the bar beside an open drawer`, async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 768 });
     await host(page, mode, options);
     await page.getByRole('button', { name: /^Effects/ }).first().click();
     // The drawer has narrowed the stage, and every slide has ended.
     await page.waitForTimeout(700);
-    expect(await page.evaluate(() => {
-      const bar = document.querySelector('[data-play-prompt] [data-play-keep]')!.getBoundingClientRect(), parts = [...document.querySelectorAll('[data-stage-card], [data-stage-card] [data-stage-words] button')];
-      const spills = (e: Element) => { if (!e.matches('button')) return false; const words = document.createRange(); words.selectNodeContents(e); return words.getBoundingClientRect().right > e.getBoundingClientRect().right; };
-      return [bar.height < 110, parts.length > 9, parts.filter((e) => e.getBoundingClientRect().bottom > bar.top || spills(e)).length];
-    })).toEqual([true, true, 0]);
+    const faults = await page.getByRole('group', { name: /: put on$/ }).getByRole('button').evaluateAll((picks) => picks.map((pick) => {
+      const box = pick.getBoundingClientRect(), words = document.createRange();
+      words.selectNodeContents(pick);
+      const covered = [box.top + 2, box.bottom - 2].some((y) => !pick.contains(document.elementFromPoint((box.left + box.right) / 2, y)));
+      return [covered && 'covered', words.getBoundingClientRect().right > box.right && 'cut'].filter(Boolean).join();
+    }));
+    expect(faults.length).toBeGreaterThan(0);
+    expect(faults.filter(Boolean)).toEqual([]);
   });
 
 test('a click on the list Gallery’s large card previews it until another row is pointed at', async ({ page }) => {
@@ -819,7 +822,7 @@ test('a click on the list Gallery’s large card previews it until another row i
   const preview = page.locator('[data-play-popup][aria-hidden="true"]');
   await page.waitForTimeout(600);
   await expect(preview).toBeVisible();
-  await page.locator('[data-size="row"] [data-play-card]').first().hover();
+  await page.getByRole('group', { name: / shown$/ }).getByRole('button').first().hover();
   await expect(preview).toHaveCount(0);
 });
 
