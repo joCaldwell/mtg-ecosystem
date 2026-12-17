@@ -9,7 +9,7 @@ import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 export type Under = `${'r' | 'c'}:${string}` | `${'d' | 'a'}:${number}`;
 
 /** Events that stand on their own: a marker says nothing of them, and they don't end it. */
-const ALONE = new Set<VisibleTableEvent['kind']>(['pushed', 'resolving', 'departed', 'revealed', 'piles_separated', 'pile_chosen']);
+const ALONE = new Set<VisibleTableEvent['kind']>(['pushed', 'resolving', 'optional_answered', 'departed', 'revealed', 'piles_separated', 'pile_chosen']);
 
 /** Each event's `Under`, null when core ties it to nothing the log shows; `open`: the
  * object already resolving as the update began. Events that stand alone belong to the
