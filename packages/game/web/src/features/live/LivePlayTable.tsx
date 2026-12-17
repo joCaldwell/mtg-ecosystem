@@ -18,7 +18,7 @@ import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import { voteProgress, type LiveLogPanel } from '../../presentation/live-log.ts';
-import { decisionImage, seatTones, stackAliases, tokenSources, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
+import { decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
 import { heldSeat, type BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
@@ -65,7 +65,7 @@ export interface LiveBeats {
 }
 
 export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, ended = false, winner, beats }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, tokenSources = NO_PRINTED, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, ended = false, winner, beats }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -114,6 +114,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly log: LiveLogPanel;
   /** Printed cards by oracle id, naming a decision source without an object. */
   readonly printed?: ReadonlyMap<string, PrintedSource>;
+  /** The token each ability names as its source, by the ability's stack handle (live-play.ts). */
+  readonly tokenSources?: ReadonlyMap<string, PrintedSource>;
   readonly coin?: QueuedCoin | undefined;
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: (id: number) => void;
@@ -273,8 +275,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   const picture = (image: string | null | undefined) =>
     image ? <PlayImg className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
+  /** A source's image by its object, else by its printed card or the token its ability named. */
+  const sourceImage = (object: string | null | undefined, oracle: string | null | undefined) =>
+    decisionImage(object ? cardAt(object) : undefined, oracle ? printed.get(oracle) : object ? tokenSources.get(object) : undefined);
   const thumb = (object: string | null | undefined, oracle: string | null | undefined) =>
-    picture(decisionImage(object ? cardAt(object) : undefined, oracle ? printed.get(oracle) : undefined));
+    picture(sourceImage(object, oracle));
 
   function send(picks: TableDraft): boolean {
     if (!asked || !tableDraftComplete(asked, picks)) return false;
@@ -373,7 +378,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     });
   };
   const stackIds = view.stack.map((e) => e.handle ?? e.spell ?? null);
-  const tokenNames = useMemo(() => tokenSources(beats?.trail ?? NO_TRAIL), [beats?.trail]);
   // Each decision, turn and stack reads the host's status.
   const readKey = pilot && !view.setup ? JSON.stringify([requestKey, view.turn.number, stackIds]) : '';
   useEffect(() => { if (readKey) void exchange({}); }, [readKey]);
@@ -940,7 +944,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         return [...here.map((option): PlayMenuItem => {
           const picked = state.picks[option.slot]?.includes(option.index) ?? false;
           return { id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : {}),
-            disabled: !takes([option]), onSelect: () => take([option]) };
+            ...(option.detail && option.detail !== option.object ? { title: option.detail } : {}), disabled: !takes([option]), onSelect: () => take([option]) };
         }), ...verdict && onRulesChange ? muteItems(here, pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }
@@ -1760,7 +1764,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
   // A passed object has usually left: its printed name then, or its token source's.
   const passedName = (object: string, oracle: string | null | undefined) => sourceName(cardAt(object)?.face.name)
-    ?? (oracle ? printed.get(oracle)?.name : undefined) ?? tokenNames.get(object);
+    ?? (oracle ? printed.get(oracle)?.name : undefined) ?? tokenSources.get(object)?.name;
   // A stop the stack emptied back into: the object the host passed last in
   // this step, once its departure is the latest thing that happened and has
   // played, as fresh priority follows its resolution (CR 117.3b).
@@ -1769,7 +1773,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const stopAfter = lastPassed && !beat.pending.has(lastPassed.object!)
     && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
     name: passedName(lastPassed.object!, lastPassed.oracle) ?? 'Stack object',
-    image: decisionImage(cardAt(lastPassed.object!), lastPassed.oracle ? printed.get(lastPassed.oracle) : undefined) };
+    image: sourceImage(lastPassed.object, lastPassed.oracle) };
   // The valve names a yield it paused (the latest) above what it targets.
   // The valve names a yield it paused (the latest), small above "→ what it
   // targets", in place of the image, so both lines fit a 1024 px bar.
@@ -1785,7 +1789,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // merged entry keeps its earlier passes meanwhile.
   const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
     name: (key, object) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined, object ? passedName(object, null) : undefined),
-    object: (id) => passedName(id, id === p.object ? p.oracle : null), image: (p) => decisionImage(p.object ? cardAt(p.object) : undefined, p.oracle ? printed.get(p.oracle) : undefined),
+    object: (id) => passedName(id, id === p.object ? p.oracle : null), image: (p) => sourceImage(p.object, p.oracle),
     owner: seatName(view.turn_owner) }));
   const last = turnLog.at(-1);
   const passed: LivePassed | null = yields.length || last ? {
