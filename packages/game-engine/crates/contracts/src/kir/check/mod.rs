@@ -3251,8 +3251,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                         count,
                         until,
                     } => {
-                        self.single_player(player)?;
-                        if *count == 0 || !inspected(player) {
+                        // CR 608.2e: opponents reveal "until" as one action,
+                        // whose cards all move at once.
+                        let group = player.is_opponents_of_you();
+                        if group {
+                            if *visibility != InspectVisibility::Public
+                                || until.is_none()
+                                || !library::moves_every_revealed_card(*var, body)
+                            {
+                                return unaudited("inspected library group");
+                            }
+                            self.player(player)?;
+                        } else {
+                            self.single_player(player)?;
+                        }
+                        if *count == 0 || !(group || inspected(player)) {
                             return unaudited("inspected library subject or count");
                         }
                         // CR 701.20a: only a reveal runs "until" a match.
@@ -3281,10 +3294,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 };
                 self.bind(*var, RefKind::Inspected)?;
-                // CR 701.20a: the found cards are revealed library cards
-                // matching a filter that reads no hidden or private state.
+                // CR 701.20a: the found cards are revealed library cards;
+                // their filter reads no hidden or private state.
                 if let Some(until) = until {
-                    let found = Self::library_card_filter(&until.filter)
+                    let found = self
+                        .until_filter(&until.filter)
                         .and_then(|()| self.bind(until.found, RefKind::Inspected));
                     if let Err(error) = found {
                         self.bound.pop();
