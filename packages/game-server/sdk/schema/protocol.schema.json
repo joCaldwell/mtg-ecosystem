@@ -19208,6 +19208,17 @@
           "kind": {
             "$ref": "#/definitions/CardKind"
           },
+          "labels": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/SourceLabels"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
+          },
           "legendary": {
             "type": "boolean"
           },
@@ -19283,6 +19294,17 @@
               },
               "kind": {
                 "$ref": "#/definitions/CardKind"
+              },
+              "labels": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/SourceLabels"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
               },
               "legendary": {
                 "type": "boolean"
@@ -29265,6 +29287,85 @@
             },
             "required": [
               "exile"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ClauseAt": {
+        "description": "Where a clause belongs on its face: a block's delayed or reflexive\ntrigger, or one grant change of a static ability or of a grant step\n(`Definition::grant_steps`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "block": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "followup",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "block"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "static",
+                "type": "string"
+              },
+              "static_ability": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "static_ability",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "step",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "step",
+              "change"
             ],
             "type": "object"
           }
@@ -40783,6 +40884,91 @@
           }
         ]
       },
+      "SourceClause": {
+        "additionalProperties": false,
+        "description": "The printed text of one ability within its block.",
+        "properties": {
+          "at": {
+            "$ref": "#/definitions/ClauseAt"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
+      "SourceLabels": {
+        "additionalProperties": false,
+        "description": "Exact printed source blocks and compiler index bindings, never executable text.",
+        "properties": {
+          "activated": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "clauses": {
+            "description": "CR 603.7, 603.12, 113.10: a block's own printed clause for a\nfollow-up trigger or a quoted grant, sorted by `at`; a block with\nnone shows its line.",
+            "items": {
+              "$ref": "#/definitions/SourceClause"
+            },
+            "type": "array"
+          },
+          "mana": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "statics": {
+            "default": [],
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "triggered": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "text",
+          "blocks",
+          "activated",
+          "triggered",
+          "mana",
+          "statics"
+        ],
+        "type": "object"
+      },
       "SpellCostChange": {
         "oneOf": [
           {
@@ -42634,6 +42820,17 @@
           "kind": {
             "$ref": "#/definitions/CardKind"
           },
+          "labels": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/SourceLabels"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
+          },
           "legendary": {
             "type": "boolean"
           },
@@ -42709,6 +42906,17 @@
               },
               "kind": {
                 "$ref": "#/definitions/CardKind"
+              },
+              "labels": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/SourceLabels"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
               },
               "legendary": {
                 "type": "boolean"
@@ -51136,6 +51344,85 @@
             },
             "required": [
               "exile"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ClauseAt": {
+        "description": "Where a clause belongs on its face: a block's delayed or reflexive\ntrigger, or one grant change of a static ability or of a grant step\n(`Definition::grant_steps`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "block": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "followup",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "block"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "static",
+                "type": "string"
+              },
+              "static_ability": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "static_ability",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "step",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "step",
+              "change"
             ],
             "type": "object"
           }
@@ -62715,6 +63002,91 @@
           }
         ]
       },
+      "SourceClause": {
+        "additionalProperties": false,
+        "description": "The printed text of one ability within its block.",
+        "properties": {
+          "at": {
+            "$ref": "#/definitions/ClauseAt"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
+      "SourceLabels": {
+        "additionalProperties": false,
+        "description": "Exact printed source blocks and compiler index bindings, never executable text.",
+        "properties": {
+          "activated": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "clauses": {
+            "description": "CR 603.7, 603.12, 113.10: a block's own printed clause for a\nfollow-up trigger or a quoted grant, sorted by `at`; a block with\nnone shows its line.",
+            "items": {
+              "$ref": "#/definitions/SourceClause"
+            },
+            "type": "array"
+          },
+          "mana": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "statics": {
+            "default": [],
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "triggered": {
+            "items": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "text",
+          "blocks",
+          "activated",
+          "triggered",
+          "mana",
+          "statics"
+        ],
+        "type": "object"
+      },
       "SpellCostChange": {
         "oneOf": [
           {
@@ -64582,6 +64954,17 @@
           "kind": {
             "$ref": "#/definitions/CardKind"
           },
+          "labels": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/SourceLabels"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
+          },
           "legendary": {
             "type": "boolean"
           },
@@ -64657,6 +65040,17 @@
               },
               "kind": {
                 "$ref": "#/definitions/CardKind"
+              },
+              "labels": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/SourceLabels"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The printed text of the quoted abilities, for display only: absent\nwhen the compiler could not tell which quote an ability came from."
               },
               "legendary": {
                 "type": "boolean"

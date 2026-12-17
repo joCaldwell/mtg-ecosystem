@@ -365,13 +365,20 @@ const VERNAL_SOVEREIGN: &str = record!("bf30b8ae-0125-4a00-bae8-ac1aa7703a08");
 
 /// CR 111.4, 604.3a, 613.4a, 613.4c: each token keeps its recipe's quoted
 /// static. The Elemental's power and toughness CDA counts every creature,
-/// the later Construct included; the Construct's pump counts itself.
+/// the later Construct included; the Construct's pump counts itself, and its
+/// printed text is public.
 #[test]
 fn tokens_keep_quoted_statics() {
-    run(
+    let g = run(
         &[URZA, VERNAL_SOVEREIGN],
         "0B Urza, Chief Artificer; 0B Vernal Sovereign",
         "atk 1->1; to End; settle",
         "tok 0:Elemental Token=1; tok 0:Construct Token=1; pt T0=4/4; pt T1=1/1",
     );
+    let view = g.observe_seat(0).view;
+    let construct = g.tokens(0, Some("Construct Token"))[0];
+    let handle = g.handle_for(view.viewer, construct).unwrap();
+    let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
+    let pump = "This token gets +1/+1 for each artifact you control.";
+    assert_eq!(row.statics[0].text, pump);
 }

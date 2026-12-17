@@ -2464,6 +2464,7 @@ pub(crate) fn lower_token_recipe(
         colors,
         power,
         toughness,
+        labels: crate::compose::token_labels(abilities.as_deref().unwrap_or_default()),
         abilities: printed,
     };
     recipe

@@ -87,6 +87,10 @@ pub struct TokenRecipe {
     pub toughness: Option<Amount>,
     #[serde(default, skip_serializing_if = "PrintedAbilities::is_empty")]
     pub abilities: PrintedAbilities,
+    /// The printed text of the quoted abilities, for display only: absent
+    /// when the compiler could not tell which quote an ability came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<SourceLabels>,
 }
 
 impl TokenRecipe {
@@ -104,6 +108,7 @@ impl TokenRecipe {
             power: None,
             toughness: None,
             abilities: PrintedAbilities::default(),
+            labels: None,
         }
     }
 
@@ -149,6 +154,11 @@ impl TokenRecipe {
     /// recipe computes is the non-negative number the creation determined;
     /// a fixed one stays equal.
     pub fn made(&self, created: &Self) -> bool {
+        self.labels == created.labels && self.made_unlabelled(created)
+    }
+
+    /// [`Self::made`], whatever text either recipe displays.
+    fn made_unlabelled(&self, created: &Self) -> bool {
         let Self {
             name,
             legendary,
@@ -161,6 +171,7 @@ impl TokenRecipe {
             power,
             toughness,
             abilities,
+            labels: _,
         } = self;
         let stat = |printed: &Option<Amount>, saved: &Option<Amount>| match (printed, saved) {
             (Some(printed), Some(saved)) if printed.as_fixed().is_none() => {
@@ -230,6 +241,7 @@ impl TokenRecipe {
         definition.triggered = abilities.triggered;
         definition.static_abilities = abilities.static_abilities;
         definition.keywords = abilities.keywords;
+        definition.source_labels.clone_from(&self.labels);
         definition
     }
 
@@ -262,6 +274,9 @@ impl TokenRecipe {
                 .any(|stat| stat.as_fixed().is_some_and(Quantity::is_negative))
             || self.name.as_deref().is_some_and(|name| name.trim().is_empty())
             || !self.statics_reviewed()
+            || self.labels.as_ref().is_some_and(|labels| {
+                !kir::tiers::labels_fit(&self.definition(String::new()), labels)
+            })
             || ((!creature || !self.additional_types.is_empty())
                 && self.subtypes.iter().any(|s| {
                     unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
@@ -587,11 +602,11 @@ impl PredefinedToken {
     }
 
     /// CR 111.10: the predefined token a whole recipe is: name, types,
-    /// subtypes, colors, P/T and every ability equal a row. A recipe its
-    /// effect modified or added to is none.
+    /// subtypes, colors, P/T and every ability equal a row, whatever text it
+    /// displays. A recipe its effect modified or added to is none.
     pub fn of(recipe: &TokenRecipe) -> Option<Self> {
         ROWS.iter()
-            .find(|row| row.recipe == *recipe)
+            .find(|row| row.recipe.made_unlabelled(recipe))
             .map(|row| row.kind)
     }
 }
