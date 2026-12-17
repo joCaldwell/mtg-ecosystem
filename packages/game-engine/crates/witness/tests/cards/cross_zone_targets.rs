@@ -56,11 +56,12 @@ fn stack_publications_follow_the_committed_resolution() {
     for (viewer, seat) in events.into_iter().enumerate() {
         assert!(
             matches!(seat.as_slice(), [
-            Resolving { .. },
+            Resolving { handle, .. },
             Departed { outcome: Removed, destination: Some(Zone::Hand { owner: PlayerId(0) }), successor, .. },
+            Batch { cause: VisibleBatchCause::Resolution { stack } },
             Drawn { player: PlayerId(1), count },
             Departed { outcome: Resolved, destination: Some(Zone::Graveyard { owner: PlayerId(1) }), .. }
-        ] if *count == 1.into() && successor.is_some() == (viewer == 0)),
+        ] if *count == 1.into() && stack == handle && successor.is_some() == (viewer == 0)),
             "{seat:?}"
         );
     }

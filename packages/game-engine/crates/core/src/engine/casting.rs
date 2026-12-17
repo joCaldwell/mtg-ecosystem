@@ -1451,7 +1451,7 @@ fn begin_spell_announcement(
     }
     txn.rules_mut().stack.push(entry);
     if let Some(events) = &mut txn.table_events {
-        events.pending.push(publish::table_events::Beat::Push(id));
+        events.push(publish::table_events::Beat::Push(id));
     }
     // CR 608.2g: the new spell is topmost, above the resolving owner.
     if let Some(resolution) = &resolution {
@@ -2373,7 +2373,7 @@ fn reverse_cast(
     };
     if let Some(events) = &mut txn.table_events {
         use publish::table_events::{Beat, Exit};
-        events.pending.push(Beat::Depart(
+        events.push(Beat::Depart(
             stack.id,
             Exit::Withdrawn,
             cast.origin.is_spell().then_some(stack.cast_from),

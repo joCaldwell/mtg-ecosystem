@@ -5,8 +5,15 @@ use VisibleTableEvent as Event;
 
 #[derive(Default)]
 pub struct TableEvents {
-    pub(in crate::engine) pending: Vec<Beat>,
+    pub(in crate::engine) pending: Vec<Queued>,
     pub(in crate::engine) published: [Vec<Event>; 4],
+}
+
+/// A beat with the cause of the batch it settled in. A beat pushed outside
+/// [`TableEvents::settled`] has none: its event stands on its own.
+pub(in crate::engine) struct Queued {
+    cause: Option<Arc<BatchCause>>,
+    beat: Beat,
 }
 
 pub(in crate::engine) enum Exit {
@@ -18,7 +25,7 @@ pub(in crate::engine) enum Exit {
 }
 
 pub(in crate::engine) enum Beat {
-    PrivateOrder(Vec<Beat>),
+    PrivateOrder(Vec<Queued>),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
@@ -76,7 +83,7 @@ pub(in crate::engine) fn push_reveal(
         .map(|id| Ok(txn.card_definition(id.card)?.oracle_id.clone()))
         .collect::<Result<_, String>>()?;
     if let Some(events) = &mut txn.table_events {
-        events.pending.push(Beat::Reveal(Reveal {
+        events.push(Beat::Reveal(Reveal {
             audience,
             player,
             from,
@@ -113,14 +120,16 @@ pub(in crate::engine) fn push_piles(
             .push(txn.card_definition(id.card)?.oracle_id.clone());
     }
     if let Some(events) = &mut txn.table_events {
-        events
-            .pending
-            .push(Beat::PilesSeparated(player, audience, piles));
+        events.push(Beat::PilesSeparated(player, audience, piles));
     }
     Ok(())
 }
 
 impl TableEvents {
+    pub(in crate::engine) fn push(&mut self, beat: Beat) {
+        self.pending.push(Queued { cause: None, beat });
+    }
+
     pub(in crate::engine) fn settled(
         &mut self,
         before: &RulesTxn,
@@ -128,6 +137,11 @@ impl TableEvents {
         occurrences: &[OccurrenceResult],
         actuals: &[Vec<Actual>],
     ) {
+        let batch = Arc::new(cause.clone());
+        let mut push = |beat| {
+            let cause = Some(Arc::clone(&batch));
+            self.pending.push(Queued { cause, beat });
+        };
         // CR 701.6a-b. Prevention leaves the target in place. Abilities
         // have a stack receipt but no movement facet.
         // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -139,7 +153,7 @@ impl TableEvents {
                 && !occurrence.actual.prevented
             {
                 let movement = occurrence.actual.movement.as_ref();
-                self.pending.push(Beat::Depart(
+                push(Beat::Depart(
                     target,
                     Exit::Countered(countering),
                     movement.map(|m| m.destination),
@@ -152,12 +166,10 @@ impl TableEvents {
         // trigger it causes. Blocking by effect is not a declaration.
         for occurrence in occurrences {
             if !occurrence.actual.attacks.is_empty() {
-                self.pending
-                    .push(Beat::Attacks(occurrence.actual.attacks.clone()));
+                push(Beat::Attacks(occurrence.actual.attacks.clone()));
             }
             if !occurrence.declared_blocks().is_empty() {
-                self.pending
-                    .push(Beat::Blocks(occurrence.declared_blocks().to_vec()));
+                push(Beat::Blocks(occurrence.declared_blocks().to_vec()));
             }
         }
         let spell = |object| {
@@ -198,7 +210,7 @@ impl TableEvents {
                     .iter()
                     .filter(|(_, from)| *from == Zone::Battlefield)
                     .count() as u32;
-                self.pending.push(Beat::Left(*player, members, permanents));
+                push(Beat::Left(*player, members, permanents));
             }
         }
         for (facts, occurrence) in occurrences.iter().zip(actuals) {
@@ -208,14 +220,14 @@ impl TableEvents {
             let phased_out: Vec<_> = facts.actual.phased.iter().map(|&(id, _)| id).collect();
             for (ids, out) in [(Some(&phased_out), true), (phased_in, false)] {
                 if let Some(ids) = ids.filter(|ids| !ids.is_empty()) {
-                    self.pending.push(Beat::Phased(ids.clone(), out));
+                    push(Beat::Phased(ids.clone(), out));
                 }
             }
             // CR 120.4b-c: damage is dealt before it is processed into its
             // results (counters, life loss, lifelink) in the same occurrence.
             for actual in occurrence {
                 if let Some(Facet::Damage { hit, kind, .. }) = actual.facet(FacetKind::Damage) {
-                    self.pending.push(Beat::Damage(hit.clone(), *kind));
+                    push(Beat::Damage(hit.clone(), *kind));
                 }
             }
             for actual in occurrence {
@@ -224,7 +236,7 @@ impl TableEvents {
                     status: DrawStatus::Completed,
                 }) = actual.facet(FacetKind::Draw)
                 {
-                    self.pending.push(Beat::Draw(*player));
+                    push(Beat::Draw(*player));
                     continue;
                 }
                 for facet in &actual.facets {
@@ -317,7 +329,7 @@ impl TableEvents {
                         }
                         _ => continue,
                     };
-                    self.pending.push(beat);
+                    push(beat);
                 }
             }
         }
@@ -336,7 +348,7 @@ impl TableEvents {
                 EventGroup::Simultaneous { .. } => true,
             }
         }
-        let private = |beat: &Beat| match beat {
+        let private = |queued: &Queued| match &queued.beat {
             Beat::Move(_, Zone::Library { .. }, ..) => true,
             Beat::Move(Zone::Hand { .. } | Zone::Library { .. }, ..)
             | Beat::Move(_, Zone::Hand { .. }, ..) => has_simultaneous(group),
@@ -344,19 +356,20 @@ impl TableEvents {
         };
         if self.pending.len() > start + 1 && self.pending[start..].iter().any(private) {
             let group = self.pending.split_off(start);
-            self.pending.push(Beat::PrivateOrder(group));
+            self.push(Beat::PrivateOrder(group));
         }
     }
 
     pub(in crate::engine) fn project(&mut self, before: &RulesTxn, after: &RulesTxn) {
-        for beat in self.pending.drain(..) {
-            for (seat, events) in self.published.iter_mut().enumerate() {
+        let mut marked = [const { None }; 4];
+        for queued in self.pending.drain(..) {
+            for (seat, (events, marked)) in self.published.iter_mut().zip(&mut marked).enumerate() {
                 let viewer = PlayerId(seat as u8);
-                if let Beat::PrivateOrder(group) = &beat {
+                if let Beat::PrivateOrder(group) = &queued.beat {
                     // CR 402.3. Use each viewer's already allocated handles, including
                     // ties and face-down arrivals. Never echo library or search order.
                     let mut rows: Vec<_> = group.iter().collect();
-                    rows.sort_by_key(|row| match row {
+                    rows.sort_by_key(|row| match &row.beat {
                         Beat::Move(_, Zone::Library { .. }, id, ..) => {
                             before.object_handle_id(viewer, *id).ok()
                         }
@@ -371,26 +384,97 @@ impl TableEvents {
                         _ => None,
                     });
                     // CR 701.17a: keyword actions go last, after every move. The sort is stable.
-                    rows.sort_by_key(|row| matches!(row, Beat::KeywordAction(..)));
-                    events.extend(
-                        rows.into_iter()
-                            .filter_map(|row| row.visible(before, after, viewer)),
-                    );
-                } else if let Some(event) = beat.visible(before, after, viewer) {
-                    if let Event::Drawn { player, .. } = &event
-                        && let Some(Event::Drawn {
-                            player: last,
-                            count,
-                        }) = events.last_mut()
-                        && player == last
-                    {
-                        count.add(&Quantity::from(1));
-                    } else {
-                        events.push(event);
+                    rows.sort_by_key(|row| matches!(row.beat, Beat::KeywordAction(..)));
+                    for row in rows {
+                        row.publish(before, after, viewer, events, marked);
                     }
+                } else {
+                    queued.publish(before, after, viewer, events, marked);
                 }
             }
         }
+    }
+}
+
+impl Queued {
+    /// Append what `seat` sees of this beat. `marked` is the seat's last marker
+    /// in this projection. The marker follows `visible`, so a seat that sees
+    /// nothing is never told that something hidden happened.
+    fn publish(
+        &self,
+        before: &RulesTxn,
+        after: &RulesTxn,
+        seat: PlayerId,
+        events: &mut Vec<Event>,
+        marked: &mut Option<VisibleBatchCause>,
+    ) {
+        let Some(event) = self.beat.visible(before, after, seat) else {
+            return;
+        };
+        if let Some(cause) = &self.cause
+            && !matches!(event, Event::Departed { .. })
+        {
+            let cause = visible_cause(cause, |id| {
+                let old = before.stack_handle_for(seat, id);
+                old.or_else(|_| after.stack_handle_for(seat, id)).ok()
+            });
+            if marked.as_ref() != Some(&cause) {
+                *marked = Some(cause.clone());
+                events.push(Event::Batch { cause });
+            }
+        }
+        if let Event::Drawn { player, .. } = &event
+            && let Some(Event::Drawn {
+                player: last,
+                count,
+            }) = events.last_mut()
+            && player == last
+        {
+            count.add(&Quantity::from(1));
+        } else {
+            events.push(event);
+        }
+    }
+}
+
+/// The published cause of a batch. `stack` finds the seat's handle for a stack
+/// object; a cause without one is `Other`, never a missing or wrong link.
+fn visible_cause(
+    cause: &BatchCause,
+    stack: impl Fn(StackId) -> Option<StackHandle>,
+) -> VisibleBatchCause {
+    use VisibleBatchCause as Cause;
+    match *cause {
+        BatchCause::Instruction { stack_id, .. }
+        | BatchCause::InstructionDraw { stack_id, .. }
+        | BatchCause::SpellCompletion { stack_id, .. } => {
+            stack(stack_id).map_or(Cause::Other, |stack| Cause::Resolution { stack })
+        }
+        BatchCause::Payment { stack_id, .. } | BatchCause::AbilityActivation { stack_id, .. } => {
+            stack(stack_id).map_or(Cause::Other, |stack| Cause::Cost { stack })
+        }
+        BatchCause::Combat => Cause::Combat,
+        BatchCause::StateBased | BatchCause::DeathtouchCheck | BatchCause::CommanderReturn => {
+            Cause::StateBased
+        }
+        BatchCause::UntapStep
+        | BatchCause::DrawStep { .. }
+        | BatchCause::PrecombatMainLore
+        | BatchCause::Cleanup
+        | BatchCause::TurnProgression => Cause::Turn,
+        BatchCause::Setup
+        | BatchCause::LinkedReturn
+        | BatchCause::LandPlay { .. }
+        | BatchCause::ManaActivation { .. }
+        | BatchCause::TriggeredMana { .. }
+        | BatchCause::Casting { .. }
+        | BatchCause::CastReversal { .. }
+        | BatchCause::Departure { .. }
+        | BatchCause::SpecialAction { .. }
+        | BatchCause::ControlReconciliation
+        | BatchCause::PreventionFollowUp { .. }
+        | BatchCause::RevealAsDrawn { .. }
+        | BatchCause::Fixture => Cause::Other,
     }
 }
 

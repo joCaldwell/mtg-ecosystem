@@ -1993,6 +1993,30 @@ mod worker {
 
     use mtg_server::worker::*;
 
+    #[test]
+    fn cause_markers_do_not_count_toward_the_table_event_limit() {
+        use mtg_core::{VisibleBatchCause, VisibleTableEvent::*};
+        let events = |n| {
+            let drawn = Drawn {
+                player: PlayerId(0),
+                count: 1.into(),
+            };
+            let cause = VisibleBatchCause::Turn;
+            std::array::from_fn(|_| {
+                [
+                    Batch {
+                        cause: cause.clone(),
+                    },
+                    drawn.clone(),
+                ]
+                .repeat(n)
+            })
+        };
+        let full = buffer_table_events(events(1000), events(24)).unwrap();
+        assert_eq!(full[0].len(), 2048);
+        assert!(buffer_table_events(full, events(1)).is_none());
+    }
+
     use std::{
         fs::OpenOptions,
         io::Write,
