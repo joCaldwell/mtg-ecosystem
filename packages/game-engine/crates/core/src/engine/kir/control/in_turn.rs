@@ -89,20 +89,23 @@ pub(super) fn advance(
     mut remaining: Vec<ObjectId>,
     done: u32,
 ) -> Result<(), String> {
-    let chosen = txn.rules_mut().pending.take();
-    let member = match offer(txn, &remaining)? {
-        None => return txn.return_kernel(task.resume),
-        Some((_, own)) if own.len() == 1 => own[0],
-        Some((_, own)) => {
-            let Some(chosen) = chosen else {
-                task.stage = Stage::Order { remaining, done };
-                txn.install_kernel(task);
-                return Ok(());
-            };
-            match chosen.objects()?[..] {
-                [member] if own.contains(&member) => member,
-                _ => return Err("invalid order choice".into()),
-            }
+    let answer = txn.rules_mut().pending.take();
+    let Some((player, own)) = offer(txn, &remaining)? else {
+        return txn.return_kernel(task.resume);
+    };
+    // CR 800.4a: an answer counts only from the player choosing now; if a
+    // departure changed who that is, they are asked instead.
+    let chosen = match answer.filter(|answer| answer.decision.player == player) {
+        Some(answer) => answer.objects()?.into_iter().find(|id| own.contains(id)),
+        None => None,
+    };
+    let member = match (own.as_slice(), chosen) {
+        (&[only], _) => only,
+        (_, Some(chosen)) => chosen,
+        _ => {
+            task.stage = Stage::Order { remaining, done };
+            txn.install_kernel(task);
+            return Ok(());
         }
     };
     let Node::ForEach { var, .. } = txn.node_at(&task)?.0 else {
