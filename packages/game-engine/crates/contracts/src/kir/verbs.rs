@@ -7,6 +7,7 @@ use crate::{ManaProduction, ManaUnitRule};
 // ---------------------------------------------------------------------------
 
 /// Who or what damage is dealt to (CR 120.1-120.3).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DamageTo {
@@ -35,6 +36,7 @@ pub struct DamageHit {
 
 /// CR 122.6: one counter clause, `amount` counters of `counter` on each
 /// object `on` names.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CounterPart {
@@ -55,6 +57,7 @@ pub struct EntryCounter {
 /// live class of creatures. It does not grant or remove an ability. A
 /// class is every creature its filter takes at each declaration, "you"
 /// being the player who controlled the spell or ability (CR 109.5).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CombatProhibitionScope<T> {
@@ -198,6 +201,7 @@ pub enum LibraryPartitionDestination {
     Graveyard,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Destination {
@@ -271,6 +275,7 @@ pub enum Destination {
 /// CR 506.3, 508.4a-b: an entrant that can't attack it (not a creature,
 /// not the attacking player's, outside combat, or a defender gone) enters
 /// but never attacks.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackEntry {
@@ -300,6 +305,7 @@ impl Destination {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -475,6 +481,7 @@ impl TokenPart {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "token", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenSpec {
@@ -529,6 +536,7 @@ pub enum Layer {
 }
 
 /// A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "kind",
@@ -546,6 +554,7 @@ pub enum GrantedAbility {
     Triggered(crate::TriggeredAbility),
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
@@ -633,6 +642,7 @@ pub struct EmblemText {
 
 /// CR 707.9: what a copy effect changes in the values it copies; the
 /// exception is part of the copiable values (CR 707.9a).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "exception", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CopyException {
@@ -728,6 +738,7 @@ pub enum Supertype {
 }
 
 /// CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColorsValue {
@@ -1243,6 +1254,7 @@ impl Verb {
 /// must find `maximum`, or as many as the library holds (CR 701.23d). With a
 /// stated quality they may find any number up to `maximum` (CR 701.23b). The
 /// found cards move together to `to`; `reveal` shows them first (CR 701.23e).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchSpec {
@@ -1302,6 +1314,7 @@ impl SelectionZone {
 /// CR 118.9, 601.2b, 601.2f: what a resolution cast pays in place of its
 /// mana cost. Any alternative excludes every other alternative cost
 /// (CR 118.9a); additional costs and increases still apply (CR 118.9d).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "cost", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayCost {
@@ -1376,6 +1389,7 @@ impl DelayedEvent {
 }
 
 /// A replacement effect installed by a resolving instruction.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplacementRule {
@@ -1407,6 +1421,7 @@ pub enum MoveCause {
 
 /// CR 611.2c, 400.7: the class is read at each move. A damage result
 /// limits membership to the incarnations hit by the indicated step.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MoveSubject<T, C = Vec<T>> {
@@ -1477,6 +1492,7 @@ impl ReplacementRule {
 /// players are read once, as the rule is installed (CR 608.2h); the compiler
 /// admits only player sets no game event can grow, since a rules-changing
 /// effect is not locked to its first players (CR 611.2c).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InstallableRule {
@@ -1523,6 +1539,7 @@ impl InstallableRule {
 
 /// One game action. A verb acts on every member of its operands as one
 /// simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Verb {

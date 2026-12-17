@@ -7,6 +7,7 @@ use crate::engine::*;
 #[serde(transparent)]
 pub struct FrameLink(pub usize);
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Casting {
@@ -64,6 +65,7 @@ pub struct Resolving {
     pub target_facts: Vec<Option<TargetFacts>>,
     pub outcomes: Vec<InstructionOutcome>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Frame {

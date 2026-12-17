@@ -16810,6 +16810,17 @@
         "additionalProperties": false,
         "description": "CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or\nability creates. `to` names an announced recipient or a player set.\n`by` names the damage\nsource; absent parts match every recipient or source. `Next` is the\nCR 615.7 shield for exactly one recipient.",
         "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Node"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 615.5: what this prevention does after it prevents damage."
+          },
           "by": {
             "anyOf": [
               {
@@ -18418,6 +18429,17 @@
             "additionalProperties": false,
             "description": "CR 615.1, 615.10: a static prevention effect applied to each matching\ndamage event once, under the affected recipient's choice (CR 616.1).",
             "properties": {
+              "after": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Node"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 615.5: what this prevention does after it prevents damage."
+              },
               "event": {
                 "$ref": "#/definitions/DamageEvent"
               },
@@ -39716,6 +39738,17 @@
         "additionalProperties": false,
         "description": "CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or\nability creates. `to` names an announced recipient or a player set.\n`by` names the damage\nsource; absent parts match every recipient or source. `Next` is the\nCR 615.7 shield for exactly one recipient.",
         "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Node"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 615.5: what this prevention does after it prevents damage."
+          },
           "by": {
             "anyOf": [
               {
@@ -41692,6 +41725,17 @@
             "additionalProperties": false,
             "description": "CR 615.1, 615.10: a static prevention effect applied to each matching\ndamage event once, under the affected recipient's choice (CR 616.1).",
             "properties": {
+              "after": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Node"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 615.5: what this prevention does after it prevents damage."
+              },
               "event": {
                 "$ref": "#/definitions/DamageEvent"
               },
@@ -61596,6 +61640,17 @@
         "additionalProperties": false,
         "description": "CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or\nability creates. `to` names an announced recipient or a player set.\n`by` names the damage\nsource; absent parts match every recipient or source. `Next` is the\nCR 615.7 shield for exactly one recipient.",
         "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Node"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 615.5: what this prevention does after it prevents damage."
+          },
           "by": {
             "anyOf": [
               {
@@ -63538,6 +63593,17 @@
             "additionalProperties": false,
             "description": "CR 615.1, 615.10: a static prevention effect applied to each matching\ndamage event once, under the affected recipient's choice (CR 616.1).",
             "properties": {
+              "after": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Node"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "CR 615.5: what this prevention does after it prevents damage."
+              },
               "event": {
                 "$ref": "#/definitions/DamageEvent"
               },

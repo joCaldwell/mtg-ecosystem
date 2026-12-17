@@ -6,7 +6,8 @@
 use super::*;
 
 mod access;
-pub(in crate::engine) use access::{ability_program, spell_program};
+pub use access::CardIndex;
+pub(in crate::engine) use access::{CARD_INDEX_LIMIT, ability_program, spell_program};
 mod error;
 mod model;
 mod objects;
@@ -48,12 +49,23 @@ macro_rules! state_layout {
                     $( $(#[$ka])* $k: $kt, )*
                     $( $(#[$aa])* $a: $at, )*
                 }
-                let Flat { $( $r, )* $( $k, )* $( $a, )* } = Flat::deserialize(decoder)?;
-                Ok(Self {
-                    rules: RulesState::new(RulesTables { $( $r, )* }),
-                    knowledge: KnowledgeState { $( $k, )* },
-                    audit: AuditState { $( $a, )* },
-                })
+                #[inline(never)]
+                fn from_value(
+                    value: mtg_contracts::strict_value::JsonValue,
+                ) -> Result<State, mtg_contracts::strict_value::JsonError> {
+                    let Flat { $( $r, )* $( $k, )* $( $a, )* } =
+                        Flat::deserialize(mtg_contracts::strict_value::VerifiedValue(value))?;
+                    Ok(State {
+                        rules: RulesState::new(RulesTables { $( $r, )* }),
+                        knowledge: KnowledgeState { $( $k, )* },
+                        audit: AuditState { $( $a, )* },
+                    })
+                }
+                let value = <mtg_contracts::strict_value::StrictValue as Deserialize>::deserialize(
+                    decoder,
+                )?
+                .0;
+                from_value(value).map_err(serde::de::Error::custom)
             }
         }
     };
@@ -65,25 +77,85 @@ macro_rules! state_layout {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct RulesState {
-    tables: RulesTables,
+    tables: Shared<RulesTables>,
     /// Derived accelerator, never state: the layer-4 result of these exact
     /// tables. Every write path below clears it.
     #[serde(skip)]
     layers: LayerCache,
+    /// Cached canonical JSON for `tables.cards` keyed by the exact `Arc` allocation
+    /// (verified via `Arc::ptr_eq`, so it survives ordinary mutations while never
+    /// serving stale bytes if `cards` is replaced).
+    #[serde(skip)]
+    cards_canonical: CardsCanonicalCache,
+}
+#[derive(Clone, Default)]
+struct CardsCanonicalCache(Arc<std::sync::OnceLock<CardsCanonical>>);
+impl PartialEq for CardsCanonicalCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for CardsCanonicalCache {}
+impl std::fmt::Debug for CardsCanonicalCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CardsCanonicalCache")
+    }
+}
+#[derive(Clone)]
+struct CardsCanonical {
+    cards: Arc<BTreeMap<CardId, Card>>,
+    bytes: Box<[u8]>,
 }
 impl RulesState {
     pub fn new(tables: RulesTables) -> Self {
         Self {
-            tables,
+            tables: Shared::new(tables),
             layers: LayerCache::default(),
+            cards_canonical: CardsCanonicalCache::default(),
         }
+    }
+    pub(in crate::engine) fn write_cards_canonical(
+        &self,
+        writer: &mut dyn std::io::Write,
+    ) -> Result<(), String> {
+        if let Some(cached) = self.cards_canonical.0.get()
+            && Arc::ptr_eq(&cached.cards, &self.tables.cards)
+        {
+            return writer.write_all(&cached.bytes).map_err(|e| e.to_string());
+        }
+        let encoded = canonical(self.tables.cards.as_ref())?
+            .into_bytes()
+            .into_boxed_slice();
+        let _ = self.cards_canonical.0.set(CardsCanonical {
+            cards: self.tables.cards.clone(),
+            bytes: encoded.clone(),
+        });
+        writer.write_all(&encoded).map_err(|e| e.to_string())
+    }
+    pub(in crate::engine) fn clear_streamed_for_skeleton(&mut self) {
+        self.tables.cards = Arc::new(BTreeMap::new());
+        self.tables.objects.clear();
     }
     fn tables_mut(&mut self) -> &mut RulesTables {
         self.layers = LayerCache::default();
         &mut self.tables
     }
+    fn tables_mut_preserving_layers(&mut self) -> &mut RulesTables {
+        &mut self.tables
+    }
     pub(in crate::engine) fn static_source_cache(&self) -> &std::sync::OnceLock<Arc<[CardId]>> {
         &self.layers.static_sources
+    }
+    pub(in crate::engine) fn static_summary_cache(&self) -> &std::sync::OnceLock<StaticSummary> {
+        &self.layers.static_summary
+    }
+    pub(in crate::engine) fn min_token_id(&self) -> u32 {
+        *self.layers.min_token_id.get_or_init(|| {
+            self.tables
+                .tokens
+                .first_key_value()
+                .map_or(u32::MAX, |(k, _)| k.0)
+        })
     }
     pub(in crate::engine) fn layer_cache(
         &self,
@@ -95,33 +167,69 @@ impl RulesState {
     pub(in crate::engine) fn copy_effects(
         &self,
     ) -> &std::collections::BTreeMap<ObjectId, crate::engine::CopiedValues> {
-        self.layers.copies.get_or_init(|| {
-            let mut latest = std::collections::BTreeMap::new();
-            for effect in &self.tables.effects {
-                if let crate::engine::ResolvedEffectKind::Copy { target, values } = &effect.kind {
-                    latest
-                        .entry(*target)
-                        .and_modify(|(at, kept)| {
-                            if effect.timestamp >= *at {
-                                (*at, *kept) = (effect.timestamp, values);
-                            }
-                        })
-                        .or_insert((effect.timestamp, values));
+        self.layers
+            .copies
+            .get_or_init(|| {
+                let mut latest = std::collections::BTreeMap::new();
+                for effect in &self.tables.effects {
+                    if let crate::engine::ResolvedEffectKind::Copy { target, values } = &effect.kind
+                    {
+                        latest
+                            .entry(*target)
+                            .and_modify(|(at, kept)| {
+                                if effect.timestamp >= *at {
+                                    (*at, *kept) = (effect.timestamp, values);
+                                }
+                            })
+                            .or_insert((effect.timestamp, values));
+                    }
                 }
-            }
-            latest
-                .into_iter()
-                .map(|(target, (_, values))| (target, values.clone()))
-                .collect()
-        })
+                Arc::new(
+                    latest
+                        .into_iter()
+                        .map(|(target, (_, values))| (target, values.clone()))
+                        .collect(),
+                )
+            })
+            .as_ref()
     }
+}
+/// Bitmask summary of active static abilities in this exact `RulesState`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::engine) struct StaticSummary {
+    pub land_type_setters: bool,
+    pub ability_removers: bool,
+    pub remove_keywords: bool,
+    pub layer_type: bool,
+    pub layer_color: bool,
+    pub layer_ability: bool,
+    pub grant_ability: bool,
+    pub layer_pt_set: bool,
+    pub layer_pt_mod: bool,
+    pub layer_control: bool,
+    pub zoned_continuous: bool,
+    pub combat_rules: bool,
+    pub activation_prohibitions: bool,
+    pub player_restrictions: bool,
+    pub player_keywords: bool,
+    pub spell_ability: bool,
+    pub additional_land_plays: bool,
+    pub activation_costs: bool,
+    pub play_permissions: bool,
+    pub reads_pt: bool,
+    pub combat_dependent_core_statics: bool,
+    pub board_dependent_core_statics: bool,
+    pub unresolved: bool,
 }
 /// Equal for every pair, so the cache never distinguishes two states.
 #[derive(Clone, Default)]
 pub struct LayerCache {
     static_sources: std::sync::OnceLock<Arc<[CardId]>>,
+    static_summary: std::sync::OnceLock<StaticSummary>,
+    min_token_id: std::sync::OnceLock<u32>,
     types: std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>,
-    copies: std::sync::OnceLock<std::collections::BTreeMap<ObjectId, crate::engine::CopiedValues>>,
+    copies:
+        std::sync::OnceLock<Arc<std::collections::BTreeMap<ObjectId, crate::engine::CopiedValues>>>,
 }
 impl PartialEq for LayerCache {
     fn eq(&self, _: &Self) -> bool {
@@ -150,14 +258,36 @@ impl std::ops::DerefMut for RulesState {
 impl RulesTxn {
     /// Exclusive access to the rules tables: the single write path.
     #[inline]
-    pub(in crate::engine) fn rules_mut(&mut self) -> &mut RulesTables {
+    pub fn rules_mut(&mut self) -> &mut RulesTables {
         rules_mut(self)
+    }
+
+    /// Exclusive access for pure control-flow metadata (`rule_steps`,
+    /// `revision`, `retained_auxiliary_charge`, `next_event_sequence`,
+    /// `pending`, `pending_concessions`, `priority`, `passes`) that no layer,
+    /// static source, copy effect, or token-id cache depends on.
+    #[inline]
+    pub(in crate::engine) fn rules_mut_preserving_layers(&mut self) -> &mut RulesTables {
+        rules_mut_preserving_layers(self)
+    }
+}
+
+fn clear_priority_cache(cache: &mut Arc<std::sync::OnceLock<Decision<Rules>>>) {
+    if let Some(lock) = Arc::get_mut(cache) {
+        lock.take();
+    } else {
+        *cache = Arc::default();
     }
 }
 
 fn rules_mut(txn: &mut RulesTxn) -> &mut RulesTables {
-    txn.priority_cache.take();
+    clear_priority_cache(&mut txn.priority_cache);
     txn.state.rules.tables_mut()
+}
+
+fn rules_mut_preserving_layers(txn: &mut RulesTxn) -> &mut RulesTables {
+    clear_priority_cache(&mut txn.priority_cache);
+    txn.state.rules.tables_mut_preserving_layers()
 }
 
 // Private ownership only: staged forks share tables that change only when a
@@ -187,13 +317,13 @@ mod shared_map {
 state_layout! {
     rules {
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        mana_ability_uses: BTreeSet<mana_permanents::ManaAbilityUse>,
+        mana_ability_uses: Shared<BTreeSet<mana_permanents::ManaAbilityUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        activation_uses: BTreeSet<stack_costs::ActivationUse>,
+        activation_uses: Shared<BTreeSet<stack_costs::ActivationUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        trigger_uses: BTreeSet<triggers::TriggerUse>,
+        trigger_uses: Shared<BTreeSet<triggers::TriggerUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        action_uses: BTreeSet<triggers::ActionUse>,
+        action_uses: Shared<BTreeSet<triggers::ActionUse>>,
         #[serde(default, skip_serializing_if = "shared_map::is_empty", with = "shared_map")]
         tokens: Arc<BTreeMap<CardId, tokens::TokenIdentity>>,
         /// CR 114: the emblems in the command zone, in creation order.
@@ -277,7 +407,7 @@ state_layout! {
         losing_players: Vec<PlayerId>,
         revision: u64,
         rule_steps: u64,
-        players: Vec<Player>,
+        players: Shared<Vec<Player>>,
         #[serde(with = "shared_map")]
         cards: Arc<BTreeMap<CardId, Card>>,
         objects: ObjectTable,
@@ -286,10 +416,10 @@ state_layout! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         monarch: Option<PlayerId>,
         turn: TurnState,
-        original_seating: Vec<PlayerId>,
+        original_seating: Shared<Vec<PlayerId>>,
         play_permission_uses: [Vec<casting::PlayPermissionUse>; 4],
-        history: history_query::HistoryLedger,
-        commanders: CommanderLedger,
+        history: Shared<history_query::HistoryLedger>,
+        commanders: Shared<CommanderLedger>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         commander_returns: BTreeSet<ObjectId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -318,7 +448,7 @@ state_layout! {
         visibility: Vec<Shared<visibility::Knowledge>>,
     }
     audit {
-        external_inputs: History<ExternalInput>,
-        journal: History<AcceptedInput>,
+        external_inputs: Shared<History<ExternalInput>>,
+        journal: Shared<History<AcceptedInput>>,
     }
 }

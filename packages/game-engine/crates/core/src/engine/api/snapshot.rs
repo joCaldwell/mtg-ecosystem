@@ -45,9 +45,7 @@ fn snapshot_ref<'a>(txn: &'a RulesTxn, state_sha256: &'a str) -> SnapshotRef<'a>
     }
 }
 fn snapshot_with_digest(txn: &RulesTxn) -> Result<(String, String), String> {
-    let state_sha256 = txn.state_digest()?;
-    let json = snapshot_codec::encode(&txn.snapshot_ref(&state_sha256))?;
-    Ok((json, state_sha256))
+    snapshot_codec::encode_with_digest(&txn.snapshot_ref(""))
 }
 fn write_snapshot<W: std::io::Write>(
     txn: &RulesTxn,
@@ -92,14 +90,14 @@ impl Game {
         let game = RulesTxn {
             sampled_history_origin: None,
             opening_library_sizes: prepared.config.initial_library_sizes(),
-            definition_index: RulesTxn::definition_index(&prepared.catalog, &s.state.rules.cards),
+            card_index: RulesTxn::card_index(&prepared.catalog, &s.state.rules.cards),
             prepared: Arc::new(prepared),
             state: s.state,
             trace: s.trace,
             cast_reversals: 0,
             stream_buffer: Vec::new(),
-            executor: Arc::new(()),
-            state_token: Arc::new(()),
+            executor: crate::engine::next_identity_token(),
+            state_token: crate::engine::next_identity_token(),
             priority_cache: Default::default(),
             in_rule_step: false,
             published: None,

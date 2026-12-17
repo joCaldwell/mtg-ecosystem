@@ -12,12 +12,13 @@ CRATES = 'packages/game-engine/crates'
 # dev-dependencies: compiler-backed witnesses live in the dev-only mtg-witness
 # crate, so mtg-core test builds never compile or wait on mtg-compiler.
 ALLOWED = {
-    'mtg-contracts': {'serde', 'serde_json', 'schemars', 'num-bigint', 'num-traits', 'sha2'},
+    'mtg-de': set(),
+    'mtg-contracts': {'mtg-de', 'serde', 'serde_json', 'schemars', 'num-bigint', 'num-traits', 'sha2'},
     'mtg-oracle-ast': {'serde', 'serde_json'},
     'mtg-compiler': {'mtg-contracts', 'mtg-oracle-ast', 'serde', 'serde_json', 'sha2', 'regex', 'rustix', 'serde_path_to_error'},
-    'mtg-view': {'mtg-contracts', 'serde', 'schemars'},
+    'mtg-view': {'mtg-contracts', 'mtg-de', 'serde', 'schemars'},
     'mtg-observe': {'mtg-view', 'mtg-contracts', 'serde_json', 'sha2'},
-    'mtg-core': {'mtg-view', 'mtg-contracts', 'serde', 'serde_json', 'schemars', 'rand_chacha', 'rand_core'},
+    'mtg-core': {'mtg-view', 'mtg-contracts', 'mtg-de', 'serde', 'serde_json', 'schemars', 'rand_chacha', 'rand_core'},
 }
 # Test-only additions per layer: the published Catalog schema is checked with
 # the host's already-pinned validator, never linked into a runtime layer.

@@ -1,7 +1,37 @@
-//! CR 611.2a,c, 508.1c, 509.1b: temporary combat restrictions.
+//! CR 611.2a,c, 508.1c, 509.1b: temporary combat restrictions and attacking entrants (CR 508.4).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{CombatProhibitionScope, CombatRequirement};
+
+/// CR 508.4, 608.2c: "that player" is the current player-group member
+/// or the attacked player. A printed alternative restricts the controller's
+/// choice to that same player and their planeswalkers.
+pub(super) fn entry_defender(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    or_planeswalker: bool,
+) -> Option<kir::AttackEntry> {
+    if !matches!(who, ast::PlayerRef::ThatPlayer(_)) {
+        return None;
+    }
+    let PlayerExpr::Is {
+        who:
+            player @ (Ref::BoundVar { .. }
+            | Ref::EventPlayer {
+                role: kir::EventPlayerRole::DefendingPlayer,
+            }),
+    } = pilot_player(cx, who).ok()?
+    else {
+        return None;
+    };
+    Some(if or_planeswalker {
+        kir::AttackEntry::Chosen {
+            player: Some(player),
+        }
+    } else {
+        kir::AttackEntry::Player { player }
+    })
+}
 
 pub(super) fn lower(
     cx: &mut StepCx<'_>,

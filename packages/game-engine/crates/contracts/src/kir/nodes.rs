@@ -7,6 +7,7 @@ use crate::{CardKind, ColorHybridSymbol, CostTerm, HybridPayment, ManaCost, Spel
 // ---------------------------------------------------------------------------
 
 /// Conditions evaluated against the current invocation and its results.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "cond", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cond {
@@ -115,6 +116,7 @@ pub enum StepDecision {
     Unable,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "over", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Domain {
@@ -181,6 +183,7 @@ impl ResolutionCost {
 }
 
 /// Who settles a resolving [`Node::Choose`].
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceBy {
@@ -229,6 +232,7 @@ impl ChoiceBy {
 }
 
 /// CR 608.2d: what a resolving [`Node::Choose`] chooses from.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceDomain {
@@ -278,6 +282,7 @@ pub enum ChoiceDomain {
 }
 
 /// The kinds of value a resolution choice names.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ValueDomain {
@@ -418,6 +423,7 @@ impl CardTypeName {
 
 /// A value a player chose (CR 608.2d, 614.12): what an object must have
 /// to be "of the chosen type", or the colors an effect sets.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChosenValue {
@@ -511,6 +517,7 @@ pub struct RevealUntil {
 }
 
 /// CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InspectSource {
@@ -543,6 +550,7 @@ pub enum InspectVisibility {
 }
 
 /// Control over verbs. A node is performed in written order (CR 608.2c).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Node {
@@ -669,6 +677,7 @@ pub enum Node {
     },
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "performed", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReflexiveWhen {

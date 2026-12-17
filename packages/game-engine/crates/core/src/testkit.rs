@@ -3,6 +3,18 @@
 //! production crates never do (`scripts/engine-structure-check.py`). It exposes
 //! the engine namespace that in-source tests previously saw through
 //! `use super::*`, so scenario and witness binaries build outside `--lib`.
+pub use crate::engine::costs::total_cost;
+pub use crate::engine::events::{FactKey, independent_footprints};
+pub use crate::engine::history_query::HistoryContext;
+pub use crate::engine::layers::types::{apply_type_change, change_takes_effect};
+pub use crate::engine::match_admission::BANNED_LISTS;
+pub use crate::engine::publish::handles::{HYPOTHESIS, HandleId};
+pub use crate::engine::search::projection::CopyOrigins;
+pub use crate::engine::spell_copy::{
+    AnnouncedTarget, freeze_spell_announcement, freeze_target_tuple, valid_target_tuple,
+};
+pub use crate::engine::state_digest::write_state;
+pub use crate::engine::triggers::collect::BlockingChanges;
 pub use crate::engine::triggers::{AttackDestination, DeclaredAttacker};
 pub use crate::engine::*;
 
@@ -115,6 +127,20 @@ pub fn unadmitted_definition(
 
 use serde::Serialize;
 use std::collections::BTreeMap;
+
+pub fn restored_object(before: &ObjectBefore) -> Object {
+    before.restored_object()
+}
+
+pub fn with_fixture_entry_allowed<R>(f: impl FnOnce() -> R) -> R {
+    crate::engine::battlefield_entry::with_fixture_entry_allowed(f)
+}
+
+pub fn projection_timestamps(
+    projection: &SampledWorldProjection,
+) -> crate::projection::ProjectionTimestamps {
+    projection.projection_timestamps()
+}
 
 /// Crate-private generic `History` methods that white-box test binaries call.
 pub trait HistoryTestkit<T> {
@@ -764,7 +790,7 @@ impl GameTestkit for Game {
         self.state.rules.frame = resume;
         self.trace = staged.trace.clone();
         self.stream_buffer.append(&mut staged.stream_buffer);
-        self.state_token = staged.state_token.clone();
+        self.state_token = staged.state_token;
         Ok(result)
     }
     fn complete_test_mana(&mut self) {

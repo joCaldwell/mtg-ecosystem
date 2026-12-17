@@ -1,5 +1,5 @@
 import { SYMBOL_BASE } from './symbol-base.ts';
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { amountIsZero, MANA_NAMES, PLAY_MANA, spokenMana, type PlayAmount, type PlayManaColor, type PlayManaPool } from './play-model.ts';
 import styles from './PlayMana.module.css';
 
@@ -64,6 +64,15 @@ export function PlayManaText({ text }: { text: string }) {
     {parts.map((part, i) => /^(?:\{[^{}]+\})+$/.test(part)
       ? <span key={i} className={styles.run}>{part.match(/\{[^{}]+\}/g)!.map((symbol, j) => <PlayManaSymbol key={j} symbol={symbol} />)}</span>
       : <span key={i} aria-hidden="true">{part}</span>)}
+  </span>;
+}
+
+/** A colour indicator (CR 204.1): a disc per colour, as printed beside the
+ * type line. `hidden` when a text face beside it already says so. */
+export function PlayColorIndicator({ colors, className, hidden = false }: { colors: readonly PlayManaColor[]; className?: string | undefined; hidden?: boolean }) {
+  return <span className={`${styles.indicator} ${className ?? ''}`} style={{ '--game-colors': colors.length } as CSSProperties}
+    {...hidden ? { 'aria-hidden': true } : { role: 'img', 'aria-label': `Color indicator: ${colors.map((c) => MANA_NAMES[c]).join(', ')}` }}>
+    {colors.map((c) => <i key={c} data-color={c} />)}
   </span>;
 }
 

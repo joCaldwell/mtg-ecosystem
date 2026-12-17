@@ -38,7 +38,7 @@ export interface LogEntry {
   readonly hidden?: number;
   readonly mulligan?: true;
   readonly kept?: number;
-  /** A card list of objects new to the line ("Milled A ×2"): repeats add up (PlayLogLine). */
+  /** A card list of objects new to the line ("Discarded A ×2"): repeats add up (PlayLogLine). */
   readonly adds?: true;
   /** Object handles pointing at the line lights. */
   readonly lights?: readonly string[];
@@ -115,7 +115,7 @@ class Lines {
     this.drafts.push(draft);
     return draft;
   }
-  /** "Milled A", then "Milled 3: A, B, C" as more arrive in the same view;
+  /** "Discarded A", then "Discarded 3: A, B, C" as more arrive in the same view;
    * with `subject`, "A was exiled", then "A, B were exiled". */
   group(player: number, verb: string, object: VisibleObject, { after = [] as readonly LogPart[], drawn = false, subject = false, turn = this.earlier } = {}): void {
     const at = this.at, resolution = at === undefined ? -1 : this.#departures.filter((i) => i < at).length;
@@ -541,7 +541,9 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         // view does not say which, so the line names only the move.
         else if (source === 'stack') lines.add(spellEntry(before, from!.handle)?.controller ?? to.owner, [{ object: to }, ' left the stack for the graveyard']);
         else if (source === 'hand') lines.group(to.owner, 'Discarded', to);
-        else if (source === 'library') lines.group(to.owner, 'Milled', to);
+        // Core marks no mill (CR 701.17) apart from any other move from the
+        // library (a pile, CR 700.3), so the line names only the move.
+        else if (source === 'library') lines.group(to.owner, 'Put', to, { after: [' into the graveyard from the library'] });
         else lines.add(to.owner, [{ object: to }, ` went to the graveyard${words}`, ...why]);
         break;
       case 'exile':

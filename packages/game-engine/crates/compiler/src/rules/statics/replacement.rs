@@ -291,6 +291,7 @@ fn replacing_recipe(token: &ast::TokenSpec) -> Result<mtg_contracts::TokenRecipe
             if spec.tapped.is_none()
                 && spec.attacking.is_none()
                 && spec.attacking_defender.is_none()
+                && spec.or_planeswalker_they_control.is_none()
                 && spec.blocking.is_none() =>
         {
             crate::operands::lower_token_recipe(spec, &mut |_| Err(gap("token:stat")))
@@ -299,6 +300,7 @@ fn replacing_recipe(token: &ast::TokenSpec) -> Result<mtg_contracts::TokenRecipe
             if predefined.tapped.is_none()
                 && predefined.attacking.is_none()
                 && predefined.attacking_defender.is_none()
+                && predefined.or_planeswalker_they_control.is_none()
                 && predefined.blocking.is_none() =>
         {
             mtg_contracts::PredefinedToken::from_name(predefined.predefined.as_str())

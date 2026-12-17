@@ -44,7 +44,7 @@ pub struct SpellAnnouncement {
     paid: Vec<chosen_cost::PaidObject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) bound: Option<Box<publish::BoundReads>>,
-    targets: Vec<AnnouncedTarget>,
+    pub targets: Vec<AnnouncedTarget>,
     /// CR 601.2c, 707.10: a per-player pick's player for each target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     target_players: Vec<PlayerId>,
@@ -53,9 +53,10 @@ pub struct SpellAnnouncement {
     divided: Vec<Quantity>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "target", rename_all = "snake_case", deny_unknown_fields)]
-enum AnnouncedTarget {
+pub enum AnnouncedTarget {
     Object {
         object: ObjectId,
         handles: Vec<publish::StoredObjectHandle>,
@@ -301,7 +302,7 @@ impl RulesTxn {
     }
 }
 
-fn freeze_spell_announcement(
+pub fn freeze_spell_announcement(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<SpellAnnouncement, String> {
@@ -322,7 +323,7 @@ fn freeze_spell_announcement(
 }
 /// CR 601.2c, 707.10: the selected program orders occurrences. Storage
 /// columns keep their own offsets and do not determine printed order.
-fn freeze_target_tuple(
+pub fn freeze_target_tuple(
     entry: &StackInstance,
     program: &SpellProgram,
 ) -> Result<Vec<AnnouncedTarget>, String> {
@@ -527,7 +528,7 @@ fn validate_frozen_announcement(
     Ok(objects.into_iter().eq(cast.targets.iter().copied())
         && txn.valid_target_tuple(program, announcement, Some(cast.caster), cast.stack_id))
 }
-fn valid_target_tuple(
+pub fn valid_target_tuple(
     txn: &RulesTxn,
     program: &SpellProgram,
     announcement: &SpellAnnouncement,
@@ -1469,60 +1470,4 @@ fn constrained(program: &SpellProgram) -> bool {
             .targets
             .iter()
             .any(|spec| !spec.announcement.distinct_from.is_empty())
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tuple_tests {
-    use super::*;
-    use crate::testkit::FixtureCatalog;
-
-    #[test]
-    fn copy_tuple_does_not_authenticate_a_foreign_graveyard_card() {
-        let prep = FixtureCatalog::Base.admit(ScenarioConfig::land_return());
-        let mut txn = RulesTxn::new(prep);
-        let source = txn.state.rules.objects[&CardId(1)].id;
-        let mut entry: StackInstance = serde_json::from_str(r#"{"id":1,"source":null,"controller":0,"kind":{"entry":"spell"},"targets":[],"announced_targets":[[],[],[],[]],"total_cost":{"generic":"0","colored":[]},"cast_from":{"zone":"hand","owner":0}}"#).unwrap();
-        entry.source = Some(source);
-        let mut prog = txn.program_for(&entry).unwrap().clone();
-        prog.targets = vec![
-            TargetSpec::new(0, "t0", TargetDomain::AnyPlayer),
-            TargetSpec::new(
-                1,
-                "t1",
-                TargetDomain::PlayerGraveyardCards {
-                    owner_slot: 0,
-                    maximum: 1,
-                },
-            ),
-        ];
-        let mut ann = freeze_spell_announcement(&txn, &entry).unwrap();
-        let (own, foreign) = (
-            txn.state.rules.objects[&CardId(0)].id,
-            txn.state.rules.objects[&CardId(2)].id,
-        );
-        txn.rules_mut().objects.get_mut(&own.card).unwrap().zone =
-            Zone::Graveyard { owner: PlayerId(0) };
-        txn.rules_mut().objects.get_mut(&foreign.card).unwrap().zone =
-            Zone::Graveyard { owner: PlayerId(1) };
-        ann.targets = vec![
-            AnnouncedTarget::Player {
-                player: PlayerId(1),
-            },
-            AnnouncedTarget::Object {
-                object: own,
-                handles: (0..4).map(|s| publish::HandleId::new(s, 1, None)).collect(),
-            },
-        ];
-        assert!(!valid_target_tuple(
-            &txn,
-            &prog,
-            &ann,
-            Some(entry.controller),
-            entry.id
-        ));
-        assert_eq!(
-            freeze_target_tuple(&entry, &prog).unwrap_err(),
-            "retarget:dependent_target_domain"
-        );
-    }
 }

@@ -59,9 +59,14 @@ fn copy_of(
         tapped,
         attacking,
         attacking_defender,
+        or_planeswalker_they_control,
         blocking,
     } = copy;
-    if attacking.is_some() || attacking_defender.is_some() || blocking.is_some() {
+    if attacking.is_some()
+        || attacking_defender.is_some()
+        || or_planeswalker_they_control.is_some()
+        || blocking.is_some()
+    {
         return Err(operand("token", "copy_of:entry"));
     }
     if !matches!(who, None | Some(ast::PlayerRef::You(_))) || for_each.is_some() {
@@ -145,6 +150,7 @@ fn recipe(
                 cx,
                 spec.attacking,
                 spec.attacking_defender.as_deref(),
+                spec.or_planeswalker_they_control.is_some(),
                 spec.blocking.is_some(),
             )?;
             return Ok((
@@ -162,12 +168,14 @@ fn recipe(
         tapped,
         attacking,
         attacking_defender,
+        or_planeswalker_they_control,
         blocking,
     } = predefined.as_ref();
     let attacking = entry_attack(
         cx,
         *attacking,
         attacking_defender.as_deref(),
+        or_planeswalker_they_control.is_some(),
         blocking.is_some(),
     )?;
     let kind = PredefinedToken::from_name(predefined.as_str())
@@ -179,37 +187,28 @@ fn recipe(
     ))
 }
 
-/// CR 508.4: "that are tapped and attacking" puts the tokens onto the
-/// battlefield attacking a player or planeswalker their controller chooses
-/// as they enter. CR 608.2c: "for each opponent, ... attacking that
-/// player" attacks the member of the enclosing player loop. Any other
-/// printed defender and entering blocking (CR 509.1, 509.1h) reject by
-/// name.
+/// CR 508.4: without a printed defender the controller chooses freely.
+/// Entering blocking (CR 509.4) is a separate, unsupported instruction.
 fn entry_attack(
     cx: &mut StepCx<'_>,
     attacking: Option<bool>,
     defender: Option<&ast::DamageHistoryPredicateSourceTo>,
+    or_planeswalker: bool,
     blocking: bool,
 ) -> Result<Option<kir::AttackEntry>, Failure> {
     if blocking {
         return Err(operand("token", "blocking"));
     }
-    if let Some(defender) = defender {
-        return match defender {
-            ast::DamageHistoryPredicateSourceTo::PlayerRef(who) if attacking == Some(true) => {
-                match pilot_player(cx, who) {
-                    Ok(PlayerExpr::Is {
-                        who: player @ Ref::BoundVar { .. },
-                    }) => Ok(Some(kir::AttackEntry::Player { player })),
-                    _ => Err(operand("token", "attacking_defender")),
-                }
-            }
-            _ => Err(operand("token", "attacking_defender")),
-        };
-    }
-    match attacking {
-        None | Some(false) => Ok(None),
-        Some(true) => Ok(Some(kir::AttackEntry::Chosen { player: None })),
+    match (attacking, defender) {
+        (Some(true), Some(ast::DamageHistoryPredicateSourceTo::PlayerRef(who))) => {
+            combat::entry_defender(cx, who, or_planeswalker)
+                .map(Some)
+                .ok_or_else(|| operand("token", "attacking_defender"))
+        }
+        (_, None) if !or_planeswalker => {
+            Ok((attacking == Some(true)).then_some(kir::AttackEntry::Chosen { player: None }))
+        }
+        _ => Err(operand("token", "attacking_defender")),
     }
 }
 
