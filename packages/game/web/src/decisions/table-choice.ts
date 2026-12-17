@@ -106,6 +106,20 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   return { options, subject, single: !ordered && only?.max === 1, ordered, pass: pass?.index ?? null };
 }
 
+const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}{}+-]+/gu, ' ').trim();
+
+/** What accepting an offer does, to read beside its question: core's
+ * `detail`, unless that only repeats the question. Null for any other choice. */
+export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail'>): string | null {
+  const offer = request.candidates.some((c) => c.candidate === 'flag' && c.flag === 'accept');
+  return offer && context.detail && plain(context.detail) !== plain(context.prompt) ? context.detail : null;
+}
+
+/** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */
+export function saysName(prompt: string, name: string): boolean {
+  return ` ${plain(prompt)} `.includes(` ${plain(name)} `);
+}
+
 /** The pass a priority decision offers, read from the decision itself: a
  * single one-of-one choice slot holding a `pass` action. Independent of
  * whether the table can show the rest of the decision. */

@@ -644,6 +644,7 @@ function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<string, Vi
   // A face-down source the row names was revealed as it left (CR 708.9).
   if (object && !(object.face_down && row?.oracle_id)) return { object };
   if (row?.oracle_id) return { oracle_id: row.oracle_id };
+  if (row?.source_name) return row.source_name;
   const trigger = entry?.triggered?.ability;
   return trigger?.origin === 'emblem' || trigger?.origin === 'rule' ? trigger.label : undefined;
 }
