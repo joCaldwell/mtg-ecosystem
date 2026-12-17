@@ -29,6 +29,9 @@
 .title span { flex: none; }
 .title b { font-size: 1.6em; font-weight: 700; letter-spacing: -.04em; }
 .title span { padding-inline-start: 1em; border-inline-start: 1px solid rgb(255 255 255 / .2); color: #ccc; }
+/* Under the title, whose gap it takes part of; the cards leave it its line. */
+.stage:has(> .detail) { --game-stage-foot: max(10rem, 3cqw + 10 * var(--game-stage-font)); }
+.detail { max-inline-size: var(--game-stage-room); margin: calc(clamp(15px, 2.2cqw, 32px) * -.65) 0 0; color: #b9bbb6; text-align: center; text-wrap: balance; }
 .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--game-stage-gap); max-inline-size: var(--game-stage-room); }
 .item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1em; }
 /* A hairline between the first row and the next. */

@@ -719,7 +719,7 @@ function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: Rea
     if (!object || !delta) continue;
     const words = ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${counterName(e.counter)} counter`)}`;
     const key = JSON.stringify([object.controller, words, lines.part(i)]);
-    const on = (objects: readonly VisibleObject[]) => ({ on: objects.map((o) => o.handle), did: { what: 'counters' as const, cards: objects, words: [words] } });
+    const on = (objects: readonly VisibleObject[]) => ({ on: objects.map((o) => o.handle), did: { what: 'counters' as const, cards: objects, words: [words], counter: counterName(e.counter), n: delta * objects.length } });
     const like = said.find((s) => s.key === key && sameCard(s.objects[0]!, object) && !s.objects.some((o) => o.handle === object.handle));
     if (like) { like.objects.push(object); like.draft.parts = [...list(like.objects), `${like.words} each`]; like.draft.extra = on(like.objects); continue; }
     lines.at = i;
@@ -902,7 +902,7 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
     if (!counts.size) for (const name of ['poison', 'energy'] as const) counts.set(name, { name, delta: amount(player[`${name}_counters`]) - amount(prior[`${name}_counters`]) });
     for (const { at, delta, name } of counts.values()) {
       lines.at = at;
-      if (delta) lines.add(id, [`${delta > 0 ? 'Got' : 'Lost'} ${plural(Math.abs(delta), `${name} counter`)}`], { on: [seatHandle(id)] });
+      if (delta) lines.add(id, [`${delta > 0 ? 'Got' : 'Lost'} ${plural(Math.abs(delta), `${name} counter`)}`], { on: [seatHandle(id)], did: { what: 'counters', n: delta, counter: name } });
     }
     lines.at = undefined;
     if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
