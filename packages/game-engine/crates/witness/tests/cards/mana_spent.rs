@@ -254,9 +254,9 @@ fn study_hall_scries_by_command_zone_casts_of_the_spell() {
     let recast =
         "play 0 pay=2 check; play 7 t=0 pay=6 prio; choice; flag cmd; settle; mana 4; mana 5; req";
     for (zone, before, cast, white, triggers, scries) in [
-        ("C", recast, "cast 0", 2, 1, vec![2]),
-        ("H", "req", "cast 0", 0, 1, vec![]),
-        ("C", "req", "cast 8", 0, 0, vec![]),
+        ("C", recast, "cast 0", Some(2), 1, vec![2]),
+        ("H", "req", "cast 0", None, 1, vec![]),
+        ("C", "req", "cast 8", None, 0, vec![]),
     ] {
         let mut g = setup(
             &[STUDY_HALL],
@@ -265,12 +265,11 @@ fn study_hall_scries_by_command_zone_casts_of_the_spell() {
             ),
         );
         let hall = g.obj(1);
-        exec(
-            &mut g,
-            &format!("{before}; mana 1; pick 1; pay 3; col W; {cast}"),
-        );
-        let un = BTreeMap::from([(Color::W, white.into())]);
-        spend_restricted(&mut g, un.into_iter().filter(|_| white > 0).collect(), None);
+        exec(&mut g, before);
+        exec(&mut g, "mana 1; pick 1; pay 3; col W");
+        exec(&mut g, cast);
+        let un = white.map(|n: i64| (Color::W, n.into()));
+        spend_restricted(&mut g, un.into_iter().collect(), None);
         assert_eq!(triggers_from(&g, hall), triggers);
         exec(&mut g, "restore");
         assert_eq!(settle_scries(&mut g), scries);
@@ -298,20 +297,11 @@ fn goggles_copy_a_spell_countered_under_the_trigger() {
 #[test]
 fn gilanra_draws_for_a_spell_of_mana_value_six() {
     for (spell, green, drawn) in [("Colossal Dreadmaw", 5, 1), ("Gilded Lotus", 4, 0)] {
-        let mut g = setup(
-            &[GILANRA],
-            &format!(
-                "0B Gilanra, Caller of Wirewood; 0H {spell}; 0B Forest*{green}; libs Forest*4"
-            ),
-        );
-        exec(
-            &mut g,
-            "mana 0; req; chk stack=0; mana 2; mana 3; mana 4; mana 5",
-        );
-        if green == 5 {
-            exec(&mut g, "mana 6");
-        }
-        exec(&mut g, "req; cast 1");
+        let board =
+            format!("0B Gilanra, Caller of Wirewood; 0H {spell}; 0B Forest*5; libs Forest*4");
+        let mut g = setup(&[GILANRA], &board);
+        exec(&mut g, "mana 0; req; chk stack=0; mana 2; mana 3; mana 4");
+        exec(&mut g, "mana 5; mana 6; req; cast 1");
         spend_restricted(&mut g, BTreeMap::from([(Color::G, green.into())]), None);
         exec(&mut g, "restore; settle");
         check(&g, &format!("hand 0={drawn}"));

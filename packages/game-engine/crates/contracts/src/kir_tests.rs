@@ -541,9 +541,7 @@ err|open|{"cond":"all","conditions":[]}
 
     let enters = TriggerCondition::on(EventPattern::self_enters());
     // CR 903.8: an event's spell has a command-zone cast count only where the event supplies it.
-    let spent = TriggerCondition::on(EventPattern::ManaSpent {
-        spell: Pred(vec![]),
-    });
+    let spent = TriggerCondition::on(k(r#"{"event":"mana_spent","spell":[]}"#));
     let gain = Node::Do(Verb::GainLife {
         player: PlayerExpr::you(Context::Triggered),
         amount: HistoryQuery::event_command_casts().amount(),

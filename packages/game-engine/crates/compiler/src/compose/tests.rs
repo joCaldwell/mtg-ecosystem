@@ -1266,34 +1266,19 @@ fn repeated_time_travel_activation() {
 /// draws is no mana ability.
 #[test]
 fn spend_triggers_refuse_other_purchases_counts_and_own_draws() {
-    const STUDY_HALL: &str = fx!("eb735501-19e7-4910-aa6a-6667fff6f4e5");
-    const GILANRA: &str = fx!("4bda947d-493f-47a0-b0d2-516a6ef6b2c0");
-    let mut gilanra = j(GILANRA)["faces"][0]["result"]["abilities"][0].take();
-    let is_mana =
-        |ability: &Value| is_mana_activation(&serde_json::from_value(ability.clone()).unwrap());
-    assert!(is_mana(&gilanra).unwrap());
+    let mut gilanra =
+        j(fx!("4bda947d-493f-47a0-b0d2-516a6ef6b2c0"))["faces"][0]["result"]["abilities"][0].take();
     let draw = gilanra["effects"][0]["steps"][0]["riders"][0]["effects"][0].clone();
     gilanra["effects"].as_array_mut().unwrap().push(draw);
-    assert!(!is_mana(&gilanra).unwrap());
-
-    let rider = "1|/effects/0/steps/0/riders/0";
-    let count = format!("{rider}/effects/0/bindings/0/value");
-    for (spec, want) in [
-        (
-            format!(
-                "{rider}/spentOn|[{{\"use\":\"cast-commander\",\"whose\":{{\"player\":\"you\"}}}},{{\"use\":\"activate\"}}]"
-            ),
-            "mana-spent trigger: purchase",
-        ),
-        (
-            format!("{count}/from/zone|\"hand\""),
-            "operand:amount:times_cast:scope",
-        ),
-        (
-            format!("{count}/what|{{\"ref\":\"self\"}}"),
-            "ref:self:unbound_source",
-        ),
+    assert!(!is_mana_activation(&serde_json::from_value(gilanra).unwrap()).unwrap());
+    for row in [
+        r#"spentOn|[{"use":"cast-commander","whose":{"player":"you"}},{"use":"activate"}]|mana-spent trigger: purchase"#,
+        r#"effects/0/bindings/0/value/from/zone|"hand"|operand:amount:times_cast:scope"#,
+        r#"effects/0/bindings/0/value/what|{"ref":"self"}|ref:self:unbound_source"#,
     ] {
-        assert_eq!(reject_reason(&patch(STUDY_HALL, &spec)), want);
+        let (edit, want) = row.rsplit_once('|').unwrap();
+        let spec = format!("1|/effects/0/steps/0/riders/0/{edit}");
+        let study_hall = patch(fx!("eb735501-19e7-4910-aa6a-6667fff6f4e5"), &spec);
+        assert_eq!(reject_reason(&study_hall), want);
     }
 }
