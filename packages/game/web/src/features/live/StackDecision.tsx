@@ -28,7 +28,7 @@ export interface StackDecision {
  * table. The table, set aside by View table or Esc, keeps the draft. The
  * answer is the caller's: it maps the shown order, and a chosen card takes
  * its options. */
-export function useStackDecision({ identity, current, ordering, choosing, replacing, picks, stack, cardAt, printed, player, title, source, onTake }: {
+export function useStackDecision({ identity, current, ordering, choosing, replacing, outcomes, picks, stack, cardAt, printed, player, title, source, onTake }: {
   /** The decision's identity: a new one drops the order and shows the stage. */
   readonly identity: string;
   readonly current: boolean;
@@ -38,6 +38,9 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   readonly choosing: TablePick | null;
   /** That pick chooses which replacement effect applies first. */
   readonly replacing: boolean;
+  /** Core's labels say what each effect does instead ("Destroy Hyena Umbra
+   * instead"), so they stand under the cards, not the printed lines. */
+  readonly outcomes: boolean;
   readonly picks: TableDraft;
   readonly stack: readonly PlayCard[];
   readonly cardAt: (id: string) => PlayCard | undefined;
@@ -70,7 +73,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const effects = open && replacing && offers.every((option) => option.handle && cardAt(option.handle))
     ? offers.map((option) => { const card = cardAt(option.handle!)!;
       return { options: [option], card: { ...card, id: `effect:${option.index}`,
-        onStack: { ability: true, tone: 0, controller: player, source: option.handle, lines: [option.detail || option.label] } } satisfies PlayCard }; })
+        onStack: { ability: true, tone: 0, controller: player, source: option.handle, lines: [(!outcomes && option.detail) || option.label] } } satisfies PlayCard }; })
     : null;
   const aimed = !effects && open && offers.every((option) => option.handle && onStack.has(option.handle))
     ? [...stack].reverse().flatMap((card) => {

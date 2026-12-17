@@ -11,7 +11,7 @@ import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYi
 import { muteItems } from './ability-mutes.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, detailNote, emptyTableDraft, lockedSlot, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, cardOffers, chooseTablePick, countTablePick, detailNote, emptyTableDraft, lockedSlot, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { libraryLayout, stagedOrder, type StagedLibrary } from '../../decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
@@ -268,7 +268,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     && asked.shape.min === asked.shape.items.length && asked.shape.max === asked.shape.items.length ? pick : null;
   // Those triggers, a pick among stack objects alone and a replacement's order show on the stage.
   const stackDecision = useStackDecision({ identity, current: !!current, ordering,
-    choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement', picks: state.picks,
+    choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement',
+    outcomes: !!asked?.candidates.some((c) => c.candidate === 'replacement' && c.choice.kind === 'destroy'), picks: state.picks,
     stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, player: model.player.name, title: explanation?.prompt ?? '',
     source: explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null,
     onTake: take });
@@ -1104,7 +1105,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Answered, it closes: the draft outlives its decision while another player acts.
   const stageAs = library?.stage && shelved && request ? library.stage : null;
   const onStage = stageAs && library;
-  const stageTitle = stageAs ? stageAs.title ?? explanation?.prompt ?? '' : '';
+  const stageTitle = stageAs ? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
   // Where the pile not chosen goes, under the question.
   const stageDetail = onStage && onStage.piles && explanation ? detailNote(explanation) : null;
   // A lone card whose every row has a move takes it straight from the bar.
@@ -1172,7 +1173,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
   if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
     && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
-  const words = explanation && { name: explanation.name, prompt: explanation.prompt,
+  const words = explanation && { name: explanation.name, prompt: asked && !galleryOpen ? askedPrompt(asked, explanation) : explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const answers = answersSoFar(view, chipNames);
   const ownRow: Row | null = (() => {
