@@ -322,6 +322,7 @@
   /* The add field's results: wide enough for the key hints and the colour
      scope on one footer line. */
   --add-drop-min-w: 460px;
+  --toolbar-search-w: 240px;
   --toolbar-search-max: 400px;
   --toolbar-tags-w: 140px;
   --toolbar-search-min: 160px;

@@ -45,6 +45,21 @@ export function printedCards(metadata: PresentationArtifact | null, tokens: Toke
   return { cards: new Map(metadata?.cards.map((card) => [card.oracle_id, card])), tokens };
 }
 
+/** Printed faces without a current object, using the private-zone image rule. */
+export function printedFaces(printed: Printings, images: CardImages, oracle: string): PlayFace[] {
+  return (printed.cards.get(oracle)?.faces ?? []).map((f): PlayFace => ({
+    name: f.name, image: f.image_url ? images(f.image_url, 'hand') : null,
+    manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: null,
+  }));
+}
+
+/** CR 701.50b, 712.6: the name supplied with the departed card identifies its last face. */
+export function departedCandidate(printed: Printings, images: CardImages, oracle: string, name: string): PlayCard | undefined {
+  const faces = printedFaces(printed, images, oracle);
+  const shown = faces.findIndex((face) => face.name === name);
+  return shown < 0 ? undefined : { id: `left:${oracle}`, ...facePair(faces, shown) };
+}
+
 const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowerCase().replaceAll('_', ' ')).sort().join(',');
 
 const subtypeName = (t: TokenPrinting) => t.type_line.endsWith(` — ${t.name}`);
@@ -673,15 +688,6 @@ export function printedSources(metadata: PresentationArtifact | null, images: Ca
  * printed card stands in only when no object resolves. */
 export function decisionImage(card: Pick<PlayCard, 'face'> | undefined, printed: Pick<PlayFace, 'image'> | null | undefined): string | null {
   return card ? card.face.image ?? null : printed?.image ?? null;
-}
-
-/** An object that has left every view, as the last of `views` to hold it
- * showed it, its own player's face-down card by the face they could see. */
-export function departedCard(views: readonly View[], handle: string, printed: Printings, images: CardImages): PlayCard | undefined {
-  const object = views.findLast((view) => view.objects.some((o) => o.handle === handle))?.objects.find((o) => o.handle === handle);
-  if (!object) return undefined;
-  const { face, otherFace = null, hiddenFace } = facesOf(object, printed, images);
-  return { id: `left:${handle}`, face: hiddenFace ?? face, otherFace };
 }
 
 /** The table card that stands for an object on the stack: a spell's object

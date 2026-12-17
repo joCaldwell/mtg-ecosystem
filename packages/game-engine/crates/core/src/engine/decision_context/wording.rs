@@ -6,6 +6,7 @@ use mtg_contracts::kir::{
 };
 mod events;
 mod offers;
+pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
     activation, anchor_word, cast_route, cost_name, mode, payment_order, term_words,
 };
@@ -688,6 +689,18 @@ pub(super) fn describe(
                     "Hand {hand} · Discard to {}",
                     hand.saturating_sub(n as usize)
                 ));
+            } else if let Frame::Kernel { task } = frame
+                // A player action (e.g. Tempt) has no object binding.
+                && let Some(binding) = task.action_parent(txn).ok().flatten()
+                && binding.action == mtg_contracts::kir::KeywordAction::Connive
+            {
+                let id = binding.participant.object;
+                if txn.current(id).is_err() {
+                    name = Some(departed_label(txn, &binding.participant).text);
+                } else if let Ok(handle) = txn.handle_for(viewer, id) {
+                    name = Some(object_candidate_text(txn, viewer, &handle, false));
+                    ctx.about = Some(handle);
+                }
             }
             ("Discard", counted("Discard", n, "card"))
         }
