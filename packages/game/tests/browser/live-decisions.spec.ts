@@ -695,6 +695,8 @@ test('a target only on the stack is chosen on the stage, never opening the stack
 test('which replacement applies first is chosen on the stage, which Esc sets aside at once', async ({ page }) => {
   const proof = await host(page, 'replace');
   await expect(page.locator('[data-stage-card]')).toHaveCount(2);
+  // Each card's own text and the note under it show whole.
+  expect(await page.locator('[data-stage-card] [data-play-rules], [data-stage-note] *').evaluateAll((all) => all.filter((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflow !== 'visible').length)).toBe(0);
   // The sources sit on another seat's board, yet the first Esc from a card sets the stage aside.
   await page.locator('[data-stage-card] [data-face]').first().focus();
   await page.keyboard.press('Escape');

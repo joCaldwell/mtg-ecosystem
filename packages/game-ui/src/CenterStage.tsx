@@ -33,6 +33,25 @@ const CARRY_EASE = 'cubic-bezier(.3,.6,0,1)';
 /** Cards slide unless the reader asked for less motion. */
 const moves = (el: HTMLElement) => typeof el.animate === 'function' && !el.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+/** A text face's rules shrink to this size, in px, before the stage widens its
+ * text faces (`data-wide`), and then to the least. */
+const TEXT_READABLE = 10, TEXT_LEAST = 7;
+/** Sizes the stage to its words, so none is cut: the cards take the height
+ * the tallest note leaves, and each text face shrinks until its rules fit. */
+function fitWords(stage: HTMLElement) {
+  const notes = [...stage.querySelectorAll<HTMLElement>('[data-stage-note]')].map((note) => note.offsetHeight);
+  stage.style.setProperty('--game-stage-note', `${Math.max(0, ...notes)}px`);
+  const faces = [...stage.querySelectorAll<HTMLElement>('[data-stage-card] [data-face]')];
+  const fit = (least: number) => faces.map((face) => {
+    const rules = face.querySelector('[data-play-rules]'), over = () => !!rules && rules.scrollHeight > rules.clientHeight;
+    face.style.fontSize = '';
+    for (let size = parseFloat(getComputedStyle(face).fontSize); over() && size > least;) face.style.fontSize = `${size = Math.max(least, size - .5)}px`;
+    return !over();
+  }).every(Boolean);
+  delete stage.dataset.wide;
+  if (!fit(TEXT_READABLE)) { stage.dataset.wide = ''; fit(TEXT_LEAST); }
+}
+
 /** Px a press travels before it drags rather than inspects. */
 const DRAG_FROM = 5;
 
@@ -82,7 +101,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
   readonly card: (id: string) => PlayCard;
   readonly busy?: boolean | undefined;
   /** The cards are stack objects (triggers to order, spells to target):
-   * each shows its kind and stack line under it, as its stack row does. */
+   * each shows its kind (a text face has it) and its whole stack line under it. */
   readonly stacked?: boolean | undefined;
 } & ({
   readonly rows: readonly LibraryRow[];
@@ -109,6 +128,16 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
 
   // Opening puts focus on the first card, so the keys work at once.
   useEffect(() => { box.current?.querySelector<HTMLElement>('[data-face]')?.focus({ preventScroll: true }); }, []);
+  // Before paint, and before the slides below read where cards stand. A drag
+  // changes no words.
+  useLayoutEffect(() => { if (box.current && !drag?.moved) fitWords(box.current); });
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver !== 'function') return;
+    const sizes = new ResizeObserver(() => fitWords(el));
+    sizes.observe(el);
+    return () => sizes.disconnect();
+  }, []);
   // Each card slides from where it was painted (FLIP), a slide under way
   // included, so a second move never restarts from the first's end; a card
   // let go slides from where its drag left it. Read during render, as the
@@ -244,13 +273,18 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     return () => removeEventListener('keydown', esc, true);
   }, [moving]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const textOnly = (shown: PlayCard) => play.settings.textCards || !shown.face.image;
+  // Notes that only repeat what every text face already says are left out.
+  const told = (shown: PlayCard) => textOnly(shown) && !shown.onStack?.targets?.length && shown.onStack?.lines?.join(' · ') === shown.face.text;
+  const noted = stacked && !(choose ? choose.ids : listed.flatMap(([, ids]) => ids)).every((id) => told(card(id)));
+
   const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
     const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && rows.length > 1;
-    const chosen = !!choose?.chosen.includes(id), line = stacked ? stackLine(shown) : null;
+    const chosen = !!choose?.chosen.includes(id), line = noted ? stackLine(shown) : null;
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined}>
       {row && !fixed && !grouped && <span className={styles.place}>{place(row, index)}</span>}
-      <button type="button" className={styles.card} data-face="" data-chosen={chosen || undefined}
+      <button type="button" className={styles.card} data-face="" data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
         aria-label={!row || fixed ? shown.face.name : `${shown.face.name}, ${place(row, index)}`}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
         aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
@@ -262,10 +296,10 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
           }
           dragged.current = false;
         }} onKeyDown={(e) => key(e, id)}>
-        <PlayFaceView face={shown.face} textOnly={play.settings.textCards || !shown.face.image} priority="high" />
+        <PlayFaceView face={shown.face} textOnly={textOnly(shown)} priority="high" />
       </button>
-      {stacked && <span className={styles.note}>
-        <span>{shown.face.typeLine}</span>
+      {noted && <span className={styles.note} data-stage-note="">
+        {!textOnly(shown) && <span>{shown.face.typeLine}</span>}
         {line && <span className={styles.line}>{line}</span>}
       </span>}
       {picks && rows.length > PICK_BUTTONS && <RowMenu name={shown.face.name} row={row} rows={rows.filter((to) => room(to, id))} busy={busy}
@@ -281,7 +315,8 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     </div>;
   };
 
-  const ghost = drag?.moved ? { face: card(drag.id).face, at: drag.moved } : null;
+  const ghost = drag?.moved ? { card: card(drag.id), at: drag.moved,
+    font: box.current?.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(drag.id)}"] [data-face]`)?.style.fontSize } : null;
   return <div ref={box} className={styles.stage} data-single={single || undefined} data-stacked={stacked || undefined} data-grouped={grouped || undefined} aria-busy={busy || undefined}
     style={{ '--game-stage-n': slots } as CSSProperties}>
     <h2 className={styles.title}><b>{title}</b>{source && <span>{source}</span>}</h2>
@@ -298,8 +333,8 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
     </div>}
     <span className={styles.said} role="status" aria-live="polite">{said}</span>
     {ghost && drag && <span className={`${styles.card} ${styles.ghost}`} aria-hidden="true" data-ghost={drag.id}
-      style={{ left: drag.box.left + ghost.at.dx, top: drag.box.top + ghost.at.dy, inlineSize: drag.box.width } as CSSProperties}>
-      <PlayFaceView face={ghost.face} textOnly={play.settings.textCards || !ghost.face.image} />
+      style={{ left: drag.box.left + ghost.at.dx, top: drag.box.top + ghost.at.dy, inlineSize: drag.box.width, blockSize: drag.box.height, fontSize: ghost.font } as CSSProperties}>
+      <PlayFaceView face={ghost.card.face} textOnly={textOnly(ghost.card)} />
     </span>}
   </div>;
 }

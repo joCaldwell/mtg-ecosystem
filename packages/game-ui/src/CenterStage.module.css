@@ -15,7 +15,8 @@
   gap: clamp(15px, 2.2cqw, 32px);
   block-size: 100%;
   color: var(--game-text);
-  font: 500 clamp(12px, 1.22cqw, 16px)/1.3 var(--game-sans);
+  --game-stage-font: clamp(12px, 1.22cqw, 16px);
+  font: 500 var(--game-stage-font)/1.3 var(--game-sans);
   user-select: none;
 }
 .stage[data-single] { --game-stage-card: clamp(7rem, min(19.4cqw, (100cqh - 5rem) / 1.396), 16rem); }
@@ -89,10 +90,21 @@
 .chevron { inline-size: 11px; block-size: 11px; transition: rotate .16s; }
 .menu[aria-expanded="true"] .chevron { rotate: 180deg; }
 .item[data-lower] .pick button[aria-pressed="true"] { background: #654928; color: #ffe4bc; }
-/* Stack objects keep room under each card for its kind and stack line. */
-.stage[data-stacked] { --game-stage-card: clamp(4.5rem, min(17cqw, (var(--game-stage-room) - (var(--game-stage-n) - 1) * var(--game-stage-gap)) / var(--game-stage-n), (100cqh - 11.5rem) / 1.396), 14rem); }
-.note { display: flex; flex-direction: column; align-items: center; gap: .1em; inline-size: var(--game-stage-card); margin-block-start: -.4em; color: #b9bbb6; font-size: .9em; text-align: center; text-wrap: balance; }
-.line { display: -webkit-box; overflow: hidden; color: #e4e5e0; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* Stack objects: under each card its kind and whole stack line, wrapping at
+   the card's share of the room, so no line is cut. The cards take the height
+   the tallest leaves (--game-stage-note, measured) under the title and over
+   the buttons, which line up. */
+.stage[data-stacked] {
+  --game-stage-share: calc((var(--game-stage-room) - (var(--game-stage-n) - 1) * var(--game-stage-gap)) / var(--game-stage-n));
+  --game-stage-card: clamp(4.5rem, min(17cqw, var(--game-stage-share), (100cqh - 3cqw - 8 * var(--game-stage-font) - var(--game-stage-note, 2.5rem)) / 1.396), 14rem);
+  --game-stage-words: clamp(var(--game-stage-card), var(--game-stage-share), 16rem);
+}
+.stage[data-stacked] .row { align-items: stretch; }
+.stage[data-stacked] .pick { align-self: center; inline-size: var(--game-stage-card); margin-block-start: auto; }
+/* Text faces too small to read as cards take their notes' width. */
+.stage[data-stacked][data-wide] .item .card[data-text] { inline-size: var(--game-stage-words); block-size: calc(var(--game-stage-card) * 1.396); aspect-ratio: auto; }
+.note { display: flex; flex-direction: column; align-items: center; gap: .1em; inline-size: var(--game-stage-words); margin-block-start: -.4em; color: #b9bbb6; font-size: .9em; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+.line { color: #e4e5e0; }
 /* Grouped rows (two piles): side by side, each titled with its count, a
    hairline between them; an empty one keeps a card's dashed room. A click
    moves a card across, so it points rather than zooms. */

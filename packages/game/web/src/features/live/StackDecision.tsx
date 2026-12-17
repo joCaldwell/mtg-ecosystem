@@ -69,7 +69,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const onStack = new Map(stack.map((card) => [card.id, card]));
   const effects = open && replacing && offers.every((option) => option.handle && cardAt(option.handle))
     ? offers.map((option) => { const card = cardAt(option.handle!)!;
-      return { options: [option], card: { ...card, id: `effect:${option.index}`, face: { ...card.face, typeLine: 'Replacement effect' },
+      return { options: [option], card: { ...card, id: `effect:${option.index}`,
         onStack: { ability: true, tone: 0, controller: player, source: option.handle, lines: [option.detail || option.label] } } satisfies PlayCard }; })
     : null;
   const aimed = !effects && open && offers.every((option) => option.handle && onStack.has(option.handle))
