@@ -6,7 +6,7 @@ import type { FitLane } from './play-fit.ts';
  * decides nothing about legality. Ids are opaque handles. */
 
 export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'target' | 'more' | 'token'
-  | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift' | 'search';
+  | 'hand' | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift' | 'search';
 
 /** A count or total. A string is an exact value the host supplies, such as
  * an engine's arbitrary-precision decimal: shown as given, never stepped. */
@@ -132,7 +132,7 @@ export interface PlayCard {
   readonly attack?: PlayAttack | null;
   /** The player this card is attached to, as an Aura enchants a player (CR
    * 303.4): shown and lit like `attack`, and listed among the effects. */
-  readonly enchanting?: PlayAttack | null;
+  readonly enchanting?: PlayEnchanting | null;
   /** What the viewer is responding to, such as a card in hand or on the
    * battlefield a choice names: an accent ring. */
   readonly current?: boolean;
@@ -197,6 +197,15 @@ export interface PlayAttack {
   readonly label: string;
   /** The seat's colour, 1–5, as PlaySeat.tone. */
   readonly tone: number;
+}
+
+/** `kind` is the card's type as it is now (attachedKind); absent, it is
+ * something else the host attached. */
+export interface PlayEnchanting extends PlayAttack { readonly kind?: 'curse' | 'aura' }
+
+/** What a card attached to a player is, from its current subtypes (a Curse is an Aura, CR 205.3h). */
+export function attachedKind(subtypes: readonly string[]): Pick<PlayEnchanting, 'kind'> {
+  return subtypes.includes('Curse') ? { kind: 'curse' } : subtypes.includes('Aura') ? { kind: 'aura' } : {};
 }
 
 /** How many cards of one stack attack one seat. */
@@ -641,6 +650,30 @@ export function boardSeats(model: PlayTableModel): Map<string, string> {
     for (const row of seat.battlefield ?? []) for (const lane of row) lane.cards.forEach(add(seat.id));
   }
   return boards;
+}
+
+/** A card attached to the player `seat`, and the name of whose it is. */
+export interface PlayAttached { readonly card: PlayCard; readonly seat: string; readonly by: string }
+
+/** Every card on the battlefield attached to a player, in table order. */
+export function playerAttachments(model: PlayTableModel): PlayAttached[] {
+  const names = new Map([[ownSeat(model), model.player.name], ...(model.opponents ?? []).map((seat) => [seat.id, seat.name] as const)]);
+  const found: PlayAttached[] = [];
+  const add = (area: string) => (card: PlayCard) => {
+    if (card.enchanting) found.push({ card, seat: card.enchanting.seat, by: names.get(card.seat ?? area) ?? '' });
+    card.attachments?.forEach(add(area));
+  };
+  for (const row of model.battlefield) for (const lane of row) lane.cards.forEach(add(ownSeat(model)));
+  for (const seat of model.opponents ?? []) for (const row of seat.battlefield ?? []) for (const lane of row) lane.cards.forEach(add(seat.id));
+  return found;
+}
+
+/** What a seat's mark says of the cards attached to it: "Curse", "3 Curses",
+ * "2 Auras" once one is not a Curse, "2 attached" once one is neither. */
+export function attachedWords(cards: readonly PlayAttached[]): string {
+  const kinds = cards.map(({ card }) => card.enchanting?.kind);
+  const word = kinds.every((kind) => kind === 'curse') ? 'Curse' : kinds.every(Boolean) ? 'Aura' : null;
+  return !word ? `${cards.length} attached` : cards.length === 1 ? word : `${cards.length} ${word}s`;
 }
 
 export interface PlayDrawer {

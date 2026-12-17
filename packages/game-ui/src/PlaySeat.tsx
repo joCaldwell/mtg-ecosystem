@@ -1,14 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
-import { amountIsZero, candidateCount, commanderShort, pileCandidates, readOnlyAdapter, type PlayCandidate, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { amountIsZero, attachedWords, candidateCount, commanderShort, pileCandidates, readOnlyAdapter, type PlayAttached, type PlayBadge, type PlayCandidate, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { PlayAttachedMark, PlayAttachedRows } from './PlayAttached.tsx';
+import { float } from './FloatPanel.tsx';
 import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FIT, seatForm } from './play-fit.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
-import { PlayManaChips, poolHeld } from './PlayMana.tsx';
+import { PlayManaChips, poolHeld, poolWords } from './PlayMana.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
+import { PlaySeatTags, type PlaySeatTag } from './PlaySeatTags.tsx';
 import styles from './PlaySeat.module.css';
 
 /** At or below `low` a life total reads as low, whatever the seat. */
@@ -59,10 +62,12 @@ export function usePlainSeats(band: RefObject<HTMLElement | null>, layoutKey: st
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, plain = false, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, plain = false, lit = false, self = false, attached = [], shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
+  /** The cards attached to this player. */
+  attached?: readonly PlayAttached[];
   /** The seat handle its edits name; undefined edits the viewer's own side.
    * By default the seat's id, or none for the viewer's chip. */
   handle?: string | undefined;
@@ -207,7 +212,6 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name}: ${delta < 0 ? 'lose' : 'gain'} one life`}
     onClick={() => setLife(Number(seat.life) + delta, handle)}><PlayIcon name={delta < 0 ? 'minus' : 'plus'} /></button>;
-  const marks = shown.length > 0 || active.length > 0 || poolHeld(seat.pool);
   const revealed = seat.revealed ?? [];
   const held = seat.counters.find((badge) => badge.key === 'hand')?.value;
   const revealedLabel = `${seat.name}: ${revealed.length} of ${held} in hand revealed: ${revealed.map((card) => card.face.name).join(', ')}`;
@@ -226,6 +230,34 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   // then the Acting tag where it fits (see tag).
   const named = <>{seat.name}{seat.commander && <span className={styles.commander} data-play-commander="">{[seat.commander, commanderShort(seat.commander), ''][brief]}</span>}
     {seat.acting && <span className={tag ? styles.acting : styles.hidden}>Acting</span>}</>;
+  // A row of tags, the hand count first so nothing moves it, then the cards
+  // attached to the player, then the rest; a compact seat's most telling ones
+  // before its counters, as fewer fit (PlaySeatTags).
+  const glyph = form === 'stack' && width! < FIT.seatWords;
+  const badgeTag = (badge: PlayBadge): PlaySeatTag => ({ key: badge.key, label: `${badge.label}: ${badge.value}`, view: () => {
+    const hand = badge.key === 'hand';
+    // An icon stands for its counter's name, which stays its label. The viewer's own step on hover where there is room.
+    const shown = hand && glyph ? { ...badge, icon: 'hand' as const, short: '' } : badge.icon ? { ...badge, short: '' } : badge;
+    const view = <PlayBadgeView badge={shown} className={styles.counter} hover={self && !form}
+      onAdjust={self && !form && adapter.adjustPlayer ? (delta) => adapter.adjustPlayer!(badge.key, delta, handle) : undefined} />;
+    return hand && revealed.length ? <span className={styles.revealing} data-glyph={glyph || undefined}>{view}{revealedMark}</span> : view;
+  } });
+  const isHand = (badge: PlayBadge) => badge.key === 'hand', isPoison = (badge: PlayBadge) => badge.key === 'poison';
+  const crowns = active.map((d): PlaySeatTag => ({ key: `designation:${d.key}`, label: d.label,
+    view: () => self ? <button type="button" className={styles.designation} aria-pressed="true"
+      title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key, handle)}>
+      {d.icon && <PlayIcon name={d.icon} />}
+    </button> : <span className={styles.designation} title={d.label}>
+      {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>
+    </span> }));
+  const mana: PlaySeatTag[] = seat.pool && poolHeld(seat.pool) ? [{ key: 'pool', label: poolWords(seat.pool), view: () => <PlayManaChips pool={seat.pool} owner={seat.name} /> }] : [];
+  const others = shown.filter((badge) => !isHand(badge));
+  const tags: PlaySeatTag[] = [
+    ...seat.counters.filter(isHand).map(badgeTag),
+    ...(attached.length ? [{ key: 'attached', label: attachedWords(attached), view: (bare: boolean) => <PlayAttachedMark name={seat.name} cards={attached} bare={bare} /> }] : []),
+    ...(form ? [...crowns, ...others.filter(isPoison).map(badgeTag), ...mana, ...others.filter((badge) => !isPoison(badge)).map(badgeTag)]
+      : [...others.map(badgeTag), ...mana, ...crowns]),
+  ];
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
     data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} data-break={rowStart || undefined} aria-current={seat.active || undefined} {...drop.state}
@@ -277,23 +309,12 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
         {add && <button type="button" className={styles.add} aria-label={`Create a token for ${seat.name}`}
           title="Create a token" aria-haspopup="dialog" aria-expanded={adapter.addingTo === seat.id} data-play-add="" onClick={add}><PlayIcon name="token" /></button>}
       </div>
-      {(marks || narrow) && <div className={styles.line}>{marks && <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
-        {/* The viewer's own step on hover and toggle off with a click; every
-            counter and designation is also in the panel, by keyboard too. */}
-        {/* An icon stands for its counter's name, which stays its label. */}
-        {shown.map((badge) => {
-          const view = <PlayBadgeView key={badge.key} badge={badge.icon ? { ...badge, short: '' } : badge} className={styles.counter} hover={self}
-            onAdjust={self && adapter.adjustPlayer ? (delta) => adapter.adjustPlayer!(badge.key, delta, handle) : undefined} />;
-          return badge.key === 'hand' && revealed.length ? <span key={badge.key} className={styles.revealing}>{view}{revealedMark}</span> : view;
-        })}
-        <PlayManaChips pool={seat.pool} owner={seat.name} />
-        {active.map((d) => self ? <button key={d.key} type="button" className={styles.designation} aria-pressed="true"
-          title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key, handle)}>
-          {d.icon && <PlayIcon name={d.icon} />}
-        </button> : <span key={d.key} className={styles.designation} title={d.label}>
-          {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>
-        </span>)}
-      </div>}{below && count}</div>}
+      {/* Always there, so the name holds still as the first tag comes and the last one goes. */}
+      <div className={styles.line}>
+        {tags.length > 0 && <PlaySeatTags name={seat.name} tags={tags} expanded={panel !== null}
+          onMore={(element) => { setMenu(null); setPanel(panel ? null : element); }} />}
+        {below && count}
+      </div>
     </div>
     <button ref={opened} type="button" className={styles.more} aria-label={`${seat.name}: actions, counters and designations`}
       title="Actions" aria-haspopup="menu" aria-expanded={menu !== null || panel !== null}
@@ -307,7 +328,10 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
       onStep={adapter.adjustPlayer && ((key, delta) => adapter.adjustPlayer!(key, delta, handle))}
       toggles={seat.designations.map((d) => ({ key: d.key, label: d.short, icon: d.icon, active: d.active }))}
       onToggle={adapter.toggleDesignation && ((key) => adapter.toggleDesignation!(key, handle))}
-      onClose={() => setPanel(null)} />}
+      onClose={() => setPanel(null)}>
+      {seat.pool && poolHeld(seat.pool) && <div className={float.line}><span>Floating mana</span><PlayManaChips pool={seat.pool} owner={seat.name} /></div>}
+      {attached.length > 0 && <><hr className={float.rule} /><div className={styles.attached}>{attachedWords(attached)}</div><PlayAttachedRows cards={attached} /></>}
+    </PlayCounterPanel>}
   </section>;
 }
 
