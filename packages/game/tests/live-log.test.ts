@@ -182,6 +182,8 @@ test('an activation completing between views is named once unless withdrawn', ()
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [push, end] }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...aiming!, events: [push] }, { ...last!, events: [end] }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [push, { ...end, outcome: { result: 'withdrawn' } }] }])), []);
+  const token = { ...push, ability: { ...push.ability, oracle_id: '', source_name: 'Blood Token', source: { announced: 'gone', current: null } } };
+  assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [token, end] }])), ['Seat 2: Activated Blood Token', 'Seat 2: Blood Token resolved']);
 });
 
 test('stack beats play events in order: a counter after its counterspell, tagged on top; a run of passes fills its dots', () => {
