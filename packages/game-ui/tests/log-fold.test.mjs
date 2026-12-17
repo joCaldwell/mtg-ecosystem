@@ -18,4 +18,7 @@ test('a stretch of one line, or of one pair, reads once with a count; another li
   assert.deepEqual(text([...made, ...hit]), ['Created Treasure Token ×6', 'Dealt 1 damage each to Treasure Token ×2 (×3)']);
   const grew = (key, ...on) => ({ ...line(key, { key: 'bear', name: 'Bears' }, ' got 1 +1/+1 counter'), on });
   assert.deepEqual(text([grew('a', 'x'), grew('b', 'x'), grew('c', 'y')]), ['Bears got 1 +1/+1 counter (×2)', 'Bears got 1 +1/+1 counter']);
+  // Lines that open fold only when they came to the same.
+  const zapped = (key, digest) => ({ ...line(key, 'Zap resolved'), digest, details: [line(`${key}.0`, 'Bears died')] });
+  assert.deepEqual(text([zapped('a', '1 died'), zapped('b', '1 died'), zapped('c', '2 died')]), ['Zap resolved ×2', 'Zap resolved']);
 });

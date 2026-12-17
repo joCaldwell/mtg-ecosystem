@@ -80,6 +80,27 @@ export function PlayPanelGroup({ label, summary, open, onToggle, children, ...re
   );
 }
 
+/** A line in a group. With `details` the whole line is a button, its chevron
+ * at the end, that opens them one step in under it. */
+export function PlayPanelLine({ details, open = false, onToggle, children, ...rest }: {
+  /** What the line opens to, rendered while it is open. */
+  details?: (() => ReactNode) | undefined;
+  open?: boolean;
+  onToggle?: (() => void) | undefined;
+  children: ReactNode;
+} & Omit<HTMLAttributes<HTMLLIElement>, 'children' | 'className'>) {
+  const id = useId();
+  if (!details) return <li {...rest}>{children}</li>;
+  return <li className={styles.parent} {...rest}>
+    <button type="button" className={styles.line} aria-expanded={open} aria-controls={id} onClick={onToggle}>{children}<PanelChevron /></button>
+    <ol id={id} className={styles.details} hidden={!open}>{open && details()}</ol>
+  </li>;
+}
+/** A line's outcome in a few faint words after it. */
+export function PlayPanelDigest({ children }: { children: ReactNode }) {
+  return <span className={styles.digest}>{' ·\u00a0'}{children}</span>;
+}
+
 /** A row pinned under the feed, such as totals: a label column and a summary. */
 export function PlayPanelRow({ label, children, ...rest }: { label: ReactNode; children: ReactNode }
   & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {

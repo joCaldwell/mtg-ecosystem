@@ -82,7 +82,9 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
     g.reply(&d, Answer::Pick { picks: vec![picks] });
     exec(&mut g, "settle_stack; recover; chk hand 0=2");
 
-    // CR 118.12a: "unless" pays with one chosen object, of any action.
+    // CR 118.12a: the payer may pay the specified cost to skip the effect.
+    const TYRANNIZE: &str = record!("27da0af7-85d3-42aa-9426-b86c5e464f81");
+    let tyrannize = "empty; 0H Tyrannize; 0B Swamp*5; 1H Forest*2; libs Island*4";
     run_cases(&[
         (
             "a land returns an untapped Island, not a tapped one",
@@ -104,6 +106,20 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
             "empty; 0H Compulsive Research; 0B Island*3; 1H Forest; 1H Grizzly Bears; libs Grizzly Bears*4",
             "play 0 t=p1 pay=1..=3 prio; to_choice; chk reason=1:OptionalEffect; chk offer_objs=4; pickc 4; settle",
             "zone 4=G1; hand 1=4",
+        ),
+        (
+            "the target pays seven life to keep their hand",
+            &[TYRANNIZE],
+            tyrannize,
+            "cast 0; hyb B,B; t p1; pay 1..=5; to_choice; chk reason=1:OptionalEffect; flag y; settle",
+            "life 1=33; hand 1=2",
+        ),
+        (
+            "the target declines and discards their hand",
+            &[TYRANNIZE],
+            tyrannize,
+            "cast 0; hyb B,B; t p1; pay 1..=5; to_choice; flag n; settle",
+            "life 1=40; hand 1=0; zone 6=G1; zone 7=G1",
         ),
         (
             "a token pays a return and ceases to exist",
