@@ -15,6 +15,12 @@
       "pass": true
     },
     {
+      "name": "idle passes a sacrificed token's ability, and its pass names the token",
+      "stack": [{ "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "ability": { "handle": "a2", "source": { "announced": "o8", "current": null }, "oracle_id": "", "source_name": "Blood Token", "creator_oracle_id": "o-fountain", "ability": { "ability": "printed", "index": 0 } } }],
+      "idle": true,
+      "pass": true
+    },
+    {
       "name": "idle passes an opponent's spell while the only cast in hand is short",
       "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] }],
       "idle": true,

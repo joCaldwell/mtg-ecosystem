@@ -1118,7 +1118,11 @@ pub(crate) fn lower_filter_for(
     if let Some(all_of) = &filter.all_of {
         match type_alternatives(all_of, "filter") {
             Ok(kinds) => atoms.push(Atom::AnyType { kinds }),
-            Err(error) => atoms.push(color_alternatives(all_of).ok_or(error)?),
+            Err(error) => atoms.push(
+                color_alternatives(all_of)
+                    .or_else(|| type_or_subtype_alternatives(all_of))
+                    .ok_or(error)?,
+            ),
         }
     }
     for kind in listed(&filter.non_types, "non_types")? {
@@ -1362,14 +1366,51 @@ fn multicolored() -> Atom {
     Atom::AnyOf { alternatives }
 }
 
-fn color_alternatives(all_of: &[ast::ObjectFilter]) -> Option<Atom> {
+/// One conjunct containing only a disjunction of at least two alternatives.
+fn single_group(all_of: &[ast::ObjectFilter]) -> Option<&[ast::ObjectFilter]> {
     let [group] = all_of else { return None };
-    let (Some("any_of"), Some(alternatives @ [_, _, ..])) =
-        (only_field(group), group.any_of.as_deref())
-    else {
-        return None;
-    };
-    let alternatives = alternatives
+    match (only_field(group), group.any_of.as_deref()) {
+        (Some("any_of"), Some(terms @ [_, _, ..])) => Some(terms),
+        _ => None,
+    }
+}
+
+/// CR 205.2b, 205.3: each alternative tests one card type or subtype.
+/// The group's surrounding qualifiers still apply to every alternative.
+fn type_or_subtype_alternatives(all_of: &[ast::ObjectFilter]) -> Option<Atom> {
+    let alternatives = single_group(all_of)?
+        .iter()
+        .map(|term| {
+            let atom = match only_field(term)? {
+                "types" => {
+                    let [name] = term.types.as_deref()? else {
+                        return None;
+                    };
+                    Atom::Type {
+                        kind: card_kind(name, "filter").ok()?,
+                    }
+                }
+                "subtypes" => {
+                    let [name] = term.subtypes.as_deref()? else {
+                        return None;
+                    };
+                    if name.is_empty() {
+                        return None;
+                    }
+                    Atom::Subtype {
+                        subtype: name.clone(),
+                    }
+                }
+                _ => return None,
+            };
+            Some(Pred(vec![atom]))
+        })
+        .collect::<Option<_>>()?;
+    Some(Atom::AnyOf { alternatives })
+}
+
+fn color_alternatives(all_of: &[ast::ObjectFilter]) -> Option<Atom> {
+    let alternatives = single_group(all_of)?
         .iter()
         .map(
             |alternative| match (only_field(alternative), alternative.colors.as_deref()) {

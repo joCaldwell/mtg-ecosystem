@@ -8,7 +8,8 @@ import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
  * (then its handle), combat damage `d` or a declaration `a` (then its marker's index). */
 export type Under = `${'r' | 'c'}:${string}` | `${'d' | 'a'}:${number}`;
 
-/** Events that stand on their own: a marker says nothing of them, and they don't end it. */
+/** Events that stand on their own: a marker says nothing of them, and they don't end it.
+ * An answer is its resolution's own, so it parts nothing that resolution did. */
 const ALONE = new Set<VisibleTableEvent['kind']>(['pushed', 'resolving', 'optional_answered', 'departed', 'revealed', 'piles_separated', 'pile_chosen']);
 
 /** The object still resolving as an update ends; `latest`: nothing has followed its own last result. */
@@ -38,8 +39,10 @@ export function causesOf(events: readonly VisibleTableEvent[], open: Resolving |
       return cause;
     }
     if (e.kind === 'resolving') resolving = e.handle;
-    if (e.kind !== 'departed' || last !== `r:${e.handle}`) last = null;
+    // Its resolution began before the log did.
+    else if (e.kind === 'optional_answered') resolving ??= e.source ?? null;
     const around: Under | null = resolving === null ? null : `r:${resolving}`;
+    if (e.kind === 'optional_answered' ? last !== around : e.kind !== 'departed' || last !== `r:${e.handle}`) last = null;
     if (e.kind === 'departed' && e.handle === resolving) resolving = null;
     return around;
   });
@@ -48,7 +51,7 @@ export function causesOf(events: readonly VisibleTableEvent[], open: Resolving |
 /** `Resolving.latest` once these events have passed. */
 export function latest(events: readonly VisibleTableEvent[], causes: readonly (Under | null)[], open: Resolving): boolean {
   let at = events.length - 1;
-  while (events[at]?.kind === 'batch' || events[at]?.kind === 'resolving') at--;
+  while (events[at]?.kind === 'batch' || events[at]?.kind === 'resolving' || events[at]?.kind === 'optional_answered') at--;
   return at < 0 ? open.latest : !ALONE.has(events[at]!.kind) && causes[at] === `r:${open.handle}`;
 }
 

@@ -6,7 +6,7 @@ import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
-import { decisionImage, facesOf, livePlayModel, ownOriginImages, printedCards, printedSources, stackAliases, tokenSources } from '../web/src/presentation/live-play.ts';
+import { decisionImage, departedToken, facesOf, livePlayModel, ownOriginImages, printedCards, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
 
 const resume = opening.resume as SeatResume;
 const metadata = presentation as PresentationArtifact;
@@ -247,7 +247,10 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(stTable.player.designations.map(d => d.key), ['monarch']);
   assert.equal(stTable.stack!.cards[1]?.face.name, 'The monarch draws a card');
   const { name, image } = stTable.stack!.cards[3]!.face;
-  assert.deepEqual([name, image, tokenSources([st.state], bloods, route).get('b1')], ['Blood Token: ability', art, { oracle_id: '', name: 'Blood Token', image: art }]);
+  assert.deepEqual([name, image], ['Blood Token: ability', art]);
+  // A pass the host logged names the same token once its ability has left.
+  const passed = departedToken({ source_name: 'Blood Token', creator_oracle_id: creator }, bloods, route);
+  assert.deepEqual([passed?.name, passed?.image], ['Blood Token', art]);
   assert.deepEqual(stTable.stack!.cards[3]!.onStack!.lines, ['Discarded Back Name']);
   const cmdCard = stTable.player.zones[0]!.cards.find(c => c.id === cmd.handle)!;
   assert.ok(cmdCard.facts?.includes('Attached to You'));
