@@ -1,6 +1,7 @@
 //! Damage prevention & replacement: static/resolved prevention, CR 615.5 follow-ups, CR 615.7
 //! shields, CR 615.12 unpreventable damage, and CR 616.1 affected-recipient ordering.
 //! CR 115.4, 120.3c/4b/8, 514.2, 609.7a, 614.1a/5, 615.1/5/7/10/12, 616.1e-f, 702.16e.
+use mtg_contracts::kir::{Node, Verb};
 use mtg_core::HistoryFact;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
@@ -100,13 +101,6 @@ fn static_resolved_and_unpreventable_combat_prevention() {
             "life 1=40; life 0=42",
         ),
         (
-            "Test of Faith counters its recipient, then its spent shield ends",
-            &[TEST_OF_FAITH],
-            "0H Test of Faith; 0B Plains*2; 0B Grizzly Bears; 1B Grizzly Bears; libs Forest*6",
-            "play 0 t=3 pay=1,2 check; atk 3->1; blk 4->3; to Main2",
-            "ctr 3:+1/+1=2; dmg 3=0; zone 4=G1",
-        ),
-        (
             "Stormwild Capridor's static counters itself",
             &[STORMWILD_CAPRIDOR],
             "0B Stormwild Capridor; 1H Lightning Bolt; 1B Mountain; libs Forest*6",
@@ -114,6 +108,18 @@ fn static_resolved_and_unpreventable_combat_prevention() {
             "ctr 0:+1/+1=3; dmg 0=0; zone 0=B",
         ),
     ]);
+
+    let mut g = setup(
+        &[TEST_OF_FAITH],
+        "0H Test of Faith; 0B Plains*2; 0B Grizzly Bears; 1B Grizzly Bears; libs Forest*6",
+    );
+    exec(&mut g, "play 0 t=3 pay=1,2 check");
+    assert!(matches!(g.observe_seat(1).view.effects.as_slice(),
+        [VisibleEffect::PreventDamage { after: Some(body), .. }]
+            if matches!(body.as_ref(), Node::Do(Verb::PutCounters { .. }))));
+    exec(&mut g, "atk 3->1; blk 4->3; to Main2");
+    check(&g, "ctr 3:+1/+1=2; dmg 3=0; zone 4=G1");
+    g.checked_recoverable();
 
     let mut g = setup(
         &[FOG],
