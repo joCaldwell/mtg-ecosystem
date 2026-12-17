@@ -70,13 +70,20 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
   </PlayPanel>;
 }
 
+/** What the effect gives that the first of these cards to miss it does not have now. */
+function Unmet({ effect, cards }: { effect: PlayEffect; cards: readonly string[] }) {
+  const text = cards.map((card) => effect.unmetOn?.[card]).find(Boolean);
+  return text ? <span className={styles.unmet}>{text}</span> : null;
+}
+
 /** A card's effects, for its preview: art, text, then source and duration. */
-export function PlayEffectLines({ effects, className }: { effects: readonly PlayEffect[]; className?: string | undefined }) {
+export function PlayEffectLines({ effects, card, className }: { effects: readonly PlayEffect[]; card: string; className?: string | undefined }) {
   return <ul className={className ? `${styles.lines} ${className}` : styles.lines} aria-label="Effects">
     {effects.map((effect) => <li key={effect.id} className={styles.line}>
       <PlayEffectArt image={effect.source.image} />
       <span className={styles.body}>
-        <span className={styles.text}><PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}</span>
+        <span className={styles.text}><PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
+          <Unmet effect={effect} cards={[card]} /></span>
         <span className={styles.sub}>{effect.source.name}, {effect.duration}</span>
       </span>
     </li>)}
@@ -102,7 +109,7 @@ export function PlayEffectMarks({ effects, place, onTip }: { effects: readonly P
 
 /** The tip for a pointed-at mark: each source's art and name over its
  * effects' lines, then when they end. */
-export function PlayEffectTip({ effects, style }: { effects: readonly PlayEffect[]; style?: CSSProperties | undefined }) {
+export function PlayEffectTip({ effects, cards, style }: { effects: readonly PlayEffect[]; cards: readonly string[]; style?: CSSProperties | undefined }) {
   const groups = new Map<string, PlayEffect[]>();
   for (const effect of effects) {
     const key = `${effect.source.id ?? effect.source.name}\u0000${effect.duration}`;
@@ -113,6 +120,7 @@ export function PlayEffectTip({ effects, style }: { effects: readonly PlayEffect
       <header className={styles.tipHead}><PlayEffectArt image={first.source.image} />{first.source.name}</header>
       <ul className={styles.tipLines}>{[first, ...rest].map((effect) => <li key={effect.id}>
         <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}
+        <Unmet effect={effect} cards={cards} />
       </li>)}</ul>
       <p className={styles.tipEnds}>{capital(first.duration)}</p>
     </section>)}

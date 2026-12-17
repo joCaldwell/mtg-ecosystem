@@ -1406,7 +1406,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) draftStep({ picks: next, armed: armedSlot }); };
     const unreachable = (end: PairEnd) => end.handle === null || !reachable.has(end.handle);
     // Every subject off the table keeps its button; armed, its partners follow it.
-    const options: RowAction[] = pairing.slots.filter((slot) => unreachable(slot.subject)).map((slot): RowAction => ({
+    const options: RowAction[] = pairing.slots.filter((slot) => slot.allowed.length && unreachable(slot.subject)).map((slot): RowAction => ({
       id: `arm:${slot.slot}`, label: slot.subject.label, title: slot.requirement ?? undefined, disabled: !current, pressed: state.armed === slot.slot || (state.picks[slot.slot]?.length ?? 0) > 0,
       onSelect: () => draftStep({ armed: state.armed === slot.slot ? null : slot.slot }),
     }));

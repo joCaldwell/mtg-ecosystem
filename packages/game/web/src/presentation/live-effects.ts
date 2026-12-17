@@ -81,7 +81,7 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, all: reado
     endsLabel: ends.label,
     duration: ends.inline,
     ...(pending ? { pending: true } : {}),
-    ...(unmet ? { unmet } : {}),
+    ...(unmet ? { unmet: unmet.text, unmetOn: Object.fromEntries(unmet.on.map(([handle, text]) => [card(handle), text])) } : {}),
     cards: (said.cards ?? []).map(card),
     seats: (said.players ?? []).map((player) => `seat:${player}`),
     ...(said.table ? { table: true } : {}),
@@ -91,8 +91,8 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, all: reado
 
 /** Keywords the effect grants that core does not list on its target now, as
  * "no hexproof now". Its cause is named only when another effect on that
- * target says it can't have the keyword. */
-function unmetKeywords(effect: Arm<'continuous'>, names: EffectNames, all: readonly VisibleEffect[]): string | null {
+ * target says it can't have the keyword. `on` is each target's own line. */
+function unmetKeywords(effect: Arm<'continuous'>, names: EffectNames, all: readonly VisibleEffect[]): { text: string; on: [string, string][] } | null {
   const given = effect.changes.flatMap((change) => change.change === 'add_keywords' ? change.keywords : []);
   const qualities = effect.changes.flatMap((change) => change.change === 'quality_protection' ? change.qualities : []);
   const shown = effect.targets.flatMap((target) => target.current ? [target.current] : []);
@@ -117,7 +117,9 @@ function unmetKeywords(effect: Arm<'continuous'>, names: EffectNames, all: reado
   }
   const lines = [...says].map(([text, on]) => on.length === shown.length ? capital(text)
     : `${on.length === 1 ? names.object(on[0]!) : `${on.length} permanents`}: ${text}`);
-  return lines.length ? lines.join('; ') : null;
+  if (!lines.length) return null;
+  const own = (handle: string) => [...says].flatMap(([text, on]) => on.includes(handle) ? [text] : []).join('; ');
+  return { text: lines.join('; '), on: shown.flatMap((handle): [string, string][] => own(handle) ? [[handle, capital(own(handle))]] : []) };
 }
 
 /** Another seat's effect names its controller: its oracle "you" is theirs. */
@@ -608,10 +610,25 @@ function cardinality(groups: readonly Pred[]): string | null {
   return expected.size ? null : groups.length === 5 ? 'monocolored' : 'multicolored';
 }
 
-export function protectionText(qualities: readonly Pred[]): string {
+function protectionText(qualities: readonly Pred[]): string {
   const parts = qualities.map((q) => nounPhrase(q, 'quality', null, 0));
   if (!parts.length || parts.some((part) => !part)) return 'protection from a quality';
   return `protection ${list(parts.map((part) => `from ${part}`))}`;
+}
+
+/** The protections an object has that the keyword lines of its drawn face
+ * (`text`) do not already print (CR 702.16a, 702.16g), or null. Core lists printed and
+ * gained qualities as one; a grant in a sentence ("has protection from …")
+ * is no keyword line. */
+export function gainedProtection(qualities: readonly Pred[], text: string | null | undefined): string | null {
+  const printed = (text ?? '').replace(/\([^)]*\)/g, '').split('\n')
+    .flatMap((line) => /^(?:[^.:"—]+[,;] )?protection (from [^.:"]+)$/i.exec(line.trim())?.[1]?.toLowerCase().split(/[,;] (?:and )?| and /) ?? []);
+  const gained = qualities.filter((q) => {
+    const phrase = nounPhrase(q, 'quality', null, 0);
+    // One this table cannot word is left to the card that prints protection.
+    return phrase ? !printed.includes(`from ${phrase.toLowerCase()}`) : !printed.length;
+  });
+  return gained.length ? protectionText(gained) : null;
 }
 
 /** A plural noun phrase for a simple predicate ("green creatures", "instant
