@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
 import { FLOW_EASE, FLOW_MS } from './bar-flow.ts';
 import { PlayFaceView, useTextFace } from './PlayCard.tsx';
+import { PlayManaText } from './PlayMana.tsx';
 import { stackLine } from './PlayStack.tsx';
 import { usePlay } from './play-context.ts';
 import type { PlayCard } from './play-model.ts';
@@ -97,10 +98,12 @@ const PICK_BUTTONS = 3;
  * chooses it whole, an empty one too.
  * It holds no rules and sends nothing: the host answers from the
  * placement or the chosen cards. */
-export function CenterStage({ title, source, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, stacked, grouped: moved = false }: {
+export function CenterStage({ title, source, detail, card, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, stacked, grouped: moved = false }: {
   readonly title: string;
   /** What is asking, such as the trigger's card. */
   readonly source?: string | null | undefined;
+  /** What the choice does beyond its title ("The other pile goes to the graveyard."). */
+  readonly detail?: string | null | undefined;
   readonly card: (id: string) => PlayCard;
   readonly busy?: boolean | undefined;
   /** The cards are stack objects (triggers to order, spells to target):
@@ -337,6 +340,7 @@ export function CenterStage({ title, source, card, rows = NO_ROWS, placement = N
   return <div ref={box} className={styles.stage} data-single={single || undefined} data-stacked={stacked || undefined} data-grouped={grouped || undefined} aria-busy={busy || undefined}
     style={{ '--game-stage-n': slots } as CSSProperties}>
     <h2 className={styles.title}><b>{title}</b>{source && <span>{source}</span>}</h2>
+    {detail && <p className={styles.detail}><PlayManaText text={detail} /></p>}
     {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="" {...(whole ? { tabIndex: -1, onKeyDown: groupKey } : {})}>
       {listed.map(([row, ids], r) => <div key={row.id} className={styles.group} role="group" aria-label={`${row.label}, ${ids.length} card${ids.length === 1 ? '' : 's'}`}
         data-lower={r > 0 || undefined} data-split={r > 0 || undefined} data-whole={whole || undefined} data-chosen={choose?.chosen.includes(row.id) || undefined}

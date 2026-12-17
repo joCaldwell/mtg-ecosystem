@@ -367,6 +367,14 @@ test('one resolution reads its replaced exiles as one line, its permanent and pl
   assert.deepEqual(lines(log), ['Seat 2: [Bear] ×2, [Alpha] were exiled instead of going to the graveyard ([Relic])', 'You: Put [Relic] onto the battlefield',
     'You: [Bravo] got 2 +1/+1 counters', 'You: Chose Khans for [Relic]', 'You: Got 3 energy counters', 'You: [Zap] resolved']);
 });
+test('a resolution that gives counters twice sums what each card and player got in all', () => {
+  const objects = [card('b1', 'bear', field, 1), card('e1', 'elf', field, 1)], stacked = { objects: [...objects, card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k' })] };
+  const got = (holder: object): Event => ({ kind: 'counters_changed', counter: { counter: 'named', name: 'poison' }, holder, previous: '0', current: '1' }) as Event;
+  const on = (object: string) => got({ entity: 'object', object }), seat2 = got({ entity: 'player', player: 1 });
+  const [a, b, c] = steps(view(stacked), view(stacked), view({ objects: [...objects, card('g', 'bolt', yard())] }));
+  assert.equal(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), on('b1'), on('e1'), seat2] }, { ...c!, events: [by('resolution'), on('b1'), seat2, ended()] }]))[0],
+    'You: [Zap] resolved · 2 creatures got 3 poison counters, Seat 2 got 2 poison counters');
+});
 test('attacks, blocks, life and dice', () => {
   const objects = [card('x', 'alpha', field), card('y', 'bravo', field), card('z', 'bear', field, 1)];
   const a = view({ objects });
