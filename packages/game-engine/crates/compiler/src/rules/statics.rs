@@ -607,7 +607,7 @@ pub(crate) fn lower_static(
         S::Group(_) => return Err(gap("group")),
         S::AsCascade(_) => return Err(gap("as-cascade")),
         S::EntryCopy(x) => ability(Battlefield, entry_copy(x)?),
-        S::SkipTime(_) => return Err(gap("skip-time")),
+        S::SkipTime(x) => step_skip(x)?,
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),
         S::Replacement(x) => match &*x.replacement.event {

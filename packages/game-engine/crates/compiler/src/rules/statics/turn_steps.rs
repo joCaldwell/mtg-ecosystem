@@ -1,4 +1,4 @@
-//! Turn-step statics (CR 502.3).
+//! Turn-step statics (CR 502.3, 614.10).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -78,6 +78,27 @@ pub(super) fn untap_step_limit(
                 filter: static_filter(&x.what)?,
                 maximum: fixed_nonnegative(&x.maximum)?,
             },
+        },
+        None,
+    ))
+}
+
+/// CR 614.10, 109.5: "Skip your draw step." Any other player, step, phase or
+/// turn is refused.
+pub(super) fn step_skip(x: &ast::StaticEffectSkipTime) -> Result<StaticAbility, Failure> {
+    if !matches!(&*x.who, ast::PlayerRef::You(_)) {
+        return Err(gap("skip-time:who"));
+    }
+    if !matches!(&*x.what, ast::SkippableTime::Step(what)
+        if what.step == ast::SkippableTimeStepStep::Draw)
+    {
+        return Err(gap("skip-time:what"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::SkipStep {
+            player: PlayerExpr::static_controller(),
+            step: mtg_contracts::BeginningStep::Draw,
         },
         None,
     ))

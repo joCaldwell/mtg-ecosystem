@@ -318,10 +318,10 @@ fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     txn.rules_mut().frame = Frame::EnterStep;
     Ok(())
 }
-fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
+/// Move `next` from its step to the one that follows it.
+fn proceed(txn: &RulesTxn, next: &mut TurnState) -> Result<(), String> {
     let rules = &txn.state.rules;
-    let current = rules.turn.step;
-    let mut next = rules.turn.clone();
+    let current = next.step;
     // CR 508.8: no declared attacker and no creature put onto the
     // battlefield attacking skips blockers and damage.
     next.step = if current == TurnStep::DeclareAttackers
@@ -356,6 +356,20 @@ fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
         schedule.begun.push(TurnPhase { phase, added });
         phase.first_step()
     };
+    Ok(())
+}
+fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
+    let rules = &txn.state.rules;
+    let mut next = rules.turn.clone();
+    proceed(txn, &mut next)?;
+    // CR 614.10, 500.11: a skipped draw step is proceeded past as though it
+    // didn't exist, so nothing of it begins.
+    if next.step == TurnStep::Draw
+        && let Some(player) = rules.active
+        && txn.static_step_skip(player, mtg_contracts::BeginningStep::Draw)?
+    {
+        proceed(txn, &mut next)?;
+    }
     let mut owner = rules.turn_owner;
     if next.step == TurnStep::Untap {
         let number = next
