@@ -63,6 +63,7 @@ fn targets_amounts_players_destinations_groups_and_bound_x() {
             &tgt(ex),
             TargetRequirement::Creature,
             None,
+            Context::Spell,
             false,
         )
     };
@@ -107,6 +108,7 @@ fn targets_amounts_players_destinations_groups_and_bound_x() {
         &all,
         TargetRequirement::Permanent,
         None,
+        Context::Spell,
         false,
     );
     assert!(code(e.unwrap_err()) == "operand:target:ref_all");
