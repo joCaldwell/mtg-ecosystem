@@ -105,7 +105,7 @@ class Lines {
   at: number | undefined;
   /** Where each of core's stack departures falls: a group never spans one. */
   readonly #departures: readonly number[];
-  /** The events whose order core hides, as a hand or library is hidden (CR 401.4, 402.3). */
+  /** Moves from or to a hand or library: core may hide their order (CR 401.4, 402.3). */
   readonly #unordered: ReadonlySet<number>;
   readonly #apnap: (player: number) => number;
   readonly #apnapEarlier: (player: number) => number;
@@ -157,14 +157,19 @@ class Lines {
     let rank = -1;
     const sorted = entries.map((entry, i) => [entry, i, rank = this.drafts[i]!.at ?? rank] as const)
       .sort(([a, i, r], [b, j, q]) => a.turn - b.turn || r - q || i - j);
-    // CR 101.4: like moves by several players in one resolution (before the
-    // same stack departure) read in APNAP order where core hides theirs.
-    // Every other line keeps core's order: a later instruction reads later.
-    const within = (i: number) => { const at = this.drafts[i]!.at; return at === undefined || !this.#unordered.has(at) ? undefined : this.#departures.find((d) => d > at); };
+    // One resolution's like lines (before the same stack departure) read player
+    // by player: in APNAP order (CR 101.4) for moves whose order core may hide,
+    // else in core's order of each player's first, so a reward reads after
+    // what earned it.
+    const within = (i: number) => { const at = this.drafts[i]!.at; return at === undefined ? undefined : this.#departures.find((d) => d > at); };
+    const unordered = (i: number) => this.#unordered.has(this.drafts[i]!.at ?? -1);
     for (let i = 0, j = 1; i < sorted.length; i = j, j = i + 1) {
-      const [first, f] = sorted[i]!, end = within(f);
-      while (end !== undefined && j < sorted.length && within(sorted[j]![1]) === end && sorted[j]![0].turn === first.turn && shape(sorted[j]![0]) === shape(first)) j++;
-      if (j - i > 1) sorted.splice(i, j - i, ...sorted.slice(i, j).sort(([a], [b]) => { const place = a.turn === this.now ? this.#apnap : this.#apnapEarlier; return place(a.player) - place(b.player); }));
+      const [first, f] = sorted[i]!, end = within(f), hidden = unordered(f);
+      while (end !== undefined && j < sorted.length && within(sorted[j]![1]) === end && unordered(sorted[j]![1]) === hidden && sorted[j]![0].turn === first.turn && shape(sorted[j]![0]) === shape(first)) j++;
+      if (j - i < 2) continue;
+      const run = sorted.slice(i, j), players = run.map(([e]) => e.player);
+      const place = !hidden ? (player: number) => players.indexOf(player) : first.turn === this.now ? this.#apnap : this.#apnapEarlier;
+      sorted.splice(i, j - i, ...run.sort(([a], [b]) => place(a.player) - place(b.player)));
     }
     return sorted.map(([entry]) => entry).reduce(alike, []);
   }
