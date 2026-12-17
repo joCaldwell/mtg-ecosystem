@@ -224,8 +224,20 @@ fn convoking_creatures_connive_in_turn() {
     assert_eq!([convoked(0), convoked(1)], [Some(4), None]);
     exec(
         &mut g,
-        "choice; chk offer_count=4; recover; pickc 2; choice; pickc 3; choice; pickc 4; req",
+        "choice; chk offer_count=4; chk prompt 0=Choose the next creature to connive; recover",
     );
+    // The creature the copy destroyed is offered by the name it had.
+    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    let named = labels
+        .iter()
+        .map(|label| (label.text.as_str(), label.ordinal));
+    assert_eq!(named.last(), Some(("Diregraf Ghoul", Some(2))));
+    reject_forged(
+        &g,
+        |state| drop(state.as_object_mut().unwrap().remove("departed_facts")),
+        "a convoking creature has no facts",
+    );
+    exec(&mut g, "pickc 2; choice; pickc 3; choice; pickc 4; req");
     check(
         &g,
         "stack=1; zone 1=G0; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=1; gy 0=6",
