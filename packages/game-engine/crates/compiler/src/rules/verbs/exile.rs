@@ -207,7 +207,7 @@ fn exile_object(
                 if choice.filter.zone.is_none() && choice.up_to.is_none() =>
             {
                 SetExpr::Pool {
-                    pool: choose_permanents(cx, choice, player)?,
+                    pool: choose_permanents(cx, choice, player, false)?,
                 }
             }
             _ => return Err(step("exile", "mover_selection")),

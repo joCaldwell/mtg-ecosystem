@@ -11290,6 +11290,24 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "CR 506.4c, 608.2h: the player or planeswalker this object is attacking.",
+            "properties": {
+              "attacker": {
+                "$ref": "#/definitions/Ref"
+              },
+              "to": {
+                "const": "attacked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "attacker"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One object, player or any-target occurrence.",
             "properties": {
               "to": {
@@ -32283,6 +32301,24 @@
       "DamageTo": {
         "description": "Who or what damage is dealt to (CR 120.1-120.3).",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 506.4c, 608.2h: the player or planeswalker this object is attacking.",
+            "properties": {
+              "attacker": {
+                "$ref": "#/definitions/Ref"
+              },
+              "to": {
+                "const": "attacked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "attacker"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "description": "One object, player or any-target occurrence.",
@@ -54991,6 +55027,24 @@
       "DamageTo": {
         "description": "Who or what damage is dealt to (CR 120.1-120.3).",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 506.4c, 608.2h: the player or planeswalker this object is attacking.",
+            "properties": {
+              "attacker": {
+                "$ref": "#/definitions/Ref"
+              },
+              "to": {
+                "const": "attacked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "attacker"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "description": "One object, player or any-target occurrence.",
