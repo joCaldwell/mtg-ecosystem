@@ -81,7 +81,7 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
   await expect(panel).toHaveAttribute('aria-label', 'Effects');
   // A row per group, its count beside it; each folds.
-  const groups = ['This turn', 'This combat', 'Until your next turn', 'While Plains is untapped', 'Ongoing'];
+  const groups = ['This turn', 'This combat', 'Until your next turn', 'While Plains is untapped', 'For the rest of the game'];
   await expect(page.getByRole('heading', { level: 3 })).toHaveText(groups.map((group) => new RegExp(`^${group}\\d+ effects?$`)));
   const pump = page.locator('[data-effect-id="fx-pump"]');
   await expect(pump).toContainText('+2/+2, gains flying');

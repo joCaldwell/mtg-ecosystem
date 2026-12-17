@@ -114,6 +114,23 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     if members.len() < 2 {
         return Err(step("simultaneous", "unlowered"));
     }
+    // CR 611.2c: none of these installs changes the operands another reads.
+    let nodes = members
+        .iter()
+        .map(|effect| {
+            let Instruction::Kernel { node, .. } = lower_step(cx, effect)?;
+            Ok(node)
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    if nodes
+        .iter()
+        .all(|n| matches!(n, kir::Node::Do(Verb::InstallRule { .. })))
+    {
+        return Ok(Instruction::Kernel {
+            node: kir::Node::Seq(nodes),
+            source_block: cx.source_block,
+        });
+    }
     let mut action = None;
     let mut operands = Vec::with_capacity(members.len());
     // CR 115.3, 120.2: damage clauses of one source are hits of one event.
@@ -121,8 +138,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     // CR 122.6, 608.2c: counter clauses are parts of one placement.
     let mut counters: Option<Vec<kir::CounterPart>> = None;
     let mut creation = None;
-    for effect in members {
-        let Instruction::Kernel { node, .. } = lower_step(cx, effect)?;
+    for node in nodes {
         let kir::Node::Do(verb) = node else {
             return Err(step("simultaneous", "unlowered"));
         };

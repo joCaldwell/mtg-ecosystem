@@ -424,12 +424,16 @@ fn entry_hosts(
     }
     let definition = txn.copiable_definition(aura)?;
     if RulesTxn::aura_enchants_player(definition) {
-        return Ok(Some(
-            txn.live_players()
-                .into_iter()
-                .map(|player| AttachmentHost::Player { player })
-                .collect(),
-        ));
+        let mut hosts = vec![];
+        for player in txn.live_players() {
+            if !txn
+                .player_keywords(player, None)?
+                .contains(&KeywordAbility::ProtectionFromEverything)
+            {
+                hosts.push(AttachmentHost::Player { player });
+            }
+        }
+        return Ok(Some(hosts));
     }
     // CR 110.2a, 303.4e: "you" is the player it enters under.
     let you = foreign.unwrap_or(txn.state.rules.cards[&aura.card].owner);

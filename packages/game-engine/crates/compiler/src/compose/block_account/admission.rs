@@ -235,6 +235,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::PayCost(_)
                 | E::PlayCard(_)
                 | E::PlayerRule(_)
+                | E::PlayerGainAbilities(_)
                 | E::PreventDamage(_)
                 | E::Prohibit(_)
                 | E::MultiplyPt(_)

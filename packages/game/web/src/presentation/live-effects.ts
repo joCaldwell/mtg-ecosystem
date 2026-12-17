@@ -183,6 +183,8 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'spell_rule': return mark('plus', 'good');
     case 'copy': return mark('shift', 'neutral');
     case 'delayed_trigger': return mark('more', 'neutral');
+    case 'player_keywords': return mark('shield', 'good');
+    case 'maximum_hand_size': return mark('shift', 'neutral');
     case 'player_restriction':
       if (typeof effect.action === 'object') return mark('ban', 'bad');
       return effect.action === 'gain_life' ? mark('nolife', 'bad') : effect.action === 'win_game' ? mark('close', 'bad') : mark('shield', 'good');
@@ -301,6 +303,19 @@ function effectBody(effect: Resolved, names: EffectNames, source: string): Said 
       const who = effect.origin.controller, n = effect.count;
       return { text: `${names.player(who)} may play ${n === '1' ? 'an additional land' : `${n} additional lands`}`, players: [who] };
     }
+    case 'player_keywords':
+    case 'maximum_hand_size': {
+      const players = effect.players;
+      const who = list(players.map((player) => names.player(player)));
+      const have = players.length === 1 && players[0] !== names.viewer ? 'has' : 'have';
+      if (effect.effect === 'player_keywords') {
+        return { text: `${who} ${have} ${list(effect.keywords.map(keyword))}`, players };
+      }
+      const change = effect.change;
+      if (change === 'unlimited') return { text: `${who} ${have} no maximum hand size`, players };
+      if ('set' in change) return { text: `${who} ${have} a maximum hand size of ${change.set.size}`, players };
+      return { text: `${who} ${have} ${signed(change.adjust.delta)} to maximum hand size`, players };
+    }
     case 'player_restriction': {
       const every = names.players.length > 0 && names.players.every((player) => effect.players.includes(player));
       const action = playerAction(effect.action, names, effect.origin.controller);
@@ -359,6 +374,9 @@ function effectDuration(effect: Resolved, names: EffectNames, source: string): {
       return at('while', `While ${said ?? 'a condition holds'}`);
     }
     case 'indefinite':
+      if (effect.effect === 'player_keywords' || effect.effect === 'maximum_hand_size' || effect.effect === 'player_restriction') {
+        return at('ongoing', 'For the rest of the game');
+      }
       // CR 502.3: a `next` untap skip is spent by that step.
       if (effect.effect === 'untap_skip' && effect.next) return at('until', 'Through its controller’s next untap step');
       return at('ongoing', 'Ongoing');

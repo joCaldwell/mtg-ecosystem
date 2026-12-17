@@ -873,6 +873,9 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         (after, prevented)
                     }
 
+                    kind if kind.protects_player(&d.recipient) => {
+                        (Quantity::zero(), a.before.clone())
+                    }
                     _ => return Err("applied effect wrong domain".into()),
                 }
             }

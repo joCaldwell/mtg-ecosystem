@@ -7,7 +7,7 @@ use kir::{
     SpellAbilityGrant, SpellCostChange, StaticRule, UntapStepRule, ZoneExpr,
 };
 
-mod grants;
+pub(super) mod grants;
 mod prevention;
 mod replacement;
 mod spell_grants;
@@ -2641,7 +2641,14 @@ fn player_keywords(value: &ast::StaticEffectPlayerAbilities) -> Result<StaticAbi
 /// "Your life total can't change" as its two clauses (CR 119.7, 119.8).
 fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Failure> {
     if let ast::PlayerRule::MaximumHandSize(x) = value {
-        return hand_size(x);
+        return Ok(rule(
+            FunctioningZone::Battlefield,
+            StaticRule::MaximumHandSize {
+                player: player(&x.who)?,
+                change: hand_size(x)?,
+            },
+            None,
+        ));
     }
     let (who, action) = restricted_action(value).map_err(|code| gap(&code))?;
     Ok(rule(

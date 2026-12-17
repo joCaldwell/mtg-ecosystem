@@ -1948,7 +1948,11 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         }
         E::PlayerRule(e) => {
             reads_only(s, &["rule", "duration"])?;
-            install::player_rule(cx, e)
+            install::player_rule(cx, &e.duration, install::PlayerRule::Rule(&e.rule))
+        }
+        E::PlayerGainAbilities(e) => {
+            reads_only(s, &["who", "abilities", "duration"])?;
+            install::player_rule(cx, &e.duration, install::PlayerRule::Grant(e))
         }
         E::Prohibit(e) => {
             reads_only(s, &["prohibition", "duration"])?;
@@ -2346,7 +2350,6 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         | E::ShufflePile(_)
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
-        | E::PlayerGainAbilities(_)
         | E::LoseUnspentMana(_)
         | E::SetLifeTotal(_)
         | E::DoubleLifeTotal(_)
