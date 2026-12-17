@@ -110,7 +110,7 @@ fn sacrifice_payable(txn: &RulesTxn, stack: &StackInstance, cast: &Casting) -> b
     };
     let eligible = txn.sacrifice_cost_candidates(stack.controller, &filter, another_than);
     u32::try_from(cast.sacrifices.len()) == Ok(count)
-        && chosen_cost::valid_selection_prefix(&cast.sacrifices, &eligible)
+        && chosen_cost::valid_selection(&cast.sacrifices, &eligible)
 }
 fn sacrifice_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     if !matches!(txn.state.rules.frame, Frame::SacrificeCost { .. }) {

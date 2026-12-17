@@ -721,8 +721,7 @@ fn next_chosen_objects(
 ) -> Result<Vec<ObjectId>, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
     let count = cost.locked_count()? as usize;
-    if count > eligible.len() || prefix.len() >= count || !valid_selection_prefix(prefix, &eligible)
-    {
+    if count > eligible.len() || prefix.len() >= count || !valid_selection(prefix, &eligible) {
         return Ok(vec![]);
     }
     Ok(remaining_choices(eligible, prefix))
@@ -921,7 +920,7 @@ fn chosen_cost_payable(
     selected: &[ObjectId],
 ) -> Result<bool, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
-    if !valid_selection_prefix(selected, &eligible) {
+    if !valid_selection(selected, &eligible) {
         return Ok(false);
     }
     if let Some(minimum) = cost.minimum_power {
@@ -1527,9 +1526,9 @@ pub(super) fn insert_chosen(selected: &mut Vec<ObjectId>, object: ObjectId) -> R
     selected.insert(at, object);
     Ok(())
 }
-pub(super) fn valid_selection_prefix(prefix: &[ObjectId], eligible: &[ObjectId]) -> bool {
-    prefix.windows(2).all(|w| w[0] < w[1])
-        && prefix.iter().all(|id| eligible.binary_search(id).is_ok())
+pub(super) fn valid_selection(selected: &[ObjectId], eligible: &[ObjectId]) -> bool {
+    selected.windows(2).all(|w| w[0] < w[1])
+        && selected.iter().all(|id| eligible.binary_search(id).is_ok())
 }
 
 /// CR 601.2h, 608.2h, 701.20a: disclose a single paid object. A moved or

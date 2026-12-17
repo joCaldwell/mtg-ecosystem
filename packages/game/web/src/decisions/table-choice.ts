@@ -367,11 +367,9 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
   return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
 }
 
-/** The bar's count with core's own progress beside the draft's, `picked`. Core
- * counts a multi-object cost's steps (CR 601.2h) on the cost reasons, where
- * "1 of 2" is the pick; on any other it counts the passes of a repeated
- * instruction ("Proliferate X times"), each with picks of its own: "Round 1 of
- * 3 · 2 chosen". */
+/** Only mana abilities still pay object costs one at a time (CR 601.2h).
+ * Their object step may ask for a sacrifice. Repeated instructions instead
+ * show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */
 export function stepProgress(request: Decision, progress: DecisionContext['progress'], picked: string | null): string | null {
   if (!progress) return picked;
   const { reason } = request.reason, step = `${progress.chosen + 1} of ${progress.total}`;
