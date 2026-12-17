@@ -271,6 +271,24 @@ test('a move the host names reads where it went, even a token\'s that ceased to 
   assert.deepEqual(lines(log), ['You: [Bear] was exiled instead of going to the graveyard (finality counter)',
     'You: [Alpha] was exiled instead of going to the graveyard ([Relic])', 'You: [Bravo] was exiled', 'You: Returned [Gem] to hand']);
 });
+test('cards put onto the battlefield read by whose graveyard each left, and after their exile when they went through it; a new controller reads by whom it came from', () => {
+  const back = ['bear', 'elf', 'bear'].map((oracle, i) => ({ oracle, i, owner: i ? 1 : 0 })), exile: Zone = { zone: 'exile' };
+  const a = view({ objects: [...back.map(({ oracle, i, owner }) => card(`g${i}`, oracle, yard(owner), owner)), card('r1', 'relic', field, 1), card('r2', 'relic', field, 1)] });
+  const b = view({ objects: [...back.map(({ oracle, i, owner }) => card(`b${i}`, oracle, field, owner, { controller: 0 })), card('r1', 'relic', field, 1, { controller: 0 }), card('r2', 'relic', field, 1, { controller: 0 })] });
+  const [first, second] = steps(a, b), taken = 'You: Gained control of [Relic] ×2 from Seat 2';
+  const moved = (from: Zone, to: Zone, previous: string, successor: string) => ({ kind: 'moved' as const, from, to, previous, successor });
+  const told = (events: Event[]) => lines(observeLog(null, 'match', [first!, { ...second!, events }]));
+  assert.deepEqual(told(back.map(({ i, owner }) => moved(yard(owner), field, `g${i}`, `b${i}`))),
+    ['You: Put [Bear] onto the battlefield from the graveyard', "You: Put 2 onto the battlefield from Seat 2's graveyard: [Elf], [Bear]", taken]);
+  assert.deepEqual(told([...back.map(({ i, owner }) => moved(yard(owner), exile, `g${i}`, `e${i}`)), ...back.map(({ i }) => moved(exile, field, `e${i}`, `b${i}`))]),
+    ['You: [Bear] was exiled from the graveyard', 'Seat 2: [Elf], [Bear] were exiled from the graveyard', 'You: Put 3 onto the battlefield from exile: [Bear] ×2, [Elf]', taken]);
+  // A steal nests in the one resolution of its step, whatever is pushed after; one a leaving player causes follows them.
+  const [x, y] = steps(view({ stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack), card('r1', 'relic', field, 1)] }), view({ objects: [card('g', 'bolt', yard()), card('r1', 'relic', field, 1, { controller: 0 })] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [x!, { ...y!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), ended('k', { successor: 'g' }), by('turn'), { kind: 'phased_out', objects: [] }] }])),
+    ['You: [Zap] resolved · gained control of Relic', '  Gained control of [Relic] from Seat 2']);
+  const [here, gone] = steps(view({ objects: [card('b', 'bear', field, 0, { controller: 1 })] }), view({ objects: [card('b', 'bear', field)], players: [seat(0), seat(1, { status: 'left' })] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [here!, { ...gone!, events: [{ kind: 'player_left', player: 1, objects: [], permanents: 0 } as unknown as Event] }])), ['Seat 2: Left the game', 'You: Gained control of [Bear] from Seat 2']);
+});
 test('each resolution reads after its own lines, as core sends them, paused or not, even of like cards paired by guess', () => {
   const exile: Zone = { zone: 'exile' };
   const a = view({ objects: [card('b1', 'bear', field), card('b2', 'bear', field), card('s1', 'bolt', stack), card('s2', 'bolt', stack)],

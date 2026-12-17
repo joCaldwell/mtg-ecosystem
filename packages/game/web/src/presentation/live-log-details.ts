@@ -228,10 +228,10 @@ function worded(entry: LogEntry, by: number, view: View, aimed: readonly Card[])
   // The digest above counts the tokens.
   const words = typeof first === 'string' ? first.replace(/^Created \d+: $/, 'Created ') : null;
   if (player === by) return words === null ? entry : { ...entry, parts: [words, ...rest] };
-  const whose: LogPart[] = you ? ['Your '] : [{ word: seatOwns(view, player), player }, ' '];
+  const whose: LogPart[] = you ? ['Your '] : [{ word: seatOwns(view, player), player }, ' '], yours = you ? ['your '] : whose;
   const named = did?.cards?.length === 1 && aimed.some((t) => seen(t) && (t.controller === player || t.owner === player) && sameCard(t, did.cards![0]!));
   // The effect returned or exiled these, not the player they belong to.
-  if (did?.what === 'returned') return named ? entry : { ...entry, parts: [first!, ...(you ? ['your '] : whose), ...rest] };
+  if (did?.what === 'returned') return named ? entry : { ...entry, parts: / to hand/.test(words!) ? [words!.replace(/hand.*/, ''), ...yours, words!.replace(/.*?(?=hand)/, ''), ...rest] : [first!, ...yours, ...rest] };
   if (did?.what === 'exiled' && words !== null) return { ...entry, parts: parts.map((p) => (typeof p === 'string' ? p.replace('from the library', `from ${you ? 'your' : seatOwns(view, player)} library`) : p)) };
   if (words !== null && did?.what !== 'countered') return { ...entry, parts: [`${you ? 'You' : seatWords(view, player)} ${lower(words)}`, ...rest] };
   return named ? entry : { ...entry, parts: [...whose, ...parts] };
@@ -257,7 +257,7 @@ function hitPhrases(hits: NonNullable<Did['hits']>, view: View, unit: ' damage' 
     : [`${same ? cards[0]!.n : total(cards)}${unit}${same ? ' each' : ''} to ${plural(struck.length, noun(struck, 'permanent'))}`]];
 }
 
-const LEADS = new Set<Did['what']>(['died', 'graveyard', 'exiled', 'returned', 'library', 'battlefield', 'command', 'left', 'countered', 'sacrificed']);
+const LEADS = new Set<Did['what']>(['died', 'graveyard', 'exiled', 'returned', 'library', 'battlefield', 'control', 'command', 'left', 'countered', 'sacrificed']);
 const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted', 'accepted', 'declined']);
 /** What a resolution came to: where cards went first, then the rest in rules order. */
 function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[] {
@@ -269,6 +269,8 @@ function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[]
   const rank = ([first]: LogEntry[]) => (!first!.did ? 1 : LEADS.has(first!.did.what) ? 0 : LAST.has(first!.did.what) ? 2 : 1);
   const ordered = [...groups.values()].map((g, i) => [g, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([g]) => g);
   // Life another player gained or lost beside a card's end, or lost to damage already said, can wait for the details.
+  // So can cards exiled only to come back, where more than that happened.
+  const back = new Set(groups.size > 2 ? caused.flatMap((e) => (e.did?.what === 'battlefield' ? e.did.cards!.flatMap((c) => (seen(c) ? [c.handle] : [])) : [])) : []);
   const leads = ordered.some((g) => !rank(g)), hits = caused.flatMap((e) => e.did?.hits ?? []), hurt = new Set(hits.map((h) => h.to));
   // So can the counters on a card that explored or connived, which the action put there, and damage that did no more than kill its targets.
   const acted = new Set(caused.flatMap((e) => (e.did?.what === 'keyword' ? e.did.cards!.flatMap((c) => (seen(c) ? [c.handle] : [])) : [])));
@@ -291,7 +293,8 @@ function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[]
     if (did?.what === 'damage' && fatal) continue;
     const kept = did?.what === 'life' ? group.filter((e) => !aside(e))
       : did?.what === 'counters' ? group.filter((e) => !e.did!.cards?.every((c) => seen(c) && acted.has(c.handle)))
-      : did?.what === 'declined' ? group.filter((e) => !told(e)) : group;
+      : did?.what === 'declined' ? group.filter((e) => !told(e))
+      : did?.what === 'exiled' ? group.filter((e) => !e.did!.cards!.every((c) => seen(c) && back.has(c.handle))) : group;
     if (!kept.length) continue;
     const said: Phrase[] = did?.what === 'damage' ? hitPhrases(hits, view, ' damage') : [phrase(kept, other ? null : by, view, !out.length)];
     const actor = typeof said[0]?.[0] === 'string' ? /^(you|Seat \d+|\d+ players) /.exec(said[0][0])?.[1] : undefined;
@@ -321,6 +324,7 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
     case 'returned': return ['returned ', some(noun(cards, 'card')), ' to hand'];
     case 'library': return ['put ', some(noun(cards, 'card')), ' into the library'];
     case 'battlefield': return ['put ', some(noun(cards, 'permanent')), ' onto the battlefield'];
+    case 'control': return acted((x, each) => ['gained control of ', card(noun(cards, 'permanent'), x, each)], 'gained control of permanents');
     case 'countered': return ['countered ', cards.length === 1 ? cardPart(cards[0]!) : group.length === 1 ? 'an ability' : plural(group.length, 'spell')];
     case 'copied': return cards.length === 1 ? own() : [plural(cards.length, noun(cards, 'permanent')), ' became copies'];
     case 'created': return by === null ? acted((x, each) => [`created ${plural(x, 'token')}${each}`], 'created tokens') : [`${first ? 'created ' : ''}${plural(n, 'token')}`];
