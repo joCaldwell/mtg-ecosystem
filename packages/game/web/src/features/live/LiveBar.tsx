@@ -175,8 +175,10 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   readonly passed?: LivePassed | null | undefined;
   /** Why the table stopped although something would have passed, such as
    * "Targets your Isamaru", or "→ Isamaru" under a `head` such as
-   * "End-of-turn pass paused"; `title` is its whole text when shortened. */
-  readonly notice?: { readonly head?: string | undefined; readonly text: string; readonly title?: string | undefined; readonly media?: ReactNode; readonly quiet?: boolean } | null | undefined;
+   * "End-of-turn pass paused"; `title` is its whole text when shortened.
+   * `shorter` are fewer words for the same, longest first: the bar shows the
+   * longest that fits whole, never cut, and the last when none does. */
+  readonly notice?: { readonly head?: string | undefined; readonly text: string; readonly shorter?: readonly string[] | undefined; readonly title?: string | undefined; readonly media?: ReactNode; readonly quiet?: boolean } | null | undefined;
   /** Full control: every priority stops. */
   readonly full?: boolean | undefined;
   /** Ends Full control this turn: the chip is then its button. */
@@ -249,10 +251,29 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   const notesRef = useRef<HTMLSpanElement>(null);
   const [form, setForm] = useState<'name' | 'short' | 'bare'>('name');
   const need = useRef({ name: '', width: 0, short: 0 });
+  // The notice's wording that fits (an index into its words, longest
+  // first), and the notes' width each longer one was cut at: it is tried
+  // again only once the notes are wider than that.
+  const wordings = notice ? [notice.text, ...notice.shorter ?? []] : [];
+  const wordingKey = wordings.join('\u0000');
+  const [wording, setWording] = useState({ key: wordingKey, at: 0 });
+  const cutAt = useRef<number[]>([]);
+  if (wording.key !== wordingKey) { setWording({ key: wordingKey, at: 0 }); cutAt.current = []; }
+  const said = wordings[Math.min(wording.at, wordings.length - 1)] ?? '';
   useLayoutEffect(() => {
     const notes = notesRef.current;
     if (!notes) return;
     const fit = () => {
+      const words = notes.querySelector<HTMLElement>('[data-notice-words]');
+      if (words && wording.key === wordingKey) {
+        const cut = words.scrollHeight > words.clientHeight + 1 || words.scrollWidth > words.clientWidth + 1;
+        if (cut && wording.at < wordings.length - 1) {
+          cutAt.current[wording.at] = notes.clientWidth;
+          return setWording({ key: wordingKey, at: wording.at + 1 });
+        }
+        if (!cut && wording.at > 0 && notes.clientWidth > (cutAt.current[wording.at - 1] ?? Infinity) + 1)
+          return setWording({ key: wordingKey, at: wording.at - 1 });
+      }
       const chip = notes.querySelector<HTMLElement>(`.${styles.passedChip}`), label = chip?.querySelector<HTMLElement>('[data-passed-name]');
       if (!chip || !label) return;
       const notice = notes.querySelector<HTMLElement>(`.${styles.notice}`);
@@ -273,7 +294,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
     const watch = new ResizeObserver(fit);
     watch.observe(notes);
     return () => watch.disconnect();
-  }, [notice?.text, passed?.running, lastPassed, form]);
+  }, [wordingKey, wording, passed?.running, lastPassed, form]);
   const chip = passed && (passed.running !== null || passed.last) ? <>
     <TableBarChip {...passedMenu.trigger}
       aria-label={`Passed for you: ${passedName}`} title={passed.running !== null ? 'Passed for you' : form !== 'name' ? `${lastPassed}: ${passed.last!.title}` : passed.last!.title}
@@ -299,7 +320,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
           : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
         <span ref={notesRef} className={styles.notes}>
           {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.title ?? notice.text} className={styles.notice}>
-            {notice.head ? <span className={styles.noticeLines}><small>{notice.head}</small><span>{notice.text}</span></span> : <span className={styles.clip}>{notice.text}</span>}
+            {notice.head ? <span className={styles.noticeLines}><small>{notice.head}</small><span data-notice-words="">{said}</span></span> : <span className={styles.clip} data-notice-words="">{said}</span>}
           </TableBarChip>}
           {chip}
         </span>

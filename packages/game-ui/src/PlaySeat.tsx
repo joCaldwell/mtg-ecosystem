@@ -270,10 +270,13 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
     data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} data-break={rowStart || undefined} aria-current={seat.active || undefined} {...drop.state}
     onClick={(e) => {
-      // Only the chip's own surface shows the board: not its controls, nor a
-      // panel or menu whose events bubble here through React.
+      // Only the chip's own surface answers: not its controls, nor a panel
+      // or menu whose events bubble here through React. A seat the host
+      // offers (it glows) is chosen there, its name included; else it shows the board.
       const target = e.target as HTMLElement;
-      if (onShow && e.currentTarget.contains(target) && !target.closest('button, input, [role="dialog"], [role="menu"]')) onShow();
+      if (!e.currentTarget.contains(target) || target.closest('button, input, [role="dialog"], [role="menu"]')) return;
+      if (candidate) host.choose?.(seat.id);
+      else onShow?.();
     }}
     onContextMenu={(e) => {
       e.preventDefault();
@@ -305,7 +308,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
     {step(1)}
     <div className={styles.id}>
       <div className={styles.top}>
-        {onShow ? <button ref={nameRef as RefObject<HTMLButtonElement>} type="button" className={styles.name} data-play-name="" aria-pressed={showing}
+        {onShow && !candidate ? <button ref={nameRef as RefObject<HTMLButtonElement>} type="button" className={styles.name} data-play-name="" aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
           title={[whole, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
           onClick={onShow}>{named}</button>

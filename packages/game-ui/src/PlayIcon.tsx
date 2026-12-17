@@ -38,6 +38,8 @@ const PATHS: Record<Name, string | { readonly d: string; readonly evenodd: true 
   bolt: 'M13.5 2 5 13.5h5.8L9.8 22 19 9.8h-6z',
   play: 'M7 4.5v15l12-7.5z',
   shift: 'M16 3l5 5-5 5V9H4V7h12zM8 11v4h12v2H8v4l-5-5z',
+  // The planeswalker symbol: a tall spike between two flames.
+  walker: 'M12 1.5 13.7 13 12 22.5 10.3 13zM6.8 5.5c-1.5 3.8-.9 7.9 2 11.2l.6-3.4C8 11 7.2 8.4 6.8 5.5Zm10.4 0c-.4 2.9-1.2 5.5-2.6 7.8l.6 3.4c2.9-3.3 3.5-7.4 2-11.2Z',
   search: { d: 'M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3Zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z', evenodd: true },
 };
 

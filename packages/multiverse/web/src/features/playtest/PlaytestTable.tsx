@@ -406,7 +406,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "mod+shift+z": (e) => { e.preventDefault(); redo(); },
     // The panel's opener (the pile) may hold focus: Escape closes the panel first.
     // An open zone panel, where targets may be picked too, closes before picking ends.
-    // A browsed pile's Gallery takes Esc itself (View table), keeping its selection.
+    // A browsed pile takes Esc itself (PlayTable's stage): it closes.
     escape: (e) => {
       if (picking || counting) { e.preventDefault(); return picking ? setPick(null) : closePanel(); }
       if (!browse) return selectedIds.length || focus === null ? setSelection([]) : setFocus(null);
@@ -555,7 +555,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           stage={scrying && staging ? { open: !scrying.hidden, onToggle: scryToggle, bar: scryBar,
             content: <CenterStage key={`${scrying.verb} ${scrying.looked.join(" ")}`} title={staging.title(scrying.looked.length)} card={card} rows={staging.rows}
               placement={scrying.placement} busy={busy} onChange={(placement) => setScry({ ...scrying, placement })} /> }
-            : browse && viewer ? { open: browse.open, onToggle: galleryToggle, origin: viewer, bar: galleryBar,
+            : browse && viewer ? { open: browse.open, onToggle: () => setBrowse(null), origin: viewer, bar: galleryBar,
               content: <Gallery key={`${side} ${viewer}`} title={galleryTitle} cards={galleryCards} zone={viewZone!} ordered={viewZone === "library" && cut < 0}
                 display={display} onDisplay={setDisplay} onView={() => setBrowse({ ...browse, open: false })} /> } : null}
           onTableMenu={(x, y) => gameMenuAt.current?.(x, y)}

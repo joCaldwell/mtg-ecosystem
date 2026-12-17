@@ -345,6 +345,13 @@
   max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - 2.1em) * 9999, 100vw);
   overflow-x: clip;
 }
+/* Its stand-in where the name does not show: an attacked planeswalker's symbol. */
+.badgeWalker {
+  display: inline-block;
+  max-inline-size: clamp(0px, (var(--game-mark-letters) * .54em + 2.1em - var(--game-mark-room, 100vw)) * 9999, 1.5em);
+  overflow-x: clip;
+  vertical-align: -.125em;
+}
 .badges .badgeIcon { font-size: 1.15em; }
 .badges > [data-effect-mark] { padding: .15em .4em; }
 .badges .count { padding: .15em .5em; }
