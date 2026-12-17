@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayImg, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, TableAction, TableActionFind, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CenterStage, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayImg, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, spokenMana, TableAction, TableActionFind, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
@@ -1270,7 +1270,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
-    // Choices name their card, after a "Cast", when they span more than one
+    // Choices name their card, after a "Cast" and set off from a "cost: effect", when they span more than one
     // card or come from off the table (a graveyard, exile, library or command zone).
     const cardsListed = new Set(matching.flatMap((option) => option.handle ? [option.handle] : [])).size > 1;
     const offTable = (handle: string) => OFF_TABLE.has(view.objects.find((o) => o.handle === handle)?.zone.zone ?? '');
@@ -1279,7 +1279,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // A label that already names either face (a play or cast names its card) keeps its words.
       const says = (name?: string) => !!name && said!.includes(name);
       if (!said || !card || !(cardsListed || offTable(option.handle!)) || says(card) || says(held?.otherFace?.name) || !option.label.startsWith(said)) return option;
-      const words = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : `${said} ${card}`;
+      const words = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : said.includes(': ') ? `${said} · ${card}` : `${said} ${card}`;
       return { ...option, label: words + option.label.slice(said.length) };
     };
     const asButtons = (list: readonly TableOption[]): RowOption[] => list.map(named).map<RowOption>((option) => {
@@ -1567,7 +1567,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={keyed ? ['Space'] : undefined} keysIdle={keyed && action.id !== spaceId} badge={action.badge} disabled={disabled} busy={busy}
       className={action.owner !== undefined ? styles.owned : undefined}
       style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
-      title={action.title} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} /></TableAction>;
+      title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} /></TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
     {row.content}

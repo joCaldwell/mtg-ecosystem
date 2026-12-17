@@ -460,7 +460,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     items.push({ id: "move", label: "Move to", separated: true, items: DESTINATIONS
       .filter(({ to }) => reachable(to) && (to === "library" || to === "library-bottom" || zones.size !== 1 || !zones.has(to)))
       .map(({ to, label, hint }): PlayMenuItem => ({ id: `move-${to}`, label, hint, onSelect: () => moveTo(ids, to) }))
-      .concat({ id: "move-library-nth", label: "Library, from the top…", input: {
+      .concat({ id: "move-library-nth", label: "Library, from the top", input: {
         placeholder: "Position from the top, such as 3", submitLabel: "Move",
         onSubmit: (value) => {
           const n = Number(value);
@@ -481,7 +481,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         separated: kind === "activated", items: [
           ...printed[kind].map((text, i) => ({ id: `${kind}-${i}`, label: text,
             onSelect: () => act({ type: "ability", source: single.id, kind, text }) })),
-          { id: `${kind}-other`, label: printed[kind].length ? "Other…" : "Ability…", separated: printed[kind].length > 0,
+          { id: `${kind}-other`, label: printed[kind].length ? "Other" : "Ability", separated: printed[kind].length > 0,
             input: { placeholder: "Its text", submitLabel: "Put on stack", onSubmit: (value) => {
               if (value.trim()) act({ type: "ability", source: single.id, kind, text: value.trim().slice(0, 500) });
             } } },
