@@ -281,7 +281,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // On the stack it wears its controller's colour; you are seat 0.
       ...(zone === "stack" ? { onStack: { tone: obj.controller, controller: seatName(view, obj.controller), ...(obj.ability ? { ability: true } : {}),
         // A copied ability says so, as a live spell copy does (CR 707.10).
-        ...(obj.ability?.copy || obj.copy ? { kind: "copy" as const, lines: ["Copy"] } : obj.ability ? { kind: obj.ability.kind === "activated" ? "ability" as const : "trigger" as const } : {}),
+        ...(obj.ability?.copy || obj.copy ? { copy: true, lines: ["Copy"] } : {}),
+        ...(obj.ability ? { kind: obj.ability.kind === "activated" ? "ability" as const : "trigger" as const } : {}),
         ...(obj.targets ? { targets: obj.targets.map(stackTarget) } : {}) } } : {}),
     };
     // On the stack, its face's art crop is its banner: a two-sided card's back

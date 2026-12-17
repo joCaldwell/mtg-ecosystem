@@ -372,7 +372,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => ({
     ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
-    targets: targetsOf(entry), casting: announcing(entry),
+    targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
     source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
   });
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry), name)) };
@@ -801,7 +801,6 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     announcing(entry) ?? null,
   ].filter((fact): fact is string => fact !== null);
   // Copies and triggers that read alike, with the same targets, fold into one row.
-  const copied = entry.copy ? { kind: 'copy' as const } : {};
   const run = (face: PlayFace) => entry.copy || entry.triggered
     ? JSON.stringify([entry.controller, face.name, face.text ?? null, targetNames, lines]) : null;
   if (object) {
@@ -809,7 +808,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     // The commander tax core locked into this cast (CR 903.8); never counted here.
     const tax = entry.tax != null ? commanderTaxMark(entry.tax) : null;
     return { ...shown, id, face: { ...shown.face, art: artOf(shown.face.image) }, ...(tax ? { marks: [...shown.marks ?? [], tax] } : {}),
-      facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, ...copied, lines, run: run(shown.face) } };
+      facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
   }
   const source = sourceFace(entry, byHandle, printed, images);
   const rule = triggerLabel(entry), kind = entry.ability ? 'ability' : 'trigger';
@@ -822,7 +821,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
   };
   return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
-    onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), ...copied, lines, run: run(face) } };
+    onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), lines, run: run(face) } };
 }
 
 /** The abilities and triggers a step's stack held or took. */

@@ -226,16 +226,16 @@
 .bar[data-stacked="3"] > .flow { grid-template-columns: minmax(0, 1fr); }
 .bar[data-stacked="3"] > .flow > .zc[data-empty] { display: none; }
 .bar[data-stacked="3"] > .flow > .zr { flex-wrap: wrap; row-gap: 6px; }
-/* Over its answers, a noted L puts its name and prompt on one line if they fit. */
-.bar[data-stacked]:not([data-stacked="under"]) .zl:has(> .about) { display: flex; flex-wrap: wrap; align-items: baseline; }
-.bar[data-stacked]:not([data-stacked="under"]) .zl:has(> .about) > .progress { order: 1; margin-inline-start: auto; }
-.bar[data-stacked] .zl > .about { order: 2; flex: 1 0 100%; }
+/* Over its answers, a noted L with no progress puts its name and prompt on one line if they fit. */
+.bar[data-stacked]:not([data-stacked="under"]) .zl:has(> .about):not(:has(> .progress)) { display: flex; flex-wrap: wrap; align-items: baseline; }
+.bar[data-stacked] .zl > .about { flex: 1 0 100%; }
 /* The note under the name, the prompt and the answers: L lies over the whole
    frame, its words on the frame's own tracks, so C and R sit in its first rows. */
 .bar[data-stacked="under"] > .flow { grid-template-columns: minmax(0, 1fr) auto max-content max-content; column-gap: 8px; row-gap: 2px; }
 .bar[data-stacked="under"] > .flow > .zl { grid-row: 1 / span 3; grid-template: subgrid / subgrid; }
 .bar[data-stacked="under"] > .flow > .zc { grid-area: 1 / 3 / span 2; margin-inline-start: 4px; }
 .bar[data-stacked="under"] > .flow > .zr { grid-area: 1 / 4 / span 2; margin-inline-start: 4px; }
+.bar[data-stacked="under"] .prompt:first-child { grid-row: 1 / span 2; align-self: center; }
 .bar[data-stacked="under"] .about { grid-area: 3 / 1 / auto / -1; margin-block-start: 2px; }
 /* Measuring: every zone at its natural width, never painted. */
 .bar[data-probe] { inline-size: max-content; max-inline-size: none; visibility: hidden; }

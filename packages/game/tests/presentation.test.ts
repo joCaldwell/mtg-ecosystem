@@ -245,13 +245,13 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(stackSpell.facts!.includes("Can't be countered"));
   // A copy reads as one and is never "being cast" (CR 707.10).
   const copied = stTable.stack!.cards[2]!.onStack!;
-  assert.deepEqual([copied.kind, copied.lines, copied.casting], ['copy', ['Copy', 'X = 2', 'Original exiled Back Name from graveyard'], undefined]);
+  assert.deepEqual([copied.copy, copied.lines, copied.casting], [true, ['Copy', 'X = 2', 'Original exiled Back Name from graveyard'], undefined]);
   assert.ok(stackSpell.facts!.includes('All creature types'));
   assert.deepEqual(stTable.player.designations.map(d => d.key), ['monarch']);
   assert.equal(stTable.stack!.cards[1]?.face.name, 'The monarch draws a card');
   const { name, image } = stTable.stack!.cards[3]!.face;
   assert.deepEqual([name, image], ['Blood Token: ability', art]);
-  // A stack of attackers counts those on a planeswalker apart, by its type.
+  // An attacker of a planeswalker stands apart and names it by its type.
   const field = structuredClone(st), seen = field.state.status === 'available' ? field.state.observation.view : assert.fail();
   const unit = (handle: string, extra: object) => ({ ...structuredClone(spell), handle, zone: { zone: 'battlefield' as const }, faces: null, attached_player: null, controller: 1, owner: 1, oracle_id: '', ...extra });
   const bear = { token: { name: 'Bear Token', keywords: [] }, characteristics: { kind: 'creature', subtypes: ['Bear'], power: '2', toughness: '2' } };
@@ -261,7 +261,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const attackers = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
   assert.deepEqual(attackers.flatMap(group => group.attacks.map(a => [a.attack.short, a.count])), [['→ You', 1], ['→ Jace', 1]]);
   // Only an object named by its source says what it is.
-  assert.deepEqual(stTable.stack!.cards.map(c => c.onStack!.kind), [undefined, undefined, 'copy', 'ability', 'trigger']);
+  assert.deepEqual(stTable.stack!.cards.map(c => c.onStack!.kind), [undefined, undefined, undefined, 'ability', 'trigger']);
   // A pass the host logged names the same token once its ability has left.
   const passed = departedToken({ source_name: 'Blood Token', creator_oracle_id: creator }, bloods, route);
   assert.deepEqual([passed?.name, passed?.image], ['Blood Token', art]);

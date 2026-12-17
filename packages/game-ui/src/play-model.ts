@@ -168,9 +168,10 @@ export interface PlayStackInfo {
   /** How the live host says it left the stack, held on it as a tag while it
    * goes: only the exceptions, never a plain resolution or a removal. */
   readonly outcome?: 'countered' | 'fizzled';
-  /** What it is when its name alone does not say: a copy (CR 707.10), or an
-   * ability named by its source, which may be a spell under it. */
-  readonly kind?: 'copy' | 'trigger' | 'ability' | undefined;
+  /** What it is where it is named by its source, which may be a spell under it. */
+  readonly kind?: 'trigger' | 'ability' | undefined;
+  /** A copy (CR 707.10). */
+  readonly copy?: boolean;
 }
 
 /** One target of a stack object: a card on a board, a player's seat, or
@@ -215,7 +216,7 @@ export function attackedShort(typeLine: string | null | undefined): string | und
   return /\bPlaneswalker\b.* — (\S+)/.exec(typeLine ?? '')?.[1];
 }
 
-/** How many cards of one stack attack one player or planeswalker. */
+/** How many cards of one stack attack one seat. */
 export interface PlayAttackCount {
   readonly attack: PlayAttack;
   readonly count: number;
@@ -824,8 +825,8 @@ export function decodeHandles(value: string | undefined): string[] {
 }
 
 /** Equal stack keys in a lane share one slot at the first card's position;
- * the last card not committed to a payment is on top. A stack whose cards attack different players
- * or planeswalkers counts each one's attackers. */
+ * the last card not committed to a payment is on top. A stack whose cards attack different seats
+ * counts each seat's attackers. */
 export interface PlayCardGroup {
   /** The card shown on top: the group's last. */
   readonly card: PlayCard;
@@ -839,8 +840,8 @@ export interface PlayCardGroup {
 function cardGroup(cards: readonly PlayCard[]): PlayCardGroup {
   const attacks = new Map<string, PlayAttackCount>();
   for (const { attack } of cards) if (attack) {
-    const known = attacks.get(attack.label);
-    attacks.set(attack.label, { attack, count: (known?.count ?? 0) + 1 });
+    const known = attacks.get(attack.seat);
+    attacks.set(attack.seat, { attack, count: (known?.count ?? 0) + 1 });
   }
   // A committed card stays in its place, under any copy still free.
   const free = cards.filter((card) => !card.committed);

@@ -223,7 +223,7 @@ interface BarFit {
  * that takes fewer lines across the bar goes there, under the name, the
  * prompt and the answers; a room too narrow for L beside C and R puts L in
  * a row above them, or L and C above R, and each in a row of its own only
- * if neither fits. Above its answers, a noted L keeps its name and prompt on one line if they fit. */
+ * if neither fits. Above its answers, a noted L with no progress keeps its name and prompt on one line if they fit. */
 export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, note, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
@@ -274,8 +274,10 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const pad = chrome - 2 * gap, whole = Math.max(0, c - inset), small = toggle - inset;
     const pair = (a: number, b: number) => pad + a + gap + b <= room;
     const tight = c > 0 && (!!trayed || chrome + lead + c + r > room);
+    // A row of its own is worth it once it saves height: a lone prompt is
+    // shorter than the answers beside it, so it must save two lines.
     const beside = room - chrome - c - r, lines = (width: number) => Math.ceil(words / Math.min(640, width));
-    if (stack && about && !trayed && head <= beside && (beside < Math.min(l, 260) || lines(beside) > lines(room - pad))) {
+    if (stack && about && !trayed && head <= beside && (beside < Math.min(l, 260) || lines(beside) - lines(room - pad) >= (shown(name) || shown(progress) ? 1 : 2))) {
       setFit({ key: layoutKey, room, voided, width: Math.min(room, Math.max(chrome + head + c + r, pad + l)), tray: false, stacked: 'under' });
     } else if (stack && (chrome + Math.min(l, about ? 260 : 140) + least + r > room || (about && tight && !trayed && pair(whole, r)))) {
       // L spans the bar; C (or its toggle) and R share the row under it, or

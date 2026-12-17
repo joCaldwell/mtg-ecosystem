@@ -13,7 +13,7 @@ export function passLabel(top: string | null | undefined, copy = false): string 
 /** The label in three: its name, then what a narrow bar drops, a legend's
  * title and (only short of room) its kind. */
 export function passParts(label: string): { name: string; title: string; kind: string } {
-  const [, name = label, title = '', kind = ''] = /^(.*?)(, .*?)?( trigger| ability| copy)?$/.exec(label) ?? [];
+  const [, name = label, title = '', kind = ''] = /^(.*?)(, .*?)?((?: trigger| ability)?(?: copy)?)$/.exec(label) ?? [];
   return { name, title, kind };
 }
 

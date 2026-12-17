@@ -486,7 +486,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const topId = stackIds.at(-1) ?? null;
   const topCard = topId ? cardAt(topId) : undefined;
   const topSource = sourceName(topCard?.face.name);
-  const passes = { label: passLabel(topCard?.face.name, topCard?.onStack?.kind === 'copy'),
+  const passes = { label: passLabel(topCard?.face.name, topCard?.onStack?.copy),
     twin: Boolean(topSource) && stackIds.slice(0, -1).some((id) => id && sourceName(cardAt(id)?.face.name) === topSource) };
   const topOracle = topEntry ? topEntry.triggered?.oracle_id ?? topEntry.ability?.oracle_id
     ?? view.objects.find((o) => o.handle === topEntry.spell)?.oracle_id ?? null : null;
