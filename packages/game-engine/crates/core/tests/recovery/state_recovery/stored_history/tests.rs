@@ -111,10 +111,6 @@ fn real_state_wire_hash_and_owned_search_export_stay_complete_after_sharing() {
     );
 
     let ctx = assert_search_ok(&g, "full-owned-history", 1);
-    assert_eq!(
-        view_chain(ctx.permitted_history.iter()),
-        g.state.knowledge.visibility[0].history_digest
-    );
     assert_eq!(assert_search_ok(&rest, "full-owned-history", u64::MAX), ctx);
 
     let mut conc = g.fork();

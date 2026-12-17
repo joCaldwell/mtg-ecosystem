@@ -1,8 +1,9 @@
 //! Runtime ownership is distinct from the stable, flat snapshot contract.
 //! Rules, player knowledge and immutable audit entries remain equally bound by
-//! recovery hashes. Per-viewer permitted-view history is cryptographically
-//! committed via a rolling SHA-256 chain (`history_len`, `history_digest`) plus
-//! `last_view` in `Knowledge`, and reconstructed by verified replay for Search.
+//! recovery hashes. Per-viewer permitted-view history is tracked via
+//! `(history_len, last_view)` in `Knowledge`, and reconstructed by verified
+//! replay (comparing the seat's whole `Knowledge`) for Search and on-demand
+//! view-history digests.
 use super::*;
 
 mod access;

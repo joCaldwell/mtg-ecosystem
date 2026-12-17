@@ -41,7 +41,6 @@ fn warmed_multi_chunk_history_preserves_whole_state_bytes_queries_and_replay() {
     let env = oracle(&g);
     for k in env["state"]["visibility"].as_array().unwrap() {
         assert!(k["history_len"].as_u64().unwrap() > 64 && k["last_view"].is_object());
-        assert_eq!(k["history_digest"].as_str().unwrap().len(), 64);
         assert!(!k.as_object().unwrap().contains_key("history"));
     }
     let before = g.snapshot().unwrap();
