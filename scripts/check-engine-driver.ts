@@ -79,20 +79,16 @@ function executableIdentity(command: string, options: { cwd: string; env?: NodeJ
   throw new Error(`Executable not found: ${command}`);
 }
 
-export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_contracts", "mtg_core", "mtg_env", "mtg_observe", "mtg_view", "mtg_server", "mtg_sim", "recovery", "rules"] as const;
+export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"] as const;
 // Every test target `cargo test --tests` builds, keyed by package: a target
 // name alone could be satisfied by another package's target of that name.
 export const expectedTestTargets = [
   ["mtg-compiler", "mtg_compiler"], ["mtg-compiler", "printed_decoder"],
-  ["mtg-contracts", "mtg_contracts"],
-  ["mtg-core", "mtg_core"],
   ["mtg-core-tests", "recovery"], ["mtg-core-tests", "rules"],
   ["mtg-env", "mtg_env"],
-  ["mtg-observe", "mtg_observe"],
   ["mtg-oracle-ast", "field_inventory"],
-  ["mtg-server", "host"], ["mtg-server", "mtg_server"],
+  ["mtg-server", "host"],
   ["mtg-sim", "mtg_sim"],
-  ["mtg-view", "mtg_view"],
   ["mtg-witness", "cards"],
 ] as const;
 export const expectedTestBinaries = expectedTestTargets.map(([, target]) => target);

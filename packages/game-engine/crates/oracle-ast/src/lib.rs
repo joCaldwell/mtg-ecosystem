@@ -35,6 +35,96 @@ fn strict<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
+// Concrete non-generic serde entry points so downstream crates (mtg-compiler)
+// never monomorphize the generated AST's Deserialize/Serialize graph. All
+// `*_str` entry points decode into `Value` first so the AST's generated
+// `Deserialize` impls monomorphize only once (for `Value`), never a second time
+// for `StrRead`.
+#[inline(never)]
+pub fn decode_abilities_str(json: &str) -> Result<Vec<Ability>, serde_json::Error> {
+    let value: Value = serde_json::from_str(json)?;
+    decode_abilities_value(value)
+}
+#[inline(never)]
+pub fn decode_abilities_value(value: Value) -> Result<Vec<Ability>, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_ability_str(json: &str) -> Result<Ability, serde_json::Error> {
+    let value: Value = serde_json::from_str(json)?;
+    decode_ability_value(value)
+}
+#[inline(never)]
+pub fn decode_ability_value(value: Value) -> Result<Ability, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_sentence_value(value: Value) -> Result<Sentence, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_sentences_value(value: Value) -> Result<Vec<Sentence>, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_effect_value(value: Value) -> Result<Effect, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_condition_value(value: Value) -> Result<Condition, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_static_effect_value(value: Value) -> Result<StaticEffect, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_object_ref_value(value: Value) -> Result<ObjectRef, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_player_filter_value(value: Value) -> Result<PlayerFilter, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_amount_value(value: Value) -> Result<Amount, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_keyword_instance_str(json: &str) -> Result<KeywordInstance, serde_json::Error> {
+    let value: Value = serde_json::from_str(json)?;
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_sentence_str(json: &str) -> Result<Sentence, serde_json::Error> {
+    let value: Value = serde_json::from_str(json)?;
+    decode_sentence_value(value)
+}
+#[inline(never)]
+pub fn decode_activation_restriction_value(
+    value: Value,
+) -> Result<ActivationRestriction, serde_json::Error> {
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_object_filter_str(json: &str) -> Result<ObjectFilter, serde_json::Error> {
+    let value: Value = serde_json::from_str(json)?;
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn decode_game_prohibition_str(json: &str) -> Result<GameProhibition, serde_json::Error> {
+    let value: Value = serde_json::from_str(json)?;
+    serde_json::from_value(value)
+}
+#[inline(never)]
+pub fn encode_abilities_value(abilities: &[Ability]) -> Result<Value, serde_json::Error> {
+    serde_json::to_value(abilities)
+}
+#[inline(never)]
+pub fn encode_effect_value(effect: &Effect) -> Result<Value, serde_json::Error> {
+    serde_json::to_value(effect)
+}
+
 /// The JSON text of a discriminant property, for matching literal tags.
 fn tag(object: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
     object.get(key).map(Value::to_string)

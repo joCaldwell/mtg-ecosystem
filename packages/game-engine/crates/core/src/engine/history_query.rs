@@ -64,6 +64,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryFact {
@@ -519,7 +520,7 @@ impl HistoryLedger {
     }
 }
 
-pub(super) struct HistoryContext<'a> {
+pub struct HistoryContext<'a> {
     pub controller: PlayerId,
     pub source: Option<ObjectId>,
     pub candidate: Option<ObjectId>,
@@ -535,7 +536,7 @@ pub(super) struct HistoryContext<'a> {
 }
 
 impl HistoryContext<'_> {
-    pub(super) fn for_controller(controller: PlayerId) -> Self {
+    pub fn for_controller(controller: PlayerId) -> Self {
         Self {
             controller,
             source: None,
@@ -643,7 +644,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn read_history(
+    pub fn read_history(
         &self,
         query: &HistoryQuery,
         context: HistoryContext<'_>,
@@ -1840,78 +1841,6 @@ impl HistoryRecord {
                 })),
             _ => Err("history occurrence has no selected numeric field".into()),
         }
-    }
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tests {
-    use super::*;
-    use crate::testkit::{Board, Driver, FixtureCatalog, assert_recoverable};
-
-    #[test]
-    fn combat_history_contains_attackers_and_blockers_until_combat_ends() {
-        let board = Board::new(
-            FixtureCatalog::Witness.get().clone(),
-            "combat-window-history",
-        )
-        .step(TurnStep::BeginningCombat)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .libraries("Forest", 4);
-        let mut g = Game::new(board.prepare());
-        let (atk, blk) = (Driver::object(&g, 0), Driver::object(&g, 1));
-        let mut q: HistoryQuery = serde_json::from_str(r#"{"window":"combat","player":"any","event":{"event":"combat_declaration","role":"either","participant":[{"atom":"is","object":{"ref":"source"}}],"candidate":false},"aggregate":{"aggregate":"count"}}"#).unwrap();
-        q.check().unwrap();
-        let mut rel: HistoryQuery = serde_json::from_str(r#"{"window":"combat","player":"any","event":{"event":"combat_declaration","role":"attacker","participant":[{"atom":"type","kind":"creature"}],"counterpart":[{"atom":"type","kind":"creature"}],"candidate":true},"aggregate":{"aggregate":"exists"}}"#).unwrap();
-        assert!(rel.check().is_err());
-        let ctx = |s| HistoryContext {
-            source: Some(s),
-            ..HistoryContext::for_controller(PlayerId(0))
-        };
-        let read = |g: &Game, h: &HistoryQuery| {
-            g.read_history(
-                h,
-                HistoryContext {
-                    candidate: Some(atk),
-                    ..HistoryContext::for_controller(PlayerId(0))
-                },
-            )
-            .unwrap()
-        };
-        loop {
-            let d = Driver::request(&mut g, 1);
-            if g.state.rules.turn.step == TurnStep::EndCombat {
-                break;
-            }
-            let ans = match d.reason {
-                Reason::Priority => d
-                    .pick_one(&Candidate::Action {
-                        action: Action::Pass,
-                    })
-                    .unwrap(),
-                Reason::Attackers => d.attack(vec![(atk, PlayerId(1))]),
-                Reason::Blockers => d.block(vec![(blk, atk)]),
-                r => panic!("{r:?}"),
-            };
-            g.respond(d.player, d.id, ans).unwrap();
-        }
-        assert!(
-            g.read_history(&q, ctx(atk)).unwrap() == 1.into()
-                && g.read_history(&q, ctx(blk)).unwrap() == 1.into()
-        );
-        assert_eq!(read(&g, &rel), 1.into());
-        while g.state.rules.turn.step == TurnStep::EndCombat {
-            Driver::pass(&mut g);
-            Driver::request(&mut g, 1);
-        }
-        assert!(g.read_history(&q, ctx(atk)).unwrap() == 0.into() && read(&g, &rel) == 0.into());
-        q.window = HistoryWindow::Turn;
-        assert_eq!(g.read_history(&q, ctx(atk)).unwrap(), 1.into());
-        assert_recoverable((&g).into());
-        g.rules_mut().history.combat = Some(g.state.rules.next_batch_id);
-        assert_eq!(read(&g, &rel), 0.into());
-        rel.window = HistoryWindow::Turn;
-        assert_eq!(read(&g, &rel), 1.into());
     }
 }
 

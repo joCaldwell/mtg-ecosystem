@@ -2,6 +2,7 @@
 //! instruction outcomes a resolving invocation records.
 use crate::engine::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenCreationSpec {
@@ -19,6 +20,7 @@ pub enum TokenCreationSpec {
     },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProposedEvent {
@@ -256,6 +258,7 @@ pub struct ZoneRedirect {
 }
 
 /// CR 614.5: identify each rule in a move's lineage independently.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MoveReplacementKey {
@@ -306,6 +309,7 @@ pub struct PlayerDrawAttempts {
     pub failed: Quantity,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InstructionOutcome {
@@ -393,6 +397,7 @@ impl InstructionOutcome {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
@@ -488,6 +493,7 @@ pub enum Event {
 }
 
 /// The exact counter term of an authenticated payment.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "term", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterCost {
@@ -514,6 +520,7 @@ pub struct CounterAmount {
 /// CR 508.4: what an entrant put onto the battlefield attacking attacks, as
 /// evaluated when the effect is performed: a defender its controller
 /// chooses as it enters, or the one the effect specifies.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryAttack {

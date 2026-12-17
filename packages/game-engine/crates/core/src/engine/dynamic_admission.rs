@@ -16,19 +16,19 @@ pub const HOSTED_DYNAMIC_PROFILE: &str = "commander-dynamic";
 // v4 admits every definition whose cells execute (the `Executes` tier):
 // no hand-listed capability set gates headless pods. A runtime fault is a
 // pod's `RulesFault`; analytics, search and hosting require higher tiers.
-const ADMISSION_DOMAIN: &str = "commander-dynamic-pair-admission-v4";
+pub const ADMISSION_DOMAIN: &str = "commander-dynamic-pair-admission-v4";
 /// The tier a definition earns to play in a dynamic headless pod.
 pub const HEADLESS_TIER: mtg_contracts::kir::ExecutionTier =
     mtg_contracts::kir::ExecutionTier::Executes;
 pub const DYNAMIC_MAX_DECK_ROWS: usize = 100;
 const DECK_SIZE: u64 = 100;
-const POLICY_SHA256: &str = "71b1aa15189c83820fe654933e5ad28d79897b7e46c3f71155a16cd3430424da";
+pub const POLICY_SHA256: &str = "71b1aa15189c83820fe654933e5ad28d79897b7e46c3f71155a16cd3430424da";
 const POLICY: &str = include_str!("../../../../tests/fixtures/commander-banned-2026-10-15.json");
 
-pub(super) struct DynamicPolicy {
+pub struct DynamicPolicy {
     /// Banned Oracle ID to printed name.
     pub(super) banned: BTreeMap<String, String>,
-    pub(super) digest: String,
+    pub digest: String,
 }
 static POLICY_STATE: LazyLock<Result<DynamicPolicy, String>> = LazyLock::new(|| {
     if sha256(POLICY.as_bytes()) != POLICY_SHA256 {
@@ -42,7 +42,7 @@ static POLICY_STATE: LazyLock<Result<DynamicPolicy, String>> = LazyLock::new(|| 
     let digest = digest(&(ADMISSION_DOMAIN, POLICY_SHA256, HEADLESS_TIER))?;
     Ok(DynamicPolicy { banned, digest })
 });
-pub(super) fn policy() -> Result<&'static DynamicPolicy, String> {
+pub fn policy() -> Result<&'static DynamicPolicy, String> {
     POLICY_STATE.as_ref().map_err(Clone::clone)
 }
 
@@ -161,7 +161,7 @@ pub enum CommanderPairing {
 /// CR 903.3, 702.124a: two commanders need a pairing; a pair of commander
 /// cards with none is refused, and one with a non-commander is left to the
 /// role check.
-fn commander_pair(
+pub fn commander_pair(
     first: &BulkCardFacts,
     second: &BulkCardFacts,
 ) -> Result<Option<CommanderPairing>, DeckGapCode> {
@@ -196,7 +196,7 @@ pub(super) fn designation_admitted(cards: &[&Definition]) -> bool {
 /// CR 702.124f-m: the partner ability of `first` that `second` satisfies.
 /// Abilities never combine; the facts already require commander cards, and
 /// Doctor's companion a legendary creature card.
-fn pairing(first: &BulkCardFacts, second: &BulkCardFacts) -> Option<CommanderPairing> {
+pub fn pairing(first: &BulkCardFacts, second: &BulkCardFacts) -> Option<CommanderPairing> {
     first.partners.iter().find_map(|ability| match ability {
         PartnerAbility::Partner | PartnerAbility::Variant { .. }
             if second.partners.contains(ability) =>
@@ -456,7 +456,7 @@ fn inspect_index_row(row: &BulkIndexRow, role: DeckRole, issues: &mut Vec<CardGa
     }
 }
 
-fn inspect_definition(
+pub fn inspect_definition(
     d: &Definition,
     commander_colors: Option<&[Color]>,
     quantity: u64,
@@ -552,13 +552,13 @@ pub fn admit_dynamic_pod(
     )
 }
 
-struct NormalizedDeck {
+pub struct NormalizedDeck {
     physical: Vec<String>,
     commanders: Vec<String>,
     cards: Vec<DeckEntry>,
 }
 impl NormalizedDeck {
-    fn new(rows: &[DynamicDeckEntry]) -> Self {
+    pub fn new(rows: &[DynamicDeckEntry]) -> Self {
         let mut commanders = Vec::with_capacity(2);
         let mut cards = Vec::with_capacity(rows.len());
         for row in rows {
@@ -608,6 +608,24 @@ pub struct DynamicPodTemplate<'a> {
 }
 
 impl<'a> DynamicPodTemplate<'a> {
+    #[cfg(feature = "testkit")]
+    #[doc(hidden)]
+    pub fn new_for_test(
+        artifact: &'a BulkArtifact,
+        decks: [NormalizedDeck; 4],
+        projection: ValidatedCatalog,
+        bulk_manifest_sha256: String,
+        policy_digest: String,
+    ) -> Self {
+        Self {
+            artifact,
+            decks,
+            projection,
+            bulk_manifest_sha256,
+            policy_digest,
+        }
+    }
+
     pub fn admit(
         artifact: &'a BulkArtifact,
         decks: &[Vec<DynamicDeckEntry>; 4],
@@ -797,6 +815,3 @@ impl<'a> DynamicPodTemplate<'a> {
 }
 
 impl std::error::Error for DynamicAdmissionError {}
-
-#[cfg(test)]
-mod tests;

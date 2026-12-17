@@ -9,6 +9,8 @@ pub use activation_cost::{
 
 mod basic_landwalk;
 mod builders;
+mod canonical;
+pub use canonical::{canonical_into, canonical_write};
 
 mod color_hybrid_cost;
 pub use color_hybrid_cost::{
@@ -60,9 +62,10 @@ mod power_filtered_removal;
 pub mod bulk_catalog;
 pub mod kir;
 mod strict_io;
+pub mod strict_value;
 pub use strict_io::{
-    JsonByteProof, strict_read_seekable, strict_read_seekable_for_build,
-    strict_read_seekable_verified,
+    BUFFER as STRICT_IO_BUFFER, JsonByteProof, strict_read_seekable,
+    strict_read_seekable_for_build, strict_read_seekable_verified,
 };
 
 /// The sole active Card IR schema accepted and emitted by the engine.
@@ -215,6 +218,7 @@ impl CardKind {
         }
     }
 }
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Characteristics {
@@ -800,6 +804,7 @@ impl TargetDomain {
         self.is_battlefield_permanent() || matches!(self, Self::Stack { .. })
     }
 }
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TargetSpec {
@@ -893,6 +898,7 @@ impl TargetAnnouncement {
 }
 /// Finite CR 115 filters; an empty type set means any permanent. Types are
 /// alternatives; exclusions, controller and tapped restrictions are intersections.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PermanentFilter {
@@ -934,6 +940,7 @@ impl PermanentFilter {
             && self.predicate.is_none()
     }
 }
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "comparison", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CreaturePowerFilter {
@@ -942,6 +949,7 @@ pub enum CreaturePowerFilter {
 }
 // Tagged operations are deliberate; unknown variants and fields reject.
 // https://serde.rs/enum-representations.html
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Instruction {
@@ -1214,6 +1222,7 @@ pub enum Duration {
 }
 /// CR 614.1a, 614.5: a quantity change a replacement makes to the
 /// number of cards drawn, tokens created, counters put or life gained.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuantityModification {
@@ -1265,6 +1274,7 @@ impl QuantityModification {
 
 pub use kir::StaticEffect;
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StaticAbility {
@@ -1330,6 +1340,7 @@ pub struct EscapeCost {
 }
 /// CR 702.33a/e: one source-bound optional cost declaration. The
 /// identity names the exact archived keyword; conditions cannot link by position.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OptionalCostDeclaration {
@@ -1373,6 +1384,7 @@ pub struct PermanentCompletion {
     pub delayed: kir::Node,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpellProgram {
@@ -1415,6 +1427,7 @@ impl SpellProgram {
 /// use a bitmask. Repeating selections use one-based ordinals of sorted
 /// mode lists. Spells, activated and triggered abilities share the declaration.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModalSpell {
@@ -1441,6 +1454,7 @@ pub struct ConditionalModeCount {
     pub max: u32,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum ModalCountCondition {
@@ -1450,6 +1464,7 @@ pub enum ModalCountCondition {
 
 /// Cost added to the spell's total for its mode announcement (CR 601.2b,
 /// 601.2f, 702.42, 702.120).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "for", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ModeCost {
@@ -1614,6 +1629,7 @@ pub struct RemoveCounterCost {
 
 /// CR 107.1c, 601.2b, 602.2b: a variable removal count is announced as
 /// part of the activation. The fixed case retains its quantity encoding.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum CounterCostAmount {
@@ -1646,6 +1662,7 @@ impl RemoveCounterCost {
 /// The most fixed bundles a production lists or a fixed combination offers.
 pub const MAX_MANA_BUNDLES: usize = 128;
 /// CR 106.1, 106.4: the mana added by one resolving instruction.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "mana", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaProduction {
@@ -1707,6 +1724,7 @@ pub enum ManaProduction {
         replacement: Box<ManaProduction>,
     },
 }
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "test", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaReplacementCondition {
@@ -1843,6 +1861,7 @@ pub enum ManaLandController {
     You,
     Opponents,
 }
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaAbility {
@@ -1926,6 +1945,7 @@ impl ActivationWindow {
         }
     }
 }
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActivatedAbility {
@@ -1980,6 +2000,7 @@ pub enum ActivationKeyword {
 /// total cost is determined; increases apply before reductions, and generic
 /// mana is never reduced below zero (CR 118.7d).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActivationCostChange {
@@ -2171,6 +2192,7 @@ impl TapStatus {
         tapped == matches!(self, Self::Tapped)
     }
 }
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TriggeredAbility {
@@ -2316,6 +2338,7 @@ pub struct SourceClause {
 /// Where a clause belongs on its face: a block's delayed or reflexive
 /// trigger, or one grant change of a static ability or of a grant step
 /// (`Definition::grant_steps`).
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -2573,6 +2596,7 @@ pub enum HandExileTiming {
 }
 
 /// How the card is exiled by a [`HandExileAction`].
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "exiled", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HandExiled {
@@ -2624,6 +2648,7 @@ impl FaceDownCast {
 /// CR 103.6: an action a card lets its owner take with it from their
 /// opening hand after the mulligans, before the first turn.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpeningHandAction {
@@ -2634,6 +2659,7 @@ pub enum OpeningHandAction {
     Reveal { program: SpellProgram },
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
@@ -3831,6 +3857,7 @@ fn add_kernel_leaf_requirements(
 pub fn basic_land_color(subtype: &str) -> Option<Color> {
     BasicLandType::from_subtype(subtype).map(BasicLandType::color)
 }
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
@@ -3931,9 +3958,7 @@ impl std::io::Write for Sha256Sink {
 /// Card IR canonicalization: UTF-8 compact serde_json Value (sorted object keys),
 /// ordered arrays, exact quantities as strings. Separate from JS archive hashes.
 pub fn canonical<T: Serialize>(value: &T) -> Result<String, String> {
-    serde_json::to_value(value)
-        .and_then(|v| serde_json::to_string(&v))
-        .map_err(|e| e.to_string())
+    canonical::canonical_string(value)
 }
 pub fn digest<T: Serialize>(value: &T) -> Result<String, String> {
     Ok(sha256(canonical(value)?.as_bytes()))
@@ -3943,8 +3968,13 @@ pub fn catalog_schema() -> serde_json::Value {
     serde_json::to_value(schemars::schema_for!(Catalog)).expect("schema is JSON")
 }
 
-pub fn strict_read<T: de::DeserializeOwned>(json: &str) -> Result<T, String> {
+pub fn check_unique_json(json: &str) -> Result<(), String> {
     let _: UniqueJson = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn strict_read<T: de::DeserializeOwned>(json: &str) -> Result<T, String> {
+    check_unique_json(json)?;
     serde_json::from_str(json).map_err(|e| e.to_string())
 }
 /// Check the exact build at the root during the duplicate-key scan, before
@@ -4028,63 +4058,5 @@ impl<'de> de::Visitor<'de> for UniqueJsonVisitor<'_> {
     }
     fn visit_unit<E: de::Error>(self) -> Result<UniqueJson, E> {
         Ok(UniqueJson)
-    }
-}
-
-#[cfg(test)]
-mod catalog_lookup_tests;
-#[cfg(test)]
-mod schema_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn card_types_ir_version_and_incremental_sha256_match_contracts() {
-        use std::io::Write;
-        assert!(
-            CardKind::CARD_TYPES
-                .iter()
-                .enumerate()
-                .all(|(i, k)| k.card_type_index() == i)
-        );
-        let listed = serde_json::to_value(schemars::schema_for!(CardKind)).unwrap()["enum"]
-            .as_array()
-            .unwrap()
-            .len();
-        assert_eq!(listed, CardKind::CARD_TYPES.len());
-        assert_eq!(
-            catalog_schema()["properties"]["schema_version"]["const"],
-            CURRENT_IR_VERSION
-        );
-        assert_eq!(
-            serde_json::to_value(schemars::schema_for!(Catalog)).unwrap()["properties"]["schema_version"]
-                ["const"],
-            CURRENT_IR_VERSION
-        );
-        for v in [0, CURRENT_IR_VERSION, 2] {
-            let c = Catalog {
-                schema_version: v,
-                rules_edition: RULES_EDITION.into(),
-                rules_sha256: RULES_SHA256.into(),
-                definitions: vec![],
-            };
-            assert_eq!(c.validate().is_ok(), v == CURRENT_IR_VERSION);
-        }
-        assert_eq!(Sha256Sink::new().finalize_hex(), sha256(b""));
-        let bytes = "前半🦀\n\"quoted\"\\suffix".repeat(5).into_bytes();
-        let exp = sha256(&bytes);
-        for w in [1, 63, 64, 65] {
-            let mut s = Sha256Sink::default();
-            assert_eq!(s.write(&[]).unwrap(), 0);
-            bytes.chunks(w).for_each(|c| s.write_all(c).unwrap());
-            s.flush().unwrap();
-            assert_eq!(s.finalize_hex(), exp);
-        }
-        let val = serde_json::json!({"z":["é\u{0301}","🦀"],"a":{"q":Quantity::from(-2),"n":null}});
-        let mut s = Sha256Sink::new();
-        serde_json::to_writer(&mut s, &val).unwrap();
-        assert_eq!(s.finalize_hex(), digest(&val).unwrap());
     }
 }

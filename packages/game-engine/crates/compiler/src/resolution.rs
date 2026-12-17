@@ -1126,7 +1126,7 @@ mod tests {
             } else {
                 json!([{"steps":[ta,tb]}])
             };
-            ast::Ability::deserialize(json!({"kind":"activated","costs":[],"effects":eff})).unwrap()
+            ast::decode_ability_value(json!({"kind":"activated","costs":[],"effects":eff})).unwrap()
         };
         let acc = |r| {
             block(
@@ -1151,7 +1151,7 @@ mod tests {
 
         let draw = json!({"effect":"draw","who":{"player":"you"},"forEach":{"types":["creature"],"other":true},"amount":{"amount":"fixed","value":1}});
         let sp = |s| {
-            ast::Ability::deserialize(json!({"kind":"spell","effects":[{"steps":[s]}]})).unwrap()
+            ast::decode_ability_value(json!({"kind":"spell","effects":[{"steps":[s]}]})).unwrap()
         };
         let sp_acc = block(
             json!([{"path":"/effects/0/steps/0/forEach/other","ref":{"ref":"source"}}]),

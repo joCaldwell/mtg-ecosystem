@@ -58,6 +58,7 @@ struct ManaOrder {
     selected: Vec<ObjectId>,
     order: Option<Vec<u8>>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaActivation {
@@ -224,6 +225,7 @@ testkit_fields! {
     /// A receipt describes only this activation's production, spending and source
     /// costs. Reverse in LIFO order so a Signet refunds its input before the land
     /// receipt subtracts that mana. Existing zero entries keep their exact shape.
+    #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct ManaActivationReceipt {

@@ -388,39 +388,3 @@ impl<'a> Payment<'a> {
         picks
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spend_is_forced_only_without_a_choice() {
-        let spend = |generic: i64, pool: &[(Color, i64)]| {
-            let cost = ManaCost {
-                generic: generic.into(),
-                colored: vec![Color::G],
-            };
-            let unrestricted = pool.iter().map(|(c, n)| (*c, Quantity::from(*n))).collect();
-            let pool = ManaPool {
-                unrestricted,
-                restricted: vec![],
-            };
-            only_spend(&cost, &pool).map(|answer| match answer {
-                PayAnswer::Spend { unrestricted } => unrestricted
-                    .into_iter()
-                    .map(|(c, n)| (c, n.to_usize().unwrap()))
-                    .collect::<Vec<_>>(),
-                _ => unreachable!(),
-            })
-        };
-        assert_eq!(
-            spend(1, &[(Color::G, 1), (Color::U, 1)]),
-            Some(vec![(Color::U, 1), (Color::G, 1)])
-        );
-        assert_eq!(spend(1, &[(Color::G, 3)]), Some(vec![(Color::G, 2)]));
-        assert_eq!(
-            spend(1, &[(Color::G, 1), (Color::U, 1), (Color::R, 1)]),
-            None
-        );
-    }
-}

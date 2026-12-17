@@ -66,19 +66,3 @@ pub fn build_identity() -> &'static BuildIdentity {
 pub fn build_id() -> &'static str {
     build_identity().id
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn an_uninstalled_process_is_fixed_to_the_test_identity() {
-        assert_eq!(build_id(), BuildIdentity::TEST.id);
-        assert!(install_build_identity(BuildIdentity::TEST).is_ok());
-        let other = BuildIdentity {
-            id: "0000000000000000000000000000000000000000000000000000000000000000",
-            ..BuildIdentity::TEST
-        };
-        assert!(install_build_identity(other).is_err());
-        assert_eq!(build_id(), BuildIdentity::TEST.id);
-    }
-}

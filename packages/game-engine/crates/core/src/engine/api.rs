@@ -11,8 +11,6 @@ mod play;
 mod protocol;
 mod scenario;
 mod snapshot;
-#[cfg(test)]
-mod tests;
 
 pub use committed::*;
 pub use decision::*;

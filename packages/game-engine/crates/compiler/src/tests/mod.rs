@@ -58,9 +58,10 @@ fn single_record_cut_integrity_and_cast_filter_audit() {
         CompileResult::Lowered { .. }
     ));
 
-    let flt: ast::ObjectFilter =
-        serde_json::from_str(r#"{"cls":"spell","anyOf":[{"types":["artifact"]},{"kicked":true}]}"#)
-            .unwrap();
+    let flt = ast::decode_object_filter_str(
+        r#"{"cls":"spell","anyOf":[{"types":["artifact"]},{"kicked":true}]}"#,
+    )
+    .unwrap();
     let f = lower_cast_filter(&flt).unwrap_err();
     assert!((f.path.as_str(), f.reason.as_str()) == ("abilities.trigger", "trigger:cast:what"));
 }
@@ -72,9 +73,9 @@ fn typed_blocks_round_trip(row: &serde_json::Value) -> usize {
         if abs.is_null() || crate::operands::null_field(abs, "abilities").is_some() {
             continue;
         }
-        if let Ok(blocks) = serde_json::from_value::<Vec<ast::Ability>>(abs.clone()) {
+        if let Ok(blocks) = ast::decode_abilities_value(abs.clone()) {
             assert!(
-                serde_json::to_value(&blocks).unwrap() == *abs,
+                ast::encode_abilities_value(&blocks).unwrap() == *abs,
                 "{}",
                 row["oracleIdentity"]
             );

@@ -28,7 +28,9 @@ const BULLET: &str = "\u{2022} ";
 /// split lines and the returned typed abilities match them one to one.
 /// A face the account declines anyway is returned unsplit.
 pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
-    let typed = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities").ok();
+    let typed = mtg_contracts::check_unique_json(face.abilities.get())
+        .ok()
+        .and_then(|()| ast::decode_abilities_str(face.abilities.get()).ok());
     let unsplit = |typed| SplitFace {
         anchors: vec![None; face.lines.len()],
         typed,

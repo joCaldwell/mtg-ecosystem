@@ -245,14 +245,14 @@ fn order_wave_members<T>(rows: Vec<T>, rank: impl Fn(&T) -> Option<usize>) -> Ve
 /// CR 509.3a-d,f, 509.4: becoming a blocker, forming a pair and becoming
 /// blocked are independent transitions, each counted once in a settlement.
 #[derive(Default)]
-struct BlockingChanges {
-    blockers: BTreeSet<ObjectId>,
-    pairs: BTreeSet<(ObjectId, ObjectId)>,
-    attackers: BTreeSet<ObjectId>,
+pub struct BlockingChanges {
+    pub blockers: BTreeSet<ObjectId>,
+    pub pairs: BTreeSet<(ObjectId, ObjectId)>,
+    pub attackers: BTreeSet<ObjectId>,
 }
 
 impl BlockingChanges {
-    fn collect(
+    pub fn collect(
         &mut self,
         after: &RulesTxn,
         before: &RulesTxn,
@@ -982,69 +982,4 @@ fn collect_flip_triggers(
             controller_at_match: player,
         },
     )
-}
-
-/// Synthetic settlement evidence only. No card currently writes effect
-/// reassignment or entry blocking. Neither supplies a declaration (CR 509.4).
-#[cfg(all(test, feature = "testkit"))]
-#[test]
-fn synthetic_blocking_transitions() {
-    use crate::testkit::Board;
-    use TriggerEventWitness::*;
-    let mut before = Game::new(
-        Board::witness("synthetic-blocking")
-            .step(TurnStep::DeclareBlockers)
-            .battlefield_n(0, "Grizzly Bears", 2)
-            .battlefield(1, "Grizzly Bears")
-            .hand(1, "Grizzly Bears")
-            .empty_libraries()
-            .prepare(),
-    );
-    let (first, second, wall, card) = (before.obj(0), before.obj(1), before.obj(2), before.obj(3));
-    let attack = |attacker, blockers| Attacker {
-        attacker,
-        defender: PlayerId(1),
-        planeswalker: None,
-        defender_removed: false,
-        blocked: true,
-        blockers,
-    };
-    before.rules_mut().combat = vec![attack(first, vec![wall]), attack(second, vec![])];
-    before.rules_mut().blocking_creatures.insert(wall);
-    let mut after = before.fork();
-    let mut batch = after
-        .commit_batch(
-            BatchCause::Fixture,
-            EventGroup::Simultaneous {
-                occurrences: vec![
-                    ProposedEvent::Tap { object: wall },
-                    ProposedEvent::Move {
-                        object: card,
-                        destination: Zone::Battlefield,
-                    },
-                ],
-            },
-        )
-        .unwrap();
-    let entrant = after.obj(3);
-    after.rules_mut().combat = vec![attack(first, vec![entrant]), attack(second, vec![wall])];
-    after.rules_mut().blocking_creatures.insert(entrant);
-    batch.occurrences[0].actual.blocks = vec![(wall, second), (wall, second)];
-    batch.occurrences[1].actual.blocks = vec![(entrant, first)];
-    let mut seen = BlockingChanges::default();
-    let mut events = Vec::new();
-    for occurrence in &batch.occurrences {
-        seen.collect(&after, &before, occurrence, &mut events)
-            .unwrap();
-    }
-    assert!(
-        matches!(events.as_slice(),[BlockedCreature {..},BlockedByCreature {blocker:b,..},BlockedByCreature {blocker:e,..}]
-        if b.object==wall && e.object==entrant && entrant!=card)
-    );
-    let mut settled = after;
-    settled.rules_mut().history = before.state.rules.history.clone();
-    settled
-        .publish_actuals(&before, &batch.cause, None, &batch.occurrences, false)
-        .unwrap();
-    assert!(settled.state.rules.history.combat.is_none());
 }

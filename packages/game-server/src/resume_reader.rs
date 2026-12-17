@@ -21,13 +21,15 @@ use std::{
 /// Reading at offset zero avoids a cached seq_file result. Zombies are dead;
 /// stopped/traced tasks remain live, including an intentionally held IPC call.
 /// https://docs.kernel.org/filesystems/proc.html#process-specific-subdirectories
-pub(crate) struct Liveness {
+#[doc(hidden)]
+pub struct Liveness {
     stat: File,
     pid: u32,
     start: String,
 }
 impl Liveness {
-    pub(crate) fn open(pid: u32) -> Result<Self, String> {
+    #[doc(hidden)]
+    pub fn open(pid: u32) -> Result<Self, String> {
         let stat = File::open(format!("/proc/{pid}/stat")).map_err(|_| "worker not live")?;
         let (actual, start) = Self::sample(&stat)?;
         if actual != pid {
@@ -57,7 +59,8 @@ impl Liveness {
             start.to_string(),
         ))
     }
-    pub(crate) fn check(&self) -> Result<(), String> {
+    #[doc(hidden)]
+    pub fn check(&self) -> Result<(), String> {
         if Self::sample(&self.stat)? != (self.pid, self.start.clone()) {
             return Err("worker incarnation changed".into());
         }
@@ -125,7 +128,8 @@ fn uri(path: &Path) -> String {
     encoded
 }
 
-pub(crate) struct CommittedReader {
+#[doc(hidden)]
+pub struct CommittedReader {
     connection: Connection,
     source: Arc<ReadSource>,
 }
@@ -176,6 +180,7 @@ impl ReadSource {
         let connection =
             Connection::open_with_flags(uri(&self.directory.join(DATABASE_FILES[0])), flags)
                 .map_err(|_| "read-only database unavailable")?;
+        connection.set_prepared_statement_cache_capacity(32);
         connection
             .busy_timeout(Duration::from_millis(100))
             .map_err(|_| "reader timeout unavailable")?;
@@ -210,7 +215,8 @@ struct BootstrapConfigProfile {
 }
 
 impl CommittedReader {
-    pub(crate) fn open(
+    #[doc(hidden)]
+    pub fn open(
         directory: &Path,
         private_root: &Path,
         descriptor: ReadDescriptor,
@@ -236,10 +242,12 @@ impl CommittedReader {
         )
     }
 
-    pub(crate) fn read(&self, seat: u8) -> Result<store::CommittedPublications, String> {
+    #[doc(hidden)]
+    pub fn read(&self, seat: u8) -> Result<store::CommittedPublications, String> {
         self.read_snapshot(seat, || {})
     }
-    fn read_snapshot(
+    #[doc(hidden)]
+    pub fn read_snapshot(
         &self,
         seat: u8,
         after_pins: impl FnOnce(),
@@ -257,8 +265,16 @@ impl CommittedReader {
             .connection
             .unchecked_transaction()
             .map_err(|_| "reader transaction unavailable")?;
-        let generation: String = tx.query_row("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=20 THEN value ELSE NULL END FROM metadata WHERE key='generation'", [], |r| r.get(0)).map_err(|_| "reader generation unavailable")?;
-        let bootstrap: String = tx.query_row("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=?1 THEN value ELSE NULL END FROM metadata WHERE key='bootstrap'", [store::MAX_RECORD_BYTES as i64], |r| r.get(0)).map_err(|_| "reader bootstrap unavailable")?;
+        let generation: String = tx
+            .prepare_cached("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=20 THEN value ELSE NULL END FROM metadata WHERE key='generation'")
+            .map_err(|_| "reader generation unavailable")?
+            .query_row([], |r| r.get(0))
+            .map_err(|_| "reader generation unavailable")?;
+        let bootstrap: String = tx
+            .prepare_cached("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=?1 THEN value ELSE NULL END FROM metadata WHERE key='bootstrap'")
+            .map_err(|_| "reader bootstrap unavailable")?
+            .query_row([store::MAX_RECORD_BYTES as i64], |r| r.get(0))
+            .map_err(|_| "reader bootstrap unavailable")?;
         if generation != self.source.descriptor.generation.to_string()
             || mtg_contracts::sha256(bootstrap.as_bytes())
                 != self.source.descriptor.bootstrap_sha256
@@ -274,16 +290,19 @@ impl CommittedReader {
 }
 
 /// One incarnation; revocation is independent of the mutable IPC call lease.
-pub(crate) struct ResumeReader {
+#[doc(hidden)]
+pub struct ResumeReader {
     active: AtomicBool,
     live: Liveness,
     identity: WorkerIdentity,
     profile: String,
-    reader: Mutex<CommittedReader>,
+    #[doc(hidden)]
+    pub reader: Mutex<CommittedReader>,
     source: Arc<ReadSource>,
 }
 impl ResumeReader {
-    pub(crate) fn open(
+    #[doc(hidden)]
+    pub fn open(
         directory: &Path,
         private_root: &Path,
         identity: WorkerIdentity,
@@ -303,20 +322,24 @@ impl ResumeReader {
             reader: Mutex::new(reader),
         })
     }
-    pub(crate) fn revoke(&self) {
+    #[doc(hidden)]
+    pub fn revoke(&self) {
         self.active.store(false, Ordering::SeqCst);
     }
-    pub(crate) fn is_active(&self) -> bool {
+    #[doc(hidden)]
+    pub fn is_active(&self) -> bool {
         self.active.load(Ordering::SeqCst)
     }
-    pub(crate) fn check(&self) -> Result<(), String> {
+    #[doc(hidden)]
+    pub fn check(&self) -> Result<(), String> {
         if !self.is_active() {
             return Err("reader revoked".into());
         }
         self.live.check()
     }
     /// Whether the committed head paused on `seat`'s exhausted clock.
-    pub(crate) fn clock_expired(&self, seat: u8) -> Result<bool, String> {
+    #[doc(hidden)]
+    pub fn clock_expired(&self, seat: u8) -> Result<bool, String> {
         self.check()?;
         let record = {
             let reader = self.reader.lock().map_err(|_| "reader poisoned")?;
@@ -330,16 +353,23 @@ impl ResumeReader {
         self.check()?;
         Ok(expired)
     }
-    pub(crate) fn read(&self, seat: u8) -> Result<SeatResume, String> {
+    #[doc(hidden)]
+    pub fn read(&self, seat: u8) -> Result<SeatResume, String> {
+        self.read_with_json(seat).map(|(resume, _)| resume)
+    }
+    pub(crate) fn read_json(&self, seat: u8) -> Result<String, String> {
+        self.read_with_json(seat).map(|(_, json)| json)
+    }
+    fn read_with_json(&self, seat: u8) -> Result<(SeatResume, String), String> {
         self.check()?;
         let publications = {
             let reader = self.reader.lock().map_err(|_| "reader poisoned")?;
             self.check()?;
             reader.read(seat)?
         };
-        let resume = assemble_resume(&self.identity, &self.profile, seat, publications)?;
+        let result = assemble_resume_with_json(&self.identity, &self.profile, seat, publications)?;
         self.check()?;
-        Ok(resume)
+        Ok(result)
     }
 
     /// Advice uses the same pinned epoch with its own connection and snapshot.
@@ -352,12 +382,21 @@ impl ResumeReader {
     }
 }
 
-pub(crate) fn assemble_resume(
+#[doc(hidden)]
+pub fn assemble_resume(
     identity: &WorkerIdentity,
     profile: &str,
     seat: u8,
     publications: CommittedPublications,
 ) -> Result<SeatResume, String> {
+    assemble_resume_with_json(identity, profile, seat, publications).map(|(resume, _)| resume)
+}
+fn assemble_resume_with_json(
+    identity: &WorkerIdentity,
+    profile: &str,
+    seat: u8,
+    publications: CommittedPublications,
+) -> Result<(SeatResume, String), String> {
     let resume = SeatResume {
         protocol_version: PROTOCOL_VERSION,
         match_id: identity.match_id.clone(),
@@ -371,392 +410,6 @@ pub(crate) fn assemble_resume(
         lifecycle: publications.lifecycle,
         outcome: publications.outcome,
     };
-    checked_resume(&resume)?;
-    Ok(resume)
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use crate::{
-        protocol::{ExecutionStatus, ResumeState},
-        worker::{Worker, WorkerPhase},
-    };
-    use std::sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    };
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    pub(crate) struct Fixture {
-        pub root: PathBuf,
-        pub directory: PathBuf,
-        pub worker: Worker,
-        _cleanup: FixtureRoot,
-    }
-    impl Fixture {
-        pub(crate) fn new() -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "mtg-resume-reader-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            let directory = root.join("matches/a1/worker");
-            for path in [&root, &root.join("matches"), &root.join("matches/a1")] {
-                fs::create_dir(path).unwrap();
-                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-            }
-            let worker = Worker::create(
-                &directory,
-                catalog(),
-                mtg_core::MatchConfig::for_profile(
-                    "commander-foundations-v1",
-                    [3; 32],
-                    mtg_core::PlayerId(0),
-                )
-                .unwrap(),
-                "a1",
-                std::time::Instant::now(),
-            )
-            .unwrap();
-            Self {
-                _cleanup: FixtureRoot(root.clone()),
-                root,
-                directory,
-                worker,
-            }
-        }
-        pub(crate) fn settle(&mut self) {
-            for _ in 0..1000 {
-                if !matches!(self.worker.host_state().phase, WorkerPhase::Running) {
-                    return;
-                }
-                self.worker.advance(self.worker.test_clock()).unwrap();
-            }
-            panic!("bounded worker settle");
-        }
-        pub(crate) fn reader(&self) -> Arc<ResumeReader> {
-            Arc::new(
-                ResumeReader::open(
-                    &self.directory,
-                    &self.root,
-                    self.worker.identity().clone(),
-                    self.worker.read_descriptor().unwrap(),
-                    Liveness::open(std::process::id()).unwrap(),
-                )
-                .unwrap(),
-            )
-        }
-        pub(crate) fn begin_first_cast(&mut self) {
-            use mtg_core::{Action, Candidate, Flag, Reason};
-            for id in 1..=32 {
-                self.settle();
-                let (seat, commitment, observation) = (0..4)
-                    .find_map(|seat| {
-                        let resume = self.worker.resume(seat).unwrap();
-                        let ResumeState::Available { observation } = resume.state else {
-                            return None;
-                        };
-                        observation.decision.as_ref()?;
-                        Some((seat, resume.next, observation))
-                    })
-                    .expect("acting seat");
-                let decision = observation.decision.as_ref().unwrap();
-                if matches!(decision.reason, Reason::Mana { source: None }) {
-                    assert_eq!(seat, 0);
-                    return;
-                }
-                let candidate = match decision.reason {
-                    Reason::OpeningHand { .. } => Some(Candidate::Flag { flag: Flag::Keep }),
-                    // CR 103.6: take no opening-hand action.
-                    Reason::OpeningHandAction => None,
-                    Reason::Priority => decision
-                        .candidates
-                        .iter()
-                        .find(|row| matches!(row, Candidate::Action { action: Action::PlayLand { .. } }))
-                        .or_else(|| decision.candidates.iter().find(|row|
-                            matches!(row, Candidate::Action { action: Action::Cast { card } }
-                                if observation.view.objects.iter().any(|object|
-                                    &object.handle == card && matches!(object.zone, mtg_core::Zone::Command { .. })
-                                )
-                            )
-                        ))
-                        .cloned()
-                        .or(Some(Candidate::Action { action: Action::Pass })),
-                    _ => panic!("unexpected opening decision"),
-                };
-                let answer = candidate.map_or(
-                    mtg_core::Answer::Pick {
-                        picks: vec![vec![]],
-                    },
-                    |candidate| decision.pick_one(&candidate).unwrap(),
-                );
-                self.worker
-                    .submit(
-                        seat,
-                        crate::protocol::CommandEnvelope {
-                            protocol_version: PROTOCOL_VERSION,
-                            command_id: format!("{id:032x}"),
-                            expected_revision: commitment,
-                            command: crate::protocol::CommandBody::Decision {
-                                token: decision.id.clone(),
-                                answer,
-                            },
-                        },
-                        self.worker.test_clock(),
-                    )
-                    .unwrap();
-            }
-            panic!("opening spell payment not offered");
-        }
-        fn sql(&self) -> Connection {
-            Connection::open(self.directory.join("match.sqlite3")).unwrap()
-        }
-    }
-    struct FixtureRoot(PathBuf);
-    impl Drop for FixtureRoot {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    fn catalog() -> mtg_contracts::Catalog {
-        mtg_contracts::Catalog::read(include_str!(
-            "../../game-engine/tests/fixtures/expected-match-ir.json"
-        ))
-        .unwrap()
-    }
-    fn append_lifecycle(sql: &Connection, status: ExecutionStatus) {
-        for seat in 0..4 {
-            let cursor: i64 = sql
-                .query_row(
-                    "SELECT cursor FROM viewer_heads WHERE seat=?1",
-                    [seat],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            let cursor = u64::try_from(cursor + 1).unwrap();
-            let page = crate::protocol::StreamPage {
-                protocol_version: crate::protocol::PROTOCOL_VERSION,
-                entries: vec![crate::protocol::StreamEntry {
-                    cursor: crate::protocol::Counter::new(cursor),
-                    publication: crate::protocol::Publication::Lifecycle {
-                        status: status.clone(),
-                    },
-                }],
-                next: crate::protocol::Counter::new(cursor),
-                has_more: false,
-            };
-            sql.execute(
-                "INSERT INTO latest VALUES(?1,'lifecycle',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
-                rusqlite::params![
-                    seat,
-                    i64::try_from(cursor).unwrap(),
-                    mtg_contracts::canonical(&page.entries[0].publication).unwrap()
-                ],
-            )
-            .unwrap();
-            sql.execute(
-                "UPDATE viewer_heads SET cursor=?2 WHERE seat=?1",
-                rusqlite::params![seat, i64::try_from(cursor).unwrap()],
-            )
-            .unwrap();
-        }
-    }
-    #[test]
-    fn fresh_snapshot_never_publishes_uncommitted_transition_or_rollback() {
-        let mut f = Fixture::new();
-        f.settle();
-        let reader = f.reader();
-        let prior = reader.read(0).unwrap();
-        let mut sql = f.sql();
-        let tx = sql.transaction().unwrap();
-        append_lifecycle(&tx, ExecutionStatus::Faulted);
-        assert_eq!(reader.read(0).unwrap(), prior);
-        tx.rollback().unwrap();
-        assert_eq!(reader.read(0).unwrap(), prior);
-        let tx = sql.transaction().unwrap();
-        append_lifecycle(&tx, ExecutionStatus::Finished);
-        // Add the actual typed outcome in the same transaction as the cursor
-        // and lifecycle. Neither it nor a new token may escape before commit.
-        for seat in 0..4 {
-            let cursor: i64 = tx
-                .query_row(
-                    "SELECT cursor FROM viewer_heads WHERE seat=?1",
-                    [seat],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            let page = crate::protocol::StreamPage {
-                protocol_version: crate::protocol::PROTOCOL_VERSION,
-                next: crate::protocol::Counter::new((cursor + 1) as u64),
-                has_more: false,
-                entries: vec![crate::protocol::StreamEntry {
-                    cursor: crate::protocol::Counter::new((cursor + 1) as u64),
-                    publication: crate::protocol::Publication::Outcome {
-                        result: crate::protocol::RulesResult::Draw,
-                    },
-                }],
-            };
-            tx.execute(
-                "INSERT INTO latest VALUES(?1,'outcome',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
-                rusqlite::params![
-                    seat,
-                    cursor + 1,
-                    mtg_contracts::canonical(&page.entries[0].publication).unwrap()
-                ],
-            )
-            .unwrap();
-            tx.execute(
-                "UPDATE viewer_heads SET cursor=?2 WHERE seat=?1",
-                rusqlite::params![seat, cursor + 1],
-            )
-            .unwrap();
-        }
-        for seat in 0..4 {
-            let mut next = f.worker.resume(seat).unwrap();
-            let ResumeState::Available { observation } = &mut next.state else {
-                panic!("committed view");
-            };
-            observation.view.turn.number += 1;
-            let cursor: i64 = tx
-                .query_row(
-                    "SELECT cursor FROM viewer_heads WHERE seat=?1",
-                    [seat],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            let page = crate::protocol::StreamPage {
-                protocol_version: crate::protocol::PROTOCOL_VERSION,
-                next: crate::protocol::Counter::new((cursor + 1) as u64),
-                has_more: false,
-                entries: vec![crate::protocol::StreamEntry {
-                    cursor: crate::protocol::Counter::new((cursor + 1) as u64),
-                    publication: crate::protocol::Publication::ViewReplaced {
-                        observation: observation.clone(),
-                        events: None,
-                    },
-                }],
-            };
-            tx.execute(
-                "INSERT INTO latest VALUES(?1,'view_replaced',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
-                rusqlite::params![
-                    seat,
-                    cursor + 1,
-                    mtg_contracts::canonical(&page.entries[0].publication).unwrap()
-                ],
-            )
-            .unwrap();
-            tx.execute(
-                "UPDATE viewer_heads SET cursor=?2 WHERE seat=?1",
-                rusqlite::params![seat, cursor + 1],
-            )
-            .unwrap();
-        }
-        assert_eq!(reader.read(0).unwrap(), prior);
-        // Commit exactly between the production snapshot's pin verification
-        // and its publication queries. Removing that transaction exposes new
-        // rows here and fails this prior-snapshot oracle.
-        let pinned = reader
-            .reader
-            .lock()
-            .unwrap()
-            .read_snapshot(0, || tx.commit().unwrap())
-            .unwrap();
-        assert_eq!(
-            assemble_resume(f.worker.identity(), f.worker.profile(), 0, pinned).unwrap(),
-            prior
-        );
-        let new = reader.read(0).unwrap();
-        assert_eq!(new, f.worker.resume(0).unwrap());
-        let ResumeState::Available {
-            observation: new_view,
-        } = &new.state
-        else {
-            panic!("new view");
-        };
-        let ResumeState::Available {
-            observation: prior_view,
-        } = &prior.state
-        else {
-            panic!("prior view");
-        };
-        assert_eq!(new_view.view.turn.number, prior_view.view.turn.number + 1);
-        assert_eq!(new.next.get(), prior.next.get() + 3);
-        assert_eq!(new.lifecycle, Some(ExecutionStatus::Finished));
-        assert_eq!(new.outcome, Some(crate::protocol::RulesResult::Draw));
-    }
-    #[test]
-    fn wrong_viewer_unknown_fields_and_oversized_private_publications_reject() {
-        for mutation in 0..3 {
-            let mut f = Fixture::new();
-            f.settle();
-            let reader = f.reader();
-            let sql = f.sql();
-            let (cursor, body): (i64, String) = sql
-                .query_row(
-                    "SELECT cursor,body FROM latest WHERE seat=0 AND kind='view_replaced'",
-                    [],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .unwrap();
-            let mut body: serde_json::Value = serde_json::from_str(&body).unwrap();
-            match mutation {
-                0 => body["observation"]["view"]["viewer"] = 1.into(),
-                1 => body["private_override"] = true.into(),
-                _ => body["oversized"] = "x".repeat(store::MAX_VIEW_BYTES).into(),
-            }
-            sql.execute(
-                "UPDATE latest SET body=?1 WHERE seat=0 AND cursor=?2",
-                rusqlite::params![body.to_string(), cursor],
-            )
-            .unwrap();
-            assert!(reader.read(0).is_err(), "mutation {mutation}");
-            assert!(f.worker.resume(0).is_err());
-            assert!(reader.read(1).is_ok());
-        }
-    }
-    #[test]
-    fn reader_never_creates_missing_files_or_accepts_replaced_or_nonprivate_files() {
-        for mutation in 0..7 {
-            let f = Fixture::new();
-            let reader = f.reader();
-            let db = f.directory.join("match.sqlite3");
-            let target = f.directory.join(match mutation {
-                0 => "match.sqlite3",
-                1 => "match.sqlite3-wal",
-                2 => "match.sqlite3-shm",
-                _ => "match.sqlite3",
-            });
-            match mutation {
-                0..=2 => fs::remove_file(&target).unwrap(),
-                3 => fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap(),
-                4 => {
-                    fs::rename(&db, f.directory.join("saved-db")).unwrap();
-                    std::os::unix::fs::symlink("saved-db", &db).unwrap();
-                }
-                5 => fs::hard_link(&db, f.directory.join("hardlink-db")).unwrap(),
-                _ => {
-                    fs::rename(&db, f.directory.join("saved-db")).unwrap();
-                    fs::copy(f.directory.join("saved-db"), &db).unwrap();
-                }
-            }
-            assert!(reader.read(0).is_err(), "mutation {mutation}");
-            if mutation <= 2 {
-                assert!(
-                    CommittedReader::open(
-                        &f.directory,
-                        &f.root,
-                        f.worker.read_descriptor().unwrap()
-                    )
-                    .is_err()
-                );
-                assert!(!target.exists(), "read must never recreate missing file");
-            }
-        }
-        let f = Fixture::new();
-        fs::set_permissions(f.root.join("matches"), fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(
-            CommittedReader::open(&f.directory, &f.root, f.worker.read_descriptor().unwrap())
-                .is_err()
-        );
-    }
+    let json = checked_resume(&resume)?;
+    Ok((resume, json))
 }

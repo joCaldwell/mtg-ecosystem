@@ -722,7 +722,7 @@ impl BoundPayment {
 
 struct OrderOutcome {
     state: RulesState,
-    history: HistoryLedger,
+    history: Shared<HistoryLedger>,
     occurrences: Vec<OccurrenceResult>,
 }
 

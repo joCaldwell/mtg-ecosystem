@@ -1,5 +1,5 @@
 //! Narrow in-crate anchors over the executor: receipts, staging, forgery, and projections.
-use crate::engine::*;
+use mtg_core::testkit::*;
 
 fn prepared() -> Prepared {
     let raw = include_str!("../../../../../tests/fixtures/expected-ir.json");
