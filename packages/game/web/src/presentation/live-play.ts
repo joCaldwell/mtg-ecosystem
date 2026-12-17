@@ -768,11 +768,6 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     onStack: { ...info, ...(source && !rule ? { name: source.name } : {}), lines, run: run(face) } };
 }
 
-/** The face of an ability's source, with art as the stack shows it: the
- * object's face while the source is still visible, so a double-faced source
- * names its active face; once it has gone, its printed card by Oracle
- * identity (all names of a several-faced card, with no text, since which
- * face it had is unknown), or a token by the name the entry kept. */
 /** The token name each ability with a token source carries (CR 111.4), by its
  * stack handle: a passed ability has usually left the stack when it is named. */
 export function tokenSources(steps: readonly { readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }[]): ReadonlyMap<string, string> {
@@ -789,6 +784,11 @@ function announcing(entry: View['stack'][number]): string | undefined {
   return entry.cast_complete ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
 }
 
+/** The face of an ability's source, with art as the stack shows it: the
+ * object's face while the source is still visible, so a double-faced source
+ * names its active face; once it has gone, its printed card by Oracle
+ * identity (all names of a several-faced card, with no text, since which
+ * face it had is unknown), or a token by the name the entry kept. */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;

@@ -483,9 +483,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const stackKeys = pilotStatus && pilotStatus.stack.length === stackIds.length
     && pilotStatus.stack.every((entry, i) => (entry.id ?? null) === stackIds[i]) ? pilotStatus.stack.map((entry) => entry.key ?? null) : null;
   const topKey = stackKeys?.at(-1) ?? null;
-  /** A trigger's name for its rule: the rule's label, or its source card. */
-  const ruleName = (key: TriggerKey, card: PlayCard | undefined) => key.origin === 'rule' ? key.label
-    : printed.get(key.oracle)?.name ?? sourceName(card?.face.name) ?? 'Trigger';
+  /** A trigger's name for its rule: the rule's label, or its source card or token. */
+  const ruleName = (key: TriggerKey, card: PlayCard | undefined, token?: string) => key.origin === 'rule' ? key.label
+    : printed.get(key.oracle)?.name ?? sourceName(card?.face.name) ?? token ?? 'Trigger';
   const [warning, setWarning] = useState<{ key: string; go: () => void } | null>(null);
   const warn = warning?.key === requestKey && current ? warning : null;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -1782,7 +1782,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
   const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
-    name: (key) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined),
+    name: (key, object) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined, object ? passedName(object, null) : undefined),
     object: (id) => passedName(id, id === p.object ? p.oracle : null), image: (p) => decisionImage(p.object ? cardAt(p.object) : undefined, p.oracle ? printed.get(p.oracle) : undefined),
     owner: seatName(view.turn_owner) }));
   const last = turnLog.at(-1);
@@ -2181,7 +2181,7 @@ interface PassEntry {
 /** Names a log line needs from the table: a rule's, an object's, the
  * picture and the turn's owner. */
 interface PassNames {
-  readonly name: (key: TriggerKey) => string;
+  readonly name: (key: TriggerKey, object?: string | null) => string;
   readonly object: (id: string) => string | undefined;
   readonly image: (pass: PilotPass) => string | null | undefined;
   readonly owner: string;
@@ -2197,7 +2197,7 @@ function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry 
   if (why.kind === 'yield') {
     const until = why.until;
     const held: PriorityYield = until.kind === 'object' ? { ...until, name: names.object(until.id) ?? 'this object' }
-      : until.kind === 'run' ? { ...until, name: names.name(until.key) } : until;
+      : until.kind === 'run' ? { ...until, name: names.name(until.key, pass.object) } : until;
     return { ...base, name, sub: yieldLabel(held).replace(/^Passing until/, 'Until') };
   }
   if (why.kind === 'own') return { ...base, name, sub: 'Yours' };

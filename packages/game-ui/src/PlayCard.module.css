@@ -263,6 +263,8 @@
    card: what does not fit folds into "⋯N" (PlayCardView), the count, the
    decision's marks and power/toughness never. */
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .43 - .125rem); }
+/* A banner's name is at its foot, so its column has the height above. */
+.slot[data-size='banner']:not([data-tapped]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - .25rem); }
 .slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .5rem - var(--game-token-room, 0px)); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
