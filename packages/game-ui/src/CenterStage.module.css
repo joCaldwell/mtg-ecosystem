@@ -7,7 +7,9 @@
 .stage {
   --game-stage-gap: clamp(11px, 2.5cqw, 40px);
   --game-stage-room: 86cqw;
-  --game-stage-card: clamp(4.5rem, min(17cqw, (var(--game-stage-room) - (var(--game-stage-n) - 1) * var(--game-stage-gap)) / var(--game-stage-n), (100cqh - 8.5rem) / 1.396), 14rem);
+  /* What the title, places, buttons and gaps take: they grow with the type. */
+  --game-stage-foot: max(8.5rem, 3cqw + 8 * var(--game-stage-font));
+  --game-stage-card: clamp(4.5rem, min(17cqw, (var(--game-stage-room) - (var(--game-stage-n) - 1) * var(--game-stage-gap)) / var(--game-stage-n), (100cqh - var(--game-stage-foot)) / 1.396), 14rem);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -19,9 +21,9 @@
   font: 500 var(--game-stage-font)/1.3 var(--game-sans);
   user-select: none;
 }
-.stage[data-single] { --game-stage-foot: 5rem; --game-stage-card: clamp(7rem, min(19.4cqw, (100cqh - var(--game-stage-foot)) / 1.396), 16rem); }
-/* A lone card with a button below leaves its room, clear of the bar. */
-.stage[data-single]:has(.pick) { --game-stage-foot: 8.5rem; }
+.stage[data-single] { --game-stage-card: clamp(7rem, min(19.4cqw, (100cqh - var(--game-stage-foot)) / 1.396), 16rem); }
+/* A lone card with no button below has only the title's room to leave. */
+.stage[data-single]:not(:has(.pick)) { --game-stage-foot: 5rem; }
 .stage[aria-busy] .row { opacity: .6; pointer-events: none; }
 .title { display: flex; align-items: center; justify-content: center; gap: 1em; max-inline-size: var(--game-stage-room); margin: 0; font: inherit; text-align: center; text-wrap: balance; }
 .title span { flex: none; }
