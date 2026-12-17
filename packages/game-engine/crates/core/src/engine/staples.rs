@@ -185,8 +185,11 @@ fn object_target_legal_by(
                 object: source_object,
                 entry: binding.entry,
             };
-            let linked = predicate
-                .with_source_choice(linked_type(txn, source_object, binding.entry).as_ref());
+            let chosen = predicate
+                .reads_source_type()
+                .then(|| linked_type(txn, source_object, binding.entry))
+                .flatten();
+            let linked = predicate.with_source_choice(chosen.as_ref());
             match linked.measured(&mut |value| target_bound(txn, stats, x, value))? {
                 Resolved::Present(predicate) => {
                     let mut fixed = spec.clone();

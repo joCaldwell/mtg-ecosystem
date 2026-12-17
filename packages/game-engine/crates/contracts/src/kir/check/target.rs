@@ -97,11 +97,11 @@ pub(in crate::kir) fn audit_target_predicate(
             Ok(())
         }
         _ if graveyard => Walk::library_card_atom(atom, false),
-        // CR 108.3, 903.3d: any player's commander or yours, and the owner.
+        // CR 108.3, 903.3d: any player's commander, and what you own.
         Atom::CommanderOf {
             player: PlayerExpr::EachPlayer,
         } => Ok(()),
-        Atom::CommanderOf { player } | Atom::OwnedBy { player } if player.is_you() => Ok(()),
+        Atom::OwnedBy { player } if player.is_you() => Ok(()),
         // CR 601.2c: a per-player pick's slot names the player it is for;
         // the program's per-player count binds it.
         Atom::ControlledBy {
