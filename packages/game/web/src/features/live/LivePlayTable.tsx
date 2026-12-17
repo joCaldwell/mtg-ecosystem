@@ -1798,11 +1798,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const paused = why?.kind === 'valve' ? why.paused.at(-1) : undefined;
   const head = paused && pausedLabel(paused);
   const target = why?.kind === 'valve' && why.objects.length ? sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent' : null;
+  // Short of room the notice says less, never cut: a name to its first
+  // part ("Maja"), then none beside its image; its title keeps it whole.
+  const first = target?.split(',')[0];
+  const fewer = (lead: string, last: string) => [...first !== target ? [`${lead}${first}`] : [], last];
+  const stopWords = `${stepName(view.turn.step)} stop`;
   const notice = why?.kind === 'valve' ? target
-    ? head ? { head, text: `→ ${target}`, title: `${head}: targets your ${target}` }
-      : { text: `Targets your ${target}`, media: thumb(why.objects[0], null) }
+    ? head ? { head, text: `→ ${target}`, shorter: fewer('→ ', '→ yours'), title: `${head}: targets your ${target}` }
+      : { text: `Targets your ${target}`, shorter: fewer('Targets your ', 'Targets yours'), media: thumb(why.objects[0], null) }
     : why.player ? head ? { head, text: '→ you', title: `${head}: targets you` } : { text: 'Targets you' } : null
-    : why?.kind === 'stop' ? { text: `${stepName(view.turn.step)} stop${stopAfter ? ` · after ${stopAfter.name}` : ''}`, media: stopAfter && picture(stopAfter.image), quiet: true } : null;
+    : why?.kind === 'stop' ? stopAfter ? { text: `${stopWords} · after ${stopAfter.name}`, shorter: [stopWords], media: picture(stopAfter.image), quiet: true }
+      : { text: stopWords, quiet: true } : null;
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
   const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
@@ -1850,7 +1856,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : logOpen ? logLit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
-        stage={browse && browsed ? { open: browse.open, onToggle: () => setBrowse({ ...browse, open: !browse.open }), origin: browsed.id,
+        stage={browse && browsed ? { open: browse.open, onToggle: () => setBrowse(null), origin: browsed.id,
           content: <><Gallery key={`browse ${browsed.id}`} title={pileTitle(browsed)} cards={pileCards.get(browsed.id) ?? NO_CARDS} zone={browsed.id.split(':').at(-1)!}
             display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setBrowse({ ...browse, open: false })} />{decisionGallery}</> }
           : onStage && shelved ? { open: !shelved.hidden, onToggle: toggleStage,

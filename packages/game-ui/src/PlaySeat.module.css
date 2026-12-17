@@ -15,7 +15,7 @@
   border-radius: .625rem;
   transition: background-color var(--game-fast), box-shadow var(--game-fast);
 }
-.seat[data-show] { cursor: pointer; }
+.seat:is([data-show], [data-candidate]) { cursor: pointer; }
 .seat:hover:not([data-target], [data-lit]) { background-color: rgb(255 255 255 / .045); }
 /* A hairline between neighbouring frameless chips, centred in the gap; it
    steps aside next to any chip that draws its own surface. */
@@ -136,7 +136,8 @@
 .life[data-long='5'] .lifeValue { font-size: .875rem; }
 button.lifeValue:not(:disabled) { cursor: text; }
 /* A read-only total keeps its colour over the host page's disabled grey. */
-button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)); cursor: default; }
+/* A total that does not edit is the seat's surface: a click there chooses or shows the seat. */
+button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)); cursor: inherit; pointer-events: none; }
 .seat[aria-current] .life { --game-life: var(--game-horizon-amber); }
 .lifeInput { border-radius: .3125rem; background: #050505; outline: 1px solid var(--game-accent); font-size: 1.125rem; appearance: textfield; }
 /* No stepper arrows: the seat's - and + already step, and arrow keys still do. */

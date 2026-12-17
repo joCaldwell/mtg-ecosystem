@@ -82,6 +82,7 @@ export interface FitResult {
 export const RATIO = 1.396;
 export const FIT = {
   min: 72,
+  least: 56, // a battlefield card's smallest, only so that a row need not wrap
   readable: 100, // auto shows two rows when the host's rows, empty, would hold cards narrower than this
   overlapShown: .38, // the least of each overlapped battlefield card shown
   handMin: 64,
@@ -345,6 +346,12 @@ export function fitCards(input: FitInput): FitResult {
     hand = handLayout(input, 0, most);
   }
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
-  const card = largest(rows, width, board(hand.hand), base);
-  return { card, ...laneGaps(rows, width, card), ...seatResult, rows: rows.length, ...result };
+  let card = largest(rows, width, board(hand.hand), base), gaps = laneGaps(rows, width, card);
+  // A row overlapped all it may that still wraps pushes the rows under it
+  // off the board: its cards shrink below FIT.min first, down to FIT.least.
+  for (let size = card - 1; gaps.wraps.some(Boolean) && size >= FIT.least; size -= 1) {
+    const smaller = laneGaps(rows, width, size);
+    if (!smaller.wraps.some(Boolean)) { card = size; gaps = smaller; }
+  }
+  return { card, ...gaps, ...seatResult, rows: rows.length, ...result };
 }
