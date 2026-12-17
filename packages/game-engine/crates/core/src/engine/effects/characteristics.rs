@@ -287,7 +287,8 @@ fn static_colors<'a>(
             Some(EntrySelection::Color { color }) => Some(std::slice::from_ref(color)),
             _ => None,
         },
-        mtg_contracts::kir::ColorsValue::Chosen { .. } => {
+        mtg_contracts::kir::ColorsValue::Chosen { .. }
+        | mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {} => {
             return Err("chosen colors in a static".into());
         }
     })

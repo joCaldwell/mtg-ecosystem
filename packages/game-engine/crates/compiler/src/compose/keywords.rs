@@ -650,6 +650,9 @@ pub(super) fn lower(
                     return Err(gap("printed_quality"));
                 }
             }
+            if p.dynamic.is_some() {
+                return Err(gap("static-grant-only"));
+            }
             definition.protection_qualities.extend(p.qualities);
             lowered.extend(p.keywords);
         } else {
@@ -1036,6 +1039,12 @@ fn equip_spelling(keyword: &ast::KeywordInstance) -> Result<(String, PermanentFi
     let reject = || unsupported("keyword", "keyword:equip:qualification");
     let (phrase, atom) = match keyword.filter.as_deref() {
         None => ("Equip".into(), None),
+        Some(filter) if present_fields(filter) == ["commander"] => (
+            "Equip commander".into(),
+            Some(kir::Atom::CommanderOf {
+                player: kir::PlayerExpr::EachPlayer,
+            }),
+        ),
         Some(filter)
             if present_fields(filter) == ["types", "supertypes"]
                 && strings(&filter.supertypes) == ["legendary"]

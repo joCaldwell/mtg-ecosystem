@@ -1478,7 +1478,12 @@ fn equip_filter(filter: &PermanentFilter) -> bool {
             .predicate
             .as_ref()
             .is_none_or(|pred| match pred.0.as_slice() {
-                [kir::Atom::Legendary] => true,
+                [kir::Atom::Legendary]
+                | [
+                    kir::Atom::CommanderOf {
+                        player: kir::PlayerExpr::EachPlayer,
+                    },
+                ] => true,
                 [kir::Atom::Subtype { subtype }] => kir::is_creature_subtype(subtype),
                 _ => false,
             })
@@ -2398,6 +2403,18 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                             } | kir::StaticEffect::EnterAsCopy { .. }
                         )
                     }) {
+                        return true;
+                    }
+                    // CR 611.3c, 613.4c, 704.5f: a continuous self-bonus
+                    // applies before state-based actions. A zero bonus
+                    // can still leave the creature with lethal toughness.
+                    if d.static_abilities.iter().any(|a| matches!(
+                        &a.effect,
+                        kir::StaticEffect::Continuous { affects: kir::Scope::Source, changes, condition: None }
+                            if changes.iter().any(|change| matches!(change,
+                                kir::Change::PowerToughness { toughness, .. }
+                                if toughness.as_fixed().is_none_or(|v| *v > Quantity::zero())))
+                    )) {
                         return true;
                     }
                     // CR 122.6 and 704.5f: entry counters contribute before

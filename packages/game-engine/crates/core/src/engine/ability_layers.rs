@@ -1399,7 +1399,27 @@ fn ability_rows<'a>(
                     rows.push(((timestamp, 0, rank | 1), AbilityRow::Qualities(qualities)))
                 }
                 Change::ColorProtection { colors } => {
-                    for color in colors.listed().ok_or("static chosen colour protection")? {
+                    let outside;
+                    let colors = if matches!(
+                        colors,
+                        mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {}
+                    ) {
+                        let controller = txn.current(key.source.object()?)?.controller;
+                        let Some(identity) = crate::query::commander_colors(
+                            txn.state.rules.commanders.records.values(),
+                            controller,
+                        ) else {
+                            continue;
+                        };
+                        outside = [Color::W, Color::U, Color::B, Color::R, Color::G]
+                            .into_iter()
+                            .filter(|c| !identity.contains(c))
+                            .collect::<Vec<_>>();
+                        outside.as_slice()
+                    } else {
+                        colors.listed().ok_or("static chosen colour protection")?
+                    };
+                    for color in colors {
                         let keyword =
                             mtg_contracts::fixed_color_protection::keyword_for_color(*color)
                                 .ok_or("protection colour")?;

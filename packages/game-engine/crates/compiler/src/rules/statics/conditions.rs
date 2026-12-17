@@ -54,6 +54,7 @@ pub(super) fn counted_set(
 
 pub(super) fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
     match value {
+        ast::Amount::DistinctCount(_) => cda_value(value),
         ast::Amount::Fixed(n) => Ok(Amount::fixed(n.value)),
         ast::Amount::Count(n) => Ok(Amount::Count {
             set: counted_set(&n.of, None)?,
@@ -149,7 +150,7 @@ pub(super) fn take_graveyard_guard<'a>(
 pub(super) fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
     match attached_to_source(path, clause)? {
         Some(cond) => Ok(Some(cond)),
-        None => source_counters(clause),
+        None => source_filter(clause),
     }
 }
 
@@ -157,7 +158,7 @@ pub(super) fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<
 /// counters on it": the source's counters of one named kind, read whenever
 /// the effect is, so it turns on and off as counters come and go. Any other
 /// filter on the source is refused by the field it reads.
-fn source_counters(clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
+fn source_filter(clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
     let ast::Condition::IsFilter(is) = clause else {
         return Ok(None);
     };
@@ -170,6 +171,20 @@ fn source_counters(clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
     }
     if is.time.is_some() {
         return Err(gap("conditional:is_filter:time"));
+    }
+    // CR 301.5a: the source has a host matching the printed quality.
+    if present_fields(&is.filter) == ["attached_to"]
+        && let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(node)) =
+            is.filter.attached_to.as_deref()
+        && let Some(host) = crate::operands::one_filter(node)
+    {
+        let mut pred = static_filter(host)?;
+        pred.0.push(Atom::Is {
+            object: kir::Ref::AttachedTo,
+        });
+        return Ok(Some(Cond::Exists {
+            set: SetExpr::battlefield(pred),
+        }));
     }
     let Some(constraint) = crate::compose::condition::counter_comparison(is) else {
         let fields = crate::operands::present_fields(&is.filter).join("+");

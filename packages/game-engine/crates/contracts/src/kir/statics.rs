@@ -1948,6 +1948,14 @@ pub fn pt_modifier_amount(amount: &Amount) -> bool {
 /// permanents by their current characteristics.
 pub(crate) fn cost_amount(amount: &Amount) -> bool {
     match amount {
+        Amount::Distinct {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+            characteristic: DistinctCharacteristic::Color,
+        } => predicate_in_layer(filter, Layer::Color),
         Amount::CountPlayers { players } => players.is_opponents_of_you(),
         greatest @ Amount::Greatest { .. }
             if let Some((
@@ -3057,9 +3065,10 @@ impl crate::StaticAbility {
                                     .all(|n| n.as_fixed().is_some() || member_read(n))
                         }
                         Change::SetPowerToughness { .. } => false,
-                        // CR 702.16a: listed colours only; a chosen colour
-                        // needs a resolving choice, and a source's entry
-                        // choice is not yet read by a static grant.
+                        // CR 702.16a, 903.4f: live protection is read in layer 6.
+                        Change::ColorProtection {
+                            colors: ColorsValue::OutsideCommanderIdentity {},
+                        } => creature_type_scope(affects, definition),
                         Change::ColorProtection {
                             colors: ColorsValue::Listed { colors },
                         } => {
@@ -3159,7 +3168,8 @@ impl crate::StaticAbility {
                             // CR 607.2d, 613.8a: the source's linked entry
                             // color, which no layer changes.
                             ColorsValue::SourceChosen {} => entry_choice(definition, true),
-                            ColorsValue::Chosen { .. } => false,
+                            ColorsValue::Chosen { .. }
+                            | ColorsValue::OutsideCommanderIdentity {} => false,
                         },
                         Change::Subtypes {
                             op: ChangeOp::Add,

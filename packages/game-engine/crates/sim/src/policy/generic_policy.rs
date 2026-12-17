@@ -1440,7 +1440,9 @@ impl Strategy<'_> {
                                     o.controller,
                                     Some(o),
                                     &a.production,
-                                ) {
+                                )
+                                .as_ref()
+                                {
                                     mtg_contracts::ManaProduction::Fixed { symbols } => {
                                         symbols.len()
                                     }

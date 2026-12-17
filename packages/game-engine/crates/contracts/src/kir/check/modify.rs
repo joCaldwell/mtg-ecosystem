@@ -406,8 +406,8 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             Change::ColorProtection {
-                colors: ColorsValue::SourceChosen {},
-            } => scope("source-chosen colors outside a static"),
+                colors: ColorsValue::SourceChosen {} | ColorsValue::OutsideCommanderIdentity {},
+            } => scope("dynamic static colors outside a static"),
             Change::Colors {
                 colors: ColorsValue::Listed { .. },
                 ..
@@ -428,9 +428,9 @@ impl Walk<'_, '_> {
             // CR 607.2d: a source's entry choice is read only by its
             // static (`kir::statics`).
             Change::Colors {
-                colors: ColorsValue::SourceChosen {},
+                colors: ColorsValue::SourceChosen {} | ColorsValue::OutsideCommanderIdentity {},
                 ..
-            } => scope("source-chosen colors outside a static"),
+            } => scope("dynamic static colors outside a static"),
             Change::AddTypes { kinds } => {
                 if kinds.is_empty() {
                     return kind("empty type change");
@@ -899,7 +899,9 @@ impl Walk<'_, '_> {
                     ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
                     ColorsValue::Chosen { .. } => true,
                     // A source's entry choice is read only by a static.
-                    ColorsValue::SourceChosen {} => false,
+                    ColorsValue::SourceChosen {} | ColorsValue::OutsideCommanderIdentity {} => {
+                        false
+                    }
                 },
                 Change::QualityProtection { .. } => {
                     grants = true;

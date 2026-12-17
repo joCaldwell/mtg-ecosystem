@@ -261,10 +261,11 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
         reads_battlefield |= definition.mana_abilities.iter().any(|ability| {
             matches!(
                 ability.production,
-                ManaProduction::Instead {
-                    condition: ManaReplacementCondition::Controlled { .. },
-                    ..
-                }
+                ManaProduction::EachColorAmong { .. }
+                    | ManaProduction::Instead {
+                        condition: ManaReplacementCondition::Controlled { .. },
+                        ..
+                    }
             )
         });
         changes_counted_facts |= definition
@@ -348,7 +349,10 @@ fn chosen_funding_options(
             continue;
         }
 
-        let bundles = match txn.active_mana_production(player, Some(source), &ability.production)? {
+        let bundles = match txn
+            .active_mana_production(player, Some(source), &ability.production)?
+            .as_ref()
+        {
             ManaProduction::Fixed { symbols } => vec![symbols.clone()],
             ManaProduction::Bundles { options } => options.clone(),
             ManaProduction::Combination { colors, count } => match count.as_fixed().and_then(|n| {

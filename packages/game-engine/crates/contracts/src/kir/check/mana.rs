@@ -135,6 +135,12 @@ pub(crate) fn immediate_trigger_mana_output(
 impl Walk<'_, '_> {
     /// CR 608.2h: read a public count or source counter balance once.
     /// An immediate departure supplies last-known facts from its settlement.
+    // CR 608.2h: simultaneous output reads the same matching battlefield
+    // sets as a count. Tapping for payment cannot change membership.
+    fn mana_battlefield(filter: &Pred) -> Result<(), KirError> {
+        Self::audited_filter(&ZoneExpr::Battlefield, filter)
+    }
+
     fn mana_count(
         &self,
         symbols: &[Color],
@@ -155,7 +161,8 @@ impl Walk<'_, '_> {
             Amount::Count {
                 set: SetExpr::Matching { zone, filter },
             } if immediate.is_some() => match zone {
-                ZoneExpr::Battlefield | ZoneExpr::Graveyards => Self::audited_filter(zone, filter)?,
+                ZoneExpr::Battlefield => Self::mana_battlefield(filter)?,
+                ZoneExpr::Graveyards => Self::audited_filter(zone, filter)?,
                 ZoneExpr::Graveyard { of } if *of == PlayerExpr::you(Context::Activated) => {
                     Self::audited_filter(&ZoneExpr::Graveyards, filter)?;
                 }
@@ -292,6 +299,13 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
             .all(|(i, c)| !colors[..i].contains(c))
     };
     match production {
+        ManaProduction::EachColorAmong { set } => matches!(
+            set,
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                ..
+            }
+        ),
         ManaProduction::Fixed { symbols } => !symbols.is_empty(),
         ManaProduction::Repeated { symbols, .. } => !symbols.is_empty(),
         ManaProduction::Bundles { options } => {
@@ -489,6 +503,32 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
         return unaudited("chosen counter removal mana activation");
     }
     let reviewed_production = match &a.production {
+        ManaProduction::EachColorAmong { set } => {
+            let SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } = set
+            else {
+                return unaudited("mana colors outside battlefield");
+            };
+            if a.costs.chosen().is_some()
+                || super::super::events::any_atom(filter, &|atom| {
+                    matches!(
+                        atom,
+                        Atom::Tapped
+                            | Atom::Untapped
+                            | Atom::IsNot { .. }
+                            | Atom::History { .. }
+                            | Atom::ChosenValue { .. }
+                    )
+                })
+            {
+                return unaudited("mana colors require a source-independent set");
+            }
+            Walk::new(&mana_env(false)).set(set)?;
+            Walk::mana_battlefield(filter)?;
+            false
+        }
         ManaProduction::Fixed { .. }
         | ManaProduction::AnyColor
         | ManaProduction::CommanderColor
@@ -555,7 +595,17 @@ fn counted_mana(
     count: &Amount,
     chosen_counter_removal: bool,
 ) -> Result<(), KirError> {
-    let env = Env {
+    let env = mana_env(chosen_counter_removal);
+    let mut walk = Walk::new(&env);
+    Walk::amount(&mut walk, count)?;
+    if !chosen_counter_removal {
+        walk.mana_count(symbols, count, Some(a))?;
+    }
+    Ok(())
+}
+
+fn mana_env(chosen_counter_removal: bool) -> Env<'static> {
+    Env {
         in_combat: false,
         linked_costs: &[],
         linked_type: false,
@@ -570,13 +620,7 @@ fn counted_mana(
         single_cost_object: false,
         exiles_graveyard_source: false,
         chosen_counter_removal,
-    };
-    let mut walk = Walk::new(&env);
-    Walk::amount(&mut walk, count)?;
-    if !chosen_counter_removal {
-        walk.mana_count(symbols, count, Some(a))?;
     }
-    Ok(())
 }
 
 /// CR 614.15: a tap ability may replace its fixed bundle or its amount of

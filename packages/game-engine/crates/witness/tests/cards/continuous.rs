@@ -253,3 +253,61 @@ fn continuous_control_signed_x_invariants_and_class_block_prohibitions() {
         exec(&mut g, "blk -; next_turn; recover");
     }
 }
+
+/// CR 106.1a, 601.2f, 611.3c, 702.6c, 702.16a, 903.4f.
+#[test]
+fn colors_among_permanents_and_outside_commander_identity() {
+    const PLATE: &str = record!(witness_only "cae166de-e681-40a0-83a8-3c17cf40e2fc");
+    run_cases(&[
+        (
+            "a lost enchantment removes red from both the bonus and the next bundle",
+            &[
+                record!(witness_only "70a6f08e-854d-4e2f-9d8c-c45ec3231157"),
+                record!(witness_only "0c23fefe-9891-4dd8-9bb1-eebdb3274e31"),
+                DRAGON_TEMPEST,
+                DISENCHANT,
+            ],
+            "any; 0B Faeburrow Elder; 0B Bloom Tender; 0B Dragon Tempest; 0H Disenchant; 0B Plains*2; 1B Storm Crow",
+            "chk pt 0=3/3; mana 1; req; chk mana 0=W:1,R:1,G:1; recover; play 3 t=2 pay=4,5; mana 0; req",
+            "pt 0=2/2; mana 0=W:2,R:1,G:2",
+        ),
+        (
+            "the cost sees the layer-five color of both creatures",
+            &[
+                record!(witness_only "6c34674f-856b-4062-87d5-6ed73d9a9855"),
+                DARKEST_HOUR,
+            ],
+            "any; 0H Wildvine Pummeler; 0B Darkest Hour; 0B Grizzly Bears; 0B Storm Crow; 0B Forest*6",
+            "cast 0; req; chk cost=5+G; pay 4..=9; settle_stack",
+            "zone 0=B",
+        ),
+        (
+            "no monocolored permanent still pays the activation cost",
+            &[
+                record!(witness_only "b0be3f25-edb1-4299-959c-9aad909730ca"),
+                super::mana_production::MANA_FLARE,
+            ],
+            "any; 0B Tarnation Vista; 0B Sol Ring; 1B Mana Flare",
+            "mana 0; pick 1; pay 1; req",
+            "tap 0=y; tap 1=y; mana 0=C:1; reason=Priority; stack=0",
+        ),
+        (
+            "the casting ban needs a creature host",
+            &[record!(witness_only "9aace0d3-89e6-4254-b96f-ee3a878f2f91")],
+            "any; 0B Conqueror's Flail; 0B Grizzly Bears; 0B Forest*2; 1H Lightning Bolt; 1B Mountain*2; 1H Lightning Bolt",
+            "pass; chk can_cast 4=y; play 4 t=p0 pay=5; use 0 t=1 pay=2,3; chk pt 1=3/3; pass",
+            "can_cast 7=n",
+        ),
+        (
+            "equip a controlled commander of another owner and change the Plate controller",
+            &[
+                PLATE,
+                INVOKE_THE_WINDS,
+                record!("6734497c-16f0-4c4b-ba24-337333511fc6"),
+            ],
+            "any; 0B Commander's Plate; 1>0B! Ezuri, Renegade Leader; 0B Grizzly Bears; 0C! Isamaru, Hound of Konda; 0B Plains*3; 1H Invoke the Winds; 1B Island*5; libs Forest*6",
+            "act 0; req; chk no_offer=2; t 1; pay 4,5,6; settle_stack; chk has_kw 1=protection_from_green; chk no_kw 1=protection_from_white; recover; to_main 1; play 7 t=0 pay=8..=12; restore",
+            "ctrl 0=1; attach 0=1; has_kw 1=protection_from_white; no_kw 1=protection_from_green",
+        ),
+    ]);
+}

@@ -612,6 +612,7 @@ impl Checker<'_> {
         }
         let subject = match self.site {
             CondSite::Duration { recipient, .. } => Subject::DurationBoard { recipient },
+            CondSite::Rule { source: true } => Subject::RuleSource,
             _ => Subject::Board,
         };
         attachment_hosts(filter, subject)?;
@@ -960,6 +961,7 @@ fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
 /// count, of a duration's battlefield set, or over the source alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Subject {
+    RuleSource,
     Board,
     DurationBoard {
         recipient: Option<u32>,
@@ -1070,7 +1072,8 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // incarnation itself, "for as long as this remains on the
             // battlefield".
             Atom::Is { object } => {
-                matches!(subject, Subject::DurationBoard { .. }) && *object == Ref::Source
+                (matches!(subject, Subject::DurationBoard { .. }) && *object == Ref::Source)
+                    || (depth == 0 && subject == Subject::RuleSource && *object == Ref::AttachedTo)
             }
             // Bound by `attachment_hosts`.
             Atom::AttachedTo { .. } => {

@@ -3480,6 +3480,9 @@ fn modify(
                                         Change::ColorProtection {
                                             colors: kir::ColorsValue::Listed { colors },
                                         } => protection.extend(colors),
+                                        grant @ Change::ColorProtection { .. } => {
+                                            changes.push(grant)
+                                        }
                                         Change::QualityProtection { qualities: granted } => {
                                             qualities.extend(granted)
                                         }
