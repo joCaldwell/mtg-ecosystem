@@ -332,6 +332,11 @@
 .badges .mark, .badges > [data-effect-mark] { min-block-size: 1.6em; }
 .badges .badge { min-block-size: 1.8em; }
 .badges .badgeBody, .badges .mark .badgeBody { padding: .25em .6em; }
+/* A mark that names a card stays on its own card: past its width the name ends in an ellipsis, whole in the title.
+   Short marks ("Blocked ×2", "Tax 2") are never cut. */
+.badges > .badge.mark { box-sizing: border-box; max-inline-size: max(100%, 4.5rem); }
+.badges > .badge.mark > .badgeBody { min-inline-size: 0; }
+.badges > .badge.mark .badgeShort { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badges .badgeIcon { font-size: 1.15em; }
 .badges > [data-effect-mark] { padding: .15em .4em; }
 .badges .count { padding: .15em .5em; }

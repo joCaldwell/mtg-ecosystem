@@ -2,7 +2,7 @@ import { counterName } from '../../presentation/counter-name.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { decodeHandles, departPeek, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
 import type { TrailStep } from '../../session/read-state.ts';
-import { beatLength, beatPhases, decisionBudget, enqueue, owedBy, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
+import { beatLength, beatPhases, decisionBudget, enqueue, overdue, owedBy, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
 import { seatHandle, type View } from '../../presentation/live-play.ts';
 import styles from './StackBeats.module.css';
 
@@ -87,8 +87,9 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     if (now.dropped) fx.current!.skip();
     else if (scope.current && now.fresh.length) fx.current!.hide(scope.current, now.fresh, view.viewer);
   }, [now.seen]);
+  const toNow = useRef((finish: boolean) => { fx.current!.skip(finish); setState((s) => ({ ...s, queue: [], shown: null })); }).current;
   // Instant chosen mid-queue: to now.
-  useEffect(() => { if (speed === 'instant' && state.queue.length) { fx.current!.skip(); setState((s) => ({ ...s, queue: [], shown: null })); } }, [speed]);
+  useEffect(() => { if (speed === 'instant' && state.queue.length) toNow(true); }, [speed]);
   // Objects on top while the viewer had a decision: they saw those arrive.
   const seen = useRef(new Set<string>());
   const onTop = view.stack.at(-1), topId = onTop?.handle ?? onTop?.spell;
@@ -124,21 +125,28 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
       }
       return k;
     };
+    const wait = async (ms: number) => {
+      await run.wait(ms);
+      if (deadline.current === null || !overdue(latest.current.queue.length, deadline.current - performance.now())) return;
+      // What already landed finishes showing.
+      toNow(false);
+      await run.wait(0);
+    };
     void (async () => {
       // The arriving object slides onto the stack (PlayStack) first.
-      await run.wait(phases.arrive * pace());
+      await wait(phases.arrive * pace());
       const filled = [...beat.passed];
       for (const player of beat.fills) {
         if (filled.includes(player)) continue;
-        await run.wait(phases.dot * pace());
+        await wait(phases.dot * pace());
         filled.push(player);
         show({ passed: [...filled] });
       }
-      if (phases.tag) { show({ stack: beat.stack }); await run.wait(phases.tag * pace()); }
+      if (phases.tag) { show({ stack: beat.stack }); await wait(phases.tag * pace()); }
       const fly = phases.fly * pace();
       const fading = beat.departing && fly > 1 ? run.depart(root, beat, fly) : null;
       if (!fading) show({ stack: beat.after, holder: null });
-      await run.wait(fly);
+      await wait(fly);
       if (fading) {
         show({ stack: beat.after, holder: null });
         // Gone with the commit; a row still listed shows again.
@@ -147,13 +155,13 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
       const land = phases.land * pace();
       run.land(root, beat, latest.current.view.viewer, latest.current.objects, land, reduced);
       show({ stack: beat.settled, landed: true });
-      await run.wait(land);
+      await wait(land);
       run.done();
       setState((s) => s.queue[0]?.key === beat.key ? { ...s, queue: s.queue.slice(1), shown: s.queue[1] ? opening(s.queue[1]) : null } : s);
     })();
     return () => run.stop();
   }, [playing]);
-  const skip = useRef(() => { fx.current!.skip(); setState((s) => ({ ...s, queue: [], shown: null })); }).current;
+  const skip = () => toNow(true);
   // A decision of the viewer's is about the live top (the object it
   // responds to, resolves or casts): a replay whose playing beat never
   // shows it (older beats queued first) goes to now, so the stack misses
@@ -396,10 +404,10 @@ class Effects {
     for (const [player, texts] of floats) this.float(root, player, texts.join(' · '), span, reduced);
   }
 
-  /** To now: every flight ends, every held object shows. */
-  skip() {
+  /** To now: every held object shows, and every flight ends unless it may `finish` by itself. */
+  skip(finish = true) {
     for (const run of this.runs) run.stop();
-    for (const animation of [...this.animations]) animation.finish();
+    if (finish) for (const animation of [...this.animations]) animation.finish();
     for (const key of [...this.hidden.keys()]) this.show(key);
     this.captured.clear();
   }

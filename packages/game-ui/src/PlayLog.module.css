@@ -1,7 +1,9 @@
 /* A folded turn shows whole prints. */
-.strip { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.strip { display: flex; align-items: center; gap: 4px; min-width: 0; min-block-size: 1.5rem; overflow: hidden; white-space: nowrap; }
+/* A print is narrower than its box, so a full strip narrows the boxes and keeps its "+12" whole. */
 .thumb {
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: 1.25rem;
   inline-size: 2rem;
   block-size: 1.5rem;
   border-radius: 4px;
