@@ -1,13 +1,13 @@
 import { counterName } from './counter-name.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
+import type { PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair, rollLine } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { revealsIn } from './reveal-feed.ts';
 import { fileLines, lit, missed, type OpenResolution, type Placed } from './live-log-details.ts';
 import { causesOf, madeBy, type Resolving, type Under } from './log-causes.ts';
 import { alike, amount, cardKey, cardPart, isType, list, lower, plural, sameCard, seatOwns, seatWords, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
-import { COLOR_WORDS, faceOf, namedApart, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
+import { COLOR_WORDS, faceOf, namedApart, printedCards, printedFaces, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
 /* The live table's log, read from the committed views this page saw. The wire
  * carries no event log (PermittedView), so each line is the difference between
@@ -992,10 +992,7 @@ export interface LiveLogPanel {
  * as printedSources does. A several-faced card shows its first face, named by
  * all of them, and turns to the second in the preview. */
 export function oracleCard(printed: ReturnType<typeof printedCards>, images: CardImages, oracle_id: string): PlayLogCard {
-  const faces = (printed.cards.get(oracle_id)?.faces ?? []).map((f): PlayFace => ({
-    name: f.name, image: f.image_url ? images(f.image_url, 'hand') : null,
-    manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: null,
-  }));
+  const faces = printedFaces(printed, images, oracle_id);
   const pair = faces.length ? facePair(faces, 0) : { face: { name: 'Unidentified card' } };
   const face = faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
   return { key: oracle_id, name: face.name, image: face.image ?? null, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };

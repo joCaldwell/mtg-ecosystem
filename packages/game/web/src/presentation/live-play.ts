@@ -45,6 +45,21 @@ export function printedCards(metadata: PresentationArtifact | null, tokens: Toke
   return { cards: new Map(metadata?.cards.map((card) => [card.oracle_id, card])), tokens };
 }
 
+/** Printed faces without a current object, using the private-zone image rule. */
+export function printedFaces(printed: Printings, images: CardImages, oracle: string): PlayFace[] {
+  return (printed.cards.get(oracle)?.faces ?? []).map((f): PlayFace => ({
+    name: f.name, image: f.image_url ? images(f.image_url, 'hand') : null,
+    manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: null,
+  }));
+}
+
+/** CR 701.50b, 712.6: the name supplied with the departed card identifies its last face. */
+export function departedCandidate(printed: Printings, images: CardImages, oracle: string, name: string): PlayCard | undefined {
+  const faces = printedFaces(printed, images, oracle);
+  const shown = faces.findIndex((face) => face.name === name);
+  return shown < 0 ? undefined : { id: `left:${oracle}`, ...facePair(faces, shown) };
+}
+
 const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowerCase().replaceAll('_', ' ')).sort().join(',');
 
 const subtypeName = (t: TokenPrinting) => t.type_line.endsWith(` — ${t.name}`);
