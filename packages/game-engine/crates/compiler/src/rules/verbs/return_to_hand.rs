@@ -168,7 +168,7 @@ pub(super) fn lower(
             cx.x.is_none(),
         )?)
     } else {
-        printed_set(cx, what, TargetRequirement::SpellOrPermanent(cx.context))?
+        printed_set(cx, what, TargetRequirement::SpellOrPermanent)?
     };
     Ok(cx.act(Verb::Move {
         what,

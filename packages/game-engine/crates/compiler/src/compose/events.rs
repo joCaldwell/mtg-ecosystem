@@ -41,6 +41,7 @@
 //! CR 201.5: "this" and the card's name are the source; "other" excludes it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::one_filter as one;
 
 /// CR 603.2: the trigger forms the typed rows read, and the fields each
 /// reads. A trigger outside them, or printing a field its form does not
@@ -211,28 +212,9 @@ fn attack_planeswalker(
     trigger: &str,
     field: &str,
 ) -> Result<PlayerExpr, Failure> {
-    let reject = || trigger_field(trigger, field);
-    let filter = one(what).ok_or_else(reject)?;
-    let types = filter.types.as_deref().ok_or_else(reject)?;
-    if types.iter().any(|kind| kind == "battle") {
-        return Err(trigger_field(trigger, &format!("{field}:battle")));
-    }
-    if types != ["planeswalker"]
-        || !matches!(
-            present_fields(filter).as_slice(),
-            ["types"] | ["types", "control"]
-        )
-    {
-        return Err(reject());
-    }
-    match filter.control {
-        None => Ok(PlayerExpr::EachPlayer),
-        Some(ast::ObjectFilterControl::You) => Ok(PlayerExpr::you(Context::Triggered)),
-        Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
-            Ok(PlayerExpr::opponents(Context::Triggered))
-        }
-        _ => Err(reject()),
-    }
+    attacked_planeswalker(what, &PlayerExpr::you(Context::Triggered), |suffix| {
+        trigger_field(trigger, &format!("{field}{suffix}"))
+    })
 }
 
 fn creature_attack_defender(
@@ -1642,23 +1624,6 @@ fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
         ast::PlayerRef::You(_) => Some(PlayerExpr::you(Context::Triggered)),
         ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents(Context::Triggered)),
         ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
-        _ => None,
-    }
-}
-
-/// "a [filter]": exactly one object, with no quantity qualifier.
-fn one(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
-    let ast::ObjectRef::Filter(what) = what else {
-        return None;
-    };
-    match what.as_ref() {
-        ast::ObjectRefFilter {
-            filter,
-            count,
-            up_to: None,
-            group_constraints: None,
-            random: None,
-        } if matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) => Some(filter),
         _ => None,
     }
 }

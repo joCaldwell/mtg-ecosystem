@@ -20,7 +20,7 @@ impl Attacker {
         use crate::query::Attacked;
         match self.planeswalker {
             _ if self.defender_removed => Attacked::Nothing,
-            Some(_) => Attacked::Planeswalker,
+            Some(_) => Attacked::Planeswalker(self.defender),
             None => Attacked::Player(self.defender),
         }
     }

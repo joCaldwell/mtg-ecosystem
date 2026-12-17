@@ -1921,7 +1921,8 @@ fn enchant_restriction(
     {
         return Err(reject("filter:cls"));
     }
-    crate::operands::lower_target_filter(f, None, false).map_err(|_| reject("filter"))
+    crate::operands::lower_target_filter(f, None, Context::Spell, false)
+        .map_err(|_| reject("filter"))
 }
 
 /// The printed keyword form of a permanent enchant restriction, as the

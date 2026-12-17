@@ -1619,7 +1619,10 @@ fn entry_amount(amount: &Amount, costs: &[crate::OptionalCostDeclaration]) -> bo
 
 fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
     filter.0.iter().all(|atom| match atom {
-        atom if atom.unreadable_attack() => false,
+        // CR 613.8: do not consult another permanent's controller in layers.
+        Atom::Attacking {
+            defender: Some(test),
+        } if test.filter_reads_board() => false,
         Atom::Designated {
             designation: ObjectDesignation::Goaded,
         } => false,
@@ -1767,7 +1770,6 @@ pub(super) fn condition_amount(amount: &Amount) -> bool {
 /// make one CDA depend on another's layer-7 result, CR 613.8).
 fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
-        atom if atom.unreadable_attack() => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::Legendary

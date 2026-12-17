@@ -67,19 +67,24 @@ impl From<bool> for Tri {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attacked {
     Player(PlayerId),
-    Planeswalker,
+    Planeswalker(PlayerId),
     /// CR 506.4c: its planeswalker left combat; it attacks no one.
     Nothing,
 }
 
 impl Attacked {
-    /// CR 506.4c, 508.1b: whether this destination passes `test`, which
-    /// names only an attacked player
-    /// ([`AttackDefenderTest::filter_readable`]). A creature attacking a
-    /// planeswalker is not attacking its controller.
+    /// CR 506.4c, 508.1b: attacking a planeswalker does not attack its
+    /// controller. Only the branch for the actual destination can match.
     pub fn passes(self, test: &AttackDefenderTest, you: PlayerId) -> bool {
-        matches!((self, &test.player), (Self::Player(player), Some(AttackPlayerTest::Player { who }))
-            if player_in(who, Some(player), you.into()))
+        match self {
+            Self::Player(player) => matches!(&test.player, Some(AttackPlayerTest::Player { who })
+                if player_in(who, Some(player), you.into())),
+            Self::Planeswalker(controller) => test
+                .planeswalker_controller
+                .as_ref()
+                .is_some_and(|who| player_in(who, Some(controller), you.into())),
+            Self::Nothing => false,
+        }
     }
 }
 
@@ -792,7 +797,9 @@ impl ObjectFacts for InView<'_> {
                 .find(|attack| attack.attacker == self.object.handle)
                 .map(|attack| match attack {
                     attack if attack.defender_removed => Attacked::Nothing,
-                    attack if attack.planeswalker.is_some() => Attacked::Planeswalker,
+                    attack if attack.planeswalker.is_some() => {
+                        Attacked::Planeswalker(attack.defender)
+                    }
                     attack => Attacked::Player(attack.defender),
                 }),
         )

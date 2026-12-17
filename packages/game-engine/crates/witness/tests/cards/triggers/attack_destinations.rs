@@ -300,3 +300,30 @@ fn attacking_whom() {
         check(&g, &format!("ctr 0:+1=1; life 1={life}"));
     }
 }
+
+/// CR 506.4c, 608.2b: the attack continues when its destination leaves.
+#[test]
+fn attacking_targets() {
+    const SNARE: &str = record!(witness_only "52bd4331-67b6-4eb8-9566-e00359889fc6");
+    const FORT: &str = record!(witness_only "7709ed84-ed71-4dd2-b002-b257418dd79e");
+    let mut g = setup(
+        &[SNARE, FORT, JACE, RESCUE],
+        "step=BeginCombat; 0B Grizzly Bears*4; 0B Storm Crow; 1B Jace Beleren; 2B Jace Beleren; \
+         1B Snow Fortress; 1B Soul Snare; 1H Rescue; 1B Island; 1B Plains*4; libs Island*6",
+    );
+    let to = |player| Candidate::Player {
+        player: PlayerId(player),
+    };
+    let walker = |i| Candidate::Object { object: g.obj(i) };
+    let attacks = [to(1), walker(5), to(2), walker(6), to(1)];
+    let attacks = [0, 1, 2, 3, 4].map(|i| (g.obj(i), attacks[i as usize].clone()));
+    declare(&mut g, &attacks);
+    exec(
+        &mut g,
+        "pass; act 7.2; chk offer_objs=0; t 0; pay 11,12,13; settle_stack; pass; \
+        act 8; chk offer_objs=0,1,4; t 1; pay 14; play 9 t=5 pay=10 prio; pass 4; req; \
+        chk zone 5=H1; chk stack=1; recover; settle",
+    );
+    check(&g, "dmg 0=1; zone 1=B; stack=0");
+    assert!(g.state.rules.combat.iter().any(|a| a.attacker == g.obj(1)));
+}
