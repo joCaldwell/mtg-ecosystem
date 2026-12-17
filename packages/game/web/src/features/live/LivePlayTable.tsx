@@ -11,7 +11,7 @@ import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYi
 import { muteItems } from './ability-mutes.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, lockedSlot, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, lockedSlot, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { libraryLayout, stagedOrder, type StagedLibrary } from '../../decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
@@ -37,7 +37,8 @@ const GALLERY_FROM = 5;
 const FIND_FROM = 10;
 /** Live cards are chosen through core's candidates, never selected. */
 const NONE: ReadonlySet<string> = new Set();
-/** Zones whose cards a small pick shows on the centred stage. */
+/** Zones whose cards a small pick shows on the centred stage, beside another
+ * player's revealed hand. */
 const PILED: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile']);
 /** Zones off the table, whose cards' choices name them. */
 const OFF_TABLE: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile', 'command']);
@@ -221,8 +222,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // library panel or on the stage, never by table clicks.
   const handKey = handIds.join(' ');
   const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
-    (h) => PILED.has(view.objects.find((o) => o.handle === h)?.zone.zone ?? '')) : null,
-  [asked, cards, aliases, handKey, view]);
+    (h) => { const o = view.objects.find((x) => x.handle === h); return !!o && (PILED.has(o.zone.zone) || o.zone.zone === 'hand' && o.owner !== view.viewer); }, explanation) : null,
+  [asked, explanation, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
     return found && onTableHandles(found, aliases);
@@ -1097,7 +1098,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }
   // Scry, surveil, orders and a few looked-at cards show on the centred
   // stage, titled by count or by core's prompt; the table, set aside, keeps the draft.
-  const stageAs = library?.stage && shelved ? library.stage : null;
+  // Answered, it closes: the draft outlives its decision while another player acts.
+  const stageAs = library?.stage && shelved && request ? library.stage : null;
   const onStage = stageAs && library;
   const stageTitle = stageAs ? stageAs.title ?? explanation?.prompt ?? '' : '';
   // A lone card whose every row has a move takes it straight from the bar.
@@ -1109,14 +1111,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pileTitle = (pile: PlayPile) => pile.seat ? `${chipNames.get(pile.seat) ?? 'Seat'}, ${pile.label}` : pile.label;
   const browsed = browse ? allPiles.find((pile) => pile.id === browse.pile) ?? null : null;
   const galleryIds = useMemo(() => {
-    if (!pick || !asked || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
+    if (!pick || !asked || !request || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
     const seen = new Set<string>();
     for (const c of asked.candidates) {
       const id = c.candidate === 'object' ? aliases.get(c.object) ?? c.object : null;
       if (id && !reachable.has(id) && cardAt(id)) seen.add(id);
     }
     return [...seen];
-  }, [pick, asked, passing, forcing, pairing, sources, running, aliases, reachable, cards]);
+  }, [pick, asked, request, passing, forcing, pairing, sources, running, aliases, reachable, cards]);
   // Core's identical search candidates (one oracle card and face) show as
   // one tile ×N, the group's first; a pick takes any copy.
   const galleryGroups = useMemo(() => {
@@ -1195,13 +1197,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // Piles keep the split's own actions: Clear, core's empty pile, and its commit.
       if (onStage.mode === 'arrange' && onStage.piles) {
         const first = shelved.placement.pile1 ?? [], none = !current || !!carried;
-        return { ...words, prompt: null, busy: none, primary: 'done', options: [view], commits: [
+        return { ...words, prompt: null, progress: stepProgress(asked, explanation.progress, null), busy: none, primary: 'done', options: [view], commits: [
           { id: 'clear', label: 'Clear', disabled: none || !first.length, onSelect: () => setShelf({ ...shelved, placement: onStage.start }) },
           ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => libraryDone(onStage.start) }] : []),
           { id: 'done', label: explanation.submit ?? 'Confirm', disabled: none || !first.length || !tableDraftComplete(asked, shelfDraft), onSelect: () => libraryDone() }] };
       }
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
-        progress: moves ? null : costStep(explanation.progress) ?? (onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
+        progress: stepProgress(asked, explanation.progress, moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [view],
         commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
@@ -1330,7 +1332,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ];
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    const progress = ballots ?? (back ? null : costStep(explanation.progress) ?? (pick.single || !most ? null : tableProgress(asked, state.picks)));
+    const progress = ballots ?? (back ? null : stepProgress(asked, explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress, note: galleryShown ? null : offerNote(asked, explanation), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
@@ -1473,7 +1475,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       ...(combat && damageCheck.pending && form.answer ? { title: 'Checking damage…' } : {}),
       onSelect: () => { if (combat && damageCheck.retry) damageCheck.retry(); else if (done && form.answer) respond(form.answer); } }];
     if (explanation.empty) commits.unshift({ id: 'none', label: explanation.empty, disabled: !current, onSelect: () => send(emptyTableDraft(asked)) });
-    return { ...words, progress: form.progress, content: form.options, trayed: form.trayed, options: [], commits,
+    return { ...words, progress: stepProgress(asked, explanation.progress, form.progress), content: form.options, trayed: form.trayed, options: [], commits,
       primary: commits.at(-1)?.id ?? null, busy: !current };
   }
   function payLine(cost: Payment['cost'], pool: Parameters<typeof poolText>[0]): string {
@@ -1833,7 +1835,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
           content: onStage.mode === 'arrange'
             ? <CenterStage key={identity} title={stageTitle} source={stageSource} card={(id) => cardAt(id)!} busy={!current || !!carried}
               rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
-            : <CenterStage key={identity} title={stageTitle} source={stageSource} card={(id) => cardAt(id)!} busy={!current || !!carried}
+            : <CenterStage key={identity} title={stageTitle} source={stageSource} card={(id) => cardAt(id)!} busy={!current || !!carried} {...onStage.piles}
               choose={{ ids: onStage.ids, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
           : stackDecision.stage ?? (galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null)}
         {...overlay} />
@@ -1851,11 +1853,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     <TableMenu label="Stack object" open={stackMenu !== null} anchor={stackMenu?.anchor ?? null} enter={stackEnter} align="start" manual
       onClose={() => setStackMenu(null)} items={stackItems()} />
   </div>;
-}
-
-/** Core counts a multi-object cost's steps (CR 601.2h): "1 of 2", then "2 of 2". */
-function costStep(progress: { readonly chosen: number; readonly total: number } | null | undefined): string | null {
-  return progress ? `${progress.chosen + 1} of ${progress.total}` : null;
 }
 
 /** The library panel's commit: core's empty answer label while nothing is

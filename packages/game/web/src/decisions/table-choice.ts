@@ -349,6 +349,18 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
   return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
 }
 
+/** The bar's count with core's own progress beside the draft's, `picked`. Core
+ * counts a multi-object cost's steps (CR 601.2h) on the cost reasons, where
+ * "1 of 2" is the pick; on any other it counts the passes of a repeated
+ * instruction ("Proliferate X times"), each with picks of its own: "Round 1 of
+ * 3 · 2 chosen". */
+export function stepProgress(request: Decision, progress: DecisionContext['progress'], picked: string | null): string | null {
+  if (!progress) return picked;
+  const { reason } = request.reason, step = `${progress.chosen + 1} of ${progress.total}`;
+  if (reason === 'sacrifice_cost' || reason === 'chosen_object_cost') return step;
+  return [`Round ${step}`, ...picked ? [/^\d+ of \d+$/.test(picked) ? `${picked} chosen` : picked] : []].join(' · ');
+}
+
 /** Each target slot of a pick with several (CR 601.2c), named by core, for the bar's slot buttons; null for fewer than two. */
 export function targetSlots(request: Decision, context: DecisionContext | null | undefined): { slot: number; name: string }[] | null {
   const slots = tableShape(request)?.slots.flatMap((slot, i) => slot.role.role === 'target' ? [{ slot: i, name: context?.slots?.[i]?.name ?? '' }] : []) ?? [];

@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
@@ -277,6 +277,24 @@ test('separating five revealed cards into two piles: all start in pile 2, and pi
   assert.ok(layout.mode === 'arrange' && layout.piles);
   assert.deepEqual(layout.start, { pile1: [], pile2: ['r1', 'r2', 'r3', 'r4', 'r5'] });
   assert.deepEqual(tableAnswer(split, layout.draft({ pile1: ['r5', 'r1'], pile2: ['r2', 'r3', 'r4'] })), { answer: 'pick', picks: [[0, 4]] });
+});
+
+test('choosing a separated pile shows each pile\'s cards, an empty one too, and answers its option', () => {
+  const take = { reason: { reason: 'choose_value', kind: 'instruction' }, player: 0, token: 't', candidates: [0, 1].map((index) => ({ candidate: 'instruction', index })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } } as unknown as Decision;
+  const layout = (...piles: (string[] | undefined)[]) => libraryLayout(take, () => true, () => false, () => true, { candidates: piles.map((objects) => ({ text: 'Hand', objects })) } as never);
+  const choice = layout([], ['r1', 'r2'])!;
+  assert.ok(choice.mode === 'choose');
+  assert.deepEqual(choice.piles?.placement, { pile1: [], pile2: ['r1', 'r2'] });
+  assert.deepEqual([[], ['pile1'], ['pile2']].map((chosen) => tableAnswer(take, choice.draft(chosen))), [[], [0], [1]].map((pick) => ({ answer: 'pick', picks: [pick] })));
+  assert.equal(layout(undefined, ['r1']), null);
+});
+
+test('a repeated instruction counts its round and its picks; a cost\'s steps count alone', () => {
+  const asked = (reason: string) => ({ reason: { reason } }) as Decision, at = { chosen: 0, total: 3 };
+  assert.deepEqual([stepProgress(asked('resolve_entity_choice'), at, '2 chosen'), stepProgress(asked('resolve_discard'), at, '1 of 2'), stepProgress(asked('choose_value'), at, null),
+    stepProgress(asked('sacrifice_cost'), at, '0 of 1'), stepProgress(asked('resolve_entity_choice'), undefined, '2 chosen')],
+  ['Round 1 of 3 · 2 chosen', 'Round 1 of 3 · 1 of 2 chosen', 'Round 1 of 3', '1 of 3', '2 chosen']);
 });
 
 test('a small pick among cards in piles (Seed of Hope\'s milled cards) shows on the stage, offering only what core allows', () => {
