@@ -369,7 +369,7 @@ test('core\'s damage reads per hit before the life it costs, a line per life cha
   }
 });
 test('cards core names as they go to another player\'s hand read by name, the rest as a count, a face-down one included', () => {
-  const [a, b] = steps(view({ objects: [card('b1', '', field, 1, { face_down: true })], players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] }), view({ players: [seat(0), seat(1, { library_count: 47 })] }));
+  const [a, b] = steps(view({ objects: [card('b1', '', field, 1, { face_down: true })], players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] }), view({ players: [seat(0), seat(1, { library_count: 46 })] }));
   const moved = (oracle_id: string, from: Zone, previous?: string) => ({ kind: 'moved' as const, from, to: hand(1), oracle_id, ...(previous && { previous }) });
   const library: Zone = { zone: 'library', owner: 1 };
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [moved('bear', library), moved('alpha', library), moved('elf', field, 'b1')] }])),

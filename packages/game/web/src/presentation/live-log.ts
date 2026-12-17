@@ -187,8 +187,8 @@ function alike(entries: LogEntry[], entry: LogEntry): LogEntry[] {
 }
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds']);
-/** A line's words with its card as a slot and any count dropped. */
-const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')]) : 'object' in p ? [0] : [p]));
+/** A line's words with each card as a slot and any count dropped. */
+const shape = (entry: LogEntry) => JSON.stringify(entry.parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')]) : 'object' in p || 'oracle_id' in p ? [0] : [p]));
 /** A line's only card, when it names exactly one and carries no more than lights. */
 function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
   if (!Object.keys(entry).every((k) => MERGEABLE.has(k))) return null;
@@ -448,9 +448,11 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       let intoLibrary = Math.max(0, fromLibrary + fromDraws - libraryLoss);
       for (const m of departures) if (intoLibrary > 0 && m.from!.zone.zone !== 'stack') { destination.set(m.from!, 'library'); intoLibrary--; }
       const drawnAt = lines.at;
-      toHand.forEach((o, i) => {
+      // Core names no move for a draw, so a card it names moving was put there.
+      const put = new Map(toHand.map((o) => [o, eventAt(events, (e) => e.kind === 'moved' && e.successor === o.handle)]));
+      toHand.sort((a, b) => Number(put.get(a) !== undefined) - Number(put.get(b) !== undefined)).forEach((o, i) => {
         if (i < drawing) { lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.now }); return; }
-        lines.at = eventAt(events, (e) => e.kind === 'moved' && e.successor === o.handle) ?? drawnAt;
+        lines.at = put.get(o) ?? drawnAt;
         lines.group(viewer, 'Put', o, { after: [FROM_LIBRARY], turn: lines.now });
       });
       lines.at = drawnAt;
@@ -464,7 +466,11 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     // no draw or named move explains was cast from the library (a permission
     // such as Future Sight's, CR 601.2a), never drawn first.
     let fromHand = 0, fromLibrary = 0;
-    let unexplained = handGain < 0 ? 0 : libraryLoss - drawing - arrivals.filter((m) => m.source === 'library').length;
+    // A card shown to this viewer as it went there reads as its owner's line
+    // does, by name alone (CR 701.20a): nothing links it to a card in that hand.
+    const named = events.flatMap((e, at) => e.kind === 'moved' && e.oracle_id && e.from.zone === 'library' && e.to.zone === 'hand' && e.to.owner === player.player
+      ? [{ at, oracle_id: e.oracle_id }] : []);
+    let unexplained = handGain < 0 ? 0 : libraryLoss - drawing - arrivals.filter((m) => m.source === 'library').length - named.length;
     for (const m of arrivals) {
       if (m.source === 'hand') fromHand++;
       else if (m.source === 'library') fromLibrary++;
@@ -479,7 +485,10 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       if (handLeft > 0 || (drawing > 0 && fromLibrary >= libraryLoss - drawing)) { m.source = 'hand'; handLeft--; fromHand++; } else { m.source = 'library'; fromLibrary++; }
     }
     // A guess that a card left the library never cancels a draw the counts show.
-    const toHand = Math.max(0, Math.min(libraryLoss, handGain + fromHand));
+    // Nor does a card core names going to that hand from anywhere else.
+    const returns = events.filter((e) => e.kind === 'moved' ? e.from.zone !== 'library' && e.to.zone === 'hand' && e.to.owner === player.player
+      : e.kind === 'departed' && e.destination?.zone === 'hand' && e.destination.owner === player.player).length;
+    const toHand = Math.max(0, Math.min(libraryLoss, handGain + fromHand - returns));
     let intoHand = handGain + fromHand - toHand, intoLibrary = Math.max(0, fromLibrary + toHand - libraryLoss);
     for (const m of departures) {
       const zone = m.from!.zone.zone;
@@ -490,10 +499,6 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     }
     const put = toHand - Math.min(drawing, toHand);
     drew(lines, player.player, drawing);
-    // A card shown to this viewer as it went there reads as its owner's line
-    // does, by name alone (CR 701.20a): nothing links it to a card in that hand.
-    const named = events.flatMap((e, at) => e.kind === 'moved' && e.oracle_id && e.from.zone === 'library' && e.to.zone === 'hand' && e.to.owner === player.player
-      ? [{ at, oracle_id: e.oracle_id }] : []);
     named.forEach(({ at, oracle_id }, i) => {
       lines.at = at;
       lines.group(player.player, 'Put', { oracle_id }, { after: [FROM_LIBRARY], turn: lines.now, rest: i ? 0 : Math.max(0, put - named.length) });
