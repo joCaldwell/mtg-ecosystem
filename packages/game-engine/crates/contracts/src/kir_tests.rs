@@ -540,6 +540,21 @@ err|open|{"cond":"all","conditions":[]}
     );
 
     let enters = TriggerCondition::on(EventPattern::self_enters());
+    // CR 903.8: only the event's own spell has a readable count of command-zone casts.
+    let spent = TriggerCondition::on(EventPattern::ManaSpent {
+        spell: Pred(vec![]),
+    });
+    for (event, query, ok) in [
+        (&spent, HistoryQuery::event_command_casts(), true),
+        (&spent, HistoryQuery::source_command_casts(), false),
+        (&enters, HistoryQuery::event_command_casts(), false),
+    ] {
+        let gain = Verb::GainLife {
+            player: PlayerExpr::you(Context::Triggered),
+            amount: query.amount(),
+        };
+        assert_eq!(check(&Node::Do(gain), &trig(&[], Some(event))).is_ok(), ok);
+    }
     let env = trig(&[], Some(&enters));
     let copies = |n: &Node| {
         let mut out = BTreeSet::new();
