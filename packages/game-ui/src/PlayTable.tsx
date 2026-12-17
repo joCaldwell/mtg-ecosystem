@@ -18,7 +18,8 @@ import { PlayMenu } from './PlayMenu.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
 import { useOverlayDismiss } from './play-dismiss.ts';
-import { PlayPreview, PREVIEW_STRIPS, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
+import { PlayPreview, type PreviewDock } from './PlayPreview.tsx';
+import { placeOnStage, PREVIEW_GAIN, PREVIEW_STRIPS, PREVIEW_W, readStage } from './preview-place.ts';
 import { fitCards, FIT, joinRows, RATIO } from './play-fit.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
@@ -36,8 +37,6 @@ const behindChips = (table: HTMLElement | null, element: HTMLElement) => {
   const card = element.getBoundingClientRect();
   return Boolean(panel && card.left < panel.right && card.right > panel.left && card.top < panel.bottom && card.bottom > panel.top);
 };
-/** A preview narrower than this many times its card's shown width only repeats the card. */
-const PREVIEW_GAIN = 1.4;
 
 export interface PlayTableProps {
   model: PlayTableModel;
@@ -245,7 +244,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
 
   useLayoutEffect(() => {
     const t = target.current;
-    if (t && (!t.element.isConnected || t.element.dataset.playId !== t.id)) {
+    const holds = t && (t.element.dataset.playId ?? t.element.closest<HTMLElement>('[data-open] [data-stage-card]')?.dataset.stageCard);
+    if (t && (!t.element.isConnected || holds !== t.id)) {
       target.current = null;
       hoverChange.current?.(null);
       setShown(null);
@@ -442,21 +442,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // The field, or the board beside the rail while choosing an opening hand.
     const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
     const start = field?.left ?? inner.left + FIT.pad, end = field?.right ?? (rail?.left ?? inner.right) - FIT.pad;
-    let top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
-    // A card on an open stage (a Gallery's grid, a look) previews inside its
-    // scroller, else from its own top, and above the bar: clear of the
-    // stage's heading, tools and bar.
-    const onStage = stageRef.current;
-    const staging = Boolean(onStage?.hasAttribute('data-open') && onStage.contains(shown.element));
-    let scroller: DOMRect | null = null;
-    if (onStage && staging) {
-      let band: Element | null = shown.element.parentElement;
-      while (band && band !== onStage && !/auto|scroll/.test(getComputedStyle(band).overflowY)) band = band.parentElement;
-      scroller = band && band !== onStage ? band.getBoundingClientRect() : null;
-      const bar = frame.querySelector('[data-play-prompt] [data-play-keep]')?.getBoundingClientRect();
-      top = Math.max(top, scroller?.top ?? shown.element.getBoundingClientRect().top);
-      bottom = Math.min(bottom, scroller?.bottom ?? bottom, bar ? bar.top - FIT.pad : bottom);
-    }
+    const top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
     // Where the card rests: less any slide its slot is still making (useSlide).
     // A hand card turns and rises inside its slot, which never does: measure the slot.
     const slot = shown.element.closest<HTMLElement>('[data-play-slot]');
@@ -481,6 +467,20 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
+    const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });
+    const bounds = within({ left: inner.left + FIT.pad, right: inner.right - FIT.pad, top: Math.max(outer.top, 0), bottom: Math.min(outer.bottom, table.ownerDocument.documentElement.clientHeight) });
+    const settle = (next: PreviewDock | null) => setDock((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+    // A card on an open stage previews anywhere on the veiled table, clear of
+    // the choices; never smaller than worth showing, so some get none.
+    const onStage = stageRef.current;
+    if (onStage?.hasAttribute('data-open') && onStage.contains(shown.element)) {
+      const read = readStage(table, onStage, shown.element, { ...bounds, top: Math.max(bounds.top, inner.top - outer.top + FIT.pad), bottom: bounds.bottom - FIT.pad });
+      // A row shows its card's art alone, so its height says how large.
+      const least = Math.min(read.card.right - read.card.left, (read.card.bottom - read.card.top) / RATIO) * PREVIEW_GAIN;
+      const place = least > PREVIEW_W && !adds ? null : placeOnStage(read.stage, read.card, Math.min(PREVIEW_W, least), frameHeight?.id === live.id ? frameHeight.height : undefined);
+      settle(place && { left: place.left, top: place.top, width: place.width, floor: bounds.bottom, bounds, card: read.card, stage: { ...read.stage, over: place.over } });
+      return;
+    }
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
     // Collisions use the rendered preview's height once it has one (measured
     // before paint), else the reserve.
@@ -489,19 +489,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       * Math.max(0, Math.min(card.bottom, top + height) - Math.max(card.top, top));
     const home = end - width;
     let x = overlap(home) > overlap(start) ? start : home;
-    // A stage card previews level with itself: beside its grid where that
-    // fits, else beside the card, right before left, anywhere on the veiled
-    // table, never on its heading.
-    if (staging) {
-      const sides = [scroller, card].flatMap((r) => r ? [r.right + FIT.pad, r.left - FIT.pad - width] : []);
-      const side = sides.find((at) => at >= inner.left + FIT.pad && at + width <= inner.right - FIT.pad);
-      if (side !== undefined) { x = side; top = Math.max(top, Math.min(card.top, bottom - height)); }
-    }
     // A face grown past the room left above the bar lies over the bar while it shows.
-    const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });
-    const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}), floor: bottom - outer.top, card: within(card),
-      bounds: within({ left: inner.left + FIT.pad, right: inner.right - FIT.pad, top: Math.max(outer.top, 0), bottom: Math.min(outer.bottom, table.ownerDocument.documentElement.clientHeight) }) };
-    setDock((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+    settle({ left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}), floor: bottom - outer.top, card: within(card), bounds });
   }, [shown, model, box, cards, alternate, frameHeight]);
 
   // A viewer opens beside its pile, growing to the left and up from its

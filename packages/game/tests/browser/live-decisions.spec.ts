@@ -706,6 +706,19 @@ test('which replacement applies first is chosen on the stage, its words whole, w
   const cut = () => page.locator('[data-stage-card], [data-stage-card] *').evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().bottom > e.closest('[data-open]')!.getBoundingClientRect().bottom + 1
     || getComputedStyle(e).overflow !== 'visible' && e.scrollHeight > e.clientHeight).length);
   await expect.poll(cut).toBe(0);
+  // Pointing from card to card previews each in one place, larger, beside both and their words.
+  const face = page.locator('[data-play-popup][aria-hidden="true"] > * > *').first(), places = [];
+  for (const n of [0, 1]) {
+    const card = page.locator('[data-stage-card] [data-face]').nth(n);
+    await card.hover();
+    await expect(face).toContainText((await card.getAttribute('aria-label'))!);
+    places.push(await face.boundingBox());
+  }
+  expect(places[1]).toEqual(places[0]);
+  for (const part of await page.locator('[data-stage-card], [data-play-prompt] [data-play-keep]').all()) {
+    const [a, b] = [places[0]!, (await part.boundingBox())!];
+    expect(a.x >= b.x + b.width || a.x + a.width <= b.x || a.y >= b.y + b.height || a.y + a.height <= b.y).toBe(true);
+  }
   // The sources sit on another seat's board, yet the first Esc from a card sets the stage aside.
   await page.locator('[data-stage-card] [data-face]').first().focus();
   await page.keyboard.press('Escape');
