@@ -1,11 +1,7 @@
 //! CAP-268: one instruction moves the cards of every graveyard in one event.
 //! CR 101.4, 110.2a, 303.4f-g, 400.7, 603.6a, 608.2c.
-use mtg_contracts::{
-    CardKind,
-    kir::{Atom, Node, SetExpr, Verb},
-};
 use mtg_core::testkit::*;
-use mtg_witness::{exec, record, run_cases};
+use mtg_witness::{board_defs, exec, lower, record, run_cases};
 
 const LIVING_DEATH: &str = record!(witness_only "9e6a3df4-67a3-452e-a6ef-f04dbadb21ef");
 const OPEN_THE_VAULTS: &str = record!(witness_only "1e9c473e-bd65-4e1f-b2ab-cac58dc581c9");
@@ -55,45 +51,24 @@ fn every_graveyard_moves_in_one_event() {
     ]);
 }
 
-/// CR 303.4f, 608.2c: a match saved while an owner picks an Aura's host in
-/// the return after the exile and the sacrifice asks the same question. No
-/// printed creature or artifact card asks one, so this spell exiles
-/// enchantments instead.
+/// CR 303.4f, 608.2c: a match saved at an Aura's host question in the return
+/// after an exile asks it again. No printed creature or artifact card asks
+/// one, so this spell exiles enchantments instead.
 #[test]
 fn a_return_after_an_exile_saves_its_entry_choice() {
-    let mut spell = mtg_witness::lower(LIVING_DEATH);
-    let Some(Instruction::Kernel {
-        node: Node::Seq(steps),
-        ..
-    }) = spell.spell.as_mut().map(|spell| &mut spell.instructions[0])
-    else {
-        panic!("Living Death is one sequence");
+    let mut spell = serde_json::to_value(lower(LIVING_DEATH)).unwrap();
+    let exile = &mut spell["spell"]["instructions"][0]["node"]["seq"][0]["do"];
+    let kind = &mut exile["what"]["filter"][0]["kind"];
+    assert_eq!(*kind, "creature");
+    *kind = "enchantment".into();
+    let yard = |seat| Zone::Graveyard {
+        owner: PlayerId(seat),
     };
-    let Node::Do(Verb::Move {
-        what: SetExpr::Matching { filter, .. },
-        ..
-    }) = &mut steps[0]
-    else {
-        panic!("Living Death exiles first");
-    };
-    filter.0 = vec![Atom::Type {
-        kind: CardKind::Enchantment,
-    }];
-    spell.capabilities = spell.requirements();
-    let mut g = mtg_witness::board_defs([spell, mtg_witness::lower(ENSOUL_ARTIFACT)])
+    let spell = serde_json::from_value(spell).unwrap();
+    let mut g = board_defs([spell, lower(ENSOUL_ARTIFACT)])
         .hand(0, "Living Death")
-        .card(
-            "Ensoul Artifact",
-            1,
-            1,
-            Zone::Graveyard { owner: PlayerId(1) },
-        )
-        .card(
-            "Ensoul Artifact",
-            0,
-            0,
-            Zone::Graveyard { owner: PlayerId(0) },
-        )
+        .card("Ensoul Artifact", 1, 1, yard(1))
+        .card("Ensoul Artifact", 0, 0, yard(0))
         .battlefield_n(0, "Sol Ring", 2)
         .battlefield_n(0, "Swamp", 5)
         .libraries("Forest", 8)
