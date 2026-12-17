@@ -414,7 +414,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;
       const print = origin.oracle_id ? printed.cards.get(origin.oracle_id) : undefined;
       const single = print?.faces.length === 1 ? print.faces[0] : undefined;
-      const face = object ? faceOf(object, printed, images) : null;
+      const face = object && !namedApart(object, origin.oracle_id) ? faceOf(object, printed, images) : null;
       // Public zones only: the table or a pile lights it.
       const shown = object && ['battlefield', 'stack', 'graveyard', 'exile', 'command'].includes(object.zone.zone);
       return {
@@ -784,16 +784,23 @@ function announcing(entry: View['stack'][number]): string | undefined {
   return entry.cast_complete ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
 }
 
+/** Whether core names an ability's or effect's source as a card other than
+ * the one `object` shows: the source has become a copy of something else
+ * since (CR 113.7a, 707.2), or is face down. Otherwise the object's own face
+ * says it better, as a double-faced card's active one does. */
+export const namedApart = (object: VisibleObject, oracleId: string | null | undefined): boolean =>
+  !!oracleId && (object.face_down || (object.copied_oracle_id ?? object.oracle_id) !== oracleId);
+
 /** The face of an ability's source, with art as the stack shows it: the
  * object's face while the source is still visible, so a double-faced source
- * names its active face; once it has gone, its printed card by Oracle
- * identity (all names of a several-faced card, with no text, since which
+ * names its active face; once it has gone or become a copy of another card
+ * (`namedApart`), its printed card by Oracle identity (all names of a several-faced card, with no text, since which
  * face it had is unknown), or a token by the name the entry kept. */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;
-  if (object) return faceOf(object, printed, (url) => images(url, 'stack'));
+  if (object && !namedApart(object, source?.oracle_id)) return faceOf(object, printed, (url) => images(url, 'stack'));
   const faces = source?.oracle_id ? printed.cards.get(source.oracle_id)?.faces : undefined;
   const first = faces?.[0];
   if (!faces || !first) return source?.source_name ? { name: source.source_name, image: null, text: null } : null;

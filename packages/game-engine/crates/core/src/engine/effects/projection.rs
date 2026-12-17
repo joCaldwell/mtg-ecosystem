@@ -45,6 +45,19 @@ impl RulesTxn {
         effect_origin_view::<O>(self, viewer, key)
     }
 
+    /// CR 707.2, 708.2a, 708.5: the printed card a copy effect's `values`
+    /// name to `viewer`; none from face-down values, nor while `target` is
+    /// face down to them.
+    #[inline]
+    pub(in crate::engine) fn copied_name(
+        &self,
+        viewer: PlayerId,
+        target: ObjectId,
+        values: &CopiedValues,
+    ) -> Result<Option<String>, String> {
+        copied_name(self, viewer, target, values)
+    }
+
     #[inline]
     pub(crate) fn visible_effect(
         &self,
@@ -249,7 +262,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
     viewer: PlayerId,
     key: &EffectKey,
 ) -> Result<VisibleEffectSource<O>, String> {
-    let (source, controller, announced) = match key {
+    let (source, controller, announced, printed) = match key {
         EffectKey::IntrinsicProtectionFromEverything { source }
         | EffectKey::IntrinsicProtectionFromColor { source, .. }
         | EffectKey::ShieldCounter { object: source }
@@ -257,6 +270,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
             *source,
             txn.current(*source)?.controller,
             txn.object_handle_id(viewer, *source).map(O::from)?,
+            None,
         ),
         EffectKey::Resolved { id } => {
             let (e, _) = txn.effect_row(*id).ok_or("missing visible effect")?;
@@ -268,6 +282,18 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                     .get(viewer.0 as usize)
                     .ok_or("missing effect source reference")?
                     .into(),
+                // CR 113.7a, 707.2: the card whose printed ability made the
+                // effect, as its stack row names it, whatever the source has
+                // become a copy of since. A granted ability's program is
+                // another card's, so its source keeps its own name.
+                if e.origin.granted.is_none()
+                    && e.origin.face.is_none()
+                    && !txn.is_face_down(e.origin.source)
+                {
+                    txn.key_oracle_id(e.origin.source_key)?
+                } else {
+                    None
+                },
             )
         }
         EffectKey::Delayed { .. } => return Err("a delayed trigger has no effect origin".into()),
@@ -278,12 +304,27 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
             announced,
             current: txn.object_handle_id(viewer, source).map(O::from).ok(),
         },
-        // CR 708.2a, 708.5, 708.9: the stack view's answer for the source,
-        // for every effect key. A face-down source names no card until it is
-        // turned face up or leaves the battlefield.
-        oracle_id: txn.visible_ability_oracle_id(source)?.into(),
+        // CR 708.2a, 708.5, 708.9: otherwise the stack view's answer for the
+        // source. A face-down source names no card until it is turned face up
+        // or leaves the battlefield.
+        oracle_id: match printed {
+            Some(printed) => printed,
+            None => txn.visible_ability_oracle_id(source)?.into(),
+        },
         controller,
     })
+}
+
+fn copied_name(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    target: ObjectId,
+    values: &CopiedValues,
+) -> Result<Option<String>, String> {
+    match txn.current(target) {
+        Ok(object) if !txn.object_identity_visible(viewer, object) => Ok(None),
+        _ => values.oracle_id(txn),
+    }
 }
 
 fn visible_effect(
@@ -539,7 +580,7 @@ fn project_effect<
             handle,
             origin,
             target: target_view(*target)?,
-            copied_oracle_id: values.oracle_id(txn)?,
+            copied_oracle_id: txn.copied_name(viewer, *target, values)?,
             duration,
         },
 
