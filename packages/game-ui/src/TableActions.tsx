@@ -190,9 +190,10 @@ interface BarFit {
   /** The options did not fit: they open in a tray above the bar. */
   readonly tray: boolean;
   /** L with C and R beside it did not fit (`stack` only): 2, L takes a
-   * row above C and R; 3, C and R did not fit one row either, so each
-   * zone has its own, R's buttons wrapping. */
-  readonly stacked: 2 | 3 | null;
+   * row above C and R; `ends`, C does not fit beside R but does beside the
+   * whole of L, at the far end of its row; 3, each zone has its own row,
+   * R's buttons wrapping. */
+  readonly stacked: 2 | 'ends' | 3 | null;
 }
 
 /** A decision in one bar of three zones: L the name, the progress and the
@@ -207,8 +208,8 @@ interface BarFit {
  * `find` stays in C before them, so a long list filters in its tray.
  * A prompt wider than
  * the room L is left wraps, as a `note` under it does, and the bar grows upward. With `stack`, a room
- * too narrow for L beside C and R puts L in a row above them, and C and R
- * in rows of their own if they still do not fit. */
+ * too narrow for L beside C and R puts L in a row above them, or L and C
+ * above R, and each in a row of its own only if neither fits. */
 export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, note, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
@@ -243,7 +244,8 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const l = zone('l'), c = zone('c'), r = zone('r'), found = zone('find');
     // The trayed C zone: its inset and the find box beside the toggle.
     const zc = element.querySelector<HTMLElement>('[data-zone="c"]'), zs = zc && getComputedStyle(zc);
-    const toggle = zone('toggle') + (zs && parseFloat(zs.paddingInlineStart) || 0) + (found ? found + (zs && parseFloat(zs.columnGap) || 0) : 0);
+    const inset = zs && parseFloat(zs.paddingInlineStart) || 0;
+    const toggle = zone('toggle') + inset + (found ? found + (zs && parseFloat(zs.columnGap) || 0) : 0);
     const chrome = element.getBoundingClientRect().width - l - c - r;
     const gap = parseFloat(getComputedStyle(element.querySelector<HTMLElement>('[data-flow]')!).columnGap) || 0;
     // Options stay in the bar while the prompt keeps its own width beside
@@ -252,15 +254,17 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const about = element.querySelector('[data-about]') !== null, lead = Math.min(l, about ? 260 : 380);
     const least = c ? trayed ? toggle : Math.min(c, toggle) : 0;
     if (stack && chrome + Math.min(l, about ? 260 : 140) + least + r > room) {
-      // L spans the bar; C (or its toggle) and R share the row under it,
-      // or, too wide together, take a row each.
-      const pad = chrome - 2 * gap;
-      const beside = (w: number) => pad + w + gap + r <= room;
+      // L spans the bar; C (or its toggle) and R share the row under it, or
+      // C goes up beside L, or, too wide for either, each takes a row. C has
+      // no inset in any of them.
+      const pad = chrome - 2 * gap, whole = Math.max(0, c - inset), small = toggle - inset;
+      const pair = (a: number, b: number) => pad + a + gap + b <= room;
+      const ends = c > 0 && !trayed && !pair(whole, r) && pair(l, whole) && pad + r <= room;
       // The options beside R, else their toggle, else a row of their own.
-      const tray = c > 0 && (!!trayed || (!beside(c) && (beside(toggle) || pad + c > room)));
-      const wc = tray ? toggle : c;
-      const shared = beside(wc);
-      setFit({ key: layoutKey, room, width: Math.min(room, pad + Math.max(l, shared ? wc + gap + r : Math.max(wc, r))), tray, stacked: shared ? 2 : 3 });
+      const tray = c > 0 && !ends && (!!trayed || (!pair(whole, r) && (pair(small, r) || pad + whole > room)));
+      const wc = tray ? small : whole, shared = !ends && pair(wc, r);
+      const widest = ends ? Math.max(l + gap + wc, r) : Math.max(l, shared ? wc + gap + r : Math.max(wc, r));
+      setFit({ key: layoutKey, room, width: Math.min(room, pad + widest), tray, stacked: ends ? 'ends' : shared ? 2 : 3 });
     } else {
       const tray = c > 0 && (!!trayed || chrome + lead + c + r > room);
       setFit({ key: layoutKey, room, width: Math.min(room, chrome + l + (tray ? toggle : c) + r), tray, stacked: null });

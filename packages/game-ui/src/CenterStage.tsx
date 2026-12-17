@@ -39,9 +39,10 @@ const moves = (el: HTMLElement) => typeof el.animate === 'function' && !el.owner
 const TEXT_READABLE = 10, TEXT_LEAST = 7;
 /** Sizes the stage to its words, so none is cut: the cards take the height
  * the tallest note leaves, and each text face shrinks until its rules fit. */
-function fitWords(stage: HTMLElement) {
+function fitWords(stage: HTMLElement, squeeze: { current: Squeeze | null }) {
   const notes = [...stage.querySelectorAll<HTMLElement>('[data-stage-note]')].map((note) => note.offsetHeight);
   stage.style.setProperty('--game-stage-note', `${Math.max(0, ...notes)}px`);
+  squeeze.current = fitHeight(stage, squeeze.current);
   const faces = [...stage.querySelectorAll<HTMLElement>('[data-stage-card] [data-face]')];
   const fit = (least: number) => faces.map((face) => {
     const rules = face.querySelector('[data-play-rules]'), over = () => !!rules && rules.scrollHeight > rules.clientHeight;
@@ -51,6 +52,47 @@ function fitWords(stage: HTMLElement) {
   }).every(Boolean);
   delete stage.dataset.wide;
   if (!fit(TEXT_READABLE)) { stage.dataset.wide = ''; fit(TEXT_LEAST); }
+}
+
+/** The narrowest a card shrinks to, in px, so the rows fit over the bar. */
+const CARD_LEAST = 56;
+/** How far the stage has closed up to fit its box: kept while the box and the
+ * count of cards are, so no card resizes as they change rows. */
+interface Squeeze { readonly box: string; tight: boolean; cap: number | null; scroll: boolean }
+/** Keeps rows of cards over the bar and under the table's top: what the box
+ * cannot hold rises over the seats, then closes up, shrinks and scrolls. */
+function fitHeight(stage: HTMLElement, was: Squeeze | null): Squeeze {
+  const head = parseFloat(getComputedStyle(stage).getPropertyValue('--game-stage-head')) || 0;
+  const key = [stage.clientWidth, stage.clientHeight - (was?.scroll ? head : 0), head, stage.style.getPropertyValue('--game-stage-n')].join();
+  const now: Squeeze = was?.box === key ? was : { box: key, tight: false, cap: null, scroll: false };
+  const show = () => {
+    stage.toggleAttribute('data-tight', now.tight);
+    stage.toggleAttribute('data-scroll', now.scroll);
+    if (now.cap === null) stage.style.removeProperty('--game-stage-cap'); else stage.style.setProperty('--game-stage-cap', `${now.cap}px`);
+  };
+  show();
+  const first = stage.querySelector<HTMLElement>(':scope > h2'), row = stage.querySelector<HTMLElement>(':scope > [role="group"]'), card = stage.querySelector<HTMLElement>('[data-face]');
+  const over = () => !!first && !!row && row.offsetTop + row.offsetHeight - first.offsetTop > stage.clientHeight + head + 1;
+  if (now.scroll || !over()) return now;
+  now.tight = true;
+  show();
+  for (let size = now.cap ?? card?.offsetWidth ?? 0; size > CARD_LEAST && over();) { now.cap = size = Math.max(CARD_LEAST, size - 2); show(); }
+  now.scroll = over();
+  show();
+  return now;
+}
+
+/** Whether three buttons of words under each card would take more lines of
+ * cards than the cards alone do: a menu picks then. `em` is the buttons'
+ * width by the type's size, last measured as they showed. */
+function crowded(stage: HTMLElement, em: { current: number }): boolean {
+  const row = stage.querySelector<HTMLElement>(':scope > [role="group"]'), cards = row ? [...row.children] as HTMLElement[] : [];
+  const font = parseFloat(getComputedStyle(stage).fontSize), pick = cards[0]?.querySelector<HTMLElement>('[role="group"]'), face = cards[0]?.querySelector<HTMLElement>('[data-face]');
+  if (!row || !face) return false;
+  if (pick) em.current = pick.offsetWidth / font;
+  const css = getComputedStyle(row), gap = parseFloat(css.columnGap) || 0, room = parseFloat(css.maxInlineSize) || stage.clientWidth;
+  const lines = (width: number) => Math.ceil(cards.length / Math.max(1, Math.floor((room + gap) / (width + gap))));
+  return lines(Math.max(face.offsetWidth, em.current * font - .6 * gap)) > lines(face.offsetWidth);
 }
 
 /** Px a press travels before it drags rather than inspects. */
@@ -138,11 +180,17 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
   useEffect(() => { box.current?.querySelector<HTMLElement>('[data-face]')?.focus({ preventScroll: true }); }, []);
   // Before paint, and before the slides below read where cards stand. A drag
   // changes no words.
-  useLayoutEffect(() => { if (box.current && !drag?.moved) fitWords(box.current); });
+  const squeeze = useRef<Squeeze | null>(null), pickEm = useRef(0);
+  const [menus, setMenus] = useState(false);
+  const trio = rows.length === PICK_BUTTONS && !grouped && !choose;
+  const fit = (el: HTMLElement) => { if (trio) setMenus(crowded(el, pickEm)); fitWords(el, squeeze); };
+  const refit = useRef(fit);
+  refit.current = fit;
+  useLayoutEffect(() => { if (box.current && !drag?.moved) fit(box.current); });
   useEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver !== 'function') return;
-    const sizes = new ResizeObserver(() => fitWords(el));
+    const sizes = new ResizeObserver(() => refit.current(el));
     sizes.observe(el);
     return () => sizes.disconnect();
   }, []);
@@ -297,6 +345,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
   const told = (shown: PlayCard) => textOnly(shown) && !shown.onStack?.targets?.length && shown.onStack?.lines?.join(' · ') === shown.face.text;
   const noted = stacked && !(choose ? choose.ids : listed.flatMap(([, ids]) => ids)).every((id) => told(card(id)));
 
+  const asMenu = rows.length > PICK_BUTTONS || (trio && menus);
   const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
     const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && !whole && rows.length > 1;
     const chosen = !!choose?.chosen.includes(whole ? row!.id : id), line = noted ? stackLine(shown) : null, describedBy = choose && noted ? `${notes}${id}` : undefined;
@@ -323,15 +372,15 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
         {!textOnly(shown) && <span>{shown.face.typeLine}</span>}
         {line && <span className={styles.line}>{line}</span>}
       </span>}
-      {picks && rows.length > PICK_BUTTONS && <RowMenu name={shown.face.name} row={row} rows={rows.filter((to) => room(to, id))} busy={busy}
+      {picks && asMenu && <RowMenu name={shown.face.name} row={row} words={rows.map((to) => to.short)} rows={rows.filter((to) => room(to, id))} busy={busy}
         onPick={(to) => { if (to !== row) put(id, to); }} />}
-      {picks && rows.length <= PICK_BUTTONS && <span className={styles.pick} data-stage-words="" role="group" aria-label={`${shown.face.name}: put on`}>
+      {picks && !asMenu && <span className={styles.pick} data-stage-words="" role="group" aria-label={`${shown.face.name}: put on`}>
         {rows.map((to) => <button key={to.id} type="button" aria-pressed={to === row} disabled={busy || !room(to, id)}
-          onClick={() => { if (to !== row) put(id, to); }}>{to.short}</button>)}
+          onClick={() => { if (to !== row) put(id, to); }}><Word word={to.short} /></button>)}
       </span>}
       {choose && !whole && <span className={styles.pick} data-stage-words="">
         <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`} aria-describedby={describedBy}
-          disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}>Choose</button>
+          disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}><Word word="Choose" /></button>
       </span>}
     </div>;
   };
@@ -351,7 +400,7 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
           {ids.length ? ids.map((id, i) => item(id, row, i, r > 0, false)) : <span className={styles.empty}>Empty</span>}
         </div>
         {whole && <span className={styles.pick} data-stage-words="">
-          <button type="button" aria-pressed={choose!.chosen.includes(row.id)} aria-label={`Choose ${row.label}`} aria-keyshortcuts={row.key.toUpperCase()} disabled={busy}>Choose</button>
+          <button type="button" aria-pressed={choose!.chosen.includes(row.id)} aria-label={`Choose ${row.label}`} aria-keyshortcuts={row.key.toUpperCase()} disabled={busy}><Word word="Choose" /></button>
         </span>}
       </div>)}
     </div> : <div className={styles.row} role="group" aria-label={title}>
@@ -365,10 +414,18 @@ export function CenterStage({ title, source, detail, card, rows = NO_ROWS, place
   </div>;
 }
 
+/** A button's word, in room for any of `words` (its own) in bold, so a pick
+ * never moves the cards. */
+function Word({ word, words = [word] }: { readonly word: string; readonly words?: readonly string[] }) {
+  return <span className={styles.word}><span>{word}</span>{words.map((w) => <span key={w} data-word={w} aria-hidden="true" />)}</span>;
+}
+
 /** A card's pick of row as one button showing its row, opening a menu of
  * the rows, for stages with more rows than fit under a card. */
-function RowMenu({ name, row, rows, busy, onPick }: {
+function RowMenu({ name, row, rows, words, busy, onPick }: {
   readonly name: string;
+  /** Every row's word. */
+  readonly words: readonly string[];
   readonly row: LibraryRow;
   readonly rows: readonly LibraryRow[];
   readonly busy?: boolean | undefined;
@@ -377,7 +434,7 @@ function RowMenu({ name, row, rows, busy, onPick }: {
   const { trigger, menu } = useTableMenu();
   return <span className={styles.pick} data-stage-words="">
     <button type="button" className={styles.menu} {...trigger} disabled={busy} aria-label={`${name}: put on, ${row.short}`}>
-      {row.short}<TableBarIcon name="down" className={styles.chevron} />
+      <Word word={row.short} words={words} /><TableBarIcon name="down" className={styles.chevron} />
     </button>
     <TableMenu label={`${name}: put on`} narrow align="start" {...menu}
       items={rows.map((to) => ({ kind: 'choice' as const, id: to.id, label: to.short, checked: to === row, onSelect: () => onPick(to) }))} />
