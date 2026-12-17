@@ -10,6 +10,10 @@ pub struct CostLock {
     increases: Quantity,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     static_changes: Vec<LockedChange>,
+    /// CR 601.2f, 602.2b: the life a computed activation life cost pays,
+    /// fixed as the total locks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    life: Option<Quantity>,
 }
 
 /// CR 601.2f, 602.2b: keep the maker of the evaluated change even if
@@ -121,7 +125,16 @@ impl CostLock {
         Self {
             increases: Quantity::zero(),
             static_changes,
+            life: None,
         }
+    }
+
+    pub(super) fn life(&self) -> Option<&Quantity> {
+        self.life.as_ref()
+    }
+
+    pub(super) fn set_life(&mut self, life: Option<Quantity>) {
+        self.life = life;
     }
 }
 
@@ -422,6 +435,7 @@ fn cost_lock_inputs(
     Ok(CostLock {
         increases,
         static_changes,
+        life: None,
     })
 }
 fn activation_cost_lock(
@@ -916,9 +930,28 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
             matches!(entry.kind, StackKind::Activated { .. }) && entry.copy_of.is_none();
         let announcing = entry.paid.is_none()
             && matches!(frame, Frame::ChooseModes {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::Divide {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id);
+        // CR 601.2f, 119.4: a computed life cost, and only one, locks a
+        // number, never below 0.
+        let life_locked = match &entry.cost_lock {
+            Some(lock) if activation => {
+                lock.life
+                    .as_ref()
+                    .is_none_or(|life| *life >= Quantity::zero())
+                    && lock.life.is_some()
+                        == txn.entry_activated(entry)?.cost.computed_life().is_some()
+            }
+            _ => true,
+        };
         return match &entry.cost_lock {
             None if !activation || announcing || unfinished => Ok(()),
-            Some(lock) if activation && !announcing && lock.increases == Quantity::zero() => Ok(()),
+            Some(lock)
+                if activation
+                    && !announcing
+                    && lock.increases == Quantity::zero()
+                    && life_locked =>
+            {
+                Ok(())
+            }
             _ => Err("activation cost lock invariant".into()),
         };
     }
@@ -938,6 +971,9 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         return Err("spell announcement order invariant".into());
     }
     if let Some(lock) = &entry.cost_lock {
+        if lock.life.is_some() {
+            return Err("spell cost lock holds activation life".into());
+        }
         if matches!(txn.underlying_mana_frame(&txn.state.rules.frame)?,
                 Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::Divide {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
         {

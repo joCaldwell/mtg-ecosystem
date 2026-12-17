@@ -1438,6 +1438,10 @@ impl Walk<'_, '_, '_> {
                 };
                 Quantity::from_u64(held)
             }
+            // CR 903.4f: read only as an activation's locked life cost.
+            Amount::CommanderIdentityColors { .. } => {
+                return Err("commander identity colors outside an activation's life cost".into());
+            }
             _ => return Err("condition amount has no current-state reader".into()),
         }))
     }

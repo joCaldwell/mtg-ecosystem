@@ -1001,7 +1001,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     let act_ab_j = r#"{"cost":[{"term":"tap_source"},{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":{"fixed":"1"},"another":false}}],"functioning_zone":"battlefield","program":{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
     patch_def(&mut cat, "Sol Ring", |r| {
         let ab: ActivatedAbility = j(act_ab_j);
-        r.mana_abilities[0].costs = ab.cost.clone();
+        r.mana_abilities[0].costs = j(&serde_json::to_string(&ab.cost).unwrap());
         r.activated.push(ab);
     });
     let bf = "0:Sol Ring;0:Grizzly Bears;0:Darksteel Relic;0:Forest";

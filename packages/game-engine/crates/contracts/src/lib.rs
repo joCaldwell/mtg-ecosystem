@@ -4,7 +4,7 @@
 mod activation_cost;
 pub use activation_cost::{
     ActivationCost, ChosenCostAction, ChosenObjectCost, CostCardZone, CostQuantity, CostTerm,
-    CounterPlacementSubject, ObjectCost, SpellCostTerm,
+    CounterPlacementSubject, LifeAmount, ObjectCost, SpellCostTerm, computed_life_cost,
 };
 
 mod basic_landwalk;
@@ -1971,7 +1971,7 @@ pub struct ActivatedAbility {
     pub hybrid_mana: Vec<ColorHybridSymbol>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restriction: Option<ActivationRestriction>,
-    pub cost: ActivationCost,
+    pub cost: ActivationCost<kir::Amount>,
     pub program: SpellProgram,
     /// CR 602.2b, 700.2: a modal ability chooses its modes as it is
     /// activated; `program` then carries timing only.

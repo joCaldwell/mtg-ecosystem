@@ -1520,6 +1520,10 @@ fn entry_amount(txn: &RulesTxn, entrant: &Object, amount: &Amount) -> Result<Qua
                 .filter(|p| *p != entrant.controller)
                 .count(),
         ),
+        // CR 903.4f: read only as an activation's locked life cost.
+        Amount::CommanderIdentityColors { .. } => {
+            Err("commander identity colors outside an activation's life cost".into())
+        }
         _ => Err("entry condition amount has no pre-entry reader".into()),
     }
 }

@@ -23,5 +23,6 @@
  {"variant": "StaticRule::SkipStep", "item": "CAP-254"},
  {"variant": "InstallableRule::PlayerKeywords", "item": "CAP-262"},
  {"variant": "InstallableRule::MaximumHandSize", "item": "CAP-262"},
- {"variant": "SetExpr::TappedFor", "item": "CAP-264"}
+ {"variant": "SetExpr::TappedFor", "item": "CAP-264"},
+ {"variant": "Amount::CommanderIdentityColors", "item": "CAP-275"}
 ]
