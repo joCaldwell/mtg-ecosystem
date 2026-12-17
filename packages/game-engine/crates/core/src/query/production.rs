@@ -3,17 +3,35 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, EventPattern, GrantedAbility, PlayerAction,
-    PlayerExpr, PlayerRestriction, Pred, QuantityEvent, Ref, Scope, StaticRule,
+    PlayerExpr, PlayerRestriction, Pred, QuantityEvent, Ref, ReplacementRule, Scope, SetExpr,
+    StaticRule,
 };
-use mtg_contracts::{KeywordAbility, StaticEffect};
+use mtg_contracts::{
+    ActivationCost, CostTerm, CounterPlacementSubject, KeywordAbility, ManaAbility, ManaProduction,
+    ManaReplacementCondition, ObjectCost, StaticEffect,
+};
+
+/// What the whole battlefield lets a payment change, read once per query.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BoardReads {
+    /// Some battlefield mana ability may read power or toughness
+    /// ([`mana_reads_pt`]); otherwise a P/T change cannot change production.
+    pub reads_pt: bool,
+    /// Something can put counters on an object during a payment
+    /// ([`damage_moves_counters`]); then `Atom::Counters` is unstable.
+    pub counters_move: bool,
+}
 
 /// Whether a static can change production during payment. The caller
-/// supplies its work budget and whether the source itself can produce.
+/// supplies its work budget, whether the source itself can produce and
+/// what the board reads.
 pub(crate) fn static_interference(
     effect: &StaticEffect,
     own: bool,
+    board: BoardReads,
     mut charge: impl FnMut(usize) -> Option<()>,
 ) -> Option<bool> {
+    let reads_pt = board.reads_pt;
     Some(match effect {
         StaticEffect::Continuous {
             affects,
@@ -29,8 +47,8 @@ pub(crate) fn static_interference(
                 Scope::Matching { filter, .. } => {
                     charge(filter.0.len())?;
                     condition.is_some()
-                        || !tap_stable(filter)
-                        || !changes.iter().all(stable_amounts)
+                        || !tap_stable(filter, board.counters_move)
+                        || (reads_pt && !changes.iter().all(stable_amounts))
                 }
             };
             for change in changes {
@@ -52,10 +70,10 @@ pub(crate) fn static_interference(
                     | Change::RemoveCardTypes { .. }
                     | Change::AllCreatureTypes
                     | Change::Controller { .. }
-                    | Change::Copy { .. }
-                    | Change::PowerToughness { .. }
+                    | Change::Copy { .. } => reaches_source,
+                    Change::PowerToughness { .. }
                     | Change::SwitchPowerToughness
-                    | Change::SetPowerToughness { .. } => reaches_source,
+                    | Change::SetPowerToughness { .. } => reaches_source && reads_pt,
                     // CR 702.16: protection never changes what a tap can do.
                     Change::ColorProtection { .. } | Change::QualityProtection { .. } => false,
                     Change::AddKeywords { keywords }
@@ -95,7 +113,7 @@ pub(crate) fn static_interference(
                         Scope::Source => false,
                         Scope::Matching { filter, .. } => {
                             charge(filter.0.len())?;
-                            !tap_stable(filter)
+                            !tap_stable(filter, board.counters_move)
                         }
                     }
             }
@@ -113,7 +131,7 @@ pub(crate) fn static_interference(
                             ..
                         } => {
                             charge(filter.0.len())?;
-                            !tap_stable(filter)
+                            !tap_stable(filter, board.counters_move)
                         }
                         _ => false,
                     }
@@ -157,7 +175,7 @@ pub(crate) fn static_interference(
         | StaticEffect::RevealOrEnterTapped { .. }
         | StaticEffect::EntersWithCounters { .. }
         | StaticEffect::EntersWithAnnouncedXCounters { .. } => false,
-        StaticEffect::DefinePowerToughness { .. } => own,
+        StaticEffect::DefinePowerToughness { .. } => own && reads_pt,
     })
 }
 
@@ -172,8 +190,9 @@ fn stable_amounts(change: &Change) -> bool {
 
 /// CR 601.2g–h, 611.3a: these tests keep their answers as sources tap.
 /// A changing type, control or colour effect is itself screened above.
-/// Unknown predicates cannot establish that group membership is stable.
-pub(crate) fn tap_stable(filter: &Pred) -> bool {
+/// An atom is unstable when a mana activation these callers take, or its
+/// cost, can change its answer; when unsure, unstable.
+pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -186,6 +205,7 @@ pub(crate) fn tap_stable(filter: &Pred) -> bool {
         | Atom::NotBasic
         | Atom::Legendary
         | Atom::NotLegendary
+        | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
         | Atom::Color { .. }
@@ -196,12 +216,145 @@ pub(crate) fn tap_stable(filter: &Pred) -> bool {
         | Atom::Is {
             object: Ref::AttachedTo,
         } => true,
+        // CR 122.1: neither caller takes an activation that fails
+        // [`moves_no_counter`], and a mana ability's riders place none
+        // (`kir::mana_rider`); a mana-tap trigger is screened as above.
+        Atom::Counters { .. } => !counters_move,
         // A filtered player set can read life totals that mana abilities change.
         Atom::ControlledBy { player } | Atom::OwnedBy { player } => {
             matches!(player, PlayerExpr::Is { .. } | PlayerExpr::EachPlayer)
                 || player.is_opponents_of_you()
         }
-        Atom::AnyOf { alternatives } => alternatives.iter().all(tap_stable),
+        Atom::AnyOf { alternatives } => alternatives
+            .iter()
+            .all(|filter| tap_stable(filter, counters_move)),
+        // Taps, pumps or a sacrificed anthem, Equipment or Aura change these.
+        Atom::Tapped
+        | Atom::Untapped
+        | Atom::Power { .. }
+        | Atom::Toughness { .. }
+        | Atom::Modified
+        | Atom::Equipped => false,
+        // A sacrifice changes history and the sets these read; the rest
+        // are unaudited here.
+        Atom::History { .. }
+        | Atom::ManaValue { .. }
+        | Atom::SharesValue { .. }
+        | Atom::CommanderOf { .. }
+        | Atom::SourceChosenColor {}
+        | Atom::SourceChosenCreatureType {}
+        | Atom::ChosenValue { .. }
+        | Atom::Designated { .. }
+        | Atom::Attacking { .. }
+        | Atom::Blocking
+        | Atom::Unblocked
+        | Atom::Keyword { .. }
+        | Atom::NotKeyword { .. }
+        | Atom::Is { .. }
+        | Atom::IsNot { .. }
+        | Atom::AttachedTo { .. } => false,
+    })
+}
+
+/// CR 122.1, 602.2b: the cost of this activation puts or removes no
+/// counter on an object. The funding proof and Auto take only such mana
+/// activations, which keeps the `Atom::Counters` arm of [`tap_stable`]
+/// sound; letting either take another needs that arm changed with it.
+pub(crate) fn moves_no_counter(costs: &ActivationCost) -> bool {
+    costs.0.iter().all(|term| match term {
+        CostTerm::RemoveSourceCounters { .. }
+        | CostTerm::PlaceCounters { .. }
+        | CostTerm::RemoveChosenCounters { .. }
+        | CostTerm::Loyalty { .. } => false,
+        CostTerm::Mana { .. }
+        | CostTerm::TapSource
+        | CostTerm::Object { .. }
+        | CostTerm::PayLife { .. }
+        | CostTerm::RemovePlayerCounters { .. } => true,
+    })
+}
+
+/// CR 615.5, 614.9: a pain land's damage can be prevented with a
+/// follow-up that puts counters, or redirected to a permanent where a
+/// wither or infect source puts -1/-1 counters on it.
+pub(crate) fn damage_moves_counters(effect: &StaticEffect) -> bool {
+    match effect {
+        StaticEffect::Rule { rule, .. } => match rule {
+            StaticRule::PreventDamage { after, .. } => after.is_some(),
+            StaticRule::Replacement {
+                effect: ReplacementRule::Damage { prevention },
+            } => prevention.after.is_some(),
+            StaticRule::RedirectDamage { .. } => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether a mana ability's amount, condition or cost filter may read
+/// power or toughness; unknown forms read them.
+pub(crate) fn mana_reads_pt(ability: &ManaAbility) -> bool {
+    ability.condition.is_some()
+        || production_reads_pt(&ability.production)
+        || ability.costs.0.iter().any(|term| match term {
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            } => pred_reads_pt(&cost.filter),
+            CostTerm::PlaceCounters {
+                subject: CounterPlacementSubject::Chosen { filter },
+                ..
+            }
+            | CostTerm::RemoveChosenCounters { filter, .. } => pred_reads_pt(filter),
+            _ => false,
+        })
+}
+
+fn production_reads_pt(production: &ManaProduction) -> bool {
+    match production {
+        ManaProduction::Repeated { count, .. } | ManaProduction::Combination { count, .. } => {
+            amount_reads_pt(count)
+        }
+        ManaProduction::Choose { amount, .. } => amount_reads_pt(amount),
+        ManaProduction::Instead {
+            condition,
+            original,
+            replacement,
+        } => {
+            !matches!(condition, ManaReplacementCondition::LandPlayedThisTurn)
+                || production_reads_pt(original)
+                || production_reads_pt(replacement)
+        }
+        ManaProduction::Fixed { .. }
+        | ManaProduction::Bundles { .. }
+        | ManaProduction::AnyColor
+        | ManaProduction::SourceChosenColor
+        | ManaProduction::CommanderColor
+        | ManaProduction::ChooseDevotion {}
+        | ManaProduction::LandsCouldProduce { .. }
+        | ManaProduction::EventProducedType {} => false,
+    }
+}
+
+fn amount_reads_pt(amount: &Amount) -> bool {
+    match amount {
+        Amount::Fixed { .. } | Amount::CountersOn { .. } | Amount::Var { .. } => false,
+        Amount::Count {
+            set: SetExpr::Matching { filter, .. },
+        } => pred_reads_pt(filter),
+        Amount::Times { of, .. } => amount_reads_pt(of),
+        _ => true,
+    }
+}
+
+fn pred_reads_pt(filter: &Pred) -> bool {
+    filter.0.iter().any(|atom| match atom {
+        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_pt),
+        Atom::Power { .. }
+        | Atom::Toughness { .. }
+        | Atom::ManaValue { .. }
+        | Atom::SharesValue { .. }
+        | Atom::History { .. }
+        | Atom::Attacking { .. } => true,
         _ => false,
     })
 }
