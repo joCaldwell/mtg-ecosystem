@@ -334,6 +334,12 @@ export function promptTableOptions(pick: TablePick, reachable: (handle: string) 
     && (!option.handle || all.findIndex((other) => other.handle === option.handle && other.index === option.index) === i));
 }
 
+/** Whether an offered permanent has left the battlefield: it still takes its
+ * turn (CR 701.44c, 701.50b), but the view holds no object for it. */
+export function hasLeft(request: Decision, option: TableOption, objects: readonly { readonly handle: string }[]): boolean {
+  return request.reason.reason === 'resolve_object_choice' && option.handle !== null && !objects.some((o) => o.handle === option.handle);
+}
+
 /** Whether a draft is a complete answer for the supplied shape; an
  * unfinished draft is never an error, only not yet complete. */
 export function tableDraftComplete(request: Decision, draft: TableDraft): boolean {
