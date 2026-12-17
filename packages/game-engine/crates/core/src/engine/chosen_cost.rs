@@ -6,9 +6,11 @@ use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
 use activation_payment::PaymentBinding;
 use mtg_contracts::kir::{Atom, CounterKind, Pred, ValueKind};
 
+mod ceiling;
 pub(super) mod contribution;
 mod mana;
-pub(super) use mana::{ChosenFunding, FundingVerdict, mana_ceiling};
+pub(super) use ceiling::mana_ceiling;
+pub(super) use mana::{ChosenFunding, FundingVerdict};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

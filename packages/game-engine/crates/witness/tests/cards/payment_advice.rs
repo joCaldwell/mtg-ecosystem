@@ -20,6 +20,8 @@ pub(super) const GLORIOUS_ANTHEM: &str = record!("e3886fe8-9b76-4613-8891-4ec746
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const MANA_LEAK: &str = record!("c61fe162-2202-4e56-9ba0-393547f9875f");
 const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
+const RISHKAR: &str = record!("761021ce-4559-464e-aa03-85c2fe78e267");
+const COURSER: &str = record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e");
 
 fn read(g: &mut Game, seat: u8) -> Observation {
     g.req();
@@ -280,6 +282,20 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
         pay_by_advice(&mut g, view);
         exec(&mut g, resolve);
     }
+
+    // CR 122.1, 613.1f: no payment moves a counter, so Rishkar's grant
+    // holds. Courser is a mana short; Bears pays with the countered Bears.
+    let mut g = setup(
+        &[RISHKAR, COURSER],
+        "any; 0H Rishkar, Peema Renegade; 0B Forest*4; 0B Grizzly Bears; 0H Grizzly Bears; 0H Centaur Courser",
+    );
+    exec(&mut g, "play 0 pay=1,2,3 prio; to_choice; t 5; settle");
+    let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+    assert!(matches!(hint, Some(ManaHint::ShortCasts { candidates }) if candidates.len() == 1));
+    exec(&mut g, "cast 6");
+    let view = read(&mut g, 0);
+    pay_by_advice(&mut g, view);
+    exec(&mut g, "settle; chk zone 6=B");
 
     // CR 205.4, 305.7: tapping doesn't change basic status. Necropolis stays a Mountain.
     let mut g = setup(
