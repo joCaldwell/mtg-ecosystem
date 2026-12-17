@@ -242,7 +242,7 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
     if let Some(events) = &mut txn.table_events
         && let Some(top) = txn.state.rules.stack.last()
     {
-        events.pending.push(publish::table_events::Beat::Resolving(
+        events.push(publish::table_events::Beat::Resolving(
             top.id,
             txn.state.rules.passes.clone(),
         ));
@@ -565,9 +565,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
                 && !txn.state.rules.stack[index].kind.is_spell()
             {
                 use publish::table_events::{Beat, Exit};
-                events
-                    .pending
-                    .push(Beat::Depart(*id, Exit::Removed, None, None));
+                events.push(Beat::Depart(*id, Exit::Removed, None, None));
             }
             txn.unstack(index)?;
         }

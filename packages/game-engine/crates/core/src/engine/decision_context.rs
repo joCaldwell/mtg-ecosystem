@@ -474,7 +474,11 @@ fn permitted_decision_context(
         .map(|c| txn.candidate_label(viewer, c))
         .collect();
     wording::describe(txn, decision, &mut context)?;
-    context.progress = cost_step_progress(txn, &decision.reason);
+    context.progress =
+        cost_step_progress(txn, &decision.reason).or_else(|| match &txn.state.rules.frame {
+            Frame::Kernel { task } => task.repeat_progress(txn),
+            _ => None,
+        });
     Ok(Some(context))
 }
 
@@ -1326,16 +1330,6 @@ fn provenance(
             Some(DecisionInstruction {
                 source_block,
                 text: format!("Choose an option for {}.", handle.0),
-            })
-        } else if let Some(object) = candidate {
-            let name = if task.publicly_reveals(object) {
-                txn.card_definition(object.card).ok()?.name.clone()
-            } else {
-                txn.handle_for(viewer, object).ok()?.0
-            };
-            Some(DecisionInstruction {
-                source_block,
-                text: format!("Include {name} among the chosen objects?"),
             })
         } else {
             labels

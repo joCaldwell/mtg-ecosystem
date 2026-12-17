@@ -312,7 +312,7 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     let perm = g.obj(4);
     exec(
         &mut g,
-        "cast 0; pay 7,8; pass; cast 1; pay 6; settle_stack; play 2 pay=11..=14; cast 3; pay 9,10; choice; chk reason=OptionalEffect",
+        "cast 0; pay 7,8; pass; cast 1; pay 6; settle_stack; play 2 pay=11..=14; cast 3; pay 9,10; choice; chk reason=ResolveEntityChoice",
     );
     let before = g.trace().records.len();
     crate::proliferate(&mut g, 0, &[(perm, true)], None);
@@ -373,6 +373,20 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
         "player counter quantity",
     );
 
+    // CR 800.4a: the last permanent leaves after the answer, before it runs.
+    let mut left = setup(
+        &[
+            PROLOGUE_TO_PHYRESIS,
+            CONTENTIOUS_PLAN,
+            crate::planeswalker::JACE,
+        ],
+        "any; 0H Prologue to Phyresis; 0H Contentious Plan; 1B Jace Beleren; 0B Island*4; libs Forest*6",
+    );
+    exec(
+        &mut left,
+        "play 0 pay=3,4; play 1 pay=5,6 prio; choice; chk offer_objs=2; pickc 2; concede 1; choice; pickp 2; settle; chk poison 2=2; recover",
+    );
+
     // 10th poison counter SBA loss (player-only proliferate).
     let mut g = setup(
         &[PROLOGUE_TO_PHYRESIS, CONTENTIOUS_PLAN],
@@ -409,7 +423,13 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     let opps = [PlayerId(1), PlayerId(2), PlayerId(3)];
     exec(
         &mut g,
-        "play 4 x=0 pay=17,18; settle_stack; chk zone 4=G0; chk ctr 5:+1=1; chk ctr 8:-1=1; chk poison 1=1; cast 3; x 2; pay 19..=22",
+        "play 4 x=0 pay=17,18; settle_stack; chk zone 4=G0; chk ctr 5:+1=1; chk ctr 8:-1=1; chk poison 1=1; cast 3; x 2; pay 19..=22; choice; chk progress 0={\"chosen\":0,\"total\":2}",
+    );
+    // Even an answer naming only survivors is stale when the offer changes.
+    let mut revised = g.fork();
+    exec(
+        &mut revised,
+        "pickc 5; concede 1; choice; chk offer_count=3; chk offer_slot 0=0..3; pickc 6; choice; pickp 2; req; chk ctr 5:+1=1; chk ctr 6:+1=2",
     );
     crate::proliferate(
         &mut g,
@@ -424,7 +444,7 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     );
     exec(
         &mut g,
-        "req; chk reason=OptionalEffect; chk stack=1; chk ctr 5:+1=2; chk ctr 6:+1=2; chk ctr 7:+1=1; chk ctr 8:-1=2; chk pt 8=0/0; chk poison 1=2; restore",
+        "req; chk progress 0={\"chosen\":1,\"total\":2}; chk stack=1; chk ctr 5:+1=2; chk ctr 6:+1=2; chk ctr 7:+1=1; chk ctr 8:-1=2; chk pt 8=0/0; chk poison 1=2; restore",
     );
     crate::proliferate(
         &mut g,

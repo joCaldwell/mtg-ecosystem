@@ -1528,11 +1528,11 @@ pub struct DecisionContext {
     pub instruction: Option<DecisionInstruction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<CandidateLabel>,
-    /// CR 601.2h: a multi-object cost step, counted for the deciding seat.
+    /// Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<DecisionProgress>,
 }
-/// Objects chosen so far of a cost's fixed total, never their identities.
+/// Objects chosen or passes completed before this decision, out of the fixed total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionProgress {
@@ -2022,11 +2022,41 @@ pub struct VisiblePile {
     pub cards: Vec<String>,
 }
 
+/// What settled the results after a [`VisibleTableEvent::Batch`]. A cause whose
+/// stack object has no handle for this seat is `other`.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisibleBatchCause {
+    /// CR 608.2: an instruction or the completion of the resolving `stack`
+    /// object, costs paid as it resolves included.
+    Resolution { stack: StackHandle },
+    /// CR 601.2h, 602.2b: a cost of the spell or ability `stack`.
+    Cost { stack: StackHandle },
+    /// CR 508-510: combat damage, or a declaration and its costs.
+    Combat,
+    /// CR 704.3, 903.9a: state-based actions and a commander's return.
+    StateBased,
+    /// CR 502, 504.1, 505.4, 514: a turn-based action or the turn moving on.
+    Turn,
+    /// No cause given; never "caused by what came before". Land plays, mana
+    /// abilities and casting reversals read so.
+    Other,
+}
+
 /// Cosmetic events local to one viewer's delta, in rules order.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleTableEvent {
+    /// The cause of the results after it, until the next `batch` or the end of
+    /// this delivery's events; the same cause may repeat. `pushed`,
+    /// `resolving`, `departed`, `revealed`, `piles_separated` and
+    /// `pile_chosen` stand on their own: a `batch` says nothing about them and
+    /// they do not end it. Sent only before a result this seat sees.
+    Batch {
+        cause: VisibleBatchCause,
+    },
     /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
     /// Targets and costs may still be undecided.
     Pushed {

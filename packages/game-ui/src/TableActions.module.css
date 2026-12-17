@@ -234,6 +234,8 @@
 .name { grid-column: 1; min-inline-size: 0; overflow: hidden; color: var(--game-muted); font: 500 var(--game-text-body)/1.3 var(--game-sans); white-space: nowrap; text-overflow: ellipsis; }
 .progress { grid-column: 2; grid-row: 1; color: var(--game-text); font: 600 var(--game-text-body)/1.3 var(--game-sans); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 .prompt { grid-column: 1 / span 2; min-inline-size: 0; font: 600 .875rem/1.3 var(--game-sans); overflow-wrap: break-word; text-wrap: balance; }
+/* What the choice does, whole, however many lines it takes. */
+.about { --game-mana-size: 1.125rem; grid-column: 1 / span 2; min-inline-size: 0; max-inline-size: 40rem; color: var(--game-soft); font: 500 .8125rem/1.25 var(--game-sans); overflow-wrap: break-word; text-wrap: pretty; }
 .prompt[data-alert] { color: var(--game-action-alert); }
 .zc { display: flex; align-items: center; gap: 8px; block-size: 2.5rem; padding-inline-start: 12px; box-shadow: inset 1px 0 0 rgb(255 255 255 / .08); }
 .zc[data-empty] { padding: 0; box-shadow: none; }

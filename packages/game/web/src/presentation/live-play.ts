@@ -768,11 +768,15 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     onStack: { ...info, ...(source && !rule ? { name: source.name } : {}), lines, run: run(face) } };
 }
 
-/** The face of an ability's source, with art as the stack shows it: the
- * object's face while the source is still visible, so a double-faced source
- * names its active face; once it has gone, its printed card by Oracle
- * identity (all names of a several-faced card, with no text, since which
- * face it had is unknown). */
+/** The token name each ability with a token source carries (CR 111.4), by its
+ * stack handle: a passed ability has usually left the stack when it is named. */
+export function tokenSources(steps: readonly { readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }[]): ReadonlyMap<string, string> {
+  return new Map(steps.flatMap(({ observation, events }) => [...observation.view.stack, ...(events ?? []).filter((e) => e.kind === 'pushed')]).flatMap((entry) => {
+    const row = entry.ability ?? entry.triggered;
+    return row?.source_name ? [[row.handle, row.source_name] as const] : [];
+  }));
+}
+
 /** An entry core has not finished announcing, in words for its kind: a
  * spell is being cast (CR 601.2), an activated ability activated (CR 602.2),
  * a trigger put on the stack (CR 603.3). A copy is never cast (CR 707.10). */
@@ -780,6 +784,11 @@ function announcing(entry: View['stack'][number]): string | undefined {
   return entry.cast_complete ? undefined : entry.spell ? 'Being cast' : entry.ability ? 'Being activated' : 'Being put on the stack';
 }
 
+/** The face of an ability's source, with art as the stack shows it: the
+ * object's face while the source is still visible, so a double-faced source
+ * names its active face; once it has gone, its printed card by Oracle
+ * identity (all names of a several-faced card, with no text, since which
+ * face it had is unknown), or a token by the name the entry kept. */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
@@ -787,6 +796,6 @@ function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, 
   if (object) return faceOf(object, printed, (url) => images(url, 'stack'));
   const faces = source?.oracle_id ? printed.cards.get(source.oracle_id)?.faces : undefined;
   const first = faces?.[0];
-  if (!faces || !first) return null;
+  if (!faces || !first) return source?.source_name ? { name: source.source_name, image: null, text: null } : null;
   return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
 }

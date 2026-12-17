@@ -206,10 +206,10 @@ interface BarFit {
  * the tray keeps the bar's width at open, centred over it.
  * `find` stays in C before them, so a long list filters in its tray.
  * A prompt wider than
- * the room L is left wraps, and the bar grows upward. With `stack`, a room
+ * the room L is left wraps, as a `note` under it does, and the bar grows upward. With `stack`, a room
  * too narrow for L beside C and R puts L in a row above them, and C and R
  * in rows of their own if they still do not fit. */
-export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
+export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, note, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
   name?: ReactNode;
@@ -217,6 +217,8 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   prompt: ReactNode;
   /** The prompt in full, on hover. */
   promptTitle?: string | null | undefined;
+  /** What the choice does, whole, under the prompt. */
+  note?: ReactNode;
   alert?: string | null | undefined;
   find?: ReactNode;
   options?: ReactNode;
@@ -246,9 +248,10 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     const gap = parseFloat(getComputedStyle(element.querySelector<HTMLElement>('[data-flow]')!).columnGap) || 0;
     // Options stay in the bar while the prompt keeps its own width beside
     // them, up to 380 px (a longer one wraps); stacked, L goes above them
-    // once it would narrow below 140.
+    // once it would narrow below 140. A note wraps from 260 px either way.
+    const about = element.querySelector('[data-about]') !== null, lead = Math.min(l, about ? 260 : 380);
     const least = c ? trayed ? toggle : Math.min(c, toggle) : 0;
-    if (stack && chrome + Math.min(l, 140) + least + r > room) {
+    if (stack && chrome + Math.min(l, about ? 260 : 140) + least + r > room) {
       // L spans the bar; C (or its toggle) and R share the row under it,
       // or, too wide together, take a row each.
       const pad = chrome - 2 * gap;
@@ -259,7 +262,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       const shared = beside(wc);
       setFit({ key: layoutKey, room, width: Math.min(room, pad + Math.max(l, shared ? wc + gap + r : Math.max(wc, r))), tray, stacked: shared ? 2 : 3 });
     } else {
-      const tray = c > 0 && (!!trayed || chrome + Math.min(l, 380) + c + r > room);
+      const tray = c > 0 && (!!trayed || chrome + lead + c + r > room);
       setFit({ key: layoutKey, room, width: Math.min(room, chrome + l + (tray ? toggle : c) + r), tray, stacked: null });
     }
     setOpen(layoutKey);
@@ -284,6 +287,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
         {shown(progress) && <span className={styles.progress} role="status" aria-live="polite">{progress}</span>}
         <span className={styles.prompt} data-alert={alert ? '' : undefined} title={alert ?? promptTitle ?? undefined}
           role={alert ? 'alert' : undefined}>{alert ?? prompt}</span>
+        {shown(note) && <span className={styles.about} data-about="">{note}</span>}
       </div>
       <div className={styles.zc} data-zone="c" data-empty={!options && !find || undefined}>
         {find && <span className={styles.findSlot} data-zone="find">{find}</span>}

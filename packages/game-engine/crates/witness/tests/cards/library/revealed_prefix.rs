@@ -46,24 +46,23 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
             ),
         );
         let original = library(&g, 0);
-        exec(&mut g, "cast 0; pay 1,2");
-        let mut offers = 0;
-        loop {
-            exec(&mut g, "choice; chk reason=0:OptionalEffect; recover");
-            for s in 0..2 {
-                assert_eq!(known_prefix(&g, s), prefix);
-                assert_eq!(g.observe_seat(s).decision.is_some(), s == 0);
-            }
-            let accept = take && offers == 0;
-            offers += 1;
-            exec(&mut g, if accept { "opt y" } else { "opt n" });
-            if accept || g.req().reason == Reason::Priority {
-                break;
-            }
+        exec(
+            &mut g,
+            "cast 0; pay 1,2; choice; chk reason=0:ResolveEntityChoice; chk offer_objs=3,4,6; chk offer_slot 0=0..1; recover",
+        );
+        for s in 0..2 {
+            assert_eq!(known_prefix(&g, s), prefix);
+            assert_eq!(g.observe_seat(s).decision.is_some(), s == 0);
         }
-        assert_eq!(offers, if take { 1 } else { 3 });
         waits.push((g.observe_seat(0), g.observe_seat(1)));
-        exec(&mut g, "settle");
+        exec(
+            &mut g,
+            if take {
+                "pickc 3; settle"
+            } else {
+                "pickc -; settle"
+            },
+        );
         check(&g, if take { "zone 3=H0" } else { "zone 3=G0" });
         check(
             &g,
@@ -170,6 +169,9 @@ fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
             }
         }
         check(&g, end);
+        // CR 402.3: a seat that saw no card move is told no cause either.
+        let marked = |e: &_| matches!(e, VisibleTableEvent::Batch { .. });
+        assert_eq!(events[1].iter().any(marked), split.is_some());
         let owner = PlayerId(0);
         let seen = events[1].iter().filter_map(|event| match event {
             VisibleTableEvent::Moved {

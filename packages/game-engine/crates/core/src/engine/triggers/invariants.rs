@@ -2404,9 +2404,7 @@ fn reject_trigger_placement(
     let frozen_cast = top.kind.frozen_cast();
     if let Some(events) = &mut txn.table_events {
         use publish::table_events::{Beat, Exit};
-        events
-            .pending
-            .push(Beat::Depart(stack_id, Exit::Withdrawn, None, None));
+        events.push(Beat::Depart(stack_id, Exit::Withdrawn, None, None));
     }
     txn.rules_mut().stack.pop();
     if let Some(cast) = frozen_cast {

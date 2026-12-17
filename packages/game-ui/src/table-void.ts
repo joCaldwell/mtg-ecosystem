@@ -127,7 +127,7 @@ function geometry(x: number, y: number, w: number, h: number, room: number, radi
   const e = ENDS[ENDS_USED];
   // A tall (stacked) bar gets more room above and below, and enough reach that
   // the content's corners clear the curving ends; no end crosses the host's sides.
-  const v = Math.max(radius, h / 2 + (h > 64 ? 10 : 3)), mid = x + w / 2;
+  const v = Math.max(radius, h / 2 + (h > 44 ? 10 : 3)), mid = x + w / 2;
   const r = Math.max(w / 2 + 6, Math.min(w / 2 + e.reach(w / 2, w < 522, h / 2 / v), mid - 6, room - mid - 6)), a = Math.min(r, e.cap(r));
   const pad = Math.max(64, r * .16);
   const left = Math.round(mid - r - Math.max(12, Math.min(pad, mid - r))), right = Math.round(mid + r + Math.max(12, Math.min(pad, room - mid - r)));

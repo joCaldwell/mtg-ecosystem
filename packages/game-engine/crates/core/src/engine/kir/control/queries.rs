@@ -1191,14 +1191,13 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             ),
         ));
     }
-    if let Some((_, remaining, minimum, maximum)) = task.object_pick(txn.node_at(task)?.0) {
-        let candidates: Vec<_> = remaining
-            .iter()
-            .copied()
-            .filter(|object| txn.current(*object).is_ok())
+    if let Some((_, remaining, minimum, maximum)) = task.object_pick() {
+        let (objects, minimum, maximum) =
+            offered_pick(txn, task, txn.node_at(task)?.0, remaining, minimum, maximum)?;
+        let candidates: Vec<_> = objects
+            .into_iter()
             .map(|object| Candidate::Object { object })
             .collect();
-        let maximum = maximum.min(candidates.len());
         let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
         return Ok(if candidates.is_empty() {
             None
@@ -1211,7 +1210,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                     Reason::ResolveEntityChoice
                 },
                 candidates,
-                bound(minimum.min(maximum))?,
+                bound(minimum)?,
                 bound(maximum)?,
             ))
         });
@@ -1221,6 +1220,33 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         Reason::OptionalEffect,
         &[Flag::Accept, Flag::Decline],
     )))
+}
+
+/// CR 608.2d, 609.3, 800.4a: keep the original order and exclude
+/// newly eligible objects. Only surviving legal choices count toward bounds.
+pub(super) fn offered_pick(
+    txn: &RulesTxn,
+    task: &Task,
+    node: &Node,
+    remaining: &[ObjectId],
+    minimum: usize,
+    maximum: usize,
+) -> Result<(Vec<ObjectId>, usize, usize), String> {
+    let Node::Choose {
+        domain: ChoiceDomain::Objects { set, .. },
+        ..
+    } = node
+    else {
+        return Err("missing object choice".into());
+    };
+    let permitted: BTreeSet<_> = txn.control_objects(task, set)?.into_iter().collect();
+    let objects: Vec<_> = remaining
+        .iter()
+        .copied()
+        .filter(|id| txn.current(*id).is_ok() && permitted.contains(id))
+        .collect();
+    let size = objects.len();
+    Ok((objects, minimum.min(size), maximum.min(size)))
 }
 
 fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
@@ -1247,15 +1273,8 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         ) => Ok(!txn
             .revealed_objects(task, *var, &Pred::default(), *except)?
             .is_empty()),
-        // CR 608.2d, 800.4a: successive choices pass over a departed
-        // candidate. A public pick offers the current candidates together.
         (Stage::Ask(AskKind::Pick { .. }), node) if node.attachment_operands().is_some() => {
             execution::current_pick(txn, task, node)
-        }
-        (Stage::Ask(AskKind::Pick { remaining, .. }), node) if task.object_pick(node).is_none() => {
-            Ok(remaining
-                .last()
-                .is_some_and(|object| txn.current(*object).is_ok()))
         }
         (Stage::Ask(AskKind::ObjectPayment { payer }), node)
             if RulesTxn::is_sacrifice_payment(node) =>

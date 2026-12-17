@@ -1041,8 +1041,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
         .unwrap()
         .plus_one_counters = 1.into();
     cast_res(&mut g, 0, None, &[1]);
-    assert_eq!(g.req().reason, Reason::OptionalEffect);
-    pick_flag(&mut g, Flag::Accept);
+    pick_obj(&mut g, 2);
     let (d, repl0) = (g.req(), g.fork());
     let mut reb = repl0.fork();
     reb.concede(PlayerId(2)).unwrap();
