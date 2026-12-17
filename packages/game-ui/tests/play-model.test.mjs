@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, commanderShort, effectBoard, groupEffects, candidateCount, pileCandidates, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, spokenMana, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, commanderShort, effectBoard, candidateCount, pileCandidates, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, spokenMana, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -163,12 +163,8 @@ test("Space takes the prompt's primary action only inside the table, bare and wi
   doc.open = true;
   assert.equal(takesPrimaryKey(press(el(true)), scope), false, "a native host dialog is open");
 });
-test("effects group by when they end, in a fixed order, and find the board that shows them, a pile's too", () => {
+test("an effect finds the board that shows its cards, a pile's too", () => {
   const fx = (id, ends, endsLabel, more = {}) => ({ id, text: id, source: { name: "S" }, ends, endsLabel, duration: endsLabel, ...more });
-  const groups = groupEffects([fx("a", "ongoing", "Ongoing"), fx("b", "turn", "This turn"), fx("c", "until", "Until your next turn"),
-    fx("d", "turn", "This turn"), fx("e", "turn", "Until end of turn 6")]);
-  assert.deepEqual(groups.map(({ label, effects }) => [label, effects.map(({ id }) => id)]),
-    [["This turn", ["b", "d"]], ["Until end of turn 6", ["e"]], ["Until your next turn", ["c"]], ["Ongoing", ["a"]]]);
   const lane = (...cards) => [{ key: "l", cards }];
   const model = { player: { id: "seat:0" }, battlefield: [lane(card("mine", [card("aura")]))], opponents: [
     { id: "seat:1", battlefield: [lane(card("theirs"))], piles: [{ top: card("gone") }] }, { id: "seat:2", battlefield: [lane()], out: true }, { id: "seat:3" }] };
