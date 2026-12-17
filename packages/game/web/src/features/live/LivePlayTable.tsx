@@ -11,14 +11,14 @@ import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYi
 import { muteItems } from './ability-mutes.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, lockedSlot, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, lockedSlot, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, tableAnswer, tableDraftComplete, tableMost, tableProgress, tablePick, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { libraryLayout, stagedOrder, type StagedLibrary } from '../../decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import { voteProgress, type LiveLogPanel } from '../../presentation/live-log.ts';
-import { decisionImage, seatTones, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
+import { decisionImage, seatTones, stackAliases, tokenSources, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
 import { heldSeat, type BeatSpeed } from '../../presentation/live-beats.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { useStackBeats } from './use-stack-beats.ts';
@@ -372,6 +372,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     });
   };
   const stackIds = view.stack.map((e) => e.handle ?? e.spell ?? null);
+  const tokenNames = useMemo(() => tokenSources(beats?.trail ?? NO_TRAIL), [beats?.trail]);
   // Each decision, turn and stack reads the host's status.
   const readKey = pilot && !view.setup ? JSON.stringify([requestKey, view.turn.number, stackIds]) : '';
   useEffect(() => { if (readKey) void exchange({}); }, [readKey]);
@@ -482,9 +483,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const stackKeys = pilotStatus && pilotStatus.stack.length === stackIds.length
     && pilotStatus.stack.every((entry, i) => (entry.id ?? null) === stackIds[i]) ? pilotStatus.stack.map((entry) => entry.key ?? null) : null;
   const topKey = stackKeys?.at(-1) ?? null;
-  /** A trigger's name for its rule: the rule's label, or its source card. */
-  const ruleName = (key: TriggerKey, card: PlayCard | undefined) => key.origin === 'rule' ? key.label
-    : printed.get(key.oracle)?.name ?? sourceName(card?.face.name) ?? 'Trigger';
+  /** A trigger's name for its rule: the rule's label, or its source card or token. */
+  const ruleName = (key: TriggerKey, card: PlayCard | undefined, token?: string) => key.origin === 'rule' ? key.label
+    : printed.get(key.oracle)?.name ?? sourceName(card?.face.name) ?? token ?? 'Trigger';
   const [warning, setWarning] = useState<{ key: string; go: () => void } | null>(null);
   const warn = warning?.key === requestKey && current ? warning : null;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -1331,7 +1332,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (barPass && !options.length && !stepNote && !refusal) return null;
     const progress = ballots ?? (back ? null : costStep(explanation.progress) ?? (pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
-    return { ...words, progress, ...(unpayable ? { alert: "Can't pay any cost" } : {}),
+    return { ...words, progress, note: galleryShown ? null : offerNote(asked, explanation), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       ...(stackDecision.view ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
@@ -1566,6 +1567,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     {row.options.map((option) => 'members' in option ? <GroupedChoice key={identity + option.id} group={option} busy={row.busy} />
       : rowButton(option, false))}
   </> : null;
+  const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
   const prompt = !browsed && produce && !production && shape && explanation && !equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={shape} paid={paid} committed={committed} projected={projected} plan={plan} pool={model.player.pool}
     entry={payStack && !payResolving ? topEntry : undefined} view={view} cardAt={cardAt} makers={payment?.makers} tapped={produce.tapped}
@@ -1579,8 +1581,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
       layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
-      name={row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
-      alert={stepNote ?? refusal ?? row.alert} options={rowOptions} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
+      name={!row.progress && !barAlert && row.prompt && saysName(row.prompt, row.name) ? null : row.name} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
+      alert={barAlert} options={rowOptions} note={row.note && <PlayManaText text={row.note} />} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
       stack />
@@ -1754,6 +1756,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // named by its step ("Upkeep stop").
   const why = verdict?.verdict === 'stop' ? verdict.why : null;
   const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
+  // A passed object has usually left: its printed name then, or its token source's.
+  const passedName = (object: string, oracle: string | null | undefined) => sourceName(cardAt(object)?.face.name)
+    ?? (oracle ? printed.get(oracle)?.name : undefined) ?? tokenNames.get(object);
   // A stop the stack emptied back into: the object the host passed last in
   // this step, once its departure is the latest thing that happened and has
   // played, as fresh priority follows its resolution (CR 117.3b).
@@ -1761,7 +1766,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const latest = (beats?.trail ?? NO_TRAIL).filter((step) => step.events?.length).at(-1)?.events;
   const stopAfter = lastPassed && !beat.pending.has(lastPassed.object!)
     && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
-    name: sourceName(cardAt(lastPassed.object!)?.face.name) ?? (lastPassed.oracle ? printed.get(lastPassed.oracle)?.name : undefined) ?? 'Stack object',
+    name: passedName(lastPassed.object!, lastPassed.oracle) ?? 'Stack object',
     image: decisionImage(cardAt(lastPassed.object!), lastPassed.oracle ? printed.get(lastPassed.oracle) : undefined) };
   // The valve names a yield it paused (the latest) above what it targets.
   // The valve names a yield it paused (the latest), small above "→ what it
@@ -1777,9 +1782,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
   const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
-    name: (key) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined),
-    // A passed object has usually left: its printed name then.
-    object: (id) => sourceName(cardAt(id)?.face.name) ?? (id === p.object && p.oracle ? printed.get(p.oracle)?.name : undefined), image: (p) => decisionImage(p.object ? cardAt(p.object) : undefined, p.oracle ? printed.get(p.oracle) : undefined),
+    name: (key, object) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined, object ? passedName(object, null) : undefined),
+    object: (id) => passedName(id, id === p.object ? p.oracle : null), image: (p) => decisionImage(p.object ? cardAt(p.object) : undefined, p.oracle ? printed.get(p.oracle) : undefined),
     owner: seatName(view.turn_owner) }));
   const last = turnLog.at(-1);
   const passed: LivePassed | null = yields.length || last ? {
@@ -1917,6 +1921,8 @@ interface Row {
   readonly progress?: string | null;
   readonly prompt?: string | null;
   readonly about?: string | null | undefined;
+  /** What accepting it does, under the prompt. */
+  readonly note?: string | null;
   readonly alert?: string | null;
   readonly options: readonly RowOption[];
   readonly commits: readonly RowAction[];
@@ -2175,7 +2181,7 @@ interface PassEntry {
 /** Names a log line needs from the table: a rule's, an object's, the
  * picture and the turn's owner. */
 interface PassNames {
-  readonly name: (key: TriggerKey) => string;
+  readonly name: (key: TriggerKey, object?: string | null) => string;
   readonly object: (id: string) => string | undefined;
   readonly image: (pass: PilotPass) => string | null | undefined;
   readonly owner: string;
@@ -2191,7 +2197,7 @@ function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry 
   if (why.kind === 'yield') {
     const until = why.until;
     const held: PriorityYield = until.kind === 'object' ? { ...until, name: names.object(until.id) ?? 'this object' }
-      : until.kind === 'run' ? { ...until, name: names.name(until.key) } : until;
+      : until.kind === 'run' ? { ...until, name: names.name(until.key, pass.object) } : until;
     return { ...base, name, sub: yieldLabel(held).replace(/^Passing until/, 'Until') };
   }
   if (why.kind === 'own') return { ...base, name, sub: 'Yours' };
