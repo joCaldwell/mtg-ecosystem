@@ -71,6 +71,8 @@
 /* A chosen card: lifted, in a gold ring. */
 .card[data-chosen] { transform: translateY(-6px); box-shadow: 0 0 0 2px #e8b34f, 0 12px 24px rgb(0 0 0 / .7); }
 .item[data-dragging] .pick { opacity: .5; }
+/* How many alike cards it stands for, as a board pile's count reads. */
+.count { position: absolute; inset-block-end: .35rem; inset-inline-end: .35rem; padding: .125rem .375rem; border-radius: 999px; background: var(--game-accent); color: var(--game-ink); font: 750 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums; }
 .ghost {
   position: fixed;
   z-index: 12;

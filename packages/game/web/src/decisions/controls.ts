@@ -205,7 +205,8 @@ export function candidateOption(
   const permission = label?.permission_oracle_id;
   const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
-  const detail = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf), label?.hit?.label ?? source?.text].filter(Boolean).join(' ');
+  const saw = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(' ');
+  const detail = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   return {
     id: String(index), label: name + ordinal + (grantor ? ` (${grantor})` : '') + mana + terms, detail: detail || (c?.candidate === 'object' ? c.object : ''),
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
