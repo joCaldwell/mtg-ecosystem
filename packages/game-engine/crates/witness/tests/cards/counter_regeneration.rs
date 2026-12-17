@@ -1,4 +1,4 @@
-//! CR 608.2b, 118.12, 700.2d, 701.6, 701.19, 702.34a, 704.5f-h, 122.1c, 122.1h: counterspells, uncounterable, regeneration shields, shield and finality counters, Halfling mana.
+//! CR 608.2b, 118.12, 700.2d, 701.6, 701.19, 702.34a, 702.89a, 704.5f-h, 122.1c, 122.1h: counterspells, uncounterable, regeneration shields, shield and finality counters, Halfling mana.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
 use std::collections::BTreeMap;
@@ -299,4 +299,96 @@ fn uncounterable_outcome_regeneration_forgeries_and_halfling_mana() {
         &mut g,
         "req; pass; cast 4; t s0; pay 5,6; pass 4; req; chk stack=1; recover",
     );
+}
+
+const HYENA_UMBRA: &str = record!("354affb3-1be7-4a9e-91da-2989eb54f62d");
+const MOSSBRIDGE_TROLL: &str = record!("87aa466e-7985-40ff-bef6-dcae35fe0106");
+const KAYAS_WRATH: &str = record!("bc8de6c7-c69d-4add-8f25-825d945874f9");
+const GAZE_OF_GRANITE: &str = record!("103d9ad0-d655-4bd5-a899-e9f8869e333d");
+const GIANT_OX: &str = record!("b42bdf54-9055-405c-87e6-0912dbe2bd68");
+
+/// CR 616.1, 701.19b-c, 702.89a, 704.7: static abilities that replace a destruction.
+#[test]
+fn umbra_armor_and_static_regeneration_replace_destruction() {
+    let wave = "0B Grizzly Bears; 1B Grizzly Bears; 0B Llanowar Elves; 0H Hyena Umbra*4; 0H Kaya's Wrath; 0B Plains*6; 0B Swamp*2; libs Forest*4";
+    run_cases(&[
+        (
+            "lethal damage destroys the Aura instead",
+            &[HYENA_UMBRA],
+            "0B Grizzly Bears; 0H Hyena Umbra; 0H Lightning Bolt; 0B Plains; 0B Mountain; libs Forest*4",
+            "play 1 t=0 pay=3; chk pt 0=3/3; play 2 t=0 pay=4",
+            "zone 0=B; tap 0=n; dmg 0=0; pt 0=2/2; zone 1=G0; inc 1=3",
+        ),
+        (
+            "Terror withholds the regeneration shield, not the Aura",
+            &[HYENA_UMBRA, MENDING_TOUCH, TERROR],
+            "0B Grizzly Bears; 0H Hyena Umbra; 0H Mending Touch; 0H Terror; 0B Plains; 0B Forest; 0B Swamp*2; libs Forest*4",
+            "play 1 t=0 pay=4; play 2 t=0 pay=5; play 3 t=0 pay=6,7",
+            "zone 0=B; tap 0=n; zone 1=G0",
+        ),
+        (
+            "each creature's controller chooses its Aura, and Kaya's Wrath counts neither",
+            &[HYENA_UMBRA, KAYAS_WRATH],
+            wave,
+            "play 3 t=0 pay=8; play 4 t=0 pay=9; play 5 t=1 pay=10; play 6 t=1 pay=11; play 7 pay=12..=15 prio; to_choice; chk reason=0:Replacement; pick 1; restore; to_choice; chk reason=1:Replacement; recover; pick 0; settle",
+            "zone 0=B; zone 1=B; attach 3=0; zone 4=G0; zone 5=G0; attach 6=1; zone 2=G0; life 0=41; life 1=40",
+        ),
+        (
+            "a wipe that also destroys the Aura destroys it once",
+            &[HYENA_UMBRA, GAZE_OF_GRANITE],
+            "0B Grizzly Bears; 0H Hyena Umbra; 0H Gaze of Granite; 0B Plains; 0B Swamp*4; 0B Forest; libs Forest*4",
+            "play 1 t=0 pay=3; play 2 x=2 pay=4..=8",
+            "zone 0=B; inc 1=3; zone 1=G0",
+        ),
+        (
+            "a departing player's Aura and creature leave the open choice",
+            &[HYENA_UMBRA, KAYAS_WRATH],
+            "1B Grizzly Bears; 0B Grizzly Bears; 0H Hyena Umbra; 1H Hyena Umbra; 1H Kaya's Wrath; 0B Plains; 1B Plains*3; 1B Swamp*2; libs Forest*4",
+            "play 2 t=0 pay=5; to_turn 1; to PrecombatMain; play 3 t=0 pay=6; play 4 pay=7..=10 prio; to_choice; chk reason=1:Replacement; concede 0; recover; settle",
+            "zone 0=B; zone 3=G1; live 0=n; life 1=40",
+        ),
+        (
+            "Mossbridge Troll regenerates each time until it can't be regenerated",
+            &[MOSSBRIDGE_TROLL, TERROR],
+            "0B Mossbridge Troll; 0H Murder*2; 0H Terror; 0B Swamp*8; libs Forest*4",
+            "play 1 t=0 pay=4..=6; chk zone 0=B; chk tap 0=y; play 2 t=0 pay=7..=9; chk zone 0=B; recover; play 3 t=0 pay=10,11",
+            "zone 0=G0",
+        ),
+        (
+            "total power 9 is refused though Giant Ox would crew with its toughness",
+            &[MOSSBRIDGE_TROLL, GIANT_OX],
+            "0B Mossbridge Troll; 0B Giant Ox; 0B Colossal Dreadmaw; 0B Grizzly Bears; 0B Llanowar Elves; libs Forest*4",
+            "req",
+            "can_act 0=n",
+        ),
+        (
+            "total power 10 is paid",
+            &[MOSSBRIDGE_TROLL, GIANT_OX],
+            "0B Mossbridge Troll; 0B Giant Ox; 0B Colossal Dreadmaw; 0B Grizzly Bears*2; libs Forest*4",
+            "act 0; pickc 2; recover; pickc 3; pickc 4; pick -; req; recover; settle",
+            "pt 0=25/25; tap 0=n; tap 1=n; tap 2=y; tap 3=y; tap 4=y",
+        ),
+    ]);
+
+    // Static regeneration records its tap, and the choice names each result.
+    let mut g = setup(
+        &[HYENA_UMBRA, MOSSBRIDGE_TROLL],
+        "0B Mossbridge Troll; 0H Hyena Umbra; 0H Murder; 0B Plains; 0B Swamp*3; libs Forest*4",
+    );
+    exec(
+        &mut g,
+        "play 1 t=0 pay=3; play 2 t=0 pay=4..=6 prio; to_choice",
+    );
+    let context = crate::checked_decision_labels(&g, &g.req()).decision_context;
+    let labels: Vec<_> = (context.unwrap().candidates.into_iter().map(|c| c.label)).collect();
+    assert_eq!(labels, ["Regenerate", "Destroy Hyena Umbra instead"]);
+    g.actual_journal = Some(Box::default());
+    exec(
+        &mut g,
+        "pick 0; settle; chk zone 0=B; chk attach 1=0; chk tap 0=y",
+    );
+    let troll = g.obj(0);
+    assert!(g.actual_journal.take().unwrap().actuals.iter().any(|m| {
+        matches!(m.facet(FacetKind::TapStatus), Some(Facet::TapStatus { object, tapped: true, .. }) if *object == troll)
+    }));
 }
