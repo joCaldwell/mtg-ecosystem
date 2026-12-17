@@ -389,7 +389,8 @@ impl Walk<'_, '_> {
                 colors: ColorsValue::Listed { .. },
                 ..
             }
-            | Change::AllCreatureTypes => Ok(()),
+            | Change::AllCreatureTypes
+            | Change::SwitchPowerToughness => Ok(()),
             // CR 608.2d: colors an enclosing decided choice named.
             Change::Colors {
                 colors: ColorsValue::Chosen { var },
@@ -571,7 +572,7 @@ impl Walk<'_, '_> {
     /// [`ContinuousKind`] keeps its own recipient rule and lasts as
     /// [`ContinuousKind::admits_until`] says:
     /// - control (layer 2) alone;
-    /// - a signed power/toughness change (7c) alone;
+    /// - a signed power/toughness change (7c) or switch (7d) alone;
     /// - a keyword grant (6) alone;
     /// - otherwise a characteristic setter over layers 4-7b.
     fn audit_continuous(
@@ -634,6 +635,7 @@ impl Walk<'_, '_> {
                     _ => tiers.meet(Tiers::EXECUTES),
                 })
             }
+            Shape::Switch => self.audit_switch(what).map(|()| Tiers::EXECUTES),
             Shape::Grant => {
                 if let Until::AsLongAs { cond } = until {
                     self.audit_grant_bound(cond, what)?;
@@ -1397,13 +1399,6 @@ impl Walk<'_, '_> {
         power: &Amount,
         toughness: &Amount,
     ) -> Result<Tiers, KirError> {
-        let permanent_target = |slot| -> Result<bool, KirError> {
-            Ok(matches!(
-                self.domain(slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ))
-        };
-
         // A fixed signed P/T modification of the exact source, announced
         // recipients or a board-wide set.
         if power.as_fixed().is_some() && toughness.as_fixed().is_some() {
@@ -1420,7 +1415,7 @@ impl Walk<'_, '_> {
                 } => self.audit_continuous_event_object(*role),
                 SetExpr::One {
                     object: Ref::Target { slot },
-                } => match permanent_target(*slot)? {
+                } => match self.permanent_target(*slot)? {
                     true => Ok(Tiers::ALL),
                     false => unaudited("pump target domain"),
                 },
@@ -1431,7 +1426,7 @@ impl Walk<'_, '_> {
                 // effect begins ("they each get").
                 SetExpr::Targets { slots } => {
                     for slot in slots {
-                        if !permanent_target(*slot)? {
+                        if !self.permanent_target(*slot)? {
                             return unaudited("pump target domain");
                         }
                     }
@@ -1482,7 +1477,7 @@ impl Walk<'_, '_> {
                 } => self.env.context == Context::Activated,
                 SetExpr::One {
                     object: Ref::Target { slot },
-                } => permanent_target(*slot)?,
+                } => self.permanent_target(*slot)?,
                 // CR 107.3a, 611.2c: a board-wide set reads the announced
                 // X as the effect begins, like a resolution count.
                 SetExpr::Matching { .. } => return self.counted_pump_recipient(what),
@@ -1517,6 +1512,27 @@ impl Walk<'_, '_> {
         self.counted_pump_recipient(what)
     }
 
+    /// CR 611.2c, 613.4d: a P/T switch captures the exact source of an
+    /// ability or its announced permanents.
+    fn audit_switch(&self, what: &SetExpr) -> Result<(), KirError> {
+        let slots = match what {
+            SetExpr::One {
+                object: Ref::Source,
+            } if self.env.context != Context::Spell => return Ok(()),
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => std::slice::from_ref(slot),
+            SetExpr::Targets { slots } => slots,
+            _ => return unaudited("power and toughness switch recipient"),
+        };
+        for slot in slots {
+            if !self.permanent_target(*slot)? {
+                return unaudited("power and toughness switch recipient");
+            }
+        }
+        Ok(())
+    }
+
     /// CR 608.2h, 611.2c: the recipients of a P/T change that reads a
     /// value as it begins: the exact source of an ability, its host, an
     /// event's creature, one announced permanent or a board-wide set.
@@ -1533,13 +1549,7 @@ impl Walk<'_, '_> {
             } => self.audit_continuous_event_object(*role),
             SetExpr::One {
                 object: Ref::Target { slot },
-            } if matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
+            } if self.permanent_target(*slot)? => Ok(Tiers::EXECUTES),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
@@ -1555,6 +1565,8 @@ impl Walk<'_, '_> {
 enum Shape<'a> {
     Control(&'a PlayerExpr),
     Pump(&'a Amount, &'a Amount),
+    /// CR 613.4d: [`ContinuousKind::Pump`]'s operand-free member.
+    Switch,
     Grant,
     Setter,
 }
@@ -1566,6 +1578,7 @@ impl<'a> Shape<'a> {
         match changes {
             [Change::Controller { player }] => Self::Control(player),
             [Change::PowerToughness { power, toughness }] => Self::Pump(power, toughness),
+            [Change::SwitchPowerToughness] => Self::Switch,
             _ if ContinuousKind::grants(changes) => Self::Grant,
             _ => Self::Setter,
         }
@@ -1643,7 +1656,7 @@ fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTr
         ) => {
             out.insert(Capability::ActivatedSourceKeywordGrantV1);
         }
-        (Shape::Setter, _) => {
+        (Shape::Setter | Shape::Switch, _) => {
             out.insert(Capability::ResolvedCharacteristicsV1);
         }
         _ => {}

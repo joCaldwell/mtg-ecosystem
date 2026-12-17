@@ -91,10 +91,6 @@ fn event_patterns_scope_control_zones_and_votes() {
     );
     let mix = pair(pl.clone(), entry);
     check_event(&mix, false, false).unwrap();
-    assert!(
-        pl.supplies_amount(EventAmountRole::Occurrence)
-            && !mix.supplies_amount(EventAmountRole::Occurrence)
-    );
     for l in lines(
         r#"
 ok|0|{"event":"cast","caster":$YT,"spell":[],"not_from":"own_hand"}

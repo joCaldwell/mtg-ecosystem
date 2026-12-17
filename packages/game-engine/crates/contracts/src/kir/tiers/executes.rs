@@ -720,6 +720,7 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
                 [Change::PowerToughness { power, toughness }] => {
                     normalize_group_amount(power) && normalize_group_amount(toughness)
                 }
+                [Change::SwitchPowerToughness] => true,
                 [change] if change.grants_keywords() => true,
                 _ => false,
             };

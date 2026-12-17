@@ -8373,6 +8373,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 7d (CR 613.4d): the recipient's power and toughness trade\nvalues, after every 7a-7c effect and counter.",
+            "properties": {
+              "change": {
+                "const": "switch_power_toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
@@ -28504,6 +28518,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 7d (CR 613.4d): the recipient's power and toughness trade\nvalues, after every 7a-7c effect and counter.",
+            "properties": {
+              "change": {
+                "const": "switch_power_toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6. Never a fixed-colour protection keyword: those are\n[`Change::ColorProtection`].",
             "properties": {
               "change": {
@@ -44886,6 +44914,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "Layer 7d (CR 613.4d): each target's power and toughness trade values\nafter every other layer-7 effect and counter, so two switches cancel.",
+            "properties": {
+              "change": {
+                "const": "switch_power_toughness",
+                "type": "string"
+              }
+            },
+            "required": [
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Layer 6.",
             "properties": {
               "change": {
@@ -50510,6 +50552,20 @@
                     "type": "null"
                   }
                 ]
+              }
+            },
+            "required": [
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 7d (CR 613.4d): the recipient's power and toughness trade\nvalues, after every 7a-7c effect and counter.",
+            "properties": {
+              "change": {
+                "const": "switch_power_toughness",
+                "type": "string"
               }
             },
             "required": [
@@ -67274,6 +67330,20 @@
                     "type": "null"
                   }
                 ]
+              }
+            },
+            "required": [
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Layer 7d (CR 613.4d): each target's power and toughness trade values\nafter every other layer-7 effect and counter, so two switches cancel.",
+            "properties": {
+              "change": {
+                "const": "switch_power_toughness",
+                "type": "string"
               }
             },
             "required": [
