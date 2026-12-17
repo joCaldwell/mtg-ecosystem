@@ -235,20 +235,6 @@ const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     absent: Absent::SkipMember,
 };
 
-/// CR 608.2c, 611.2c: tap and untap also read the set the immediately
-/// preceding continuous step captured ("untap them").
-const TAP_SUBJECTS: OperandSlot = OperandSlot {
-    accepts: &[
-        OperandClass::Source,
-        OperandClass::Attached,
-        OperandClass::Bound,
-        OperandClass::Target,
-        OperandClass::Measure,
-        OperandClass::StepResult,
-    ],
-    ..BATTLEFIELD_SUBJECTS
-};
-
 pub struct VerbSignature {
     pub verb: EvaluatedVerb,
     pub slots: &'static [OperandSlot],
@@ -541,7 +527,7 @@ const MOVE: VerbSignature = VerbSignature {
 };
 const TAP_STATUS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::TapStatus,
-    slots: &[TAP_SUBJECTS],
+    slots: &[BATTLEFIELD_SUBJECTS],
     distribution: Distribution::EachSimultaneous,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[],

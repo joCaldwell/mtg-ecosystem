@@ -125,11 +125,17 @@ fn entry_status_is_read_as_the_permanent_enters() {
         &[TILLER_ENGINE, DWARVEN_MINE],
         "any; 0B Tiller Engine; 0B Mountain*2; 0H Dwarven Mine; libs Mountain*8",
     );
-    exec(&mut g, "land 3; chk tap 3=y; mode 0; chk stack=1; recover; settle; chk tap 3=n; chk tok 0=0");
+    exec(
+        &mut g,
+        "land 3; chk tap 3=y; mode 0; chk stack=1; recover; settle; chk tap 3=n; chk tok 0=0",
+    );
     // Entered untapped: only the Mine's own ability triggers.
     let mut g = setup(
         &[TILLER_ENGINE, DWARVEN_MINE],
         "any; 0B Tiller Engine; 0B Mountain*3; 0H Dwarven Mine; libs Mountain*8",
     );
-    exec(&mut g, "land 4; chk tap 4=n; chk stack=1; settle; chk tok 0=1");
+    exec(
+        &mut g,
+        "land 4; chk tap 4=n; chk stack=1; settle; chk tok 0=1",
+    );
 }

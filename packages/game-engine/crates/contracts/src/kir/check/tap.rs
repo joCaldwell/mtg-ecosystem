@@ -36,6 +36,21 @@ impl VerbDesc for Status {
                     },
                 ..
             } if matches!(verb, Verb::Untap { .. }) => Ok(Tiers::EXECUTES),
+            // CR 400.7, 608.2c: the live battlefield object of the event,
+            // acted on only while it is the same incarnation.
+            Evaluated::TapStatus {
+                what:
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    },
+                ..
+            } if walk
+                .env
+                .event
+                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 702.26b: the same battlefield permanent operands as a tap.
             Evaluated::TapStatus { what, .. } | Evaluated::PhaseOut { what } => {
                 walk.check_tap_status(what)?;
