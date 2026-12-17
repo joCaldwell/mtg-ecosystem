@@ -5481,6 +5481,8 @@ mod tests {
             r#"{"kind":"spell","effects":[{"steps":[$E,$T]}]}|amount:quantity:per-member"#,
             r#"{"kind":"spell","effects":[{"steps":[$G,$T]}]}|amount:quantity:unsupported-producer"#,
             r#"{"kind":"spell","effects":[{"steps":[{"effect":"modal","count":{"exactly":1},"options":[{"effects":[{"steps":[$D]}]},{"effects":[{"steps":[$T]}]}]}]}]}|amount:quantity:unproved"#,
+            // CR 614.15: not the milled card, so not the exiled target either.
+            r#"{"kind":"spell","effects":[{"steps":[{"effect":"exile","what":{"ref":"target","filter":{"cls":"card","zone":{"zone":"graveyard"}},"selectionId":"line:0:0","count":{"amount":"fixed","value":1}}},{"effect":"self-replacement","original":{"effect":"mill","who":{"player":"you"},"amount":{"amount":"fixed","value":1}},"condition":{"condition":"count","of":{"cls":"card","zone":{"zone":"graveyard","owner":"your"}},"comparison":{"op":"ge","value":{"amount":"fixed","value":7}}},"instead":[{"effect":"move-zone","what":{"ref":"that","filter":{"cls":"card"}},"to":{"zone":"battlefield"}}],"targetPolicy":"retain-original"}]}]}|ref:evaluated"#,
         ] {
             let (s, exp) = row.split_once('|').unwrap();
             let r = s

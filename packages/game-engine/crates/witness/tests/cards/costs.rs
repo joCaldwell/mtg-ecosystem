@@ -81,6 +81,13 @@ fn core_cost_mechanics_table() {
             "tok 0=5; zone 10=B",
         ),
         (
+            "breath of darigaaz kicked: CR 614.15 only the larger damage is dealt",
+            &[BREATH_OF_DARIGAAZ],
+            "empty; 0H Breath of Darigaaz; 0B Mountain*4; 0B Grizzly Bears; 1B Grizzly Bears; 1B Storm Crow",
+            "cast 0; add_cost 0; pay 1..=4; settle",
+            "life 0=36; life 1=36; zone 5=G0; zone 6=G1; zone 7=B; zone 1=B",
+        ),
+        (
             "agonizing demise unkicked: CR 608.2h the destroyed target's power",
             &[AGONIZING_DEMISE],
             "empty; 0H Agonizing Demise; 0B Swamp*4; 0B Mountain*2; 1B Colossal Dreadmaw",
