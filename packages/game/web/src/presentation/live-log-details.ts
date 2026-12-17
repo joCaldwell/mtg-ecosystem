@@ -1,12 +1,13 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { seatHandle, type View } from './live-play.ts';
-import { alike, both, cardPart, isType, list, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
+import type { Under } from './log-causes.ts';
+import { alike, both, cardPart, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 
 /* One line per action: what a resolution caused nests under its "resolved"
- * line, and one round of combat hits under "Combat damage", each with a
- * digest of at most two phrases. The link is core's own bracket, `resolving`
- * to `departed`, never a line's position, so what follows `departed` (a
- * state-based death, CR 704.3) stays its own line. */
+ * line, what a cost took under its "Cast" line and one round of combat damage
+ * under "Combat damage", each with a digest of at most two phrases. The link
+ * is the cause core states (log-causes), never a line's position: a result
+ * core ties to nothing stays its own line. */
 
 type StackRow = View['stack'][number];
 /** A resolution core began and has not finished; it can pause for choices (CR 608.2d). */
@@ -21,110 +22,120 @@ export interface OpenResolution {
   readonly silent: boolean;
 }
 /** One view's line, in order: `at` is its event, `departs` the stack object it
- * reports leaving, `flat` a line no one event places. */
-export interface Placed { readonly entry: LogEntry; readonly at: number | undefined; readonly departs?: string | undefined; readonly flat?: boolean | undefined }
+ * reports leaving, `pushes` the one it puts there, `flat` a line no one event places. */
+export interface Placed { readonly entry: LogEntry; readonly at: number | undefined; readonly departs?: string | undefined; readonly pushes?: string | undefined; readonly flat?: boolean | undefined }
 export interface LogStepViews {
   readonly cursor: string;
   readonly before: View;
   readonly view: View;
   readonly events: readonly VisibleTableEvent[];
+  /** What each event nests under. */
+  readonly causes: readonly (Under | null)[];
   /** A stack row's name, from the objects of the view it was in. */
   readonly name: (row: StackRow, view: View) => LogPart | undefined;
 }
-/** Where core places a line: in a resolution, or among one round of combat hits. */
-interface Span { readonly from: number; readonly to: number | null; readonly open?: OpenResolution; readonly kids: LogEntry[] }
+/** One stack object's resolution as these events show it: from its `resolving`
+ * (-1: earlier) to its `departed` (null: still open). */
+interface Span { readonly from: number; readonly to: number | null; readonly open: OpenResolution }
 
-/** Files a view's lines after the log's: nested where core bracketed them, else flat. */
+/** Files a view's lines after the log's: nested under what core says caused them, else flat. */
 export function fileLines(entries: readonly LogEntry[], open: OpenResolution | null, placed: readonly Placed[], step: LogStepViews): { readonly entries: readonly LogEntry[]; readonly open: OpenResolution | null } {
-  const { events, before, view } = step, spans = resolutions(open, step), hits = combatRounds(events, spans);
+  const { events, causes, before, view } = step, spans = resolutions(open, step), last = spans.at(-1);
+  const pausing = last?.to === null ? last : null;
   // A line no event places (a roll, a vote) belongs to a resolution only when the whole step does.
-  const sole = spans.length === 1 && (spans[0]!.from < 0 || spans[0]!.from === 0) && (spans[0]!.to === null || spans[0]!.to === events.length - 1)
-    && before.turn.number === view.turn.number ? spans[0]! : null;
-  const inside = (span: Span, at: number) => at > span.from && at <= (span.to ?? Infinity);
-  const parents = new Map(spans.flatMap((span) => placed.flatMap((p) => (p.departs === span.open!.handle && p.at === span.to ? [[p, span] as const] : []))));
-  const rows: (LogEntry | Span)[] = [], starts = new Map<Span, LogEntry>(), paused: LogEntry[] = [];
+  const only: Under | null = spans.length === 1 && before.turn.number === view.turn.number ? `r:${last!.open.handle}` : null;
+  const sole = only && events.every((e, i) => e.kind === 'batch' || e.kind === 'resolving' || i === last!.to || causes[i] === only) ? only : null;
+  /** The line each cause's results open from, and the cause of each such line. */
+  const heads = new Map<Under, Placed>(), heading = new Map<Placed, Under>();
+  const declares = ({ at }: Placed) => { const kind = events[at ?? -1]?.kind; return kind === 'attackers_declared' || kind === 'blockers_declared'; };
+  const ending = (p: Placed) => spans.find((s) => s.open.handle === p.departs && s.to === p.at);
   for (const p of placed) {
-    const own = parents.get(p);
-    if (own) { rows.push(own); starts.set(own, p.entry); continue; }
-    const span = p.flat ? null : p.at === undefined ? sole : [...spans, ...hits].find((s) => inside(s, p.at!));
-    if (span?.to === null) paused.push(p.entry);
-    if (span && !span.open && !span.kids.length) rows.push(span);
-    if (span && (!span.open || [...parents.values()].includes(span))) span.kids.push(p.entry);
-    else rows.push(p.entry);
+    const key: Under | null = ending(p) ? `r:${p.departs!}` : p.pushes !== undefined ? `c:${p.pushes}` : declares(p) ? causes[p.at!]! : null;
+    if (key && !heads.has(key)) { heads.set(key, p); heading.set(p, key); }
   }
-  const moved = new Set(spans.flatMap((span) => (starts.has(span) ? span.open!.keys : [])));
+  const kids = new Map<Under, Placed[]>(), rows: (Placed | Under)[] = [], paused: LogEntry[] = [];
+  for (const p of placed) {
+    const key = p.flat || declares(p) ? null : p.at === undefined ? sole : causes[Math.ceil(p.at)] ?? null;
+    const combat = key?.startsWith('d');
+    if (key && key !== heading.get(p) && (combat || heads.has(key))) {
+      if (combat && !kids.has(key)) rows.push(key);
+      kids.set(key, [...kids.get(key) ?? [], p]);
+      continue;
+    }
+    if (pausing && key === `r:${pausing.open.handle}`) paused.push(p.entry);
+    rows.push(p);
+  }
+  const line = (p: Placed): LogEntry => {
+    const key = heading.get(p), caused = key ? (kids.get(key) ?? []).map(line) : [], span = ending(p);
+    if (span) return resolved(p.entry, [...entries.filter((e) => span.open.keys.includes(e.key)), ...caused].flatMap(flat), span, step);
+    return caused.length ? paid(p.entry, caused, view) : p.entry;
+  };
+  const moved = new Set(spans.flatMap((s) => (s.to !== null && heads.has(`r:${s.open.handle}`) ? s.open.keys : [])));
   const added: LogEntry[] = [];
   let run: LogEntry[] = [];
   const flush = () => { added.push(...run.reduce(alike, [])); run = []; };
   for (const row of rows) {
-    if (!('kids' in row)) { if (row === paused[0]) flush(); run.push(row); continue; }
-    flush();
-    added.push(row.open ? resolved(starts.get(row)!, [...entries.filter((e) => row.open!.keys.includes(e.key)), ...row.kids], row, step) : combatDamage(row, step));
+    if (typeof row === 'string') { flush(); added.push(combatDamage(row, kids.get(row)!.map(line), step)); continue; }
+    if (row.entry === paused[0]) flush();
+    if (ending(row)) { flush(); added.push(line(row)); } else run.push(line(row));
   }
   flush();
-  const last = spans.at(-1), shown = new Set(added.map((e) => e.key));
+  const shown = new Set(added.map((e) => e.key));
   return {
     entries: !added.length && !moved.size ? entries : [...(moved.size ? entries.filter((e) => !moved.has(e.key)) : entries), ...added],
-    open: last?.to === null ? { ...last.open!, keys: [...last.open!.keys, ...paused.flatMap((e) => (shown.has(e.key) ? [e.key] : []))],
-      silent: last.open!.silent && events.length <= last.from + 1 } : null,
+    open: pausing && { ...pausing.open, keys: [...pausing.open.keys, ...paused.flatMap((e) => (shown.has(e.key) ? [e.key] : []))],
+      silent: pausing.open.silent && quiet(events.slice(pausing.from + 1)) },
   };
 }
+/** A line under another opens no further: what it caused reads after it. */
+const flat = ({ details, digest, ...line }: LogEntry): LogEntry[] => (details ? [line, ...details] : [digest ? { ...line, digest } : line]);
+/** True when core sent nothing but markers. */
+const quiet = (events: readonly VisibleTableEvent[]) => events.every((e) => e.kind === 'batch');
 
 /** A view whose events were lost: a resolution still on the stack was only partly seen. */
 export const missed = (open: OpenResolution | null, view: View): OpenResolution | null =>
   open && view.stack.some((row) => row.handle === open.handle) ? { ...open, silent: false } : null;
 
-/** Each stretch of core's events from a stack object's `resolving` to its `departed`, the open one first. */
+/** Each resolution these events show, the open one first: from its `resolving`, or
+ * for one begun before the log saw it, from core's first result of it. */
 function resolutions(open: OpenResolution | null, { events, before, view }: LogStepViews): Span[] {
   const spans: Span[] = [];
   let from = -1, at = open;
+  const begin = (handle: string, i: number, silent: boolean) => {
+    from = i; at = { handle, row: [...before.stack, ...view.stack].find((r) => r.handle === handle) ?? null, before, keys: [], silent };
+  };
   for (const [i, e] of events.entries()) {
-    if (e.kind === 'resolving') {
-      const row = [...before.stack, ...view.stack].find((r) => r.handle === e.handle) ?? null;
-      from = i; at = { handle: e.handle, row, before, keys: [], silent: true };
-    } else if (e.kind === 'departed' && at && e.handle === at.handle) { spans.push({ from, to: i, open: at, kids: [] }); at = null; }
+    if (e.kind === 'resolving') begin(e.handle, i, true);
+    else if (e.kind === 'batch' && e.cause.kind === 'resolution' && !at && !spans.some((s) => s.open.handle === (e.cause as { stack: string }).stack)) begin(e.cause.stack, i, false);
+    else if (e.kind === 'departed' && at && e.handle === at.handle) { spans.push({ from, to: i, open: at }); at = null; }
   }
-  if (at && view.stack.some((r) => r.handle === at!.handle)) spans.push({ from, to: null, open: at, kids: [] });
+  if (at && view.stack.some((r) => r.handle === at!.handle)) spans.push({ from, to: null, open: at });
   return spans;
 }
 
-/** Each round of combat hits (CR 510.2, 510.4) with what they cost the hit
- * or gained their source's controller (CR 120.3): the life and counters core
- * reports straight after them. */
-function combatRounds(events: readonly VisibleTableEvent[], resolving: readonly Span[]): Span[] {
-  const rounds: Span[] = [];
-  for (let i = 0; i < events.length; i++) {
-    const from = i - 1, players = new Set<number>(), objects = new Set<string>();
-    for (let e = events[i]; e?.kind === 'damage_dealt' && e.combat; e = events[++i]) {
-      players.add(e.controller);
-      if (e.recipient.entity === 'player') players.add(e.recipient.player); else objects.add(e.recipient.object);
-    }
-    if (i - 1 === from) continue;
-    const result = (e: VisibleTableEvent | undefined) => (e?.kind === 'life_changed' && players.has(e.player))
-      || (e?.kind === 'counters_changed' && (e.holder.entity === 'player' ? players.has(e.holder.player) : objects.has(e.holder.object)));
-    while (result(events[i])) i++;
-    const to = --i;
-    if (!resolving.some((s) => from >= s.from && from < (s.to ?? Infinity))) rounds.push({ from, to, kids: [] });
-  }
-  return rounds;
+/** A line over what its cost took ("Cast Fling · sacrificed Bears"). */
+function paid(line: LogEntry, kids: readonly LogEntry[], view: View): LogEntry {
+  const took = kids.reduce(alike, []).reduce(gathered, []);
+  return { ...line, digest: outcome(took, line.player, view), details: took.map((e) => worded(e, line.player, view, [])) };
 }
 
-/** "Combat damage" in the active player's run, opening to each hit and what it cost. */
-function combatDamage({ from, kids }: Span, { cursor, before, view }: LogStepViews): LogEntry {
-  const lines = kids.reduce(alike, []), player = before.active ?? view.active ?? lines[0]!.player;
+/** "Combat damage" in the active player's run, opening to each hit, what it cost and who died of it. */
+function combatDamage(round: Under, kids: readonly LogEntry[], { cursor, before, view }: LogStepViews): LogEntry {
+  const lines = kids.reduce(alike, []).reduce((all: LogEntry[], e) => (e.did?.hits ? [...all, e] : gathered(all, e)), []), player = before.active ?? view.active ?? lines[0]!.player;
+  const died = lines.reduce((n, { did }) => n + (did?.what === 'died' ? did.cards!.length : 0), 0);
   return {
-    key: `${cursor}.d${from + 1}`, turn: lines[0]!.turn, player, parts: ['Combat damage'],
-    digest: phrases(hitPhrases(lines.flatMap((e) => e.did?.hits ?? []), view, '')),
+    key: `${cursor}.${round}`, turn: lines[0]!.turn, player, parts: ['Combat damage'],
+    digest: phrases([...hitPhrases(lines.flatMap((e) => e.did?.hits ?? []), view, '', died > 0), ...(died ? [[`${died} died`]] : [])]),
     details: lines.map((e) => (e.did?.hits ? { ...e, parts: e.parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+) combat damage/, '$1') : p)) } : worded(e, player, view, []))),
   };
 }
 
 /** A stack object's "resolved" line over what it caused. */
 function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }: Span, step: LogStepViews): LogEntry {
-  const { events, view } = step, departed = events[to!] as Extract<VisibleTableEvent, { kind: 'departed' }>, { row, before } = open!;
+  const { events, view } = step, departed = events[to!] as Extract<VisibleTableEvent, { kind: 'departed' }>, { row, before } = open;
   const caused = kids.reduce(alike, []).reduce(gathered, []);
   // A permanent entering is the change (CR 608.3).
-  if (!caused.length && departed.outcome.result === 'resolved' && departed.destination?.zone !== 'battlefield' && open!.silent && to === from + 1
+  if (!caused.length && departed.outcome.result === 'resolved' && departed.destination?.zone !== 'battlefield' && open.silent && quiet(events.slice(from + 1, to!))
     && unchanged(before, view, [departed.handle, row?.spell, departed.successor])) return { ...line, digest: ['no visible change'] };
   const targets = row ? targeted(row, step, before) : [];
   const told = (key: string, parts: LogPart[], cards: readonly Card[] = []): LogEntry => ({ key: `${line.key}.${key}`, turn: line.turn, player: line.player, parts, did: { what: 'targeted', cards } });
@@ -206,7 +217,6 @@ function worded(entry: LogEntry, by: number, view: View, aimed: readonly Card[])
   if (words !== null && did?.what !== 'countered') return { ...entry, parts: [`${you ? 'You' : seatWords(view, player)} ${lower(words)}`, ...rest] };
   return named ? entry : { ...entry, parts: [...whose, ...parts] };
 }
-const lower = (text: string) => `${text[0]?.toLowerCase() ?? ''}${text.slice(1)}`;
 
 type Phrase = readonly LogPart[];
 const phrases = (all: readonly Phrase[]): LogPart[] => all.slice(0, 2).flatMap((p, i) => [...(i ? [', '] : []), ...p]);
@@ -214,13 +224,13 @@ const phrases = (all: readonly Phrase[]): LogPart[] => all.slice(0, 2).flatMap((
 function noun(cards: readonly Card[], fallback: string): string {
   return ['creature', 'land', 'artifact', 'enchantment', 'planeswalker'].find((type) => cards.length && cards.every((c) => seen(c) && isType(c, type))) ?? fallback;
 }
-/** Damage by who took it ("4 to Seat 2", "2 damage each to 3 players"), creatures after players. */
-function hitPhrases(hits: NonNullable<Did['hits']>, view: View, unit: ' damage' | ''): Phrase[] {
+/** Damage by who took it ("4 to Seat 2", "2 damage each to 3 players"), creatures after players; `brief`: all players in one phrase. */
+function hitPhrases(hits: NonNullable<Did['hits']>, view: View, unit: ' damage' | '', brief = !!unit): Phrase[] {
   const total = (some: typeof hits) => some.reduce((n, h) => n + h.n, 0), taken = new Map<number, number>();
   for (const { to, n } of hits) if (typeof to === 'number') taken.set(to, (taken.get(to) ?? 0) + n);
   const cards = hits.flatMap((h) => (typeof h.to === 'number' ? [] : [{ n: h.n, to: h.to }])), struck = [...new Map(cards.map((h) => [h.to.handle, h.to])).values()];
   const each = new Set(taken.values()).size === 1, same = struck.length === cards.length && new Set(cards.map((h) => h.n)).size === 1;
-  const players: Phrase[] = taken.size > 2 || (unit && taken.size > 1)
+  const players: Phrase[] = taken.size > 2 || (brief && taken.size > 1)
     ? [[each ? `${[...taken.values()][0]}${unit} each to ${taken.size} players` : `${[...taken.values()].reduce((a, b) => a + b, 0)}${unit} to ${taken.size} players`]]
     : [...taken].map(([player, n]) => [`${n}${unit} to ${seatWords(view, player)}`]);
   if (!struck.length || (!unit && players.length)) return players;
@@ -228,23 +238,29 @@ function hitPhrases(hits: NonNullable<Did['hits']>, view: View, unit: ' damage' 
     : [`${same ? cards[0]!.n : total(cards)}${unit}${same ? ' each' : ''} to ${plural(struck.length, noun(struck, 'permanent'))}`]];
 }
 
-const LEADS = new Set<Did['what']>(['died', 'graveyard', 'exiled', 'returned', 'library', 'battlefield', 'command', 'left', 'countered']);
-const LAST = new Set<Did['what']>(['revealed', 'shuffled', 'voted']);
+const LEADS = new Set<Did['what']>(['died', 'graveyard', 'exiled', 'returned', 'library', 'battlefield', 'command', 'left', 'countered', 'sacrificed']);
+const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted']);
 /** What a resolution came to: where cards went first, then the rest in rules order. */
 function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[] {
   const groups = new Map<string, LogEntry[]>();
   for (const e of caused) {
-    const key = !e.did ? e.key : e.did.what === 'life' ? `life ${e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.words ? shape(e.did.words) : e.key}` : e.did.what;
+    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.words ? shape(e.did.words) : e.key}` : e.did.what;
     groups.set(key, [...groups.get(key) ?? [], e]);
   }
   const rank = ([first]: LogEntry[]) => (!first!.did ? 1 : LEADS.has(first!.did.what) ? 0 : LAST.has(first!.did.what) ? 2 : 1);
   const ordered = [...groups.values()].map((g, i) => [g, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([g]) => g);
   // Life another player gained or lost beside a card's end, or lost to damage already said, can wait for the details.
-  const leads = ordered.some((g) => !rank(g)), hurt = new Set(caused.flatMap((e) => e.did?.hits?.map((h) => h.to) ?? []));
+  const leads = ordered.some((g) => !rank(g)), hits = caused.flatMap((e) => e.did?.hits ?? []), hurt = new Set(hits.map((h) => h.to));
+  // So can the counters on a card that explored or connived, which the action put there, and damage that did no more than kill its targets.
+  const acted = new Set(caused.flatMap((e) => (e.did?.what === 'keyword' ? e.did.cards!.flatMap((c) => (seen(c) ? [c.handle] : [])) : [])));
+  const dead = caused.flatMap((e) => (e.did?.what === 'died' ? e.did.cards! : [])), struck = [...hurt].flatMap((to) => (typeof to === 'number' ? [] : [to]));
+  const fatal = struck.length === hurt.size && struck.length <= dead.length && struck.every((o) => dead.some((d) => sameCard(d, o)));
   const out: Phrase[] = [];
   for (const group of ordered) {
-    const did = group[0]!.did, kept = did?.what === 'life' ? group.filter((e) => !(leads && e.player !== by) && !(did.n! < 0 && hurt.has(e.player))) : group;
-    if (kept.length) out.push(...(did?.what === 'damage' ? hitPhrases(kept.flatMap((e) => e.did!.hits!), view, ' damage') : [phrase(kept, by, view, !out.length)]));
+    const did = group[0]!.did;
+    if ((did?.what === 'damage' && fatal) || (did?.what === 'counters' && group.every((e) => e.did!.cards?.every((c) => seen(c) && acted.has(c.handle))))) continue;
+    const kept = did?.what === 'life' ? group.filter((e) => !(leads && e.player !== by) && !(did.n! < 0 && hurt.has(e.player))) : group;
+    if (kept.length) out.push(...(did?.what === 'damage' ? hitPhrases(hits, view, ' damage') : [phrase(kept, by, view, !out.length)]));
   }
   return phrases(out);
 }
@@ -275,10 +291,13 @@ function phrase(group: readonly LogEntry[], by: number, view: View, first: boole
     case 'life': return acted((x) => [`${did.n! > 0 ? 'gained' : 'lost'} ${x} life`], did.n! > 0 ? 'gained life' : 'lost life');
     case 'drew': return acted((x) => [`drew ${x === 1 ? 'a card' : `${x} cards`}`], 'drew cards');
     case 'discarded': return acted((x) => ['discarded ', card('card')(x)], 'discarded cards');
-    case 'milled': return acted((x) => ['put ', card('card')(x), ' into the graveyard'], 'put cards into the graveyard');
+    case 'sacrificed': return acted((x) => ['sacrificed ', card(noun(cards, 'permanent'))(x)], 'sacrificed permanents');
+    case 'milled': return acted((x) => [`milled ${plural(x, 'card')}`], 'milled cards');
+    case 'binned': return acted((x) => ['put ', card('card')(x), ' into the graveyard'], 'put cards into the graveyard');
     case 'hand': return acted((x) => ['put ', x === 1 && !cards.length ? 'a card' : card('card')(x), ' into hand'], 'put cards into hand');
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
-    case 'revealed': return did.phrase ? [who(player), ...did.phrase] : own();
+    case 'keyword': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;
+    case 'revealed': case 'piles': return did.phrase ? [who(player), ...did.phrase] : own();
     default: return did.words ? [cards.length === 1 ? cardPart(cards[0]!) : plural(cards.length, did.what === 'died' ? 'creature' : noun(cards, 'permanent')), ...led(did.words, cards.length, did.what === 'counters').slice(0, 1)] : own();
   }
 }

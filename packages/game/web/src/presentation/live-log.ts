@@ -5,7 +5,8 @@ import { facePair, rollLine } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { revealsIn } from './reveal-feed.ts';
 import { fileLines, lit, missed, type OpenResolution, type Placed } from './live-log-details.ts';
-import { alike, amount, cardKey, cardPart, isType, list, plural, sameCard, seatOwns, seatWords, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
+import { causesOf, madeBy, type Under } from './log-causes.ts';
+import { alike, amount, cardKey, cardPart, isType, list, lower, plural, sameCard, seatOwns, seatWords, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 import { COLOR_WORDS, faceOf, namedApart, printedCards, textOnlyImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
 /* The live table's log, read from the committed views this page saw. The wire
@@ -66,9 +67,10 @@ interface Draft {
   /** `subject`: the cards lead and the verb follows ("A was exiled …"). */
   readonly group?: { readonly verb: string; readonly after: readonly LogPart[]; readonly objects: Card[]; rest: number; readonly drawn?: true; readonly subject?: true; readonly what?: Did['what'] | undefined };
   at: number | undefined;
-  /** The stack object it reports leaving. */
+  /** The stack object it reports leaving, or going on the stack. */
   departs?: string;
-  /** It spans several resolutions, so it nests in none. */
+  pushes?: string | undefined;
+  /** It spans several causes, so it nests under none. */
   flat?: boolean;
 }
 class Lines {
@@ -83,21 +85,28 @@ class Lines {
   readonly earlier: number;
   /** The index of core's event the next lines report, if one does. */
   at: number | undefined;
-  /** Where a resolution begins or a stack object departs: a group never spans one. */
-  readonly #bounds: readonly { readonly at: number; readonly departs: boolean }[];
-  /** The view ends inside a resolution. */
-  readonly #paused: boolean;
+  /** What core says caused each event. */
+  readonly causes: readonly (Under | null)[];
+  /** Each event's stretch of one cause, resolution or keyword action: a group never spans two. */
+  readonly #stretch: readonly number[];
   /** Moves from or to a hand or library: core may hide their order (CR 401.4, 402.3). */
   readonly #unordered: ReadonlySet<number>;
   readonly #apnap: (player: number) => number;
   readonly #apnapEarlier: (player: number) => number;
-  constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = [], before: View | null = null, open = false) {
+  constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = [], before: View | null = null, open: string | null = null) {
     this.now = now; this.earlier = earlier;
     // A line from the earlier turn orders from that turn's active player.
     this.#apnap = apnap(view);
     this.#apnapEarlier = before && earlier !== now ? apnap(before) : this.#apnap;
-    this.#bounds = events.flatMap((e, at) => (e.kind === 'departed' || e.kind === 'resolving' ? [{ at, departs: e.kind === 'departed' }] : []));
-    this.#paused = this.#bounds.length ? !this.#bounds.at(-1)!.departs : open;
+    const causes = this.causes = causesOf(events, open);
+    const parts = (a: VisibleTableEvent) => a.kind === 'departed' || a.kind === 'resolving' || a.kind === 'keyword_action';
+    let stretch = 0, cause: Under | null = null;
+    this.#stretch = events.map((e, i) => {
+      if (e.kind === 'batch') return stretch;
+      if (causes[i] !== cause || (i > 0 && parts(events[i - 1]!))) stretch++;
+      cause = causes[i]!;
+      return stretch;
+    });
     const hidden = ({ zone }: { readonly zone: ZoneName }) => zone === 'hand' || zone === 'library';
     this.#unordered = new Set(events.flatMap((e, i) => (e.kind === 'moved' && (hidden(e.from) || hidden(e.to)) ? [i] : [])));
   }
@@ -106,8 +115,12 @@ class Lines {
     this.drafts.push(draft);
     return draft;
   }
-  /** How many resolutions began or ended before an event. */
-  part(at: number | undefined): number { return at === undefined ? -1 : this.#bounds.filter((b) => b.at < at).length; }
+  /** What the line at `at` nests under; one between two events goes with the later. */
+  under(at: number | undefined): Under | null { return at === undefined ? null : this.causes[Math.ceil(at)] ?? null; }
+  /** Its stretch of one cause. */
+  part(at: number | undefined): number { return at === undefined ? -1 : this.#stretch[Math.ceil(at)] ?? -1; }
+  /** What draws add up within: their cause, or where none is known their stretch. */
+  whole(at: number): Under | number { return this.under(at) ?? this.part(at); }
   /** "Discarded A", then "Discarded 3: A, B, C" as more arrive in the same view;
    * with `subject`, "A was exiled", then "A, B were exiled". `rest`: cards
    * of the group this viewer can't name ("Put 3 …: A and 2 more"). */
@@ -120,19 +133,27 @@ class Lines {
     this.#groups.set(key, draft);
     this.drafts.push(draft);
   }
+  /** The lines at these events, taken out to be said as part of another: each one's words. */
+  take(ats: ReadonlySet<number>): (readonly LogPart[])[] {
+    const taken = this.drafts.filter((d) => d.at !== undefined && ats.has(d.at)).sort((a, b) => a.at! - b.at!);
+    for (const draft of taken) this.drafts.splice(this.drafts.indexOf(draft), 1);
+    return taken.map((d) => this.#said(d).parts);
+  }
+  #said({ group, parts, extra }: Draft): Pick<Draft, 'parts' | 'extra'> {
+    if (!group) return { parts, extra };
+    const n = group.objects.length + group.rest;
+    const first = group.objects[0]!, alike = !group.rest && group.objects.every((o) => sameCard(o, first));
+    return {
+      parts: group.subject ? [...list(group.objects), n === 1 ? group.verb : group.verb.replace(/^ was /, ' were '), ...group.after]
+        : n === 1 || alike ? [`${group.verb} `, ...list(group.objects), ...group.after]
+        : [`${group.verb} ${n}${group.after.join('')}: `, ...list(group.objects, group.rest)],
+      extra: { ...(group.drawn ? { counts: { drawn: n } } : {}), ...(group.subject ? {} : { adds: true as const }),
+        ...(group.what ? { did: { what: group.what, cards: group.objects, n, ...(group.subject ? { words: [group.verb, ...group.after] } : {}) } } : {}) },
+    };
+  }
   build(cursor: string): Placed[] {
     const entries = this.drafts.map((draft, i): LogEntry => {
-      const group = draft.group;
-      let parts = draft.parts, extra = draft.extra;
-      if (group) {
-        const n = group.objects.length + group.rest;
-        const first = group.objects[0]!, alike = !group.rest && group.objects.every((o) => sameCard(o, first));
-        parts = group.subject ? [...list(group.objects), n === 1 ? group.verb : group.verb.replace(/^ was /, ' were '), ...group.after]
-          : n === 1 || alike ? [`${group.verb} `, ...list(group.objects), ...group.after]
-          : [`${group.verb} ${n}${group.after.join('')}: `, ...list(group.objects, group.rest)];
-        extra = { ...(group.drawn ? { counts: { drawn: n } } : {}), ...(group.subject ? {} : { adds: true as const }),
-          ...(group.what ? { did: { what: group.what, cards: group.objects, n, ...(group.subject ? { words: [group.verb, ...group.after] } : {}) } } : {}) };
-      }
+      const { parts, extra } = this.#said(draft);
       // The opening's lines stay in it, even from the view after it ended.
       const opening = extra.mulligan || extra.kept !== undefined;
       return { key: `${cursor}.${i}`, turn: opening ? 0 : draft.turn, player: draft.player, parts, ...extra };
@@ -142,24 +163,20 @@ class Lines {
     let rank = -1;
     const sorted = entries.map((entry, i) => [entry, i, rank = this.drafts[i]!.at ?? rank] as const)
       .sort(([a, i, r], [b, j, q]) => a.turn - b.turn || r - q || i - j);
-    // One resolution's like lines (before the same stack departure) read player
-    // by player: in APNAP order (CR 101.4) for moves whose order core may hide,
-    // else in core's order of each player's first, so a reward reads after
-    // what earned it.
-    const within = (i: number) => {
-      const at = this.drafts[i]!.at, next = at === undefined ? undefined : this.#bounds.find((b) => b.at > at);
-      return next ? (next.departs ? next.at : undefined) : at !== undefined && this.#paused ? Infinity : undefined;
-    };
+    // One cause's like lines read player by player: in APNAP order (CR 101.4)
+    // for moves whose order core may hide, else in core's order of each
+    // player's first, so a reward reads after what earned it.
+    const within = (i: number) => this.under(this.drafts[i]!.at);
     const unordered = (i: number) => this.#unordered.has(this.drafts[i]!.at ?? -1);
     for (let i = 0, j = 1; i < sorted.length; i = j, j = i + 1) {
       const [first, f] = sorted[i]!, end = within(f), hidden = unordered(f);
-      while (end !== undefined && j < sorted.length && within(sorted[j]![1]) === end && unordered(sorted[j]![1]) === hidden && sorted[j]![0].turn === first.turn && shape(sorted[j]![0].parts) === shape(first.parts)) j++;
+      while (end !== null && j < sorted.length && within(sorted[j]![1]) === end && unordered(sorted[j]![1]) === hidden && sorted[j]![0].turn === first.turn && shape(sorted[j]![0].parts) === shape(first.parts)) j++;
       if (j - i < 2) continue;
       const run = sorted.slice(i, j), players = run.map(([e]) => e.player);
       const place = !hidden ? (player: number) => players.indexOf(player) : first.turn === this.now ? this.#apnap : this.#apnapEarlier;
       sorted.splice(i, j - i, ...run.sort(([a], [b]) => place(a.player) - place(b.player)));
     }
-    return sorted.map(([entry, i]) => ({ entry, at: this.drafts[i]!.at, departs: this.drafts[i]!.departs, flat: this.drafts[i]!.flat }));
+    return sorted.map(([entry, i]) => { const { at, departs, pushes, flat } = this.drafts[i]!; return { entry, at, departs, pushes, flat }; });
   }
 }
 /** A player's place in APNAP order from the view's active player (CR 101.4). */
@@ -175,13 +192,9 @@ const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).
 /** What a gap's two views show moving: objects outside the library and the stack. */
 const whereabouts = (v: View) => JSON.stringify([v.objects.flatMap((o) => (o.zone.zone === 'library' ? [] : [[o.handle, o.zone]])), v.stack.map((s) => s.handle)]);
 
-/** Events the log words nothing from: none may split a group or read as a change. */
-const UNWORDED = new Set<string>(['batch', 'keyword_action', 'piles_separated', 'pile_chosen']);
-
 function advance(log: LiveLog, cursor: string, view: View, sent: readonly VisibleTableEvent[] | undefined): LiveLog {
-  const known = sent?.filter((e) => !UNWORDED.has(e.kind));
-  const before = log.view, events = known ?? [];
-  const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view), view, events, before, !!log.open);
+  const before = log.view, events = sent ?? [];
+  const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view), view, events, before, log.open?.handle);
   let { since, rolled, casting } = log;
   if (!before) {
     // The opening is cumulative, so a view in it replays it whole; a view
@@ -193,7 +206,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
   } else {
     if (before.setup || view.setup) opening(lines, before, view, events);
     // Hands are reshuffled and redrawn during the opening: only its result counts.
-    if (!before.setup && !view.setup && known) casting = table(lines, before, view, casting, events);
+    if (!before.setup && !view.setup && sent) casting = table(lines, before, view, casting, events);
     else if (!before.setup && !view.setup) {
       // A gap: core's events never arrived, so two views alone could pair
       // any cards as moves. Name none; say once that plays are missing, and
@@ -215,7 +228,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
       }
     }
   }
-  const placed = lines.build(cursor), filed = known && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, name: rowName })
+  const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name: rowName })
     : { entries: placed.length ? [...log.entries, ...placed.map((p) => p.entry).reduce(alike, [])] : log.entries, open: missed(log.open, view) };
   const entries = filed.entries.length > MAX_ENTRIES ? filed.entries.slice(-MAX_ENTRIES) : filed.entries;
   const owners = view.setup || log.owners[view.turn.number] === view.turn_owner ? log.owners : { ...log.owners, [view.turn.number]: view.turn_owner };
@@ -354,7 +367,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   for (const o of arrived) { const from = source.get(o) ?? null; moves.push({ from, to: o, source: from?.zone.zone ?? null }); }
 
   const priorStack = new Map(before.stack.flatMap((entry) => entry.handle ? [[entry.handle, entry] as const] : []));
-  const departed = departures(lines, priorStack, events, was, now);
+  const departed = departures(lines, priorStack, events, was, now, casting);
   // A removal core reports itself (a stack departure, a player leaving the
   // game, CR 800.4a) is never derived again from the views.
   const reported = new Set([...departed, ...events.flatMap((e) => (e.kind === 'player_left' ? e.objects : []))]);
@@ -368,6 +381,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   // A move core names says which hidden zone the card left, face down
   // included (CR 400.1, 406.3); only the card stays hidden.
   for (const m of moves) {
+    // A spell cast and gone within this view left its caster's hand: core moves it to the stack itself from anywhere public.
+    if (m.to && departed.has(m.to.handle)) { m.source = 'hand'; m.guessed = true; continue; }
     const e = m.to && !m.from ? events.find((e): e is Moved => e.kind === 'moved' && e.successor === m.to!.handle) : undefined;
     if (e?.from.zone === 'hand' || e?.from.zone === 'library') m.source = e.from.zone;
   }
@@ -382,14 +397,14 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     // Core's drawn events are the only draws; any other card from the
     // library to hand may be a search, so it reads as neutral.
     const draws = events.flatMap((e, at) => (e.kind === 'drawn' && e.player === player.player ? [{ at, n: Number(e.count) }] : []));
-    const drawing = draws.reduce((n, d) => n + d.n, 0), apart = new Set(draws.map((d) => lines.part(d.at))).size > 1;
+    const drawing = draws.reduce((n, d) => n + d.n, 0), apart = new Set(draws.map((d) => lines.whole(d.at))).size > 1;
     lines.at = draws[0]?.at;
     const arrivals = moves.filter((m) => !m.from && m.to && m.to.owner === player.player && !m.to.token && !copy(m.to, view) && m.to.zone.zone !== 'library');
     const departures = moves.filter((m) => m.from && !m.to && m.from.owner === player.player && !m.from.token && !copy(m.from, before));
     if (player.player === viewer) {
       // Your hand is seen, so a card that arrives there from nowhere left your
       // library; one arriving elsewhere did while your library shrank.
-      const toHand = arrivals.flatMap((m) => (m.to!.zone.zone === 'hand' ? [m.to!] : []));
+      const toHand = arrivals.flatMap((m) => (m.to!.zone.zone === 'hand' && !departed.has(m.to!.handle) ? [m.to!] : []));
       // Drawn cards no longer in hand left it in this view (drawn, then discarded).
       const fromDraws = Math.max(drawing, toHand.length);
       let fromLibrary = 0, drawnGone = fromDraws - toHand.length;
@@ -452,8 +467,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       else if (intoLibrary > 0) { destination.set(m.from!, 'library'); intoLibrary--; }
     }
     const put = toHand - Math.min(drawing, toHand);
-    for (const part of new Set(draws.map((d) => lines.part(d.at)))) {
-      const some = draws.filter((d) => lines.part(d.at) === part);
+    for (const whole of new Set(draws.map((d) => lines.whole(d.at)))) {
+      const some = draws.filter((d) => lines.whole(d.at) === whole);
       lines.at = some[0]!.at;
       drew(lines, player.player, some.reduce((n, d) => n + d.n, 0));
     }
@@ -478,8 +493,10 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     return last && !(last.successor && shown.has(last.successor)) ? last : undefined;
   };
   const tokens: VisibleObject[] = [];
+  const milled = new Set(events.flatMap((e) => (e.kind === 'keyword_action' && e.action.keyword === 'mill' ? e.objects : [])));
   for (const m of moves) {
     const { from, to } = m, source = m.source;
+    if (to && departed.has(to.handle)) continue;
     const pushed = to?.zone.zone === 'stack' ? spellEntry(view, to.handle)?.handle : undefined;
     // A cast from a hand or library has no moved event; one from a public zone has both.
     lines.at = eventAt(events, (e) => e.kind === 'moved' && !!to && e.successor === to.handle)
@@ -491,7 +508,9 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     const returned = (card: Card): [LogPart[], Draft['extra']] => [['Returned ', cardPart(card), ` to hand${source !== 'battlefield' ? words : ''}`, ...why], { did: { what: 'returned', cards: [card] } }];
     /** A line its card leads ("Bears died"). */
     const leads = (player: number, what: Did['what'], card: Card, ...said: LogPart[]) => lines.add(player, [cardPart(card), ...said], { did: { what, cards: [card], words: said } });
-    const buried = (o: VisibleObject) => (isType(from!, 'creature') && !why.length ? leads(from!.controller, 'died', o, ' died') : leads(from!.controller, 'graveyard', o, ' went to the graveyard', ...why));
+    // A permanent that paid a cost by going to the graveyard was sacrificed (CR 701.21a).
+    const buried = (o: VisibleObject) => (lines.under(lines.at)?.startsWith('c:') && !why.length ? lines.group(from!.controller, 'Sacrificed', o, { what: 'sacrificed' })
+      : isType(from!, 'creature') && !why.length ? leads(from!.controller, 'died', o, ' died') : leads(from!.controller, 'graveyard', o, ' went to the graveyard', ...why));
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && reported.has(from.handle)) continue;
     if (!to) {
@@ -532,9 +551,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         // view does not say which, so the line names only the move.
         else if (source === 'stack') lines.add(spellEntry(before, from!.handle)?.controller ?? to.owner, [{ object: to }, ' left the stack for the graveyard']);
         else if (source === 'hand') lines.group(to.owner, 'Discarded', to, { what: 'discarded' });
-        // Core marks no mill (CR 701.17) apart from any other move from the
-        // library (a pile, CR 700.3), so the line names only the move.
-        else if (source === 'library') lines.group(to.owner, 'Put', to, { after: [' into the graveyard from the library'], what: 'milled' });
+        // A mill's own line names its cards (`keyworded`).
+        else if (source === 'library') { if (!milled.has(to.handle)) lines.group(to.owner, 'Put', to, { after: [' into the graveyard from the library'], what: 'binned' }); }
         else leads(to.owner, 'graveyard', to, ` went to the graveyard${words}`, ...why);
         break;
       case 'exile':
@@ -572,7 +590,9 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   chosen(lines, view, was, events);
   lines.at = undefined;
   revealed(lines, before, view, events);
+  piled(lines, events);
   combat(lines, before, view, was, now, events);
+  keyworded(lines, view, was, now, events);
   players(lines, before, view, events);
   lines.at = undefined;
   return casting;
@@ -609,15 +629,17 @@ const rowName = (row: StackIdentity, view: View) => { const objects = new Map(vi
 
 function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefined): void {
   const trigger = entry.triggered?.ability;
-  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry)]);
+  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry)]).pushes = entry.handle ?? undefined;
   else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`]);
   else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`]);
   else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered']);
 }
 
 /** CR 608.2a–b, 701.6a. A push and its departure can both fall between
- * views. A withdrawal never completed announcement (CR 734.1). */
-function departures(lines: Lines, prior: PreviousStack, events: readonly VisibleTableEvent[], was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): Set<string> {
+ * views. A withdrawal never completed announcement (CR 734.1). Answers the
+ * objects these lines account for: each spell, and the card a spell this
+ * view never showed on the stack became. */
+function departures(lines: Lines, prior: PreviousStack, events: readonly VisibleTableEvent[], was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, casting: LiveLog['casting']): Set<string> {
   const named = new Set<string>();
   const pushes = new Map<string, { entry: Pushed; at: number }>();
   for (const [i, e] of events.entries()) {
@@ -626,13 +648,19 @@ function departures(lines: Lines, prior: PreviousStack, events: readonly Visible
     const previous = prior.get(e.handle);
     const push = pushes.get(e.handle);
     const entry = previous ?? push?.entry;
-    if (!entry || (entry.spell && !previous?.cast_complete)) continue;
-    const name = stackName(entry, was, now);
+    if (!entry) continue;
+    const became = entry.spell && !previous && e.successor ? now.get(e.successor) : undefined;
+    const name = became ? { object: became } : stackName(entry, was, now);
+    // A copy made and gone between views was never seen.
+    if (entry.spell && !name) continue;
     if (entry.spell) named.add(entry.spell);
-    else if (!previous?.cast_complete) {
+    if (!previous?.cast_complete) {
       // An incomplete row in the previous view was already pushed there.
       lines.at = push?.at ?? -1;
-      abilityLine(lines, entry, name);
+      const object = became ?? (entry.spell ? was.get(entry.spell) : undefined);
+      if (became) named.add(became.handle);
+      if (!entry.spell) abilityLine(lines, entry, name);
+      else if (object && !entry.copy) cast(lines, entry, object, casting[entry.spell] ?? events.find((m): m is Moved => m.kind === 'moved' && m.successor === entry.spell)?.from.zone ?? null);
     }
     lines.at = i;
     const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
@@ -649,10 +677,10 @@ function departures(lines: Lines, prior: PreviousStack, events: readonly Visible
   return named;
 }
 
-function cast(lines: Lines, entry: View['stack'][number], object: VisibleObject, source: ZoneName | null): void {
-  const permission = entry.permission_oracle_id;
+function cast(lines: Lines, entry: StackIdentity, object: VisibleObject, source: ZoneName | null): void {
+  const permission = 'permission_oracle_id' in entry ? entry.permission_oracle_id : null;
   const via = permission ? [' (', { oracle_id: permission }, ')'] : [];
-  lines.add(entry.controller, ['Cast ', { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.now);
+  lines.add(entry.controller, ['Cast ', { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.now).pushes = entry.handle ?? undefined;
 }
 /** CR 107.3a: the X a spell or ability was put on the stack with, as its stack row shows it; only on the Cast or Activated line. */
 const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != null ? [` · X = ${entry.x}`] : []);
@@ -733,6 +761,46 @@ function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: Read
     const subject: Card = object.copied_oracle_id && object.oracle_id && !object.face_down ? { oracle_id: object.oracle_id } : object;
     lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id } : 'another permanent'], subject: true, what: 'copied' });
   }
+}
+
+/** Each keyword action core says was completed (CR 701), at its event, holding
+ * the moves it made: "Milled 4 cards: …", "Bears explored, got 1 +1/+1 counter".
+ * Surveil and manifest dread say no more than the moves this seat saw. */
+function keyworded(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'keyword_action') continue;
+    const { player, action } = e, cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []), [object] = cards;
+    lines.at = i;
+    if (action.keyword === 'mill') {
+      // CR 701.17c: the count is core's; a card that moved on since has no name here.
+      const { count } = action, named = list(cards, Math.max(0, count - cards.length));
+      lines.add(player, count === 1 && object ? ['Milled ', { object }] : [`Milled ${plural(count, 'card')}`, ...(cards.length ? [': ', ...named] : [])], { did: { what: 'milled', cards, n: count } });
+      continue;
+    }
+    const head: LogPart[] = action.keyword === 'surveil' ? ['Surveiled'] : action.keyword === 'manifest_dread' ? ['Manifested dread']
+      : action.keyword === 'tempt' ? (object ? ['Chose ', { object }, ` as ${player === view.viewer ? 'your' : 'their'} Ring-bearer`] : ['Was tempted by the Ring'])
+      : [object ? { object } : 'A permanent', action.keyword === 'explore' ? ' explored' : ' connived'];
+    const held = lines.take(madeBy(events, lines.causes, i)).flatMap(([first, ...rest]): LogPart[] => {
+      const own = typeof first === 'object' && 'object' in first && first.object.handle === object?.handle, [lead, ...more] = own ? rest : [first!, ...rest];
+      const brief = more.map((p) => (typeof p === 'string' ? p.replace(' from the library', '') : p));
+      return typeof lead === 'string' ? [`, ${lower(lead.trimStart().replace(' from the library', ''))}`, ...brief] : [', ', lead!, ...brief];
+    });
+    lines.add(player, [...head, ...held], { did: { what: 'keyword', cards, phrase: typeof head[0] === 'string' ? [lower(head[0]), ...head.slice(1)] : head } });
+  }
+}
+
+/** Cards separated into piles and the pile chosen (CR 700.3), at core's
+ * events: each pile by name to a seat shown it, else by its size. */
+function piled(lines: Lines, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    lines.at = i;
+    if (e.kind === 'pile_chosen') lines.add(e.player, [`Chose Pile ${e.pile + 1}`], { did: { what: 'piles' } });
+    if (e.kind !== 'piles_separated') continue;
+    const said = `Separated ${plural(e.piles.reduce((n, p) => n + p.count, 0), 'card')} into piles of `;
+    lines.add(e.player, e.piles.flatMap(({ count, cards }, k): LogPart[] => [`${k ? ' and ' : said}${count}`,
+      ...(cards.length ? [' (', ...list(cards.map((oracle_id) => ({ oracle_id }))), ')'] : [])]), { did: { what: 'piles', phrase: [`${lower(said)}${e.piles.map((p) => p.count).join(' and ')}`] } });
+  }
+  lines.at = undefined;
 }
 
 /** A permanent's choice as it entered (CR 614.12c): a color, a creature

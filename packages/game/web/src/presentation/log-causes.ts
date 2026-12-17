@@ -1,0 +1,66 @@
+import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
+
+/* What each of one update's table events nests under, as core states it: a
+ * `batch` marker names the cause of every result after it until the next.
+ * Nothing here reads a cause from what an event looks like. */
+
+/** What a line nests under: stack object `r` resolving or `c` being paid for
+ * (then its handle), combat damage `d` or a declaration `a` (then its marker's index). */
+export type Under = `${'r' | 'c'}:${string}` | `${'d' | 'a'}:${number}`;
+
+/** Events that stand on their own: a marker says nothing of them, and they don't end it. */
+const ALONE = new Set<VisibleTableEvent['kind']>(['pushed', 'resolving', 'departed', 'revealed', 'piles_separated', 'pile_chosen']);
+
+/** Each event's `Under`, null when core ties it to nothing the log shows; `open`: the
+ * object already resolving as the update began. Events that stand alone belong to the
+ * object resolving around them (CR 608.2). */
+export function causesOf(events: readonly VisibleTableEvent[], open: string | null): readonly (Under | null)[] {
+  let resolving = open, cause: Under | null = null;
+  /** What a state-based batch here directly follows (CR 704.3): core links it to no
+   * stack object, so anything between but that object's own departure parts them. */
+  let last: Under | null = null;
+  return events.map((e, i) => {
+    if (e.kind === 'batch') {
+      const by = e.cause;
+      if (by.kind === 'resolution' || by.kind === 'cost') cause = `${by.kind === 'cost' ? 'c' : 'r'}:${by.stack}`;
+      else if (by.kind === 'state_based') cause = last;
+      else if (by.kind === 'combat') {
+        const end = events.findIndex((n, j) => j > i && n.kind === 'batch'), own = events.slice(i + 1, end < 0 ? undefined : end);
+        cause = own.some((n) => n.kind === 'damage_dealt') ? `d:${i}` : own.some((n) => n.kind === 'attackers_declared' || n.kind === 'blockers_declared') ? `a:${i}` : null;
+      } else cause = null;
+      return null;
+    }
+    if (!ALONE.has(e.kind)) {
+      last = cause && /^[rd]/.test(cause) ? cause : null;
+      return cause;
+    }
+    if (e.kind === 'resolving') resolving = e.handle;
+    if (e.kind !== 'departed' || last !== `r:${e.handle}`) last = null;
+    const around: Under | null = resolving === null ? null : `r:${resolving}`;
+    if (e.kind === 'departed' && e.handle === resolving) resolving = null;
+    return around;
+  });
+}
+
+type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
+type Action = Extract<VisibleTableEvent, { kind: 'keyword_action' }>;
+/** The results a keyword action is made of (CR 701.25, 701.44, 701.50, 701.62). */
+const MADE: Partial<Record<Action['action']['keyword'], (by: number, e: Moved) => boolean>> = {
+  surveil: (by, { from, to }) => from.zone === 'library' && from.owner === by && to.zone === 'graveyard',
+  manifest_dread: (by, { from, to }) => from.zone === 'library' && from.owner === by && (to.zone === 'battlefield' || to.zone === 'graveyard'),
+  explore: (by, { from, to }) => from.zone === 'library' && from.owner === by && (to.zone === 'hand' || to.zone === 'graveyard'),
+  connive: (by, { from, to }) => from.zone === 'hand' && from.owner === by && to.zone === 'graveyard',
+};
+/** The events a keyword action made: core sends it after them, so the unbroken run just
+ * before it, of one cause, of what the action does. A mill names its own cards. */
+export function madeBy(events: readonly VisibleTableEvent[], under: readonly (Under | null)[], at: number): ReadonlySet<number> {
+  const action = events[at] as Action, made = MADE[action.action.keyword], out = new Set<number>();
+  for (let i = at - 1; made && i >= 0; i--) {
+    const e = events[i]!;
+    if (e.kind === 'batch') continue;
+    const counters = e.kind === 'counters_changed' && e.holder.entity === 'object' && action.objects.includes(e.holder.object);
+    if (under[i] !== under[at] || !(counters || (e.kind === 'moved' && made(action.player, e)))) break;
+    out.add(i);
+  }
+  return out;
+}
