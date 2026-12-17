@@ -29,6 +29,13 @@ const HOVER_DELAY_MS = 150;
 const HOVER_LINGER_MS = 80;
 /** Long enough to reach the preview's attachment chips from the card. */
 const HOVER_REACH_MS = 450;
+/** Whether a card lies behind the panel of chips beside the shown preview: the
+ * pointer may only be crossing it to reach them. */
+const behindChips = (table: HTMLElement | null, element: HTMLElement) => {
+  const panel = table?.querySelector('[data-play-preview-lines][data-beside]:not([data-over]):has(> [aria-label="Attached"])')?.getBoundingClientRect();
+  const card = element.getBoundingClientRect();
+  return Boolean(panel && card.left < panel.right && card.right > panel.left && card.top < panel.bottom && card.bottom > panel.top);
+};
 /** A preview narrower than this many times its card's shown width only repeats the card. */
 const PREVIEW_GAIN = 1.4;
 
@@ -200,8 +207,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     // While the delay runs, so the preview usually opens on cached art.
     if (!textCards.current) preloadFaces(card);
-    if (showing.current) setShown({ card, element, reference });
-    else timer.current = setTimeout(() => setShown({ card, element, reference }), HOVER_DELAY_MS);
+    const crossing = element !== shownRef.current?.element && behindChips(root.current, element);
+    if (showing.current && !crossing) setShown({ card, element, reference });
+    else timer.current = setTimeout(() => setShown({ card, element, reference }), crossing ? HOVER_REACH_MS : HOVER_DELAY_MS);
   }, []);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   // A click on a card that shows no menu of its own: its preview at once.
@@ -491,7 +499,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     // A face grown past the room left above the bar lies over the bar while it shows.
     const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });
-    const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}), card: within(card),
+    const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}), floor: bottom - outer.top, card: within(card),
       bounds: within({ left: inner.left + FIT.pad, right: inner.right - FIT.pad, top: Math.max(outer.top, 0), bottom: Math.min(outer.bottom, document.documentElement.clientHeight) }) };
     setDock((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
   }, [shown, model, box, cards, alternate, frameHeight]);

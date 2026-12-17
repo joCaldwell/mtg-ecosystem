@@ -60,6 +60,8 @@ export interface PreviewDock {
   readonly width: number;
   /** Over the decision bar: the preview grew past the room above it. */
   readonly above?: boolean;
+  /** Where the decision bar, or the hand's room, begins: covered only for want of other room. */
+  readonly floor: number;
   /** The part of the table the window shows: no part of the preview leaves it. */
   readonly bounds: PreviewBox;
   /** The card previewed, kept clear where there is room. */
@@ -68,20 +70,22 @@ export interface PreviewDock {
 
 /** Places the lines that find no room under the face beside it, on the side
  * with more of the table (toward its middle): level with the face, else just
- * over or under the previewed card where they would cover it. */
-function placeBeside(lines: HTMLElement, { left, top, width, bounds, card }: PreviewDock) {
+ * over or under the previewed card where they would cover it, and above the
+ * dock's floor where they can be. */
+function placeBeside(lines: HTMLElement, { left, top, width, floor, bounds, card }: PreviewDock) {
   const gap = FIT.rowGap, high = bounds.top + gap, low = bounds.bottom - gap;
   const before = left - gap - bounds.left, after = bounds.right - left - width - gap, room = Math.max(before, after);
   lines.dataset.beside = '';
   const at = (wide: number) => {
     lines.style.inlineSize = `${wide}px`;
     const tall = lines.offsetHeight, x = before >= after ? left - gap - wide : left + width + gap;
-    const level = Math.max(high, Math.min(top, low - tall));
+    const level = (end: number) => Math.max(high, Math.min(top, end - tall));
     const off = (y: number) => Math.abs(y + tall / 2 - top - width * .7);
-    const clear = [level, ...[card.bottom + gap, card.top - gap - tall].sort((a, b) => off(a) - off(b))].find((y) =>
-      y >= high && y + tall <= low && (x >= card.right || x + wide <= card.left || y >= card.bottom || y + tall <= card.top));
+    const spot = (end: number) => [level(end), ...[card.bottom + gap, card.top - gap - tall].sort((a, b) => off(a) - off(b))].find((y) =>
+      y >= high && y + tall <= end && (x >= card.right || x + wide <= card.left || y >= card.bottom || y + tall <= card.top));
+    const clear = spot(Math.min(floor, low)) ?? spot(low);
     lines.style.left = `${x - left}px`;
-    lines.style.top = `${(clear ?? level) - top}px`;
+    lines.style.top = `${(clear ?? level(low)) - top}px`;
     lines.toggleAttribute('data-over', clear === undefined);
     return { clear: clear !== undefined, fits: tall <= low - high };
   };
@@ -95,7 +99,7 @@ function placeBeside(lines: HTMLElement, { left, top, width, bounds, card }: Pre
 /** A large, readable view of the hovered or focused card, placed by PlayTable
  * at its fixed home. Counters and marks sit in a strip under the
  * image, then the attached cards' names as chips: pointing at a chip shows
- * that card here, and `onHold` keeps the preview open meanwhile. All that is
+ * that card here until the pointer leaves these lines, and `onHold` keeps the preview open meanwhile. All that is
  * under the image moves beside it when the window ends first. It is not a
  * popover, so host shortcuts keep working on the hovered card. */
 export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, onHold, onMeasure }: {
@@ -143,6 +147,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
     if (!element || !under) return;
     const settle = () => {
       delete under.dataset.beside;
+      delete under.dataset.over;
       under.removeAttribute('style');
       const height = element.offsetHeight;
       if (!focus) onMeasure?.(height);
@@ -165,7 +170,8 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
         {down && <span className={styles.downMark}>Face-down</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
       </div>
-      <div ref={lines} className={styles.lines} data-play-preview-lines="">
+      <div ref={lines} className={styles.lines} data-play-preview-lines="" data-held={focus ? '' : undefined}
+        onPointerEnter={() => { if (rows.current) setHeld(getComputedStyle(rows.current).blockSize); onHold?.(true); }} onPointerLeave={() => { setHeld(undefined); setFocus(null); onHold?.(false); }}>
         <div ref={rows} className={styles.rows} style={held ? { minBlockSize: held } : undefined}>
           {current === card && (offers?.length ?? 0) > 0 && <ul className={styles.offers} data-play-offers="">
             {offers!.map((offer, i) => <li key={i} data-quiet={offer.quiet || undefined}><PlayManaText text={offer.label} /></li>)}
@@ -180,8 +186,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
           {on.length > 0 && <PlayEffectLines effects={on} card={current.id} className={styles.effects} />}
           {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
         </div>
-        {attached.length > 0 && <ul className={styles.attached} aria-label="Attached"
-          onPointerEnter={() => { if (rows.current) setHeld(getComputedStyle(rows.current).blockSize); onHold?.(true); }} onPointerLeave={() => { setHeld(undefined); setFocus(null); onHold?.(false); }}>
+        {attached.length > 0 && <ul className={styles.attached} aria-label="Attached">
           {attached.map((a) => <li key={a.id} className={styles.chip} data-active={focus === a.id || undefined}
             onPointerEnter={() => setFocus(a.id)}>{a.face.name}</li>)}
         </ul>}

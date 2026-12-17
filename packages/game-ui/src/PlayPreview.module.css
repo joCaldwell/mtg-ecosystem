@@ -30,6 +30,8 @@
 }
 /* Holds its lists' own margins, so its measured height is all they take. */
 .rows { display: flow-root; }
+/* Once a chip is pointed at, its card's longer lines may move it: all of them hold the pointer. */
+.lines[data-held] { pointer-events: auto; }
 /* No room left under the face (placeBeside): a panel of its own beside it.
    .preview holds it, so the frame does not clip it. */
 .lines[data-beside] {
