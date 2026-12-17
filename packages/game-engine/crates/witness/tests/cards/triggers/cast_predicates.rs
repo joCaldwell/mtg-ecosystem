@@ -1,6 +1,6 @@
 //! Cast & cast-or-copy trigger predicates: announced-X MV + forged history, historic union,
 //! Opus mana-spent shapes, Magecraft copies, and cast-from-zone.
-//! CR 202.3e, 601.2a/h/i, 603.2c/3b, 608.2c/h, 700.6, 702.34a, 702.40a, 707.10.
+//! CR 113.6k, 113.7a, 202.3e, 601.2a/h/i, 603.2c/3b/3d, 608.2c/h, 700.6, 702.34a, 702.40a, 707.10.
 use super::*;
 use mtg_core::HistoryId;
 use mtg_witness::{check, exec, record, run_cases, setup};
@@ -161,7 +161,6 @@ fn cast_spell_predicates() {
 
 #[test]
 fn self_cast_triggers() {
-    // CR 113.6k, 113.7a, 601.2i, 603.3d, 707.10.
     run_cases(&[
         (
             "a countered Artisan's trigger still returns its target",

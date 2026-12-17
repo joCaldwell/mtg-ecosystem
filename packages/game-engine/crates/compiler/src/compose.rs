@@ -999,8 +999,8 @@ fn trigger_zones(
 
 /// The base event ([`events::pattern`]), or its alternatives that function
 /// from the given zone, its intervening clause ([`events::intervening`]) and
-/// the ability's effects, lowered once against that event (CR 603.2, 603.4). A discard of this card triggers
-/// from the graveyard (CR 702.29c).
+/// the ability's effects, lowered once against that event (CR 603.2, 603.4).
+/// A discard of this card triggers from the graveyard (CR 702.29c).
 fn trigger_event(
     card: &Card<'_>,
     (trigger, zone): (&ast::Trigger, Option<FunctioningZone>),
