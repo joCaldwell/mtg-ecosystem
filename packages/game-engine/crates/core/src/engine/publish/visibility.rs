@@ -624,6 +624,20 @@ impl RulesTxn {
         visible_ability_oracle_id(self, object)
     }
 
+    /// CR 111.4: the name of a token source whose published `oracle_id` is
+    /// empty, read from its effective definition or, once it has left, from
+    /// the last-known facts its ability kept (CR 113.7a, 608.2h). Publish it
+    /// only beside that id, to the same viewers.
+    #[inline]
+    pub(in crate::engine) fn visible_ability_source_name(
+        &self,
+        oracle_id: &str,
+        object: ObjectId,
+        kept: Option<&ObjectBefore>,
+    ) -> Result<Option<&str>, String> {
+        visible_ability_source_name(self, oracle_id, object, kept)
+    }
+
     #[inline]
     pub(in crate::engine) fn object_identity_visible(
         &self,
@@ -1340,6 +1354,16 @@ fn visible_pending_trigger(
         EffectiveTriggerAbility::Rule { ability } => Some(ability.label().into()),
         _ => txn.trigger_source_label(trigger.source_key, trigger.ability, trigger.own_grant()),
     };
+    let oracle_id = trigger
+        .source
+        .map(|source| txn.visible_ability_oracle_id(source))
+        .transpose()?;
+    let source_name = match (oracle_id, trigger.source) {
+        (Some(oracle_id), Some(source)) => {
+            txn.visible_ability_source_name(oracle_id, source, trigger.source_facts.as_ref())?
+        }
+        _ => None,
+    };
     Ok(VisiblePendingTrigger {
         label: label.map(std::borrow::Cow::into_owned),
         handle: txn
@@ -1351,10 +1375,8 @@ fn visible_pending_trigger(
             .ok_or("missing trigger handle")?
             .clone(),
         source,
-        oracle_id: trigger
-            .source
-            .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
-            .transpose()?,
+        oracle_id: oracle_id.map(str::to_owned),
+        source_name: source_name.map(str::to_owned),
         ability: txn.visible_trigger_ability(
             trigger.ability,
             trigger.grantor.as_deref(),
@@ -1765,6 +1787,25 @@ fn visible_ability_oracle_id(txn: &RulesTxn, object: ObjectId) -> Result<&str, S
     } else {
         &original.oracle_id
     })
+}
+fn visible_ability_source_name<'txn>(
+    txn: &'txn RulesTxn,
+    oracle_id: &str,
+    object: ObjectId,
+    kept: Option<&ObjectBefore>,
+) -> Result<Option<&'txn str>, String> {
+    if !oracle_id.is_empty() {
+        return Ok(None);
+    }
+    // CR 708.2: face-down values are no token's, live or last known, so a
+    // face-down token names nothing here.
+    let effective = match kept {
+        _ if txn.current(object).is_ok() => txn.copiable_definition(object)?,
+        Some(facts) => txn.fact_definition(facts)?,
+        None => return Ok(None),
+    };
+    let token = effective.oracle_id.starts_with("token:") && !effective.name.is_empty();
+    Ok(token.then_some(effective.name.as_str()))
 }
 #[cfg(feature = "testkit")]
 fn visible_object(
@@ -2493,6 +2534,31 @@ pub(super) fn stack_identity<
     viewer: PlayerId,
     instance: &StackInstance,
 ) -> Result<StackIdentity<H, O, E>, String> {
+    // CR 113.7a, 707.9a: a printed activated ability names the card whose
+    // values it was activated from, which a copy exception's ability is
+    // printed on; any other ability names its source.
+    let oracle_id: Option<std::borrow::Cow<'_, str>> = match (&instance.kind, instance.source) {
+        (StackKind::Spell, _) | (_, None) => None,
+        (
+            StackKind::Activated {
+                ability: ActivatedAbilityIdentity::Printed { .. },
+                ..
+            },
+            _,
+        ) => Some(
+            txn.key_oracle_id(instance.program_key()?)?
+                .unwrap_or_default()
+                .into(),
+        ),
+        (_, Some(source)) => Some(txn.visible_ability_oracle_id(source)?.into()),
+    };
+    let source_name = match (&oracle_id, instance.source) {
+        (Some(oracle_id), Some(source)) => txn
+            .visible_ability_source_name(oracle_id, source, instance.source_facts.as_ref())?
+            .map(str::to_owned),
+        _ => None,
+    };
+    let oracle_id = oracle_id.map(std::borrow::Cow::into_owned);
     let (spell, ability, triggered) = match &instance.kind {
         StackKind::Spell => (
             Some(
@@ -2525,10 +2591,8 @@ pub(super) fn stack_identity<
                         })
                     })
                     .transpose()?,
-                oracle_id: instance
-                    .source
-                    .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
-                    .transpose()?,
+                oracle_id,
+                source_name,
                 ability: txn.visible_trigger_ability(*ability, grantor.as_deref(), viewer)?,
                 text: txn.stack_ability_line(instance).map(Into::into),
             }),
@@ -2553,15 +2617,8 @@ pub(super) fn stack_identity<
                         .map(O::from)
                         .ok(),
                 },
-                // CR 113.7a, 707.9a: a printed ability names the card whose
-                // values it was activated from, which a copy exception's
-                // ability is printed on.
-                oracle_id: match ability {
-                    ActivatedAbilityIdentity::Printed { .. } => txn
-                        .key_oracle_id(instance.program_key()?)?
-                        .unwrap_or_default(),
-                    _ => txn.visible_ability_oracle_id(instance.source_id()?)?.into(),
-                },
+                oracle_id: oracle_id.ok_or("this ability has no source")?,
+                source_name,
                 // CR 113.7a: the grantor as announced; it may have left.
                 ability: match ability {
                     ActivatedAbilityIdentity::Printed { index } => {

@@ -409,11 +409,14 @@ pub fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) ->
 }
 
 /// CR 113.7a: a source that has left (it keeps no handle) is named by the
-/// printed card its published oracle id already shows this viewer; a plain
-/// token publishes none and names nothing.
+/// printed card its published oracle id already shows this viewer, or by the
+/// token name `provenance` read when that id is empty (CR 111.4).
 fn source_name(txn: &RulesTxn, viewer: PlayerId, context: &DecisionContext) -> Option<String> {
     let source = context.source.as_ref()?;
     let Some(handle) = source.object.as_ref() else {
+        if !context.name.is_empty() {
+            return Some(context.name.clone());
+        }
         let card = txn
             .prepared
             .catalog

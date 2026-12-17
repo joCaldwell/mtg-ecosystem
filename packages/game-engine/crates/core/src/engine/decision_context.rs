@@ -1270,6 +1270,39 @@ fn candidate_label(
         ..CandidateLabel::default()
     }
 }
+/// A context from `source`, named at first as a token `object` that has left
+/// (CR 111.4); `wording::describe` keeps that name only when nothing else
+/// titles the decision.
+fn source_context(
+    txn: &RulesTxn,
+    source: DecisionSource,
+    object: ObjectId,
+    kept: Option<&ObjectBefore>,
+) -> DecisionContext {
+    let name = match source.object {
+        Some(_) => None,
+        None => txn
+            .visible_ability_source_name(&source.oracle_id, object, kept)
+            .ok()
+            .flatten(),
+    };
+    DecisionContext {
+        name: name.unwrap_or_default().into(),
+        source: Some(source),
+        ..Default::default()
+    }
+}
+fn entry_context(txn: &RulesTxn, viewer: PlayerId, entry: &StackInstance) -> DecisionContext {
+    match (txn.stack_description(viewer, entry), entry.source) {
+        (Some(source), Some(object)) => {
+            source_context(txn, source, object, entry.source_facts.as_ref())
+        }
+        (source, _) => DecisionContext {
+            source,
+            ..Default::default()
+        },
+    }
+}
 fn provenance(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -1312,9 +1345,8 @@ fn provenance(
                 })
         };
         return Some(DecisionContext {
-            source: txn.stack_description(viewer, entry),
             instruction,
-            ..Default::default()
+            ..entry_context(txn, viewer, entry)
         });
     }
 
@@ -1382,9 +1414,8 @@ fn provenance(
                     DecisionSourceKind::ManaAbility,
                     activation.printed_index(),
                 )
-                .map(|source| DecisionContext {
-                    source: Some(source),
-                    ..Default::default()
+                .map(|source| {
+                    source_context(txn, source, activation.source, activation.paid_source())
                 });
         }
         (Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. }, _) => {
@@ -1413,10 +1444,7 @@ fn provenance(
         ) => txn.top().ok()?,
         _ => return None,
     };
-    let mut context = DecisionContext {
-        source: txn.stack_description(viewer, entry),
-        ..Default::default()
-    };
+    let mut context = entry_context(txn, viewer, entry);
     let Some(labels) = txn.program_labels(entry) else {
         return Some(context);
     };

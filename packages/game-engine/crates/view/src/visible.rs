@@ -128,6 +128,11 @@ pub struct VisibleAbility<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     pub handle: H,
     pub source: VisibleTarget<O>,
     pub oracle_id: String,
+    /// CR 111.4: a token source's name, only when `oracle_id` names no
+    /// printed card; kept once the token has left. A face-down source has
+    /// none (CR 708.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
     pub ability: ActivatedAbilityIdentity<O, E>,
     /// CR 113.7a: the line the ability was activated from, as it was then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,6 +147,7 @@ impl<H, O, E> VisibleAbility<H, O, E> {
             handle: convert(self.handle),
             source: self.source.convert(),
             oracle_id: self.oracle_id,
+            source_name: self.source_name,
             ability: self
                 .ability
                 .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
@@ -228,6 +234,11 @@ pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle, E = EffectHandle>
     pub source: Option<VisibleTarget<O>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oracle_id: Option<String>,
+    /// CR 111.4: a token source's name, only when `oracle_id` names no
+    /// printed card; kept once the token has left. A face-down source has
+    /// none (CR 708.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
     pub ability: VisibleTriggerAbility<O, E>,
     /// CR 113.7a: the line the ability triggered from, as it was then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +253,7 @@ impl<H, O, E> VisibleTriggered<H, O, E> {
             handle: convert(self.handle),
             source: self.source.map(VisibleTarget::convert),
             oracle_id: self.oracle_id,
+            source_name: self.source_name,
             ability: self
                 .ability
                 .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
@@ -260,6 +272,11 @@ pub struct VisiblePendingTrigger {
     pub source: Option<VisibleTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oracle_id: Option<String>,
+    /// CR 111.4: a token source's name, only when `oracle_id` names no
+    /// printed card; kept once the token has left. A face-down source has
+    /// none (CR 708.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
     pub ability: VisibleTriggerAbility,
 }
 fn is_zero(value: &u64) -> bool {
