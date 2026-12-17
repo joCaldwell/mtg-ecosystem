@@ -1,0 +1,84 @@
+//! Turn-step statics (CR 502.3).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+
+/// CR 502.3: "[permanents] don't untap during [their controller's] untap
+/// step". "Your untap step" is that step only when the rule keeps its own
+/// source tapped; an Aura's "enchanted creature … your untap step" names
+/// another player's step and is refused.
+pub(super) fn untap_step_skip(
+    x: &ast::StaticEffectUntapStepSuppression,
+) -> Result<StaticAbility, Failure> {
+    use ast::UntapStepWindowOwner as Owner;
+    let affects = scope(&x.what, false)?;
+    let controllers_step = match &*x.step.owner {
+        Owner::EachAffectedObjectsController => true,
+        Owner::PlayerRef(who) => {
+            matches!(&**who, ast::PlayerRef::You(_)) && affects == Scope::Source
+        }
+    };
+    if x.step.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each || !controllers_step {
+        return Err(gap("untap-step-suppression:owner"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UntapStep {
+            step: UntapStepRule::Skip { affects },
+        },
+        None,
+    ))
+}
+
+/// CR 502.3: "[permanents] untap during each other player's untap step".
+/// "Each other player" is every player but the static's controller.
+pub(super) fn untap_step_join(
+    x: &ast::StaticEffectUntapDuringStep,
+) -> Result<StaticAbility, Failure> {
+    let ast::PlayerRef::Filtered(owner) = &*x.step.owner else {
+        return Err(gap("untap-during-step:owner"));
+    };
+    if owner.random.is_some()
+        || !matches!(*owner.base, ast::PlayerRef::EachPlayer(_))
+        || crate::operands::player_filter_fields(&owner.filter) != ["otherThan"]
+        || !matches!(
+            owner.filter.other_than.as_deref(),
+            Some(ast::PlayerRef::You(_))
+        )
+    {
+        return Err(gap("untap-during-step:owner"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UntapStep {
+            step: UntapStepRule::Join {
+                affects: scope(&x.what, false)?,
+                players: PlayerExpr::each_other_than(PlayerExpr::static_controller()),
+            },
+        },
+        None,
+    ))
+}
+
+/// CR 502.3, 101.2: "players can't untap more than N [permanents] during
+/// their untap steps" binds each player's own step; "you can't" binds the
+/// source's controller's.
+pub(super) fn untap_step_limit(
+    x: &ast::StaticEffectUntapStepLimit,
+) -> Result<StaticAbility, Failure> {
+    let players = match &*x.who {
+        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::You(_) => PlayerExpr::static_controller(),
+        _ => return Err(gap("untap-step-limit:who")),
+    };
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UntapStep {
+            step: UntapStepRule::Limit {
+                players,
+                filter: static_filter(&x.what)?,
+                maximum: fixed_nonnegative(&x.maximum)?,
+            },
+        },
+        None,
+    ))
+}
