@@ -159,7 +159,7 @@ try {
       await page.locator('[data-deck-list] button[data-oracle-id]').first().click();
       await frames(page, 3);
       assert.deepEqual(await position(), before, 'opening card details must preserve all list geometry');
-      const cardName = await page.locator('[data-deck-list] button[data-oracle-id] > span:nth-child(2) > span').first().textContent();
+      const cardName = await page.locator('[data-deck-panel]').getByRole('heading', { level: 2 }).first().textContent();
       const find = page.getByRole('searchbox', { name: 'Search this deck', exact: true });
       await find.fill(cardName);
       await frames(page, 5);
