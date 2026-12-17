@@ -256,7 +256,6 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(object.phased_out ? { phasedOut: true } : {}),
       counters: counters(object),
       marks: [
-        ...(tax ? [tax] : []),
         ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
         ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
         ...(goaders.length ? [{ key: 'goaded', short: 'Goaded', label: `Goaded by ${goaders.join(', ')}` }] : []),
@@ -265,6 +264,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         // Keywords core says it lost (CR 613.1f), struck through over its printed face.
         ...(object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword)),
         ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
+        ...(tax ? [tax] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}),
