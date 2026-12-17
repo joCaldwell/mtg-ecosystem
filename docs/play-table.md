@@ -32,7 +32,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
 - **Counters.** Card badges with hover +/-; Counters panel (+1/+1, −1/−1, loyalty,
   generic, then charge, shield, stun, oil, custom); +/- keys; proliferate. Always-visible player
   counters: poison, commander damage per commander, energy, experience, rad,
-  monarch, initiative, day/night. The playtester counts commander tax from casts; live shows only the tax core locks into a stack entry. A Card marks setting
+  monarch, initiative, day/night. The playtester counts commander casts. Live shows the owner’s next tax off the stack and the locked tax on it. A Card marks setting
   hides such marks on table cards (the preview keeps them).
 - **Layout.** Seat bar at top: one black band with an uneven amber lower edge, one
   equal chip per player (life total, counters, designations, menu), yours first then
@@ -50,7 +50,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   of a choice is a stack object (closing once picked unless pressed open); that list closes by
   the peek, its close button or Esc, never an outside press.
   Every open drawer pushes the board at every width: cards re-fit beside it, the hand keeps
-  its drawer-closed size (fanning tighter), and nothing is ever under the drawer. Rail holds command zone (commander; the playtester adds its tax badge) and library/graveyard/exile
+  its drawer-closed size (fanning tighter), and nothing is ever under the drawer. Rail holds command zone (commander with nonzero tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens
   a public pile in the Gallery). Creatures attacking you show as a front row on your
   board; blockers drop on them. Centred reorderable battlefield

@@ -4,7 +4,7 @@ import type { LibraryAction } from "./LibraryPanel.tsx";
 import { damageBadge } from "@multiverse/game-ui/badges";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
-  COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, opponentsOf,
+  COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, commanderTax, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, opponentsOf,
   playerState, publicNames, seatId, seatName, seatOf,
   type CounterKind, type PlayerCounterKey,
 } from "./playModel.ts";
@@ -451,7 +451,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (single.attached_to || single.attached_player !== undefined)
         items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
     }
-    if (single?.role === "commander") items.push({ id: "tax", label: "Commander tax", detail: `+${single.cast_count * 2}`, items: [
+    if (single?.role === "commander") items.push({ id: "tax", label: "Commander tax", detail: `+${commanderTax(single)}`, items: [
       { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(single.id, 1) },
       { id: "tax-remove", label: "Remove a cast", keepOpen: true, disabled: single.cast_count === 0, onSelect: () => taxStep(single.id, -1) },
     ] });

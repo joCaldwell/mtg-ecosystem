@@ -195,7 +195,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const attached = (object.attachments ?? []).map((handle) => byHandle.get(handle)).filter((o): o is VisibleObject => !!o && o.zone.zone === 'battlefield');
     const c = object.characteristics;
     const faces = object.faces;
-    const isCommander = commanderOf(object);
+    const commander = commanderOf(object);
+    const tax = commander && object.zone.zone !== 'stack' ? commanderTaxMark(commander.next_tax) : null;
     // A foretold card may be cast from the turn after (CR 702.143a); every seat sees the mark.
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
@@ -212,7 +213,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       object.designations?.monstrous ? 'Monstrous' : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
-      isCommander ? 'Commander' : null,
+      commander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
       exiler ? `Exiled by ${faceOf(exiler, printed, images).name}` : null,
@@ -255,6 +256,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(object.phased_out ? { phasedOut: true } : {}),
       counters: counters(object),
       marks: [
+        ...(tax ? [tax] : []),
         ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
         ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
         ...(goaders.length ? [{ key: 'goaded', short: 'Goaded', label: `Goaded by ${goaders.join(', ')}` }] : []),

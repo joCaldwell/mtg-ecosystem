@@ -2962,12 +2962,15 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
                 .records
                 .iter()
                 .enumerate()
-                .map(|(index, (card, history))| VisibleCommander {
-                    designation: format!("v{}-c{index}", viewer.0),
-                    oracle_id: txn.state.rules.cards[card].oracle_id.clone(),
-                    history: history.clone(),
+                .map(|(index, (card, history))| {
+                    Ok(VisibleCommander {
+                        designation: format!("v{}-c{index}", viewer.0),
+                        oracle_id: txn.state.rules.cards[card].oracle_id.clone(),
+                        next_tax: txn.state.rules.commanders.tax(*card, history.owner)?,
+                        history: history.clone(),
+                    })
                 })
-                .collect()
+                .collect::<Result<_, String>>()?
         } else {
             vec![]
         },

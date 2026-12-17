@@ -1837,14 +1837,7 @@ impl Strategy<'_> {
                         .iter()
                         .find(|c| c.oracle_id == o.oracle_id && c.history.owner == v.viewer)
                 {
-                    let tax = c
-                        .history
-                        .command_casts
-                        .get(&v.viewer)
-                        .cloned()
-                        .unwrap_or_default();
-                    cost.generic.add(&tax);
-                    cost.generic.add(&tax);
+                    cost.generic.add(&c.next_tax);
                 }
                 Some(cost)
             }
