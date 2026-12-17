@@ -297,9 +297,8 @@ fn mana_abilities_composed_definitions_and_target_groups_validate() {
             .validate()
             .is_err()
     );
-    let edits: [fn(&mut Definition); 6] = [
+    let edits: [fn(&mut Definition); 5] = [
         |d| d.characteristics.subtypes = vec!["Aura".into()],
-        |d| d.characteristics.snow = true,
         |d| d.characteristics.basic = true,
         |d| _ = d.capabilities.remove(&Capability::ComposedAbilityV1),
         |d| _ = d.capabilities.insert(Capability::SagaV1),

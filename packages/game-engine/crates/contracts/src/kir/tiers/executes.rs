@@ -2315,7 +2315,6 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         || !c.hybrid_mana.iter().all(hybrid_symbol)
         || (c.kind == CardKind::Planeswalker) != c.loyalty.is_some()
         || c.loyalty.as_ref().is_some_and(Quantity::is_negative)
-        || c.snow
         || (c.basic && c.kind != CardKind::Land)
         || c.subtypes.iter().any(|s| {
             // CR 716.2: only an instant or sorcery Adventure; `validate`
