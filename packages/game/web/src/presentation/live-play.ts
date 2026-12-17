@@ -277,6 +277,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}), ...(object.granted_abilities?.length ? { rules: grantLines(object) ?? [] } : {}),
+      ...(now && shown.face.image && object.copy_exceptions?.length ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
       ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender_removed ? '→ none' : attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
@@ -371,7 +372,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
     source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
   });
-  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
+  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry), name)) };
   // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
   const pileCards = new Map<string, readonly PlayCard[]>();
   // A library card is shown only where core says this viewer knows it (a
@@ -724,8 +725,15 @@ function manaText(cost: { readonly generic: string; readonly colored: readonly s
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
 }
 
+const eventRole = {
+  caster: 'Caster', activating_player: 'Activating player', damaged_player: 'Damaged player',
+  drawing_player: 'Drawing player', defending_player: 'Defending player', attacking_player: 'Attacking player',
+  attacking_opponent: 'Attacking opponent', active_player: 'Active player', targeting_player: 'Targeting player',
+  controller_of_event_object: 'Object controller',
+};
+
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
-  printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>): PlayCard {
+  printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>, name: (seat: number) => string): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // The earlier qualified client schema supplied only distinct-mode masks.
@@ -759,6 +767,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     // Only a paid object binds here, a copy's being the original's (CR 707.10).
     bound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
       : amount != null ? `Amount: ${amount}` : null,
+    ...(entry.bound?.players ?? []).map(({ role, player }) => `${eventRole[role]}: ${name(player)}`),
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,

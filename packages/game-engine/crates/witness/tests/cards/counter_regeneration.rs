@@ -72,7 +72,7 @@ fn shield_and_finality_counters_publish_what_they_replaced() {
         // CR 704.3: the weakened creature dies after the spell has left the stack.
         assert!(
             cards != [SOULCOIL_VIPER]
-                || matches!(&events[..], [.., Departed { .. }, Batch { cause: VisibleBatchCause::StateBased }, died] if published(died)),
+                || matches!(&events[..], [.., Batch { cause: VisibleBatchCause::Resolution { stack } }, Departed { handle, .. }, Batch { cause: VisibleBatchCause::StateBased }, died] if stack == handle && published(died)),
             "{events:?}"
         );
         check(&g, after);

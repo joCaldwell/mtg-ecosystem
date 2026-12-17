@@ -44908,11 +44908,37 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
+          },
+          "players": {
+            "items": {
+              "$ref": "#/definitions/VisibleBoundPlayer"
+            },
+            "type": "array"
           }
         },
         "required": [
           "objects",
           "amount"
+        ],
+        "type": "object"
+      },
+      "VisibleBoundPlayer": {
+        "additionalProperties": false,
+        "description": "A public player read by a triggered ability (CR 603.3).",
+        "properties": {
+          "player": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "role": {
+            "$ref": "#/definitions/EventPlayerRole"
+          }
+        },
+        "required": [
+          "role",
+          "player"
         ],
         "type": "object"
       },
@@ -67632,11 +67658,37 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
+          },
+          "players": {
+            "items": {
+              "$ref": "#/definitions/VisibleBoundPlayer"
+            },
+            "type": "array"
           }
         },
         "required": [
           "objects",
           "amount"
+        ],
+        "type": "object"
+      },
+      "VisibleBoundPlayer": {
+        "additionalProperties": false,
+        "description": "A public player read by a triggered ability (CR 603.3).",
+        "properties": {
+          "player": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "role": {
+            "$ref": "#/definitions/EventPlayerRole"
+          }
+        },
+        "required": [
+          "role",
+          "player"
         ],
         "type": "object"
       },
@@ -70179,7 +70231,7 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated` and\n`pile_chosen` stand on their own: a `batch` says nothing about them and\nthey do not end it. Sent only before a result this seat sees.",
+            "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated` and\n`pile_chosen` stand on their own: a `batch` says nothing about them and\nthey do not end it. Sent only before a result this seat sees,\nor when a continuous effect begins.",
             "properties": {
               "cause": {
                 "$ref": "#/definitions/VisibleBatchCause"

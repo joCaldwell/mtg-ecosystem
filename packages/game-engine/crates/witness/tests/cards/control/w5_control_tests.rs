@@ -94,13 +94,6 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
             "zone 1=H0; zone 0=B; zone 2=B",
         ),
         (
-            "the damaged player declines and loses life per creature",
-            &[TOMB_BLADE],
-            "empty; life 1=20; 0B Tomb Blade; 1B Grizzly Bears*2; libs Island*4",
-            "atk 0->1; blk -; to_choice; chk reason=1:OptionalEffect; recover; flag n; settle",
-            "life 1=13; zone 1=B; zone 2=B",
-        ),
-        (
             "the target player pays with a land from their own hand",
             &[COMPULSIVE_RESEARCH],
             "empty; 0H Compulsive Research; 0B Island*3; 1H Forest; 1H Grizzly Bears; libs Grizzly Bears*4",
@@ -115,13 +108,6 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
             "life 1=33; hand 1=2",
         ),
         (
-            "the target declines and discards their hand",
-            &[TYRANNIZE],
-            tyrannize,
-            "cast 0; hyb B,B; t p1; pay 1..=5; to_choice; flag n; settle",
-            "life 1=40; hand 1=0; zone 6=G1; zone 7=G1",
-        ),
-        (
             "a token pays a return and ceases to exist",
             &[QUICKLING, RAISE_THE_ALARM],
             "any; empty; 0H Raise the Alarm; 0H Quickling; 0B Plains*2; 0B Island*2; libs Island*4",
@@ -129,6 +115,38 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
             "zone 1=B; tok 0=1",
         ),
     ]);
+
+    for (card, board, script, decline, after) in [
+        (
+            TOMB_BLADE,
+            "empty; life 1=20; 0B Tomb Blade; 1B Grizzly Bears*2; libs Island*4",
+            "atk 0->1; blk -; to_choice; chk reason=1:OptionalEffect; recover",
+            "Lose life",
+            "life 1=13; zone 1=B; zone 2=B",
+        ),
+        (
+            TYRANNIZE,
+            tyrannize,
+            "cast 0; hyb B,B; t p1; pay 1..=5; to_choice",
+            "Discard your hand",
+            "life 1=40; hand 1=0; zone 6=G1; zone 7=G1",
+        ),
+    ] {
+        let mut g = setup(&[card], board);
+        exec(&mut g, script);
+        let d = g.req();
+        let i = d
+            .index(&Candidate::Flag {
+                flag: Flag::Decline,
+            })
+            .unwrap();
+        let ctx = crate::checked_decision_labels(&g, &d)
+            .decision_context
+            .unwrap();
+        assert_eq!(ctx.candidates[i as usize].text, decline);
+        exec(&mut g, "flag n; settle");
+        check(&g, after);
+    }
 
     // Dega Sanctuary: upkeep outer if (black) and inner replacement (black + red -> 4 life).
     for (black, red, gain) in [(false, false, 0), (true, false, 2), (true, true, 4)] {

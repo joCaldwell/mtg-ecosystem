@@ -1755,6 +1755,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const passedSource = (pass: PilotPass | undefined) => pass && (pass.oracle ? printed.get(pass.oracle) : tokenSource?.(pass));
   const passedName = (object: string) => sourceName(cardAt(object)?.face.name)
     ?? passedSource(turnPasses.find((p) => p.object === object))?.name;
+  /** An object a pass waited out, as the stack last showed it when it was never itself passed. */
+  const waitedName = (object: string) => passedName(object) ?? sourceName(lastStacked(beats, object)?.face.name);
   const passedImage = (pass: PilotPass) => decisionImage(pass.object ? cardAt(pass.object) : undefined, passedSource(pass));
   // A stop the stack emptied back into: the object the host passed last in
   // this step, once its departure is the latest thing that happened and has
@@ -1780,7 +1782,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // merged entry keeps its earlier passes meanwhile.
   const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
     name: (key, object) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined, object ? passedName(object) : undefined),
-    object: passedName, image: passedImage,
+    object: passedName, until: waitedName, image: passedImage,
     owner: seatName(view.turn_owner) }));
   const last = turnLog.at(-1);
   const passed: LivePassed | null = yields.length || last ? {
@@ -2148,6 +2150,12 @@ function sourceName(name: string | undefined): string | undefined {
   return name?.replace(/: (trigger|ability)$/, '');
 }
 
+/** A stack object's card in the latest view that held it. */
+function lastStacked(beats: LiveBeats | undefined, id: string): PlayCard | undefined {
+  const step = beats?.trail.findLast((s) => s.observation.view.stack.some((e) => (e.handle ?? e.spell) === id));
+  return step && beats!.stackAt(step)?.find((card) => card.id === id);
+}
+
 /** One line of what the host passed this turn: by its cause, counted. */
 interface PassEntry {
   readonly id: string;
@@ -2168,6 +2176,7 @@ interface PassEntry {
 interface PassNames {
   readonly name: (key: TriggerKey, object?: string | null) => string;
   readonly object: (id: string) => string | undefined;
+  readonly until: (id: string) => string | undefined;
   readonly image: (pass: PilotPass) => string | null | undefined;
   readonly owner: string;
 }
@@ -2181,7 +2190,7 @@ function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry 
   const name = pass.object ? names.object(pass.object) ?? 'Stack object' : `${names.owner}, ${stepName(pass.step)}`;
   if (why.kind === 'yield') {
     const until = why.until;
-    const held: PriorityYield = until.kind === 'object' ? { ...until, name: names.object(until.id) ?? 'this object' }
+    const held: PriorityYield = until.kind === 'object' ? { ...until, name: names.until(until.id) ?? 'this object' }
       : until.kind === 'run' ? { ...until, name: names.name(until.key, pass.object) } : until;
     return { ...base, name, sub: yieldLabel(held).replace(/^Passing until/, 'Until') };
   }

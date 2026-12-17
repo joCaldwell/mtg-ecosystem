@@ -291,17 +291,25 @@ type PilotedAnswer = (
 );
 type TableEvents = [Vec<VisibleTableEvent>; 4];
 /// Keep a pathological resolution from growing a private queue across
-/// advances. Drop the whole animation, never a prefix. `batch` markers are not
-/// counted: at most one goes before each event.
+/// advances. Drop the whole animation, never a prefix. Discount only a marker paired
+/// with the following result, even across advances (at most 2,048 entries).
 #[doc(hidden)]
 pub fn buffer_table_events(mut buffers: TableEvents, suffix: TableEvents) -> Option<TableEvents> {
-    let counted = |events: &[VisibleTableEvent]| {
-        let marker = |e: &&VisibleTableEvent| matches!(e, VisibleTableEvent::Batch { .. });
-        events.len() - events.iter().filter(marker).count()
-    };
     for (buffer, suffix) in buffers.iter_mut().zip(suffix) {
-        if counted(buffer) + counted(&suffix) > 1024 {
-            return None;
+        let mut events = buffer.iter().chain(&suffix).peekable();
+        let mut count = 0;
+        while let Some(event) = events.next() {
+            if matches!(event, VisibleTableEvent::Batch { .. })
+                && events
+                    .peek()
+                    .is_some_and(|next| !matches!(next, VisibleTableEvent::Batch { .. }))
+            {
+                continue;
+            }
+            count += 1;
+            if count > 1024 {
+                return None;
+            }
         }
         buffer.extend(suffix);
     }
@@ -1025,8 +1033,8 @@ impl Worker {
                 return Err("orphan command idempotency rows".into());
             }
             // The durable resume rows are exactly the replayed latest
-            // publications; replay already proved each recorded hash after
-            // the snapshot, and rows from before it seeded the cursor.
+            // publications; this comparison is the only recovery check on the
+            // published decision and decision context.
             if store.latest_entries(seat)?
                 != (
                     cursor.host.viewer_cursors[usize::from(seat)],
@@ -1644,6 +1652,9 @@ impl Worker {
             observe_committed(&self.game, seat).is_ok_and(|committed| previous == &committed)
         })
     }
+    fn snapshot_due(&self) -> bool {
+        self.head.sequence >= self.snapshot_sequence + SNAPSHOT_RECORDS
+    }
     /// One broker step (an advance or a clock control), then every automated
     /// decision it exposes. Commits inside the step sync once, before the reply.
     pub fn step(
@@ -1659,9 +1670,8 @@ impl Worker {
         // The step's last record binds the digest of the state it left, and
         // every `SNAPSHOT_RECORDS` that state's snapshot too once every seat's
         // published view matches the committed view.
-        let take_snapshot = self.head.state_sha256.is_none()
-            && self.head.sequence >= self.snapshot_sequence + SNAPSHOT_RECORDS
-            && self.views_match_committed();
+        let take_snapshot =
+            self.head.state_sha256.is_none() && self.snapshot_due() && self.views_match_committed();
         let digest = match self.head.state_sha256 {
             None if take_snapshot => self
                 .game
@@ -1735,7 +1745,7 @@ impl Worker {
                     || started.elapsed() >= self.step_budget);
             match self.host.phase {
                 WorkerPhase::Running => {
-                    let due = self.head.sequence >= self.snapshot_sequence + SNAPSHOT_RECORDS;
+                    let due = self.snapshot_due();
                     if spent && !piloted && !(automated_answered && due) {
                         return Ok(true);
                     }

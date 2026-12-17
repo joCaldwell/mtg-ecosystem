@@ -1638,6 +1638,7 @@ pub(super) fn payment_reads(
         if matches!(read, Some(CostRead::Amount)) {
             let value = txn.paid_cost_amount(entry)?;
             return Ok(BoundReads::new(
+                BTreeMap::new(),
                 vec![],
                 Some(AmountRead {
                     value,

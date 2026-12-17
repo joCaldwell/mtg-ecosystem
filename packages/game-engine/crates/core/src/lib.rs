@@ -74,7 +74,7 @@ pub use engine::{
     TraceVerification, TriggerEventRead, TriggerEventWitness, TriggerHandle, TriggerId,
     TriggerOccurrenceId, TriggerPlacementFailure, TriggerSourceRef, TurnBefore, TurnState,
     TurnStep, ValidatedPod, ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker,
-    VisibleBatchCause, VisibleBound, VisibleChoosing, VisibleCommander,
+    VisibleBatchCause, VisibleBound, VisibleBoundPlayer, VisibleChoosing, VisibleCommander,
     VisibleCommanderReturnChoice, VisibleCostChange, VisibleDamageEffectCandidate, VisibleDuration,
     VisibleEffect, VisibleEffectSource, VisibleEmblem, VisibleEntityTarget, VisibleGrantedAbility,
     VisibleObject, VisiblePaidCosts, VisiblePaidObject, VisiblePendingTrigger, VisiblePile,

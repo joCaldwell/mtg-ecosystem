@@ -190,6 +190,14 @@ test('an activation completing between views is named once unless withdrawn', ()
   const bears = view({ objects: [card('r', 'relic', field, 1, { copied_oracle_id: 'bear' })] }), became = { kind: 'became_copy', object: 'r', copied_oracle_id: 'bear' } as const;
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...steps(view(), bears)[1]!, events: [push, by('resolution'), became, end] }])),
     [expected[0], `${expected[1]} · Relic became a copy of Bear`, '  [Relic] became a copy of [Bear]']);
+  // Thraben Gargoyle: its transform ability turns the source over as it resolves, and keeps the name it was activated under, whenever the source turned.
+  const side = (active_face: 'front' | 'back') => view({ objects: [card('r', 'gargoyle', field, 1, { faces: { layout: 'transforming', front_name: 'Thraben Gargoyle', back_name: 'Stonewing Antagonizer', active_face } })] });
+  const up = { ...push, ability: { ...push.ability, oracle_id: 'gargoyle' } }, waits = (v: View) => ({ ...v, stack: [spell('', 1, { handle: 'k', spell: null, ability: up.ability })] });
+  const [front, held, flipped, back] = steps(side('front'), waits(side('front')), waits(side('back')), side('back'));
+  const rest = [{ ...flipped!, events: [] }, { ...back!, events: [end] }];
+  for (const [seen, named] of [[[front!, { ...back!, events: [up, end] }], 2], [[front!, { ...held!, events: [up] }, ...rest], 2], [[held!, ...rest], 1]] as const) {
+    assert.deepEqual(observeLog(null, 'match', seen).entries.flatMap((e) => e.parts.flatMap((p) => (typeof p === 'object' && 'object' in p ? p.object.faces!.active_face : []))), Array(named).fill('front'));
+  }
   const token = { ...push, ability: { ...push.ability, oracle_id: '', source_name: 'Blood Token', source: { announced: 'gone', current: null } } };
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [token, end] }])), ['Seat 2: Activated Blood Token', 'Seat 2: Blood Token resolved']);
 });
@@ -313,6 +321,11 @@ test('a cost reads under its cast and a death under the damage it follows, even 
   // A choice between the damage and the end of its spell parts them into two updates.
   const [, aiming, , paused, end] = steps(held!.observation.view, cast!.observation.view, held!.observation.view, cast!.observation.view, done!.observation.view);
   assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...aiming!, events: paid }, { ...paused!, events: burned.slice(0, 3) }, { ...end!, events: burned.slice(3) }])), expected);
+  // The reveal breaks the link. A continuous effect restores it, even across a pause.
+  const effect: Event[] = [...burned.slice(0, 3), { kind: 'revealed', player: 0, from: hand(), cards: ['elf'], source: 's', looked: false }, by('resolution')];
+  for (const updates of [[{ ...end!, events: [...effect, ...burned.slice(3)] }], [{ ...paused!, events: effect }, { ...end!, events: burned.slice(3) }]]) {
+    assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...aiming!, events: paid }, ...updates])).slice(-2), expected.slice(-2));
+  }
   // So does an answer, which is the spell's own: the death still reads under it, in one update or two.
   const asked = [...expected.slice(0, 2), 'You: [Zap] resolved · Bear died, Seat 2 declined', expected[3]!, '  Seat 2 declined', ...expected.slice(4)];
   const no: Event = { kind: 'optional_answered', player: 1, accepted: false, source: 'k' };
