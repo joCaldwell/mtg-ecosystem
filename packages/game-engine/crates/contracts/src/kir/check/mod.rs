@@ -3788,6 +3788,28 @@ impl<'a, 'e> Walk<'a, 'e> {
                             Some(&step),
                         )?;
                     }
+                    // CR 400.7e, 603.7c: the watched death supplies the
+                    // one successor card to the ordinary move checker.
+                    (
+                        None,
+                        Node::Do(Verb::Move {
+                            what:
+                                SetExpr::One {
+                                    object:
+                                        Ref::EventObject {
+                                            role: EventObjectRole::ZoneChangeSuccessor,
+                                        },
+                                },
+                            ..
+                        }),
+                    ) if event.watched_target().is_some() => {
+                        self.resolution_trigger_children(
+                            program,
+                            &[child],
+                            Captured::Nothing,
+                            condition.as_ref(),
+                        )?;
+                    }
                     (None, Node::Do(Verb::Damage { .. })) if condition.is_some() => {
                         self.resolution_trigger_children(
                             program,
