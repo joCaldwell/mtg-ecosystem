@@ -1348,7 +1348,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // While a "you may" goes round, what the players before answered reads
   // beside the question, and to those who wait under its source's name.
   const row: Row | null = ownRow ? answers && !ownRow.progress && !browsed ? { ...ownRow, progress: answers } : ownRow
-    : answers && !request ? { name: sourceName(topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), options: [], commits: [], busy: false } : null;
+    : answers && !request && over === null ? { name: sourceName(topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), options: [], commits: [], busy: false } : null;
 
   /** Keep or mulligan (CR 103.5), as the playtester's opening row: the
    * mulligans set aside, Mulligan (free when it costs no card, CR 103.5c)
@@ -1555,7 +1555,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const notes = yieldNote || status || refusalNote ? <>{yieldNote}{status}{refusalNote}</> : null;
   // R: the row's secondaries, Cancel when core allows it, the primary last.
   const commits = row ? [...row.commits.filter((action) => action.id !== row.primary),
-    ...(asked?.cancel && explanation?.cancel ? [{ id: 'cancel', label: explanation.cancel, disabled: !ready, onSelect: cancel }] : []),
+    ...(request && asked?.cancel && explanation?.cancel ? [{ id: 'cancel', label: explanation.cancel, disabled: !ready, onSelect: cancel }] : []),
     ...row.commits.filter((action) => action.id === row.primary)] : [];
   // This decision's answer is on its way: the primary spins in place.
   const answering = inFlight && answeredFor.current === requestKey && pressed.current === requestKey;

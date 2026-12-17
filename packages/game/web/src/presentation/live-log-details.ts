@@ -96,7 +96,7 @@ export const missed = (open: OpenResolution | null, view: View): OpenResolution 
   open && view.stack.some((row) => row.handle === open.handle) ? { ...open, silent: false, latest: false } : null;
 
 /** Each resolution these events show, the open one first: from its `resolving`, or
- * for one begun before the log saw it, from core's first result of it. */
+ * for one begun before the log saw it, from core's first result of it or answer in it. */
 function resolutions(open: OpenResolution | null, { events, before, view }: LogStepViews): Span[] {
   const spans: Span[] = [];
   let from = -1, at = open;
@@ -106,6 +106,7 @@ function resolutions(open: OpenResolution | null, { events, before, view }: LogS
   for (const [i, e] of events.entries()) {
     if (e.kind === 'resolving') begin(e.handle, i, true);
     else if (e.kind === 'batch' && e.cause.kind === 'resolution' && !at && !spans.some((s) => s.open.handle === (e.cause as { stack: string }).stack)) begin(e.cause.stack, i, false);
+    else if (e.kind === 'optional_answered' && e.source && !at) begin(e.source, i, false);
     else if (e.kind === 'departed' && at && e.handle === at.handle) { spans.push({ from, to: i, open: at }); at = null; }
   }
   if (at && view.stack.some((r) => r.handle === at!.handle)) spans.push({ from, to: null, open: at });
@@ -132,7 +133,7 @@ function combatDamage(round: Under, kids: readonly LogEntry[], { cursor, before,
 /** A stack object's "resolved" line over what it caused. */
 function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }: Span, step: LogStepViews): LogEntry {
   const { events, view } = step, departed = events[to!] as Extract<VisibleTableEvent, { kind: 'departed' }>, { row, before } = open;
-  const caused = kids.filter((e, i) => !shownBy(e, kids[i + 1])).reduce(alike, []).reduce(gathered, []);
+  const caused = kids.reduce(alike, []).reduce(gathered, []);
   // A permanent entering is the change (CR 608.3).
   if (!caused.length && departed.outcome.result === 'resolved' && departed.destination?.zone !== 'battlefield' && open.silent && quiet(events.slice(from + 1, to!))
     && unchanged(before, view, [departed.handle, row?.spell, departed.successor])) return { ...line, digest: ['no visible change'] };
@@ -150,10 +151,6 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   const digest = outcome(caused, line.player, view);
   return { ...line, details: trimmed, digest: digest.length ? digest : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
 }
-/** A yes that the same player's own act right after it already shows ("Created
- * Treasure"). A decline always reads, as does a yes whose act comes after other players' answers. */
-const shownBy = ({ did, player }: LogEntry, next: LogEntry | undefined) => did?.what === 'accepted' && next?.player === player && typeof next.parts[0] === 'string'
-  && !!next.did && !['accepted', 'declined', 'returned', 'exiled'].includes(next.did.what);
 const idOf = (p: LogPart) => (typeof p !== 'object' ? null : 'object' in p ? p.object.oracle_id ?? null : 'oracle_id' in p ? p.oracle_id : null);
 
 /** A stack row's targets in order with their shares of a divided amount

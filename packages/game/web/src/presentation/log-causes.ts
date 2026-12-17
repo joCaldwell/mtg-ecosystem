@@ -39,6 +39,8 @@ export function causesOf(events: readonly VisibleTableEvent[], open: Resolving |
       return cause;
     }
     if (e.kind === 'resolving') resolving = e.handle;
+    // Its resolution began before the log did.
+    else if (e.kind === 'optional_answered') resolving ??= e.source ?? null;
     const around: Under | null = resolving === null ? null : `r:${resolving}`;
     if (e.kind === 'optional_answered' ? last !== around : e.kind !== 'departed' || last !== `r:${e.handle}`) last = null;
     if (e.kind === 'departed' && e.handle === resolving) resolving = null;
