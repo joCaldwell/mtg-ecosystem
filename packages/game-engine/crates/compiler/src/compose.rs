@@ -2744,7 +2744,7 @@ fn compose_face(
                             modifiers.grouped,
                             spell_kind,
                         )?;
-                        labels.triggered.push(label.clone());
+                        labels.triggered.push(label);
                         definition.triggered.push(ability);
                     }
                     if modal {
