@@ -2105,6 +2105,8 @@ pub enum VisibleTableEvent {
     },
     /// CR 608.2d: a player answered an optional effect during resolution.
     /// A draw count above zero is a yes. Skipped players raise no event.
+    /// Neither answer to a question conditional on privately looked-at
+    /// cards is published (CR 402.3, 701.20e).
     OptionalAnswered {
         player: PlayerId,
         accepted: bool,

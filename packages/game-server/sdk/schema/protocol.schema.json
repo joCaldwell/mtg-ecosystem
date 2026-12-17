@@ -70251,7 +70251,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2d: a player answered an optional effect during resolution.\nA draw count above zero is a yes. Skipped players raise no event.",
+            "description": "CR 608.2d: a player answered an optional effect during resolution.\nA draw count above zero is a yes. Skipped players raise no event.\nNeither answer to a question conditional on privately looked-at\ncards is published (CR 402.3, 701.20e).",
             "properties": {
               "accepted": {
                 "type": "boolean"

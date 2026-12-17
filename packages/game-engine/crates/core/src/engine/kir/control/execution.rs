@@ -1042,7 +1042,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         };
         match std::mem::take(&mut task.stage) {
             Stage::Ask(AskKind::Optional { .. }) => {
-                if offered {
+                if offered
+                    && let Node::Optional { node: child, .. } = &node
+                    && !offered_without_private_read(child)
+                {
                     optional_answered(txn, player, perform)?;
                 }
                 return txn.decide(task, &node, offered, perform);
@@ -1760,6 +1763,37 @@ fn inspected_pick(task: &Task, node: &Node, pool: u32) -> bool {
     }
 }
 
+/// CR 402.3, 701.20e: compose::inspection asks about a private match
+/// regardless of the cards. Publishing either answer could distinguish a
+/// miss from a decline. Follow the same nested offers as `performable`.
+fn offered_without_private_read(node: &Node) -> bool {
+    match node {
+        Node::If {
+            otherwise: None, ..
+        } => true,
+        Node::Seq(steps)
+        | Node::Choose {
+            domain: ChoiceDomain::Instructions { options: steps },
+            ..
+        } => steps.iter().any(offered_without_private_read),
+        Node::Inspect {
+            source: mtg_contracts::kir::InspectSource::Objects { .. },
+            visibility: mtg_contracts::kir::InspectVisibility::Public,
+            body,
+            ..
+        }
+        | Node::Choose {
+            domain:
+                ChoiceDomain::Value {
+                    kind: ValueDomain::CounterKind,
+                },
+            body,
+            ..
+        } => offered_without_private_read(body),
+        _ => false,
+    }
+}
+
 fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
     Ok(match node {
         Node::Seq(nodes) => {
@@ -1862,15 +1896,8 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             domain: ChoiceDomain::Instructions { options },
             ..
         } => !txn.possible_options(task, options)?.is_empty(),
-        // CR 402.3: the condition reads cards only the chooser looked at,
-        // so offering the question must read nothing of them, neither the
-        // condition nor whether the instruction could move them (an instant
-        // can't enter the battlefield). It is asked whatever they are;
-        // accepting does as much as possible (CR 609.3). The compiler makes
-        // this shape only for a private match (`compose::inspection`).
-        Node::If {
-            otherwise: None, ..
-        } => true,
+        // CR 609.3: if accepted, do as much as possible on a match.
+        node if offered_without_private_read(node) => true,
         // The checker admits optional bodies of the verbs above only
         // (`kir::optional_feasible`).
         _ => return Err("optional body outside kir::optional_feasible".into()),
