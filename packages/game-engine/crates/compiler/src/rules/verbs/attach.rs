@@ -29,7 +29,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, e: &ast::EffectAttach) -> Result<Instru
         {
             return Err(step("attach", "choice"));
         }
-        choose_permanents(cx, choice, PlayerExpr::you(cx.context))?
+        choose_permanents(cx, choice, PlayerExpr::you(cx.context), false)?
     } else {
         permanent(cx, &e.what)?
     };

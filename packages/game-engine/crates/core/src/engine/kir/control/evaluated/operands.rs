@@ -2436,7 +2436,8 @@ fn kernel_tap_objects(
     source_block: u32,
 ) -> Result<(), String> {
     let mut occurrences = Vec::new();
-    for object in objects.into_iter().collect::<BTreeSet<_>>() {
+    let mut seen = BTreeSet::new();
+    for object in objects.into_iter().filter(|id| seen.insert(*id)) {
         let Ok(current) = txn.current(object) else {
             continue;
         };
@@ -2461,6 +2462,7 @@ fn kernel_tap_objects(
             }
         }
     }
+    changed.sort_unstable();
     let result = battlefield_result(txn, &changed)?;
     txn.complete_evaluated(
         task,

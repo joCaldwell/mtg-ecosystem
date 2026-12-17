@@ -129,7 +129,14 @@ impl Walk<'_, '_> {
                         who: Ref::Target { slot },
                     },
                 ] => Some(*slot),
-                _ => None,
+                [
+                    DamageTo::Attacked { .. }
+                    | DamageTo::Players { .. }
+                    | DamageTo::Objects { .. }
+                    | DamageTo::Ref { .. },
+                ]
+                | []
+                | [_, _, ..] => None,
             };
             let read = self.amount(&hit.amount);
             self.divided_hit = None;
@@ -188,7 +195,14 @@ impl Walk<'_, '_> {
                         },
                 },
             ] => true,
-            _ => false,
+            [
+                DamageTo::Attacked { .. }
+                | DamageTo::Players { .. }
+                | DamageTo::Objects { .. }
+                | DamageTo::Ref { .. },
+            ]
+            | []
+            | [_, _, ..] => false,
         })
     }
 

@@ -211,7 +211,7 @@ fn printed_set(
 ) -> Result<SetExpr, Failure> {
     match what {
         ast::ObjectRef::Filter(selection) => Ok(SetExpr::Pool {
-            pool: choose_permanents(cx, selection, PlayerExpr::you(cx.context))?,
+            pool: choose_permanents(cx, selection, PlayerExpr::you(cx.context), false)?,
         }),
         _ => printed_target(cx, what, requirement).map(SetExpr::target),
     }

@@ -1461,7 +1461,7 @@ struct Walker<'a> {
     x_announced: bool,
     /// CR 107.3a, 602.2b: the activation cost "Remove X counters" whose
     /// removed count is the ability's X.
-    counter_x: Option<String>,
+    result_x: Option<String>,
     /// The sentence binding that defines X ("where X is ..."), in scope.
     bound_x: Option<String>,
     /// CR 107.3f: the optional payment (a step path) whose printed {X} is
@@ -1887,13 +1887,13 @@ fn refs(
         object_evidence::reference(paths, "/trigger/what"),
         Some(object_evidence::Reference::Source)
     );
-    let counter_x = match typed {
+    let result_x = match typed {
         ast::Ability::Activated(block) => block
             .costs
             .iter()
             .position(crate::rules::removes_x_counters)
             .map(|at| format!("/costs/{at}")),
-        _ => None,
+        _ => crate::rules::tap_x(typed),
     };
     let x_announced = match kind {
         "spell" | "additional-cost" => x_cost,
@@ -1918,12 +1918,11 @@ fn refs(
         },
         _ => false,
     };
-    let counter_x = counter_x.or_else(|| crate::rules::tap_x(typed));
     let payment_x = match (
         typed,
         evidence.x_symbols.iter().collect::<Vec<_>>().as_slice(),
     ) {
-        (ast::Ability::Triggered(block), [carrier]) if !x_announced && counter_x.is_none() => {
+        (ast::Ability::Triggered(block), [carrier]) if !x_announced && result_x.is_none() => {
             carrier
                 .strip_prefix("/effects/")
                 .and_then(|rest| rest.strip_suffix("/steps/0/costs/0"))
@@ -1982,7 +1981,7 @@ fn refs(
         evidence: &evidence,
         permanent,
         x_announced,
-        counter_x,
+        result_x,
         bound_x: None,
         payment_x,
         payer: None,
@@ -3268,10 +3267,10 @@ impl<'a> Walker<'a> {
                 )
             });
         if amount_x {
-            let entry = match (&self.bound_x, self.x_announced, &self.counter_x) {
+            let entry = match (&self.bound_x, self.x_announced, &self.result_x) {
                 (Some(id), false, None) => bound_var(id),
                 (None, true, None) => announced_x(),
-                (None, false, Some(cost)) => step_result(cost.clone(), StepResultRole::Quantity),
+                (None, false, Some(step)) => step_result(step.clone(), StepResultRole::Quantity),
                 (None, false, None) if self.payment_reader(path) => {
                     bound_var(self.payment_x.as_deref().unwrap_or_default())
                 }

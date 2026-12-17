@@ -945,7 +945,7 @@ impl Strategy<'_> {
     }
     fn incoming_damage(&self, v: &PermittedView, target: &PlayerTargetEntity) -> Quantity {
         let mut damage = Quantity::zero();
-        // Public, announced targets only. Do not infer unannounced modes or LKI.
+        // Public targets and current combat only. Do not infer unannounced modes or LKI.
         for s in v.stack.iter().filter(|s| s.cast_complete) {
             let Some((d, p)) = self.entry_program(v, s, None) else {
                 continue;
@@ -1175,23 +1175,17 @@ impl Strategy<'_> {
         p.instructions
             .iter()
             .flat_map(damage_hits)
-            .find_map(|hit| match (hit.to.as_slice(), &hit.amount) {
-                (
-                    [
-                        kir::DamageTo::Ref {
-                            who: kir::Ref::Target { slot: _ },
-                        },
-                    ],
-                    fixed!(amount),
-                ) => Some(amount.clone()),
-                (
-                    [
-                        kir::DamageTo::Ref {
-                            who: kir::Ref::Target { slot: _ },
-                        },
-                    ],
-                    announced_x!(),
-                ) => v.stack.last()?.x.clone(),
+            .filter(|hit| {
+                matches!(
+                    hit.to.as_slice(),
+                    [kir::DamageTo::Ref {
+                        who: kir::Ref::Target { .. }
+                    }]
+                )
+            })
+            .find_map(|hit| match &hit.amount {
+                fixed!(amount) => Some(amount.clone()),
+                announced_x!() => v.stack.last()?.x.clone(),
                 _ => None,
             })
             .unwrap_or_default()

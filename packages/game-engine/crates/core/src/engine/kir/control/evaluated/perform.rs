@@ -1081,16 +1081,15 @@ fn collect_recipients(
                 Some(DamageRecipient::Player { player }) => {
                     push(TargetEntity::Player { player }, out)?
                 }
-                Some(DamageRecipient::Permanent { object }) => {
+                Some(DamageRecipient::Permanent { object })
                     if txn.is_battlefield_object(object)
                         && txn
                             .characteristics(object)?
-                            .has_type(CardKind::Planeswalker)
-                    {
-                        push(TargetEntity::Object { object }, out)?;
-                    }
+                            .has_type(CardKind::Planeswalker) =>
+                {
+                    push(TargetEntity::Object { object }, out)?
                 }
-                None => {}
+                Some(DamageRecipient::Permanent { .. }) | None => {}
             }
         }
         DamageTo::Ref {

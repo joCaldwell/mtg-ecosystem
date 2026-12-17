@@ -7,6 +7,7 @@ pub(super) fn choose_permanents(
     cx: &mut StepCx<'_>,
     selection: &ast::ObjectRefFilter,
     chooser: PlayerExpr,
+    tap: bool,
 ) -> Result<Ref, Failure> {
     let ast::ObjectRefFilter {
         filter,
@@ -21,41 +22,53 @@ pub(super) fn choose_permanents(
     if cx.choice.is_some() {
         return Err(operand("permanent_choice", "multiple"));
     }
+    let fixed = crate::operands::fixed_count(count)
+        .filter(|n| *n > 0)
+        .map(i64::from);
+    if fixed.is_none() && !(tap && up_to.is_none() && free_tap(selection)) {
+        return Err(operand("permanent_choice", "count"));
+    }
     let set = SetExpr::battlefield(if chooser.is_you() {
         board_filter(filter, cx.context, false)?
     } else {
         named_board_filter(cx, filter)?
     });
-    let (minimum, maximum) = if let Some(n) = crate::operands::fixed_count(count)
-        .filter(|n| *n > 0)
-        .map(i64::from)
-    {
-        (
-            Amount::fixed(if *up_to == Some(true) { 0 } else { n }),
-            Amount::fixed(n),
-        )
-    } else {
-        return Err(operand("permanent_choice", "count"));
-    };
-    bind(
-        cx,
-        chooser,
-        kir::ChoiceDomain::Objects {
-            set,
-            minimum,
-            maximum,
+    let domain = kir::ChoiceDomain::Objects {
+        minimum: Amount::fixed(if *up_to == Some(true) {
+            0
+        } else {
+            fixed.unwrap_or(0)
+        }),
+        maximum: match fixed {
+            Some(n) => Amount::fixed(n),
+            None => Amount::Count { set: set.clone() },
         },
-    )
-}
-
-fn bind(
-    cx: &mut StepCx<'_>,
-    chooser: PlayerExpr,
-    domain: kir::ChoiceDomain,
-) -> Result<Ref, Failure> {
+        set,
+    };
     let id = cx.vars.bind().hold();
     cx.choice = Some((id, chooser, domain));
     Ok(Ref::BoundVar { id })
+}
+
+/// CR 107.3f: X here must be defined by this very selection.
+fn free_tap(choice: &ast::ObjectRefFilter) -> bool {
+    if choice.filter.control != Some(ast::ObjectFilterControl::You)
+        || !choice
+            .filter
+            .status
+            .iter()
+            .flatten()
+            .any(|status| status == "untapped")
+    {
+        return false;
+    }
+    match &*choice.count {
+        ast::Amount::Chosen(n) => n.minimum == 0 && n.maximum.is_none(),
+        ast::Amount::X(_) => matches!(references::amount(&choice.count).map(|r| r.entry),
+            Some(crate::resolution::RefEntry::Ref(row)) if matches!(&*row.r#ref,
+                crate::resolution::ResolvedRef::StepResult(from) if row.path == format!("{}/what/count", from.step))),
+        _ => false,
+    }
 }
 
 /// CR 107.3f: a single optional tap defines X for its following condition.
@@ -117,38 +130,7 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
     if let ast::ObjectRef::Filter(choice) = what
         && matches!(&*choice.count, ast::Amount::Chosen(_) | ast::Amount::X(_))
     {
-        let filter = &choice.filter;
-        let free = match &*choice.count {
-            ast::Amount::Chosen(n) => n.minimum == 0 && n.maximum.is_none(),
-            ast::Amount::X(_) => matches!(references::amount(&choice.count).map(|r| r.entry),
-                Some(crate::resolution::RefEntry::Ref(row)) if matches!(&*row.r#ref,
-                    crate::resolution::ResolvedRef::StepResult(from) if row.path == format!("{}/what/count", from.step))),
-            _ => false,
-        };
-        if !free
-            || cx.choice.is_some()
-            || choice.random.is_some()
-            || choice.group_constraints.is_some()
-            || choice.up_to.is_some()
-            || filter.control != Some(ast::ObjectFilterControl::You)
-            || !filter
-                .status
-                .iter()
-                .flatten()
-                .any(|status| status == "untapped")
-        {
-            return Err(operand("permanent_choice", "count"));
-        }
-        let set = SetExpr::battlefield(board_filter(filter, cx.context, false)?);
-        let pool = bind(
-            cx,
-            PlayerExpr::you(cx.context),
-            kir::ChoiceDomain::Objects {
-                maximum: Amount::Count { set: set.clone() },
-                minimum: Amount::fixed(0),
-                set,
-            },
-        )?;
+        let pool = choose_permanents(cx, choice, PlayerExpr::you(cx.context), true)?;
         return Ok(cx.act(Verb::Tap {
             what: SetExpr::Pool { pool },
         }));
