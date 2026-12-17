@@ -228,10 +228,10 @@ fn convoking_creatures_connive_in_turn() {
     );
     // The creature the copy destroyed is offered by the name it had.
     let labels = g.observe_seat(0).decision_context.unwrap().candidates;
-    let named = labels
+    let mut named = labels
         .iter()
         .map(|label| (label.text.as_str(), label.ordinal));
-    assert_eq!(named.last(), Some(("Diregraf Ghoul", Some(2))));
+    assert_eq!(named.next_back(), Some(("Diregraf Ghoul", Some(2))));
     reject_forged(
         &g,
         |state| drop(state.as_object_mut().unwrap().remove("departed_facts")),

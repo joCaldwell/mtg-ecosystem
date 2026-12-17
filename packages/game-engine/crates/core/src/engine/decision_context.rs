@@ -558,7 +558,8 @@ fn object_candidate_text(
         let departed = txn.departed_offers().unwrap_or_default();
         let left = departed.iter().find(|row| {
             txn.object_handle_id(viewer, row.object)
-                .is_ok_and(|id| ObjectHandle::from(id) == *handle)
+                .map(ObjectHandle::from)
+                .is_ok_and(|named| named == *handle)
         });
         return match left {
             Some(row) => row.name.as_deref().unwrap_or("Face-down permanent"),
