@@ -19,6 +19,7 @@ struct EachNode<'n> {
     players: &'n PlayerExpr,
     decider: Option<&'n PlayerExpr>,
     domain: &'n ChoiceDomain,
+    body: &'n Node,
 }
 
 fn each_node(node: &Node) -> Result<EachNode<'_>, String> {
@@ -31,7 +32,7 @@ fn each_node(node: &Node) -> Result<EachNode<'_>, String> {
                 decider,
             },
         domain,
-        ..
+        body,
     } = node
     else {
         return Err("missing choice for each player".into());
@@ -42,6 +43,7 @@ fn each_node(node: &Node) -> Result<EachNode<'_>, String> {
         players,
         decider: decider.as_ref(),
         domain,
+        body,
     })
 }
 
@@ -174,8 +176,17 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
             continue;
         }
         if yes_or_no(each.domain) {
-            txn.install_kernel(task);
-            return Ok(());
+            // CR 608.2d: a member who can't act is not offered the action.
+            let mut acting = task.child(0);
+            acting
+                .bindings
+                .insert(each.var, Binding::Players(vec![member]));
+            if txn.performable(&acting, each.body)? {
+                txn.install_kernel(task);
+                return Ok(());
+            }
+            *progress(&mut task)?.1 += 1;
+            continue;
         }
         let at = *at;
         let open = slot(txn, &task, &each, member, at, decider.unwrap_or(member))?;

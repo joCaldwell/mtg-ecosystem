@@ -146,6 +146,20 @@ impl Walk<'_, '_> {
                 && minimum.as_fixed() == Some(&Quantity::zero())
                 && maximum.as_fixed() == Some(&Quantity::from(1)) =>
             {
+                // CR 608.2d: core asks only a member who can act, so each
+                // step's possibility must be readable for one member.
+                let steps = match body.as_ref() {
+                    Node::Seq(steps) => steps.as_slice(),
+                    step => std::slice::from_ref(step),
+                };
+                if !self.scan
+                    && !steps.iter().all(|step| {
+                        matches!(step, Node::Do(Verb::CreateTokens { .. }))
+                            || super::super::optional_feasible(step)
+                    })
+                {
+                    return unaudited("optional action feasibility");
+                }
                 self.control_player(players, false)?;
                 self.bind(*var, RefKind::Players)?;
                 // The body is performed once (`Node::performed_once_at`).
