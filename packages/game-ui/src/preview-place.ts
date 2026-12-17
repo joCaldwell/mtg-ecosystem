@@ -47,14 +47,14 @@ export function freeSpot(area: PreviewBox, avoid: readonly PreviewBox[], width: 
 }
 
 /** Places a stage card's preview: beside the whole group of choices, else over
- * other cards' faces, never over words. The widest face each allows, at
- * least `least` px, with room under it for its strips, else with its lines
- * beside it; a side too narrow to read gives way to a wider face over the
- * group. `height` is the rendered preview's, once it has one. One group gives
- * one place, whichever card is pointed at, unless that card lies under it.
- * Null where no such face fits. */
+ * other cards' faces, at last over its own card, never over words. The widest
+ * face each allows, at least `least` px, with room under it for its strips,
+ * else with its lines beside it; a side too narrow to read gives way to a
+ * wider face over the group. `height` is the rendered preview's, once it has
+ * one. One group gives one place, whichever card is pointed at, unless that
+ * card lies under it. Null where no such face fits. */
 export function placeOnStage({ area, words, group }: PreviewStage, card: PreviewBox, least: number, height?: number): { left: number; top: number; width: number; over: boolean } | null {
-  const near = { left: group.right + FIT.pad, top: group.top };
+  const near = { left: group.right + FIT.pad, top: group.top }, readable = Math.max(least, PREVIEW_W / 2);
   const widest = (avoid: readonly PreviewBox[], strips: number, from: number) => {
     const at = (width: number) => freeSpot(area, avoid, width, width * RATIO + strips, near);
     let width = Math.ceil(from), spot = at(width);
@@ -65,13 +65,13 @@ export function placeOnStage({ area, words, group }: PreviewStage, card: Preview
     }
     return { ...spot, width };
   };
-  for (const from of [Math.max(least, PREVIEW_W / 2), least]) for (const over of [false, true]) for (const strips of [PREVIEW_STRIPS, 0]) {
-    let avoid = over ? words : [...words, group], found = widest(avoid, strips, from);
-    if (found && over && meets(boxAt(found, found.width, found.width * RATIO + strips), card)) found = widest(avoid = [...words, card], strips, from);
+  for (const [from, over] of [[readable, 'none'], [readable, 'others'], [least, 'none'], [least, 'others'], [least, 'all']] as const) for (const strips of [PREVIEW_STRIPS, 0]) {
+    let avoid = over === 'none' ? [...words, group] : words, found = widest(avoid, strips, from);
+    if (found && over === 'others' && meets(boxAt(found, found.width, found.width * RATIO + strips), card)) found = widest(avoid = [...words, card], strips, from);
     if (!found) continue;
     // Taller than its reserve: it moves up as far as it must, where it can.
     const tall = height !== undefined && height > found.width * RATIO + strips && freeSpot(area, avoid, found.width, height, found);
-    return { ...found, ...(tall || {}), over };
+    return { ...found, ...(tall || {}), over: over !== 'none' };
   }
   return null;
 }
@@ -93,8 +93,8 @@ function restingBox(element: HTMLElement, table: HTMLElement): PreviewBox {
 }
 
 /** Reads an open stage: its choices and words as they rest (those scrolled
- * away left out), and the pointed card's own box. */
-export function readStage(table: HTMLElement, stage: HTMLElement, pointed: HTMLElement, area: PreviewBox): { stage: PreviewStage; card: PreviewBox } {
+ * away left out), the pointed card's own box and the decision bar's top. */
+export function readStage(table: HTMLElement, stage: HTMLElement, pointed: HTMLElement, area: PreviewBox): { stage: PreviewStage; card: PreviewBox; floor: number } {
   const boxes = (selector: string) => [...stage.querySelectorAll<HTMLElement>(selector)].flatMap((element) => {
     if (!element.offsetWidth || element.closest('[inert]')) return [];
     let box = restingBox(element, table);
@@ -114,6 +114,6 @@ export function readStage(table: HTMLElement, stage: HTMLElement, pointed: HTMLE
   const card = pointed.closest('[data-stage-card], [data-play-slot]') ? restingBox(pointed, table)
     : boxAt({ left: rect.left - origin.left, top: rect.top - origin.top }, rect.width, rect.height);
   const choices = [card, ...boxes('[data-stage-card], [data-stage-group], [data-play-slot]')];
-  return { card, stage: { area, words: [...boxes('[data-stage-words]'), ...bars],
+  return { card, floor: Math.min(area.bottom, ...bars.map((bar) => bar.top)), stage: { area, words: [...boxes('[data-stage-words]'), ...bars],
     group: { left: Math.min(...choices.map((b) => b.left)), right: Math.max(...choices.map((b) => b.right)), top: Math.min(...choices.map((b) => b.top)), bottom: Math.max(...choices.map((b) => b.bottom)) } } };
 }

@@ -429,6 +429,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
 
+  const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
   // The preview has one home, the field's top right beside the rail, at one
   // size for every card; it moves to the mirrored top left only while the
   // card would sit under it. It follows the live card and goes when the card
@@ -478,7 +479,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       // A row shows its card's art alone, so its height says how large.
       const least = Math.min(read.card.right - read.card.left, (read.card.bottom - read.card.top) / RATIO) * PREVIEW_GAIN;
       const place = least > PREVIEW_W && !adds ? null : placeOnStage(read.stage, read.card, Math.min(PREVIEW_W, least), frameHeight?.id === live.id ? frameHeight.height : undefined);
-      settle(place && { left: place.left, top: place.top, width: place.width, floor: bounds.bottom, bounds, card: read.card, stage: { ...read.stage, over: place.over } });
+      settle(place && { left: place.left, top: place.top, width: place.width, floor: read.floor, bounds, card: read.card, stage: { ...read.stage, over: place.over } });
       return;
     }
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
@@ -491,7 +492,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     let x = overlap(home) > overlap(start) ? start : home;
     // A face grown past the room left above the bar lies over the bar while it shows.
     settle({ left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}), floor: bottom - outer.top, card: within(card), bounds });
-  }, [shown, model, box, cards, alternate, frameHeight]);
+  }, [shown, model, box, cards, alternate, frameHeight, stageBox, given_stage]);
 
   // A viewer opens beside its pile, growing to the left and up from its
   // bottom, or down from its top where that leaves more room.
@@ -716,7 +717,6 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const opened = drawer?.open ? drawer : null;
   const aside = Boolean(opened || listed);
   // The stage spans the board over the battlefield, down to the bar.
-  const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
   useLayoutEffect(() => {
     const frame = layout.current;
     if (!staged || !frame) { setStageBox(null); return; }
