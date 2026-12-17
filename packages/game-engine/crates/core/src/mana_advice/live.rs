@@ -600,6 +600,8 @@ fn board_reads(catalog: &Catalog, view: &PermittedView, work: &mut Work) -> Opti
     let mut board = BoardReads::default();
     for object in view.objects.iter().filter(|o| relevant_zone(&o.zone)) {
         work.charge(1)?;
+        // A quiet token has no static rows, and no predefined token's mana
+        // ability reads power or toughness.
         if !object.face_down && !object.token.as_ref().is_some_and(|token| token.quiet) {
             let (mana, statics) = match object.token {
                 Some(_) => {
