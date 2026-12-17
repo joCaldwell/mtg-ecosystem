@@ -56,6 +56,11 @@ testkit_fields! {
         pub(in crate::engine) replacement_request: Option<Box<replacement::OrderRequest>>,
         // The lineage of the leaf being applied, taken by its occurrence.
         pub(in crate::engine) quantity_log: Vec<replacement::QuantityApplication>,
+        // Test-only (debug + testkit): skip the debug complete-projection
+        // cross-check on a replaying game whose result is compared against a
+        // full state or state digest. Absent from release and non-testkit builds.
+        #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+        pub(in crate::engine) skip_projection_check: bool,
     }
 }
 testkit_fields! {
@@ -319,6 +324,8 @@ impl RulesTxn {
             replacement_request: None,
             quantity_log: vec![],
             published: None,
+            #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+            skip_projection_check: false,
         };
         if let Some((_, starting)) = game.prepared.match_start() {
             let rules = game.rules_mut();
@@ -355,6 +362,8 @@ impl RulesTxn {
             replacement_answers: self.replacement_answers.clone(),
             replacement_request: None,
             quantity_log: vec![],
+            #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+            skip_projection_check: self.skip_projection_check,
         }
     }
     /// Trusted host execution boundary; never a player-facing identifier.
