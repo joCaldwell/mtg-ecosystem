@@ -240,6 +240,16 @@ pub(super) fn introduces(effect: &Effect) -> bool {
     matches!(effect, Effect::CreateToken(_) | Effect::Mill(_))
 }
 
+/// Instructions whose cards no operand of theirs names, so a later "that
+/// card" may mean one ("draw a card", "look at the top card", "mill two
+/// cards", "reveal cards until you reveal a land card").
+pub(super) fn finds(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Draw(_) | Effect::LookAt(_) | Effect::Mill(_) | Effect::ScanLibrary(_)
+    )
+}
+
 /// A zone change or phasing out leaves an earlier name without a proved
 /// object for the next instruction (CR 400.7, 702.26b, d).
 pub(super) fn blocks_prior_object(effect: &Effect) -> bool {

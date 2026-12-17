@@ -57,6 +57,7 @@ const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
 const CRUEL_SADIST: &str = record!("9fceca3c-fc10-4e46-a727-122aafcef349");
 const FUMAROLE: &str = record!("a9e33138-e1c0-4b69-b868-1ce8493c073d");
+const BREATH_OF_DARIGAAZ: &str = record!("1954994f-17bf-4ea5-af72-60f9bfcb6569");
 const FLAMEBLAST_DRAGON: &str = record!("3180ee4f-66d7-4b73-bc10-9ee0c790ec18");
 
 /// Core cost mechanics table: Phyrexian life/mana/reversal, kicker, buyback, sacrifice cost,
@@ -78,6 +79,13 @@ fn core_cost_mechanics_table() {
             "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
             "cast 0; add_cost 0; t 10; pay 1..=9; settle",
             "tok 0=5; zone 10=B",
+        ),
+        (
+            "breath of darigaaz kicked: CR 614.15 only the larger damage is dealt",
+            &[BREATH_OF_DARIGAAZ],
+            "empty; 0H Breath of Darigaaz; 0B Mountain*4; 0B Grizzly Bears; 1B Grizzly Bears; 1B Storm Crow",
+            "cast 0; add_cost 0; pay 1..=4; settle",
+            "life 0=36; life 1=36; zone 5=G0; zone 6=G1; zone 7=B; zone 1=B",
         ),
         (
             "agonizing demise unkicked: CR 608.2h the destroyed target's power",

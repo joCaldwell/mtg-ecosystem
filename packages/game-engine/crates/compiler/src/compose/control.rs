@@ -1027,28 +1027,47 @@ fn instead(replacement: &ast::EffectSelfReplacement) -> Result<Instead<'_>, Fail
     })
 }
 
+/// The referent an account row answers with.
+fn referent(entry: &RefEntry) -> Option<&ResolvedRef> {
+    match entry {
+        RefEntry::Ref(row) => Some(&row.r#ref),
+        RefEntry::Derived(row) => Some(&row.derived.of),
+        RefEntry::Evaluated(_) => None,
+    }
+}
+
+/// CR 608.2c, 614.15: whether a row whose path `from` accepts names the
+/// result of a step inside `half`.
+fn names_result_of(refs: &[RefEntry], half: &str, from: impl Fn(&str) -> bool) -> bool {
+    refs.iter().any(|entry| {
+        from(resolution::entry_path(entry))
+            && matches!(referent(entry), Some(ResolvedRef::StepResult(result))
+                if result.step.starts_with(half))
+    })
+}
+
 /// CR 601.2c, 608.2c, 614.15: whether every referent the account answers
 /// for the alternatives of the self-replacement at `base` is one the
 /// original names too, so the alternative announces and binds nothing new.
 /// The source, a controller, an attached host and the trigger event's
 /// object or player are fixed by the block. A target, step result, bound
-/// value, linked result or announced X must be the original's own, and no
-/// alternative names a result of either branch: only one of them happens,
-/// and a branch of several steps numbers its own (`wrap_renumbers_reads`).
-/// An evaluated selection is chosen as the alternative resolves.
-fn names_only_the_originals(refs: &[RefEntry], base: &str) -> bool {
+/// value, linked result or announced X must be the original's own, except a
+/// value the alternative itself binds ("each opponent and each creature they
+/// control"). No alternative names a result of the original or the
+/// condition: only one branch happens. It may name its own ("search ..., put
+/// them onto the battlefield") when `reads_no_step`: none of its lowered
+/// instructions still reads a step by index, which a branch numbers for
+/// itself (`wrap_renumbers_reads`). An evaluated selection is chosen as the
+/// alternative resolves.
+fn names_only_the_originals(refs: &[RefEntry], base: &str, reads_no_step: bool) -> bool {
     let named = |prefix: String| {
         refs.iter()
             .filter(move |entry| resolution::entry_path(entry).starts_with(&prefix))
-            .filter_map(|entry| match entry {
-                RefEntry::Ref(row) => Some(row.r#ref.as_ref()),
-                RefEntry::Derived(row) => Some(row.derived.of.as_ref()),
-                RefEntry::Evaluated(_) => None,
-            })
+            .filter_map(referent)
     };
     let original: Vec<&ResolvedRef> = named(format!("{base}/original/")).collect();
-    let inside = format!("{base}/");
-    named(format!("{base}/instead/")).all(|referent| match referent {
+    let (inside, own) = (format!("{base}/"), format!("{base}/instead/"));
+    named(own.clone()).all(|referent| match referent {
         ResolvedRef::Source(_)
         | ResolvedRef::Controller(_)
         | ResolvedRef::AttachedTo(_)
@@ -1056,7 +1075,10 @@ fn names_only_the_originals(refs: &[RefEntry], base: &str) -> bool {
         | ResolvedRef::EventMembers(_)
         | ResolvedRef::SourceSuccessor(_)
         | ResolvedRef::EventPlayer(_) => true,
-        ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => false,
+        ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => {
+            reads_no_step && result.step.starts_with(&own)
+        }
+        ResolvedRef::BoundVar(var) if var.id.starts_with(&own) => true,
         ResolvedRef::Target(_)
         | ResolvedRef::SpellTarget(_)
         | ResolvedRef::StepResult(_)
@@ -1131,8 +1153,22 @@ impl Site<'_> {
             let base = path
                 .strip_suffix("/condition")
                 .ok_or_else(|| invalid("compose.control", "self-replacement path"))?;
-            if !names_only_the_originals(self.resolution.block_refs(self.index)?, base) {
+            // Unknown reads are not proof of none.
+            let reads_no_step =
+                |half: &Node| kir::step_reads(half).is_some_and(|reads| reads.is_empty());
+            let refs = self.resolution.block_refs(self.index)?;
+            let first = format!("{base}/original/");
+            if !names_only_the_originals(refs, base, reads_no_step(&replacement))
+                || names_result_of(refs, &first, |at| at.starts_with(&first))
+                    && !reads_no_step(&original)
+            {
                 return reject("self_replacement_binding");
+            }
+            // Only one half happens, so nothing after it can name either's
+            // result.
+            let whole = format!("{base}/");
+            if names_result_of(refs, &whole, |at| !at.starts_with(&whole)) {
+                return reject("self_replacement_read");
             }
             let own = OwnRead {
                 moved_before,
@@ -3237,6 +3273,7 @@ mod tests {
             r#"1|{"path":"$B/instead/0/what","ref":{"ref":"target","slot":0}}"#,
             r#"1|{"path":"$B/instead/0/what","ref":{"ref":"source"}},{"path":"$B/instead/1/what","evaluated":"selection"},{"path":"$B/instead/1/to","ref":{"ref":"step-result","step":"/effects/0/steps/0","role":"objects"}}"#,
             r#"1|{"path":"$B/condition/what","ref":{"ref":"target","slot":1}}"#,
+            r#"1|{"path":"$B/instead/0/to/refs/1/controlledBy","ref":{"ref":"bound-var","id":"$B/instead/0/to/refs/0"}}"#,
             r#"0|{"path":"$B/instead/0/what","ref":{"ref":"target","slot":1}}"#,
             r#"0|{"path":"$B/instead/0/to","derived":{"relation":"owner","of":{"ref":"target","slot":1}}}"#,
             r#"0|{"path":"$B/instead/0/what","ref":{"ref":"step-result","step":"/effects/0/steps/2","role":"objects"}}"#,
@@ -3245,7 +3282,10 @@ mod tests {
             let (ok, ex) = row.split_once('|').unwrap();
             let rs: Vec<RefEntry> =
                 serde_json::from_str(&format!("[{orig},{ex}]").replace("$B", base)).unwrap();
-            assert!(names_only_the_originals(&rs, base) == (ok == "1"), "{ex}");
+            assert!(
+                names_only_the_originals(&rs, base, true) == (ok == "1"),
+                "{ex}"
+            );
         }
 
         let mut s = json!({"conditionKind":"unless","condition":{"condition":"pays","who":{"player":"you"},"cost":[{"cost":"mana","symbols":["1"]}]},"steps":[{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1}}]});
