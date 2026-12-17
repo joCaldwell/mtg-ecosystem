@@ -1,72 +1,115 @@
 //! What a target's printed description may test (CR 601.2c, 608.2b).
 use super::*;
 
-/// CR 107.3a, 601.2c, 608.2b, 701.23a: a comparison may use X and
-/// fixed offsets. A battlefield target may also read the source's stat
-/// (current or last known, CR 113.7a).
-pub(super) fn target_bound(value: &Amount, source: bool) -> bool {
+/// Whose stats a target comparison may read besides X and fixed offsets.
+#[derive(Clone, Copy, Default)]
+pub(super) struct BoundReads {
+    /// The source's stat, current or last known (CR 113.7a).
+    pub source: bool,
+    /// The triggering spell's mana value, its X included (CR 202.3e).
+    pub cast_spell: bool,
+}
+
+/// CR 107.3a, 601.2c, 608.2b, 701.23a: whether a comparison reads only X,
+/// fixed offsets and what `reads` allows.
+pub(super) fn target_bound(value: &Amount, reads: BoundReads) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         Amount::StatOf {
             object: Ref::Source,
             ..
-        } => source,
-        Amount::Sum { terms } => terms.iter().all(|term| target_bound(term, source)),
+        } => reads.source,
+        Amount::StatOf {
+            object:
+                Ref::EventObject {
+                    role: EventObjectRole::CastSpell,
+                },
+            stat: Stat::ManaValue,
+        } => reads.cast_spell,
+        Amount::Sum { terms } => terms.iter().all(|term| target_bound(term, reads)),
         Amount::Difference {
             minuend,
             subtrahend,
-        } => target_bound(minuend, source) && target_bound(subtrahend, source),
+        } => target_bound(minuend, reads) && target_bound(subtrahend, reads),
         _ => value.is_announced_x(),
     }
 }
 
-fn target_stat_bound(atom: &Atom) -> bool {
-    matches!(
-        atom,
-        Atom::Power { value, .. } | Atom::Toughness { value, .. } | Atom::ManaValue { value, .. }
-            if target_bound(value, true)
-    )
+/// What the ability that announces a target supplies to its description.
+#[derive(Clone, Copy, Default)]
+pub(in crate::kir) struct TargetSite<'a> {
+    pub event: Option<&'a TriggerCondition>,
+    /// The occurrence picks one target for each player of a set.
+    pub per_player: bool,
+    /// CR 607.2d: the source's "as this enters, choose a creature type"
+    /// answer is linked to the ability.
+    pub linked_type: bool,
+}
+
+impl TargetSite<'_> {
+    /// Whether `atom` compares a stat with a value this site can read.
+    fn compares(&self, atom: &Atom) -> bool {
+        // CR 202.3e, 707.10: each cast or copy records the spell's mana
+        // value; the other events that name a spell do not.
+        let cast_spell = self.event.is_some_and(|event| {
+            event
+                .pattern()
+                .alternatives()
+                .all(|e| matches!(e, EventPattern::Cast { .. } | EventPattern::Copy { .. }))
+        });
+        let reads = BoundReads {
+            source: true,
+            cast_spell,
+        };
+        matches!(
+            atom,
+            Atom::Power { value, .. }
+                | Atom::Toughness { value, .. }
+                | Atom::ManaValue { value, .. }
+                if target_bound(value, reads)
+        )
+    }
 }
 
 pub(in crate::kir) fn audit_target_predicate(
     filter: &Pred,
     graveyard: bool,
-    event: Option<&TriggerCondition>,
-    per_player: bool,
+    site: TargetSite<'_>,
 ) -> Result<(), KirError> {
     if filter.0.is_empty() {
         return unaudited("empty target predicate");
     }
-    if graveyard {
-        for atom in &filter.0 {
-            // CR 400.7e, 603.3d: only a death supplies the graveyard
-            // incarnation to exclude when announcing a target.
-            if let Atom::IsNot {
-                object:
-                    Ref::EventObject {
-                        role: EventObjectRole::ZoneChangeSuccessor,
-                    },
-            } = atom
-                && event.is_some_and(|e| e.pattern().supplies_object(EventObjectRole::Died))
-            {
-                continue;
-            }
-            if !matches!(atom, Atom::ManaValue { cmp: Cmp::AtMost, value } if value.is_announced_x())
-            {
-                Walk::library_card_filter(&Pred(vec![atom.clone()]))?;
-            }
-        }
-        return Ok(());
-    }
     filter.0.iter().try_for_each(|atom| match atom {
+        Atom::SourceChosenCreatureType {} if site.linked_type => Ok(()),
+        atom if site.compares(atom) => Ok(()),
+        // CR 400.7e, 603.3d: only a death supplies the graveyard
+        // incarnation to exclude when announcing a target.
+        Atom::IsNot {
+            object:
+                Ref::EventObject {
+                    role: EventObjectRole::ZoneChangeSuccessor,
+                },
+        } if graveyard
+            && site
+                .event
+                .is_some_and(|e| e.pattern().supplies_object(EventObjectRole::Died)) =>
+        {
+            Ok(())
+        }
+        _ if graveyard => Walk::library_card_atom(atom, false),
+        // CR 108.3, 903.3d: any player's commander or yours, and the owner.
+        Atom::CommanderOf {
+            player: PlayerExpr::EachPlayer,
+        } => Ok(()),
+        Atom::CommanderOf { player } | Atom::OwnedBy { player } if player.is_you() => Ok(()),
         // CR 601.2c: a per-player pick's slot names the player it is for;
         // the program's per-player count binds it.
         Atom::ControlledBy {
             player: PlayerExpr::Is {
                 who: Ref::PickPlayer,
             },
-        } if per_player => Ok(()),
-        _ => battlefield_target_atom(atom, true, event),
+        } if site.per_player => Ok(()),
+        _ => battlefield_target_atom(atom, true, site.event),
     })
 }
 
@@ -137,7 +180,7 @@ pub(super) fn battlefield_target_atom(
         {
             Ok(())
         }
-        atom if target_stat_bound(atom) => Ok(()),
+        atom if TargetSite::default().compares(atom) => Ok(()),
         // CR 601.2c: another object's stat (a target, a step's result or
         // an event's object) is not read when targets are chosen.
         Atom::Power { .. } | Atom::Toughness { .. } | Atom::ManaValue { .. } => {

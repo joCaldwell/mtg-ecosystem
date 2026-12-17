@@ -243,10 +243,9 @@ impl RulesTxn {
         player: PlayerId,
         source: &Characteristics,
         source_object: Option<ObjectId>,
-        event: Option<&triggers::EventBinding>,
-        exclude: Option<StackId>,
+        entry: Option<&StackInstance>,
     ) -> Result<bool, String> {
-        has_target_domain(self, program, player, source, source_object, event, exclude)
+        has_target_domain(self, program, player, source, source_object, entry)
     }
 
     /// CR 115.3, 601.2c: each required slot needs a compatible choice.
@@ -258,10 +257,10 @@ impl RulesTxn {
         player: PlayerId,
         source: &Characteristics,
         source_object: Option<ObjectId>,
-        event: Option<&triggers::EventBinding>,
+        entry: Option<&StackInstance>,
         selected: &mut Vec<ObjectId>,
     ) -> Result<bool, String> {
-        has_distinct_targets(self, specs, player, source, source_object, event, selected)
+        has_distinct_targets(self, specs, player, source, source_object, entry, selected)
     }
 
     #[inline]
@@ -415,20 +414,19 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
             &source,
             Some(top.source_id()?),
             top.selected_additional_costs.as_deref().unwrap_or_default(),
-            // CR 603.3d: a modal trigger's mode targets read its binding too.
-            top.kind.event_binding().ok(),
+            // CR 603.3d: a modal trigger's mode targets read its event too.
+            Some(top),
         );
     }
     let program = txn.program_for(top)?;
     let source = txn.targeting_characteristics(top)?;
-    // CR 603.3d: a trigger's targets read its frozen event binding.
+    // CR 603.3d: a trigger's targets read its frozen event.
     txn.has_target_domain(
         program,
         top.controller,
         &source,
         Some(top.source_id()?),
-        top.kind.event_binding().ok(),
-        Some(top.id),
+        Some(top),
     )
 }
 fn has_target_domain(
@@ -437,8 +435,7 @@ fn has_target_domain(
     player: PlayerId,
     source: &Characteristics,
     source_object: Option<ObjectId>,
-    event: Option<&triggers::EventBinding>,
-    exclude: Option<StackId>,
+    entry: Option<&StackInstance>,
 ) -> Result<bool, String> {
     // CR 601.2c, 107.3: the fewest objects any announcement needs; the
     // caster may announce X as zero.
@@ -457,7 +454,7 @@ fn has_target_domain(
                 source_object,
                 spec,
                 XBound::Unannounced,
-                removal::TargetBinding::event(event),
+                removal::TargetBinding::entry(entry),
             )? {
                 return Ok(true);
             }
@@ -480,7 +477,7 @@ fn has_target_domain(
                 source_object,
                 spec,
                 XBound::Unannounced,
-                removal::TargetBinding::event(event),
+                removal::TargetBinding::entry(entry),
             )?);
         }
         return Ok(eligible >= minimum);
@@ -495,7 +492,7 @@ fn has_target_domain(
             player,
             source,
             source_object,
-            event,
+            entry,
             &mut vec![],
         );
     }
@@ -511,7 +508,7 @@ fn has_target_domain(
             }
             Some(TargetRoute::Player) => !txn.eligible_players(&spec.domain, player)?.is_empty(),
             Some(TargetRoute::Stack | TargetRoute::StackOrBattlefield) => {
-                !txn.eligible_stack_targets_for(spec, player, exclude)
+                !txn.eligible_stack_targets_for(spec, player, entry.map(|e| e.id))
                     .is_empty()
                     || (spec.domain == TargetDomain::StackOrBattlefield && legal_object(spec)?)
             }
@@ -529,7 +526,7 @@ fn has_distinct_targets(
     player: PlayerId,
     source: &Characteristics,
     source_object: Option<ObjectId>,
-    event: Option<&triggers::EventBinding>,
+    entry: Option<&StackInstance>,
     selected: &mut Vec<ObjectId>,
 ) -> Result<bool, String> {
     let Some(spec) = specs.get(selected.len()) else {
@@ -548,14 +545,14 @@ fn has_distinct_targets(
                 source_object,
                 spec,
                 XBound::Unannounced,
-                removal::TargetBinding::event(event),
+                removal::TargetBinding::entry(entry),
             )?
         {
             continue;
         }
         selected.push(object.id);
         let possible =
-            txn.has_distinct_targets(specs, player, source, source_object, event, selected)?;
+            txn.has_distinct_targets(specs, player, source, source_object, entry, selected)?;
         selected.pop();
         if possible {
             return Ok(true);
@@ -700,7 +697,6 @@ fn validate_activation(
             player,
             source.as_ref(),
             Some(object),
-            None,
             None,
         )?,
     } {

@@ -32,9 +32,9 @@ pub(crate) use mana::{
 };
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
 pub use reads::{CostRead, EventReads, cost_reads, event_reads, reads_event_subject};
-pub(super) use target::audit_target_predicate;
 pub use target::target_filter_keyword;
-use target::{battlefield_target_atom, target_bound};
+use target::{BoundReads, battlefield_target_atom, target_bound};
+pub(super) use target::{TargetSite, audit_target_predicate};
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
 use union::union_shape;
@@ -78,7 +78,8 @@ pub struct Env<'a> {
     /// [`crate::ActivationWindow::only_in_combat`]).
     pub in_combat: bool,
     /// CR 607.2d: the source's "as this enters, choose a creature type"
-    /// answer is linked to this program, so a hidden-card filter may read it.
+    /// answer is linked to this program, so a hidden-card or target filter
+    /// may read it.
     pub linked_type: bool,
     /// CR 303.4: the source face is an Aura, so its host-departure trigger
     /// may read [`Ref::SourceSuccessor`].
