@@ -663,12 +663,13 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
   });
   // Back from the table, or asked for again as it closes, focus returns to
-  // the stage's first card.
+  // the stage's first card, or to the Gallery.
   const stageRef = useRef<HTMLDivElement>(null);
   const stageOpen = stage?.open;
   const wasOpen = useRef(stageOpen);
   useEffect(() => {
-    if (stageOpen && wasOpen.current === false) stageRef.current?.querySelector<HTMLElement>('[data-face]')?.focus({ preventScroll: true });
+    if (stageOpen && wasOpen.current === false)
+      (stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
     wasOpen.current = stageOpen;
   }, [stageOpen]);
 

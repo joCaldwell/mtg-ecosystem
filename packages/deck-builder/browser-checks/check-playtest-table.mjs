@@ -155,6 +155,14 @@ try {
     await prompt.getByRole("button", { name: "3", exact: true }).click();
     await look(3).waitFor();
     await page.keyboard.press("b");
+    await button("Game").click();
+    await page.getByRole("menuitem", { name: /^Draw several/ }).click();
+    await prompt.getByRole("spinbutton").fill("2");
+    await page.keyboard.press("Escape");
+    await prompt.waitFor({ state: "detached" });
+    await button("Show cards").click();
+    await look(3).waitFor();
+    assert.deepEqual(await looked(3), staged, "a count opened over the look is usable and keeps its placement");
     const doneWrite = savedAction(page);
     await button("Done").click();
     await doneWrite;
