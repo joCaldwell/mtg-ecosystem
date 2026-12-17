@@ -731,7 +731,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.x != null ? `X = ${entry.x}` : null,
     paidLine('Convoked by', entry.paid_costs?.convoked_by),
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
-    bound?.length ? `Bound: ${bound.join(', ')}${amount != null ? ` · Amount: ${amount}` : ''}`
+    // Only a paid object binds here, a copy's being the original's (CR 707.10);
+    // the entry does not say how it was paid (discarded, exiled, tapped).
+    bound?.length ? `${entry.copy ? 'Original paid' : 'Paid'} with ${bound.join(', ')}${amount != null ? ` · Amount: ${amount}` : ''}`
       : amount != null ? `Amount: ${amount}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
