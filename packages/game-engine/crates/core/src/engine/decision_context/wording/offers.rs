@@ -996,7 +996,6 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
     Some(("Pay this cost?", words))
 }
 
-/// The specific wording of an optional node, or `None` when it has none.
 /// Name the first unconditional action of the alternative, before replacements.
 fn decline_action(node: &Node) -> Option<String> {
     let step = first_step(node);
@@ -1011,7 +1010,8 @@ fn decline_action(node: &Node) -> Option<String> {
     action_words(step).map(|(_, action, _)| action.to_owned())
 }
 
-fn optional_node(txn: &RulesTxn, task: &kir::Task, node: &Node) -> Option<Offer> {
+/// The specific wording of an optional node, or `None` when it has none.
+fn optional_node(task: &kir::Task, node: &Node) -> Option<Offer> {
     Some(match node {
         Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => {
             let decline = match node {
@@ -1056,8 +1056,7 @@ fn optional_node(txn: &RulesTxn, task: &kir::Task, node: &Node) -> Option<Offer>
             ..
         } => {
             let (prompt, yes, no) = action_words(first_step(node))?;
-            let alternative = task.on_decline(txn).and_then(decline_action);
-            offer(prompt, yes, alternative.as_deref().unwrap_or(no))
+            offer(prompt, yes, no)
         }
         _ => return None,
     })
@@ -1132,7 +1131,10 @@ pub(super) fn optional(
                     }
                     play_offer(txn, task, d, ctx, *any_number)
                 } else {
-                    optional_node(txn, task, node).unwrap_or_else(|| use_source(txn, d.player, ctx))
+                    let (prompt, yes, no) =
+                        optional_node(task, node).unwrap_or_else(|| use_source(txn, d.player, ctx));
+                    let alternative = task.on_decline(txn).and_then(decline_action);
+                    (prompt, yes, alternative.unwrap_or(no))
                 }
             }
             _ => match request(frame) {

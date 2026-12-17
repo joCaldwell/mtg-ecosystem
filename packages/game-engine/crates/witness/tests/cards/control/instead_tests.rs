@@ -60,11 +60,11 @@ fn printed_instead_alternatives_pick_exact_branch() {
         if let Some(yes) = accept {
             exec(
                 &mut g,
-                &format!(
-                    "to_choice; chk reason=0:OptionalEffect; restore; recover; {}",
-                    if yes { "flag y" } else { "flag n" }
-                ),
+                "to_choice; chk reason=0:OptionalEffect; restore; recover",
             );
+            let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+            assert_eq!(labels[1].text, "Put on top of the library");
+            exec(&mut g, if yes { "flag y" } else { "flag n" });
         }
         exec(&mut g, "settle; restore; recover; chk lib 1=7");
         assert_eq!(
