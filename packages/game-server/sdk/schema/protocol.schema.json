@@ -44773,6 +44773,13 @@
           "source": {
             "$ref": "#/definitions/VisibleTarget"
           },
+          "source_name": {
+            "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "text": {
             "description": "CR 113.7a: the line the ability was activated from, as it was then.",
             "type": [
@@ -47344,6 +47351,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "source_name": {
+            "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "text": {
@@ -67155,6 +67169,13 @@
           "source": {
             "$ref": "#/definitions/VisibleTarget"
           },
+          "source_name": {
+            "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "text": {
             "description": "CR 113.7a: the line the ability was activated from, as it was then.",
             "type": [
@@ -70412,6 +70433,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "source_name": {
+            "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "text": {
