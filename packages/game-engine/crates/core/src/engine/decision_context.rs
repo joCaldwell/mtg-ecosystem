@@ -474,34 +474,20 @@ fn permitted_decision_context(
         .map(|c| txn.candidate_label(viewer, c))
         .collect();
     wording::describe(txn, decision, &mut context)?;
-    context.progress =
-        cost_step_progress(txn, &decision.reason).or_else(|| match &txn.state.rules.frame {
-            Frame::Kernel { task } => task.repeat_progress(txn),
-            _ => None,
-        });
+    context.progress = cost_step_progress(txn).or_else(|| match &txn.state.rules.frame {
+        Frame::Kernel { task } => task.repeat_progress(txn),
+        _ => None,
+    });
     Ok(Some(context))
 }
 
 /// CR 601.2h: counts for the pending step of a fixed multi-object cost.
 /// Any failure reads as no progress; a context never fails on it.
-fn cost_step_progress<S: Space>(txn: &RulesTxn, reason: &Reason<S>) -> Option<DecisionProgress> {
-    let (chosen, total) = match (&txn.state.rules.frame, reason) {
-        (Frame::SacrificeCost { cast }, Reason::SacrificeCost) => {
-            let (_, count, _) = txn.invocation_sacrifice(txn.top().ok()?)?;
-            (cast.sacrifices.len(), count)
-        }
-        (Frame::ChosenObjectCost { selected, .. }, Reason::ChosenObjectCost { .. }) => {
-            let entry = txn.top().ok()?;
-            let cost = match txn.invocation_counter_term(entry).ok()? {
-                None => txn.invocation_chosen_cost(entry).ok()??,
-                Some(_) => return None,
-            };
-            cost.minimum_power.is_none().then_some(())?;
-            (selected.len(), cost.locked_count().ok()?)
-        }
-        (Frame::ManaAbility { activation }, _) => activation.tap_progress()?,
-        _ => return None,
+fn cost_step_progress(txn: &RulesTxn) -> Option<DecisionProgress> {
+    let Frame::ManaAbility { activation } = &txn.state.rules.frame else {
+        return None;
     };
+    let (chosen, total) = activation.tap_progress()?;
     (total > 1).then_some(DecisionProgress {
         chosen: u32::try_from(chosen).ok()?,
         total,

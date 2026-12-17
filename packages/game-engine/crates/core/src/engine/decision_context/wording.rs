@@ -1014,7 +1014,7 @@ pub(super) fn describe(
             };
             let (prompt, action, none) = offers::chosen(txn, action);
             commit = Some(action);
-            empty = Some(none);
+            empty = none;
             ("Cost", prompt)
         }
         ManaCostChoices => {

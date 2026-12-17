@@ -141,20 +141,6 @@ impl RulesTxn {
         eligible_cost_objects(self, player, source, cost, reserve_source_tap, receipt)
     }
 
-    /// CR 601.2h, 702.122a: each next pick must admit a completion. Using all
-    /// remaining positive contributors as the upper bound lets players pick
-    /// in any order without exposing private identities of face-down objects.
-    #[inline]
-    pub(super) fn total_power_choices(
-        &self,
-        eligible: &[ObjectId],
-        prefix: &[ObjectId],
-        minimum: u32,
-        label: Option<ActivationKeyword>,
-    ) -> Result<(Vec<ObjectId>, bool), String> {
-        total_power_choices(self, eligible, prefix, minimum, label)
-    }
-
     #[inline]
     pub(super) fn can_choose_cost(
         &self,
@@ -183,18 +169,18 @@ impl RulesTxn {
     #[inline]
     pub(super) fn chosen_cost_request(
         &self,
-        selected: &[ObjectId],
+        counter_source: Option<ObjectId>,
     ) -> Result<Option<Decision<Rules>>, String> {
-        chosen_cost_request(self, selected)
+        chosen_cost_request(self, counter_source)
     }
 
     #[inline]
     pub(super) fn chosen_cost_step(
         &mut self,
         cast: Casting,
-        selected: Vec<ObjectId>,
+        counter_source: Option<ObjectId>,
     ) -> Result<(), String> {
-        chosen_cost_step(self, cast, selected)
+        chosen_cost_step(self, cast, counter_source)
     }
 
     #[inline]
@@ -276,9 +262,9 @@ impl RulesTxn {
         &self,
         entry: &StackInstance,
         cast: &Casting,
-        prefix: &[ObjectId],
+        counter_source: Option<ObjectId>,
     ) -> Result<(), String> {
-        validate_chosen_cost_frame(self, entry, cast, prefix)
+        validate_chosen_cost_frame(self, entry, cast, counter_source)
     }
 
     #[inline]
@@ -397,7 +383,7 @@ fn invocation_counter_term(
 fn chosen_cost_frame(cast: Casting) -> Frame {
     Frame::ChosenObjectCost {
         cast,
-        selected: vec![],
+        counter_source: None,
     }
 }
 fn invocation_chosen_cost(
@@ -663,49 +649,33 @@ fn cost_candidate(
 fn activation_label(txn: &RulesTxn) -> Result<Option<ActivationKeyword>, String> {
     Ok(txn.entry_activated(txn.top()?)?.keyword)
 }
+/// CR 601.2h, 702.122a: a member is possible if it can reach the
+/// threshold with all other positive contributions.
 fn total_power_choices(
     txn: &RulesTxn,
     eligible: &[ObjectId],
-    prefix: &[ObjectId],
     minimum: u32,
     label: Option<ActivationKeyword>,
-) -> Result<(Vec<ObjectId>, bool), String> {
-    let selected: BTreeSet<_> = prefix.iter().copied().collect();
-    if selected.len() != prefix.len()
-        || selected
-            .iter()
-            .any(|id| eligible.binary_search(id).is_err())
-    {
-        return Ok((vec![], false));
-    }
+) -> Result<Vec<(ObjectId, Quantity)>, String> {
     let required = Quantity::from(i64::from(minimum));
-    let mut selected_power = Quantity::zero();
-    let mut possible_power = Quantity::zero();
-    let mut remaining = vec![];
+    let mut possible = Quantity::zero();
+    let mut choices = vec![];
     for &object in eligible {
         let power = contribution::power(txn, object, label)?;
-        if selected.contains(&object) {
-            selected_power.add(&power);
-        } else {
-            if power > Quantity::zero() {
-                possible_power.add(&power);
-            }
-            remaining.push((object, power));
+        if !power.is_negative() {
+            possible.add(&power);
         }
+        choices.push((object, power));
     }
-    let complete = selected_power >= required;
-    possible_power.add(&selected_power);
-    let choices = remaining
-        .into_iter()
-        .filter_map(|(object, power)| {
-            let mut maximum = possible_power.clone();
-            if power.is_negative() {
-                maximum.add(&power);
-            }
-            (maximum >= required).then_some(object)
-        })
-        .collect();
-    Ok((choices, complete))
+    choices.retain(|(_, power)| {
+        if !power.is_negative() {
+            return possible >= required;
+        }
+        let mut total = possible.clone();
+        total.add(power);
+        total >= required
+    });
+    Ok(choices)
 }
 fn can_choose_cost(
     txn: &RulesTxn,
@@ -718,8 +688,7 @@ fn can_choose_cost(
 ) -> Result<bool, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source(), true)?;
     if let Some(minimum) = cost.minimum_power {
-        let (choices, complete) = txn.total_power_choices(&eligible, &[], minimum, label)?;
-        return Ok(complete || !choices.is_empty());
+        return Ok(!total_power_choices(txn, &eligible, minimum, label)?.is_empty());
     }
     // CR 107.3a, 601.2b: offered before X is announced, an X term counts
     // at its least legal value 0.
@@ -752,26 +721,25 @@ fn next_chosen_objects(
 ) -> Result<Vec<ObjectId>, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
     let count = cost.locked_count()? as usize;
-    if count > eligible.len() || prefix.len() >= count || !valid_selection_prefix(prefix, &eligible)
-    {
+    if count > eligible.len() || prefix.len() >= count || !valid_selection(prefix, &eligible) {
         return Ok(vec![]);
     }
     Ok(remaining_choices(eligible, prefix))
 }
 /// CR 601.2h, 122.1: after selecting the permanent, only distinct kinds
-/// require another decision. Rebuild this same offer for a saved prefix.
+/// require another decision. Rebuild this same offer for a saved counter source.
 fn counter_cost_request(
     txn: &RulesTxn,
     player: PlayerId,
     term: &CostTerm,
-    selected: &[ObjectId],
+    counter_source: Option<ObjectId>,
 ) -> Result<Option<Decision<Rules>>, String> {
-    if let [object] = selected
+    if let Some(object) = counter_source
         && matches!(term, CostTerm::RemoveChosenCounters { counter: None, .. })
-        && counter_term_recipient(txn, player, *object, term, None)
+        && counter_term_recipient(txn, player, object, term, None)
     {
         let candidates: Vec<_> = txn
-            .current(*object)?
+            .current(object)?
             .counter_kinds()
             .map(|counter| Candidate::CounterKind { counter })
             .collect();
@@ -787,7 +755,7 @@ fn counter_cost_request(
             )
         }));
     }
-    if !selected.is_empty() {
+    if counter_source.is_some() {
         return Ok(None);
     }
     let eligible = counter_term_choices(txn, player, term);
@@ -813,166 +781,112 @@ fn counter_cost_request(
 
 fn chosen_cost_request(
     txn: &RulesTxn,
-    selected: &[ObjectId],
+    counter_source: Option<ObjectId>,
 ) -> Result<Option<Decision<Rules>>, String> {
     let entry = txn.top()?;
+    let player = entry.controller;
     if let Some(term) = txn.invocation_counter_term(entry)? {
-        return counter_cost_request(txn, entry.controller, &term, selected);
+        return counter_cost_request(txn, player, &term, counter_source);
     }
     let cost = txn
         .invocation_chosen_cost(entry)?
         .ok_or("missing chosen-object cost")?;
-    if let Some(minimum) = cost.minimum_power {
-        let eligible = txn.eligible_cost_objects(
-            entry.controller,
-            entry.source_id()?,
-            &cost,
-            txn.chosen_tap_reservation(entry),
-            true,
-        )?;
-        let (choices, complete) =
-            txn.total_power_choices(&eligible, selected, minimum, activation_label(txn)?)?;
-        return Ok((complete || !choices.is_empty()).then(|| {
-            txn.pick(
-                entry.controller,
-                Reason::ChosenObjectCost {
-                    action: CostChoiceAction::Tap,
-                },
-                choices
-                    .into_iter()
-                    .map(|object| Candidate::Object { object })
-                    .collect(),
-                u32::from(!complete),
-                1,
-            )
-        }));
-    }
-    let eligible = txn.next_chosen_objects(
-        entry.controller,
+    let eligible = txn.eligible_cost_objects(
+        player,
         entry.source_id()?,
         &cost,
         txn.chosen_tap_reservation(entry),
-        selected,
+        true,
     )?;
-    Ok((!eligible.is_empty()).then(|| {
-        txn.pick_objects(
-            entry.controller,
-            Reason::ChosenObjectCost {
-                action: cost.action.into(),
+    let reason = Reason::ChosenObjectCost {
+        action: cost.action.into(),
+    };
+    if let Some(minimum) = cost.minimum_power {
+        let choices = total_power_choices(txn, &eligible, minimum, activation_label(txn)?)?;
+        if choices.is_empty() {
+            return Ok(None);
+        }
+        let max = u32::try_from(choices.len()).map_err(|_| "too many choices")?;
+        let (candidates, weights) = choices
+            .into_iter()
+            .map(|(object, weight)| (Candidate::Object { object }, weight))
+            .unzip();
+        return Ok(Some(txn.decision(
+            player,
+            reason,
+            candidates,
+            Shape::Pick {
+                slots: vec![Slot {
+                    role: SlotRole::Choice,
+                    subject: None,
+                    allowed: (0..max).collect(),
+                    min: 1,
+                    max,
+                    repeat: false,
+                }],
+                rules: vec![JointRule::WeightAtLeast {
+                    weights,
+                    min: Quantity::from(i64::from(minimum)),
+                }],
             },
-            eligible,
-            1,
-        )
-    }))
+        )));
+    }
+    let count = cost.locked_count()? as usize;
+    Ok((eligible.len() >= count).then(|| txn.pick_objects(player, reason, eligible, count)))
 }
+
 fn chosen_cost_step(
     txn: &mut RulesTxn,
     cast: Casting,
-    mut selected: Vec<ObjectId>,
+    counter_source: Option<ObjectId>,
 ) -> Result<(), String> {
-    let entry = txn.top()?;
-    if let Some(term) = txn.invocation_counter_term(entry)? {
-        let Some(offer) = counter_cost_request(txn, entry.controller, &term, &selected)? else {
-            return reverse_unpayable_choice(txn, cast, "counter cost no longer payable");
-        };
-        let pending = txn
-            .rules_mut()
-            .pending
-            .take()
-            .ok_or("missing counter cost selection")?;
-        let pick = pending.one()?;
-        if !offer.candidates.contains(pick) {
-            return Err("ineligible counter cost selection".into());
-        }
-        let counter = match pick {
-            Candidate::Object { object } => {
-                selected.push(*object);
-                if matches!(term, CostTerm::RemoveChosenCounters { counter: None, .. }) {
-                    let kinds: Vec<_> = txn.current(*object)?.counter_kinds().collect();
-                    match kinds.as_slice() {
-                        [] => return Err("missing counter kind".into()),
-                        [only] => Some(only.clone()),
-                        _ => {
-                            txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
-                            return Ok(());
-                        }
+    // With no possible offer the engine advances without an answer.
+    let Some(pending) = txn.rules_mut().pending.take() else {
+        return reverse_unpayable_choice(txn, cast, "chosen-object cost no longer payable");
+    };
+    if let Some(term) = txn.invocation_counter_term(txn.top()?)? {
+        let (object, counter) = match (pending.one()?, term) {
+            (
+                Candidate::Object { object },
+                CostTerm::RemoveChosenCounters { counter: None, .. },
+            ) => {
+                let kinds: Vec<_> = txn.current(*object)?.counter_kinds().collect();
+                match kinds.as_slice() {
+                    [] => {
+                        return reverse_unpayable_choice(
+                            txn,
+                            cast,
+                            "counter cost no longer payable",
+                        );
                     }
-                } else {
-                    None
+                    [only] => (*object, Some(only.clone())),
+                    _ => {
+                        txn.rules_mut().frame = Frame::ChosenObjectCost {
+                            cast,
+                            counter_source: Some(*object),
+                        };
+                        return Ok(());
+                    }
                 }
             }
-            Candidate::CounterKind { counter } => Some(counter.clone()),
+            (Candidate::Object { object }, _) => (*object, None),
+            (Candidate::CounterKind { counter }, _) => (
+                counter_source.ok_or("missing counter source")?,
+                Some(counter.clone()),
+            ),
             _ => return Err("unexpected counter cost selection".into()),
         };
-        return txn.payment_step_with_objects(cast, &PaymentBinding { selected, counter });
+        return txn.payment_step_with_objects(
+            cast,
+            &PaymentBinding {
+                selected: vec![object],
+                counter,
+            },
+        );
     }
-    let cost = txn
-        .invocation_chosen_cost(entry)?
-        .ok_or("missing chosen-object cost")?;
-    if let Some(minimum) = cost.minimum_power {
-        let eligible = txn.eligible_cost_objects(
-            entry.controller,
-            entry.source_id()?,
-            &cost,
-            txn.chosen_tap_reservation(entry),
-            true,
-        )?;
-        let (choices, complete) =
-            txn.total_power_choices(&eligible, &selected, minimum, activation_label(txn)?)?;
-        if choices.is_empty() && !complete {
-            let undo = cast.undo_mana;
-            let resumes = cast.resume.is_some();
-            let reason = match activation_label(txn)? {
-                Some(ActivationKeyword::Crew) => "crew cost no longer payable",
-                _ => "total power cost no longer payable",
-            };
-            txn.reverse_cast(cast, reason, undo)?;
-            if resumes {
-                return Ok(());
-            }
-            return Ok(txn.stabilize()?);
-        }
-        let picked = txn
-            .rules_mut()
-            .pending
-            .take()
-            .ok_or("missing total power selection")?
-            .objects()?;
-        if let [object] = picked.as_slice()
-            && choices.binary_search(object).is_ok()
-        {
-            selected.push(*object);
-            txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
-            return Ok(());
-        }
-        if picked.is_empty() && complete {
-            return txn.payment_step_with_objects(cast, &PaymentBinding::objects(selected));
-        }
-        txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
-        return Ok(());
-    }
-    let eligible = txn.next_chosen_objects(
-        entry.controller,
-        entry.source_id()?,
-        &cost,
-        txn.chosen_tap_reservation(entry),
-        &selected,
-    )?;
-    if eligible.is_empty() {
-        return reverse_unpayable_choice(txn, cast, "chosen-object cost no longer payable");
-    }
-    let object = txn
-        .rules_mut()
-        .pending
-        .take()
-        .ok_or("missing cost selection")?
-        .object()?;
-    if extend_chosen_objects(&cost, &eligible, &mut selected, object)? {
-        txn.payment_step_with_objects(cast, &PaymentBinding::objects(selected))
-    } else {
-        txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
-        Ok(())
-    }
+    let mut selected = pending.objects()?;
+    selected.sort_unstable();
+    txn.payment_step_with_objects(cast, &PaymentBinding::objects(selected))
 }
 
 fn reverse_unpayable_choice(txn: &mut RulesTxn, cast: Casting, reason: &str) -> Result<(), String> {
@@ -1006,13 +920,18 @@ fn chosen_cost_payable(
     selected: &[ObjectId],
 ) -> Result<bool, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
-    Ok(if let Some(minimum) = cost.minimum_power {
-        txn.total_power_choices(&eligible, selected, minimum, activation_label(txn)?)?
-            .1
-    } else {
-        u32::try_from(selected.len()) == Ok(cost.locked_count()?)
-            && valid_selection_prefix(selected, &eligible)
-    })
+    if !valid_selection(selected, &eligible) {
+        return Ok(false);
+    }
+    if let Some(minimum) = cost.minimum_power {
+        let label = activation_label(txn)?;
+        let mut total = Quantity::zero();
+        for &object in selected {
+            total.add(&contribution::power(txn, object, label)?);
+        }
+        return Ok(total >= Quantity::from(i64::from(minimum)));
+    }
+    Ok(u32::try_from(selected.len()) == Ok(cost.locked_count()?))
 }
 fn chosen_cost_attacks(txn: &RulesTxn, selected: &[ObjectId]) -> Vec<(ObjectId, PaidAttack)> {
     txn.state
@@ -1276,10 +1195,14 @@ fn mark_chosen_cost_untapped(txn: &mut RulesTxn, object: ObjectId) {
     }
 }
 fn revalidate_chosen_cost_departure(txn: &mut RulesTxn) -> Result<(), String> {
-    let Frame::ChosenObjectCost { cast, selected } = &txn.state.rules.frame else {
+    let Frame::ChosenObjectCost {
+        cast,
+        counter_source,
+    } = &txn.state.rules.frame
+    else {
         return Ok(());
     };
-    if !selected.is_empty() && txn.chosen_cost_request(selected)?.is_none() {
+    if counter_source.is_some() && txn.chosen_cost_request(*counter_source)?.is_none() {
         let cast = cast.clone();
         txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
         txn.rules_mut().pending = None;
@@ -1290,10 +1213,10 @@ fn validate_chosen_cost_frame(
     txn: &RulesTxn,
     entry: &StackInstance,
     cast: &Casting,
-    prefix: &[ObjectId],
+    counter_source: Option<ObjectId>,
 ) -> Result<(), String> {
-    if txn.invocation_counter_term(entry)?.is_none() && txn.invocation_chosen_cost(entry)?.is_none()
-    {
+    let term = txn.invocation_counter_term(entry)?;
+    if term.is_none() && txn.invocation_chosen_cost(entry)?.is_none() {
         return Err("snapshot lacks chosen-object cost".into());
     }
     let spending = cast
@@ -1306,7 +1229,11 @@ fn validate_chosen_cost_frame(
         spending,
         &cast.spending_restricted,
     )?;
-    if (!prefix.is_empty() && txn.chosen_cost_request(prefix)?.is_none())
+    if (counter_source.is_some()
+        && (!matches!(
+            term,
+            Some(CostTerm::RemoveChosenCounters { counter: None, .. })
+        ) || txn.chosen_cost_request(counter_source)?.is_none()))
         || (txn
             .stack_cost_terms(entry)
             .is_some_and(|terms| terms.mana().is_none())
@@ -1599,9 +1526,9 @@ pub(super) fn insert_chosen(selected: &mut Vec<ObjectId>, object: ObjectId) -> R
     selected.insert(at, object);
     Ok(())
 }
-pub(super) fn valid_selection_prefix(prefix: &[ObjectId], eligible: &[ObjectId]) -> bool {
-    prefix.windows(2).all(|w| w[0] < w[1])
-        && prefix.iter().all(|id| eligible.binary_search(id).is_ok())
+pub(super) fn valid_selection(selected: &[ObjectId], eligible: &[ObjectId]) -> bool {
+    selected.windows(2).all(|w| w[0] < w[1])
+        && selected.iter().all(|id| eligible.binary_search(id).is_ok())
 }
 
 /// CR 601.2h, 608.2h, 701.20a: disclose a single paid object. A moved or

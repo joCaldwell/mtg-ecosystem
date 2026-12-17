@@ -99,6 +99,22 @@ test('a card glows unless every action it offers activates a mana ability; its h
   assert.deepEqual(cardOffers(target, tablePick(target, labels, null)!.options), { quiet: false, offers: [] });
 });
 
+test('a tap draft can go over the required power and unmark a contributor', () => {
+  const request: Decision = {
+    token: 'tap', player: 0, reason: { reason: 'chosen_object_cost', action: 'tap' },
+    candidates: labels.map(({handle}) => ({ candidate: 'object', object: handle })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 3, repeat: false }],
+      rules: [{ rule: 'weight_at_least', weights: ['9007199254740993', '-9007199254740986', '5'], min: '10' }] },
+  };
+  const pick = tablePick(request, labels, null)!;
+  const first = click(request, pick, emptyTableDraft(request), 'h-a')!;
+  const short = click(request, pick, first, 'h-b')!;
+  const over = click(request, pick, short, 'b-c')!;
+  assert.deepEqual([short, over].map(d => [tableProgress(request, d), tableDraftComplete(request, d)]),
+    [['Power 7 of 10', false], ['Power 12 of 10', true]]);
+  assert.deepEqual(click(request, pick, over, 'b-c'), short);
+});
+
 test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt names the next filled slot', () => {
   type Slot = Extract<Decision['shape'], { shape: 'pick' }>['slots'][number];
   const slot = (spec: number, min = 1): Slot => ({ role: { role: 'target', spec }, subject: null, allowed: [0, 1, 2], min, max: 1, repeat: false });

@@ -273,6 +273,16 @@ fn public_candidate_order(
                 rules: rules
                     .into_iter()
                     .map(|rule| match rule {
+                        JointRule::WeightAtLeast { weights, min } => {
+                            let mut ordered = weights.clone();
+                            for (old, weight) in weights.into_iter().enumerate() {
+                                ordered[map[old] as usize] = weight;
+                            }
+                            JointRule::WeightAtLeast {
+                                weights: ordered,
+                                min,
+                            }
+                        }
                         JointRule::PickedAtLeast { candidates, count } => {
                             let mut candidates: Vec<u32> = candidates.iter().map(m).collect();
                             candidates.sort_unstable();

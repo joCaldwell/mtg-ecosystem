@@ -35127,6 +35127,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 601.2h: across all slots, the sum of the picked weights must\nreach min. One signed weight per candidate in table order.",
+            "properties": {
+              "min": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "rule": {
+                "const": "weight_at_least",
+                "type": "string"
+              },
+              "weights": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rule",
+              "weights",
+              "min"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "max": {
                 "format": "uint32",
@@ -57518,6 +57543,31 @@
               "rule",
               "candidates",
               "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2h: across all slots, the sum of the picked weights must\nreach min. One signed weight per candidate in table order.",
+            "properties": {
+              "min": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "rule": {
+                "const": "weight_at_least",
+                "type": "string"
+              },
+              "weights": {
+                "items": {
+                  "$ref": "#/definitions/ExactQuantity"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rule",
+              "weights",
+              "min"
             ],
             "type": "object"
           },

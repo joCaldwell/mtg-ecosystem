@@ -118,8 +118,8 @@ $.state.external_inputs[].boundary: number
 $.state.external_inputs[].player: number
 $.state.frame {activation,stage}
 $.state.frame {batch,stage}
+$.state.frame {cast,counter_source,stage}
 $.state.frame {cast,order,stage}
-$.state.frame {cast,selected,stage}
 $.state.frame {cast,stage}
 $.state.frame {changed,cleanup,resume,stage}
 $.state.frame {choice,frame,stage}
@@ -838,6 +838,7 @@ $.state.frame.choice.progress.selected[].entity.player: number
 $.state.frame.choice.progress.selected[].handles[]: null
 $.state.frame.choice.progress.selected[].target: string
 $.state.frame.cleanup: bool
+$.state.frame.counter_source: null
 $.state.frame.entry {cause,controller,force_tapped,object,resume}
 $.state.frame.entry {cause,controller,object,resume}
 $.state.frame.entry.cause {cause,decision_id,player,source}
@@ -1459,7 +1460,6 @@ $.state.frame.remaining.children[][].source.incarnation: number
 $.state.frame.remaining.children[][]: string
 $.state.frame.remaining.originals: string
 $.state.frame.resume: number
-$.state.frame.selected: []
 $.state.frame.stage: string
 $.state.frame.task {bindings,iterations,path,resume,stage}
 $.state.frame.task.bindings {}

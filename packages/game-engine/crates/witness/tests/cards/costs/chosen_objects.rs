@@ -60,7 +60,7 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
         exec(&mut g, "recover; settle; recover; chk pt 0=4/4");
     }
 
-    // Zombie Infestation: discard 2 sequentially, prefix private, rejects forged progress & stack chosen_payment swap.
+    // Zombie Infestation: discard two together, rejects forged progress & stack chosen_payment swap.
     {
         let mut g = setup(
             &[INFESTATION],
@@ -69,13 +69,13 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
         let source = serde_json::to_value(g.obj(0)).unwrap();
         exec(
             &mut g,
-            "act 0; req; chk reason=0:ChosenObjectCost; chk offer_objs=1,2,3; pickc 2; req; chk reason=0:ChosenObjectCost; chk offer_objs=1,3; chk hand 0=3; chk private 0=0",
+            "act 0; req; chk reason=0:ChosenObjectCost; chk offer_objs=1,2,3; chk hand 0=3; chk private 0=0",
         );
-        let tamper = |s: &mut serde_json::Value| s["frame"]["selected"] = vec![source].into();
+        let tamper = |s: &mut serde_json::Value| s["frame"]["counter_source"] = source;
         reject_forged(&g, tamper, "chosen-object cost progress");
         exec(
             &mut g,
-            "recover; pickc 3; req; chk reason=0:Priority; chk hand 0=1; chk zone 2=G0; chk zone 3=G0",
+            "recover; pickc 3,2; req; chk reason=0:Priority; chk hand 0=1; chk zone 2=G0; chk zone 3=G0",
         );
         let swap = |s: &mut serde_json::Value| {
             s["stack"][0]["chosen_payment"]
@@ -97,13 +97,13 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     );
     exec(
         &mut g,
-        "act 0; req; chk reason=Targets; t 4; req; chk reason=0:ChosenObjectCost; chk offer_objs=0,1,2,3; pickc 1; req; chk offer_objs=0,2,3; chk tap 1=n; pickc 2; req; chk reason=0:Priority; chk tap 1=y; chk tap 2=y",
+        "act 0; req; chk reason=Targets; t 4; req; chk reason=0:ChosenObjectCost; chk offer_objs=0,1,2,3; chk prompt 0=Tap 2 artifacts; restore; pickc 2,1; req; chk reason=0:Priority; chk tap 1=y; chk tap 2=y",
     );
     let untap = |s: &mut serde_json::Value| s["objects"]["1"]["tapped"] = false.into();
     reject_forged(&g, untap, "chosen-object cost outcome");
     exec(
         &mut g,
-        "act 0; t 1; req; chk offer_objs=0,3; pickc 0; req; chk offer_objs=3; pickc 3; req; chk can_act 0=n; pass 4; req; chk stack=1; chk tap 1=n; restore; settle",
+        "act 0; t 1; req; chk offer_objs=0,3; pickc 0,3; req; chk can_act 0=n; pass 4; req; chk stack=1; chk tap 1=n; restore; settle",
     );
 
     // Selesnya Evangel: {T} + tap another creature must be distinct and recheck after mana payment.
@@ -122,21 +122,14 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
         );
     }
 
-    // Mines of Moria: exile 3 own graveyard cards after mana, rejects forged progress & outcome.
+    // Mines of Moria: exile 3 own graveyard cards after mana, rejects a forged outcome.
     let mut g = setup(
         &[MINES],
         "profile=r4-cost-witness; 0B Mines of Moria; 0B Mountain*4; 0G Island; 0G Forest; 0G Plains; 1G Swamp; empty",
     );
     exec(
         &mut g,
-        "act 0; pay 1..=4; req; chk reason=0:ChosenObjectCost; chk offer_objs=5,6,7; chk zone 5=G0; pickc 5; req; chk offer_objs=6,7; chk zone 5=G0; pickc 6; req; chk offer_objs=7; chk zone 5=G0",
-    );
-    let swap =
-        |s: &mut serde_json::Value| s["frame"]["selected"].as_array_mut().unwrap().swap(0, 1);
-    reject_forged(&g, swap, "chosen-object cost progress");
-    exec(
-        &mut g,
-        "pickc 7; req; chk reason=0:Priority; chk tap 0=y; chk zone 5=E; chk zone 6=E; chk zone 7=E; chk zone 8=G1; chk tok 0=0",
+        "act 0; pay 1..=4; req; chk reason=0:ChosenObjectCost; chk offer_objs=5,6,7; chk zone 5=G0; recover; pickc 5,6,7; req; chk reason=0:Priority; chk tap 0=y; chk zone 5=E; chk zone 6=E; chk zone 7=E; chk zone 8=G1; chk tok 0=0",
     );
     let moved = serde_json::to_value(g.obj(5)).unwrap();
     let zone = serde_json::to_value(Zone::Graveyard { owner: PlayerId(0) }).unwrap();
@@ -216,9 +209,9 @@ fn announced_x_counts_chosen_object_costs() {
     assert!(matches!(&d.shape, Shape::Number { max: Some(max), .. } if *max == 2.into()));
     exec(
         &mut g,
-        "x 2; t 8; pay 7; req; chk reason=0:SacrificeCost; pickc T0; req; pickc T1; req; chk reason=0:Priority; chk tok 0:Treasure Token=0; settle; chk zone 8=G1",
+        "x 2; t 8; pay 7; req; chk reason=0:SacrificeCost; recover; pickc T1,T0; req; chk reason=0:Priority; chk tok 0:Treasure Token=0; settle; chk zone 8=G1",
     );
-    // Chatterfang adds a Squirrel per Treasure. The cost picks one at a time.
+    // Chatterfang adds a Squirrel per Treasure. The cost asks for the announced number.
     run(
         &[
             record!("f15b3b76-d38a-48db-bb44-3296183c8641"),
@@ -226,16 +219,16 @@ fn announced_x_counts_chosen_object_costs() {
         ],
         "0B Chatterfang, Squirrel General; 0H Rapacious Dragon; 0B Mountain*5; 0B Swamp; 1B Grizzly Bears; libs Island*6",
         "play 1 pay=2..=6 check; act 0; x 2; t 8; pay 7; req",
-        "reason=0:SacrificeCost; prompt 0=Sacrifice a Squirrel",
+        "reason=0:SacrificeCost; prompt 0=Sacrifice 2 Squirrel permanents",
     );
     // Eliminate the Competition: an additional cost; X=2 sacrifices both own Bears, destroys two.
     let mut g = setup(
         &[record!("26e549c0-a08b-475b-9138-6dde175cdf55")],
         "0H Eliminate the Competition; 0B Swamp*5; 0B Grizzly Bears*3; 1B Grizzly Bears*2; libs Island*6",
     );
-    // CR 601.2h: each step offers every unchosen Bear and counts the chosen ones.
+    // CR 601.2h: pay in reverse order after recovery.
     exec(
         &mut g,
-        r#"cast 0; x 2; t 9,10; pay 1..=5; req; chk reason=0:SacrificeCost; chk offer_objs=6,7,8; chk progress 0={"chosen":0,"total":2}; pickc 8; req; chk offer_objs=6,7; chk progress 0={"chosen":1,"total":2}; pickc 6; req; chk reason=0:Priority; chk zone 6=G0; chk zone 7=B; chk zone 8=G0; settle; chk zone 9=G1; chk zone 10=G1"#,
+        r#"cast 0; x 2; t 9,10; pay 1..=5; req; chk reason=0:SacrificeCost; chk offer_objs=6,7,8; chk prompt 0=Sacrifice 2 creatures; recover; pickc 8,6; req; chk reason=0:Priority; chk zone 6=G0; chk zone 7=B; chk zone 8=G0; settle; chk zone 9=G1; chk zone 10=G1"#,
     );
 }

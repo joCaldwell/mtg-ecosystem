@@ -704,7 +704,6 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
             txn.reverse_departure_cast(cast)?;
         }
     }
-    txn.revalidate_sacrifice_departure()?;
     txn.revalidate_chosen_cost_departure()?;
     txn.revalidate_payment_order_departure()?;
     txn.revalidate_special_action_departure()?;
