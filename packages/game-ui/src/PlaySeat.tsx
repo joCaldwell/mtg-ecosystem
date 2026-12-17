@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
-import { amountIsZero, candidateCount, commanderShort, pileCandidates, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { amountIsZero, candidateCount, commanderShort, pileCandidates, readOnlyAdapter, type PlayCandidate, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FIT, seatForm } from './play-fit.ts';
@@ -14,6 +14,39 @@ import styles from './PlaySeat.module.css';
 /** At or below `low` a life total reads as low, whatever the seat. */
 export const SEAT_LIFE = { low: 10 } as const;
 
+/** A seat candidate's word on its chip: the host's, or "Choose" where that is cut. */
+const PLAIN = 'Choose';
+const seatWord = (candidate: PlayCandidate) => candidate.short ?? candidate.label;
+
+/** Whether the band's seats all say PLAIN: one seat with no room for its own
+ * word (its name at its narrowest) changes every seat, so they read alike.
+ * `layoutKey` changes with the words and the seats' widths, never with a pick. */
+export function usePlainSeats(band: RefObject<HTMLElement | null>, layoutKey: string): boolean {
+  const [plain, setPlain] = useState(false);
+  useLayoutEffect(() => {
+    const seats = band.current;
+    if (!seats) return;
+    const measure = () => setPlain(Array.from(seats.querySelectorAll<HTMLElement>('[data-play-word]')).some((button) => {
+      const line = button.parentElement!, gap = parseFloat(getComputedStyle(line).columnGap) || 0;
+      const others = Array.from(line.children).filter((el) => el !== button && !['absolute', 'none'].some((off) => [getComputedStyle(el).position, getComputedStyle(el).display].includes(off)));
+      const taken = others.reduce((sum, el) => sum + gap + (el.matches('[data-play-name]') ? parseFloat(getComputedStyle(el).minInlineSize) || 0 : el.getBoundingClientRect().width), 0);
+      const width = (text: string) => {
+        const probe = button.cloneNode() as HTMLElement;
+        probe.textContent = text;
+        line.append(probe);
+        const taken = probe.getBoundingClientRect().width;
+        probe.remove();
+        return taken;
+      };
+      const word = width(button.dataset['playWord']!);
+      return word > line.clientWidth - taken && width(PLAIN) < word;
+    }));
+    measure();
+    void seats.ownerDocument.fonts?.ready.then(measure);
+  }, [band, layoutKey]);
+  return plain;
+}
+
 /** A player's chip in the band: life first, between its −/+ steps; then
  * the name over counters,
  * commander damage and designations, and the seat's menu. The whole seat is
@@ -25,7 +58,7 @@ export const SEAT_LIFE = { low: 10 } as const;
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, plain = false, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
@@ -45,6 +78,8 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   rowStart?: boolean | undefined;
   /** The band hosts the stack peek: below FIT.seatNamed the seat gives its life steps to its name. */
   peeking?: boolean;
+  /** The seat's candidate word reads "Choose" (usePlainSeats); its title and name keep the host's. */
+  plain?: boolean;
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
 }) {
@@ -145,6 +180,12 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
   const keywordRoom = keywords.length > 1 ? FIT.seatTwoKeywords : FIT.seatOneKeyword;
   const tight = width !== undefined && (cut || (width < FIT.seatSteps && (candidate !== null || choices > 0))
     || (keywords.length > 0 && width < keywordRoom));
+  // Beside the seat's own choice a narrow seat counts its board's below the name, so neither is cut.
+  const below = candidate !== null && width !== undefined && width < FIT.seatNamed;
+  const count = choices > 0 && <button type="button" className={styles.choices} title={`${choices} to choose on this board: show it`}
+    aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={showChoices}>
+    <PlayIcon name="target" />{choices}
+  </button>;
   const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
@@ -216,25 +257,22 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
     {step(1)}
     <div className={styles.id} data-keywords={keywords.length ? '' : undefined}>
       <div className={styles.top}>
-        {onShow ? <button ref={nameRef as RefObject<HTMLButtonElement>} type="button" className={styles.name} aria-pressed={showing}
+        {onShow ? <button ref={nameRef as RefObject<HTMLButtonElement>} type="button" className={styles.name} data-play-name="" aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
           title={[whole, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
           onClick={onShow}>{named}</button>
-          : <span ref={nameRef} className={styles.name} title={whole}>{named}</span>}
+          : <span ref={nameRef} className={styles.name} data-play-name="" title={whole}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
-        {candidate && <button type="button" className={styles.choose} title={candidate.label} aria-pressed={candidate.picked ?? false}
-          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.short ?? candidate.label}</button>}
-        {choices > 0 && <button type="button" className={styles.choices} title={`${choices} to choose on this board: show it`}
-          aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={showChoices}>
-          <PlayIcon name="target" />{choices}
-        </button>}
+        {candidate && <button type="button" className={styles.choose} data-play-word={seatWord(candidate)} title={candidate.label} aria-pressed={candidate.picked ?? false}
+          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{plain ? PLAIN : seatWord(candidate)}</button>}
+        {!below && count}
         {add && <button type="button" className={styles.add} aria-label={`Create a token for ${seat.name}`}
           title="Create a token" aria-haspopup="dialog" aria-expanded={adapter.addingTo === seat.id} data-play-add="" onClick={add}><PlayIcon name="token" /></button>}
       </div>
       {keywords.length > 0 && <div className={styles.keywords} role="group" aria-label={`${seat.name}: keywords`}>
         {keywords.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.counter} />)}
       </div>}
-      {marks && <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
+      {(marks || (below && count)) && <div className={styles.line}>{marks && <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
         {/* The viewer's own step on hover and toggle off with a click; every
             counter and designation is also in the panel, by keyboard too. */}
         {/* An icon stands for its counter's name, which stays its label. */}
@@ -250,7 +288,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, li
         </button> : <span key={d.key} className={styles.designation} title={d.label}>
           {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>
         </span>)}
-      </div>}
+      </div>}{below && count}</div>}
     </div>
     <button ref={opened} type="button" className={styles.more} aria-label={`${seat.name}: actions, counters and designations`}
       title="Actions" aria-haspopup="menu" aria-expanded={menu !== null || panel !== null}

@@ -367,6 +367,8 @@ export interface PlayMenuItem {
   readonly hint?: string;
   /** A value shown at the end of the row, such as a counter count. */
   readonly detail?: string;
+  /** Its full text on hover, such as the ability's own rules text. */
+  readonly title?: string;
   readonly disabled?: boolean;
   readonly tone?: 'cut';
   readonly separated?: boolean;

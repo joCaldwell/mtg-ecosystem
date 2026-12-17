@@ -2,6 +2,7 @@ import type { Observation, SeatResume, VisiblePaidObject, VisibleTableEvent } fr
 import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
+import { counterName } from './counter-name.ts';
 import { byOther, liveEffects, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
 
@@ -15,6 +16,7 @@ export function seatHandle(player: number): string {
 export type View = Observation['view'];
 type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
+type CostChoiceAction = NonNullable<NonNullable<View['stack'][number]['bound']>['action']>;
 type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
 
 /** A token printing the deck-builder's `/api/token-printings` returns:
@@ -45,15 +47,19 @@ export function printedCards(metadata: PresentationArtifact | null, tokens: Toke
 
 const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowerCase().replaceAll('_', ' ')).sort().join(',');
 
-/** TokenRecipe::token_name keeps explicit names or joins the subtypes and
- * "Token". A unique exact printing survives changes to live characteristics. */
+const subtypeName = (t: TokenPrinting) => t.type_line.endsWith(` — ${t.name}`);
+/** A creator's token printings by the token's name: TokenRecipe::token_name
+ * keeps explicit names or joins the subtypes and "Token". */
+const namedPrintings = (related: readonly TokenPrinting[], name: string) =>
+  related.filter((t) => t.name === name || (subtypeName(t) && `${t.name} Token` === name));
+
+/** A unique exact printing survives changes to live characteristics. */
 function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): TokenPrinting | undefined {
   const { token, characteristics: c } = object;
   if (!token?.creator_oracle_id) return;
   const related = tokens.get(token.creator_oracle_id);
   if (!related) return;
-  const subtypeName = (t: TokenPrinting) => t.type_line.endsWith(` — ${t.name}`);
-  let candidates = related.filter((t) => t.name === token.name || (subtypeName(t) && `${t.name} Token` === token.name));
+  let candidates = namedPrintings(related, token.name);
   if (candidates.length === 1) return candidates[0];
 
   // Some printings predate a subtype addition ("Wurm" for "Phyrexian
@@ -685,6 +691,26 @@ function paidLine(verb: string, objects?: readonly VisiblePaidObject[]): string 
   return `${verb} ${labels.join(', ')}`;
 }
 
+/** How a cost's chosen objects were paid (CR 601.2h), in core's action. */
+function boundLine(action: CostChoiceAction | null | undefined, names: string): string {
+  if (!action) return `Paid with ${names}`;
+  if (typeof action === 'string') {
+    switch (action) {
+      case 'discard': return `Discarded ${names}`;
+      case 'reveal': return `Revealed ${names}`;
+      case 'return_to_hand': return `Returned ${names} to hand`;
+      case 'sacrifice': return `Sacrificed ${names}`;
+      case 'tap': return `Tapped ${names}`;
+      default: return action satisfies never;
+    }
+  }
+  const counters = (amount: string, name: string) => `${amount} ${name}counter${amount === '1' ? '' : 's'}`;
+  if ('exile' in action) return `Exiled ${names} from ${action.exile.from}`;
+  if ('place_counters' in action) return `Put ${counters(action.place_counters.amount, `${counterName(action.place_counters.counter)} `)} on ${names}`;
+  const { amount, counter } = action.remove_counters;
+  return `Removed ${counters(amount, counter ? `${counterName(counter)} ` : '')} from ${names}`;
+}
+
 /** "{1}{G}", as the decision bar writes an offer's mana (decisions/payment.ts
  * `costText`; presentation may not import decisions). */
 function manaText(cost: { readonly generic: string; readonly colored: readonly string[] }): string {
@@ -712,7 +738,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
   const grantor = entry.permission_oracle_id ? printed.cards.get(entry.permission_oracle_id)?.faces.map((f) => f.name).join(' // ') : null;
   const bound = entry.bound?.objects.map(({ current }) =>
-    current ? faceOf(byHandle.get(current), printed, images).name : 'a card that left its zone');
+    current ? faceOf(byHandle.get(current), printed, images).name : 'a card that left its zone').join(', ');
   const amount = entry.bound?.amount;
   // Modes, X and costs, as the stack section shows them.
   const lines = [
@@ -722,9 +748,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.x != null ? `X = ${entry.x}` : null,
     paidLine('Convoked by', entry.paid_costs?.convoked_by),
     paidLine('Sacrificed', entry.paid_costs?.sacrificed),
-    // Only a paid object binds here, a copy's being the original's (CR 707.10);
-    // the entry does not say how it was paid (discarded, exiled, tapped).
-    bound?.length ? `${entry.copy ? 'Original paid' : 'Paid'} with ${bound.join(', ')}${amount != null ? ` · Amount: ${amount}` : ''}`
+    // Only a paid object binds here, a copy's being the original's (CR 707.10).
+    bound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
       : amount != null ? `Amount: ${amount}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
@@ -761,13 +786,26 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     onStack: { ...info, ...(source && !rule ? { name: source.name } : {}), lines, run: run(face) } };
 }
 
-/** The token name each ability with a token source carries (CR 111.4), by its
- * stack handle: a passed ability has usually left the stack when it is named. */
-export function tokenSources(steps: readonly { readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }[]): ReadonlyMap<string, string> {
-  return new Map(steps.flatMap(({ observation, events }) => [...observation.view.stack, ...(events ?? []).filter((e) => e.kind === 'pushed')]).flatMap((entry) => {
-    const row = entry.ability ?? entry.triggered;
-    return row?.source_name ? [[row.handle, row.source_name] as const] : [];
+/** The abilities and triggers a step's stack held or took. */
+export const steppedAbilities = ({ observation, events }: { readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }) =>
+  [...observation.view.stack, ...(events ?? []).filter((e) => e.kind === 'pushed')].flatMap((entry) => entry.ability ?? entry.triggered ?? []);
+
+/** The token each ability with a token source names (CR 111.4), by its stack
+ * handle: a passed ability has usually left the stack when it is named. */
+export function tokenSources(steps: readonly Parameters<typeof steppedAbilities>[0][], tokens: TokenPrintings = NO_TOKENS, images: CardImages = textOnlyImages): ReadonlyMap<string, PrintedSource> {
+  return new Map(steps.flatMap(steppedAbilities).flatMap((row) => {
+    const face = departedToken(row, tokens, images);
+    return face ? [[row.handle, { oracle_id: row.oracle_id ?? '', name: face.name, image: face.image ?? null }] as const] : [];
   }));
+}
+
+/** The face of a token source that may have left: the name its ability kept,
+ * with the one printing its creator and that name give. */
+function departedToken(source: ReturnType<typeof steppedAbilities>[number], tokens: TokenPrintings, images: CardImages): PlayFace | null {
+  if (!source.source_name) return null;
+  const prints = namedPrintings(tokens.get(source.creator_oracle_id ?? '') ?? [], source.source_name);
+  const print = prints.length === 1 ? prints[0] : undefined;
+  return { name: source.source_name, image: print?.image_normal ? images(print.image_normal, 'stack') : null, text: print?.oracle_text ?? null };
 }
 
 /** An entry core has not finished announcing, in words for its kind: a
@@ -788,7 +826,7 @@ export const namedApart = (object: VisibleObject, oracleId: string | null | unde
  * object's face while the source is still visible, so a double-faced source
  * names its active face; once it has gone or become a copy of another card
  * (`namedApart`), its printed card by Oracle identity (all names of a several-faced card, with no text, since which
- * face it had is unknown), or a token by the name the entry kept. */
+ * face it had is unknown), or a token by the name and creator the entry kept. */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
@@ -796,6 +834,6 @@ function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, 
   if (object && !namedApart(object, source?.oracle_id)) return faceOf(object, printed, (url) => images(url, 'stack'));
   const faces = source?.oracle_id ? printed.cards.get(source.oracle_id)?.faces : undefined;
   const first = faces?.[0];
-  if (!faces || !first) return source?.source_name ? { name: source.source_name, image: null, text: null } : null;
+  if (!faces || !first) return source ? departedToken(source, printed.tokens, images) : null;
   return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
 }
