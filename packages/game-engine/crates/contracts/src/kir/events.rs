@@ -6,8 +6,8 @@
 //! satisfy, relative to the ability's controller ("you", CR 109.5) and its
 //! source: [`Atom::Is`] and [`Atom::IsNot`] compare the event's object with
 //! [`Ref::Source`] (CR 201.5) or [`Ref::AttachedTo`] (CR 301.5, 303.4). A
-//! player operand is "you", each opponent or each player: the player the
-//! event names must be one of them.
+//! player operand names "you", each opponent, each player or the enchanted
+//! player (CR 303.4m).
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -517,8 +517,9 @@ impl EventPattern {
         };
         let filter = |p: &Pred| {
             any_atom(p, &|a| {
-                matches!(a,
-            Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } if named(player))
+                matches!(a, Atom::ControlledBy { player }
+                    | Atom::OwnedBy { player }
+                    | Atom::CommanderOf { player } if named(player))
             })
         };
         let destination = |d: &AttackDefenderTest| {

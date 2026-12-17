@@ -803,12 +803,14 @@ pub(super) fn pattern(
                 && only(trigger, &["what", "combat", "to"])
                 && damage.combat != Some(false)
             {
-                return Ok((EventPattern::DealsDamage {
-                    source: subject(card,&damage.what)?,
+                let recipient = player_match(player).ok_or_else(|| trigger_field(name, "to"))?;
+                let event = EventPattern::DealsDamage {
+                    source: subject(card, &damage.what)?,
                     combat: damage.combat == Some(true),
-                    recipient: player_match(player),
+                    recipient: Some(recipient),
                     permanent_recipient: None,
-                }, None));
+                };
+                return Ok((event, None));
             }
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
             let to_opponent = damage_to_opponent(damage);
@@ -1631,7 +1633,7 @@ fn blocking_pair(
     Ok(Some((source, other)))
 }
 
-/// The event player "you", "an opponent" or "a player" (CR 109.5, 102.3).
+/// The event actor or recipient (CR 109.5, 102.3, 303.4m).
 fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
     match who {
         ast::PlayerRef::EnchantedPlayer(_) => Some(PlayerExpr::Is {

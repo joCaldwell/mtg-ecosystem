@@ -546,7 +546,7 @@ fn validate_trigger_witness(
     source: ObjectId,
     key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
-    controller: PlayerView,
+    players: PlayerView,
     death_controller: Option<PlayerId>,
     (witness, handle_roles, source_facts): (
         &TriggerEventWitness,
@@ -589,7 +589,7 @@ fn validate_trigger_witness(
     validate_trigger_pattern(
         txn,
         Some(source),
-        controller,
+        players,
         death_controller,
         &definition,
         pattern,
@@ -600,7 +600,7 @@ fn validate_trigger_witness(
 fn validate_trigger_pattern(
     txn: &RulesTxn,
     source: Option<ObjectId>,
-    controller: PlayerView,
+    players: PlayerView,
     death_controller: Option<PlayerId>,
     definition: &TriggeredAbility,
     pattern: &EventPattern,
@@ -609,12 +609,12 @@ fn validate_trigger_pattern(
     let mut alternatives = pattern.alternatives();
     let first = alternatives.next().ok_or("missing trigger event")?;
     let check = |pattern: &EventPattern| {
-        if pattern.names_enchanted_player() != controller.enchanted_player.is_some() {
+        if pattern.names_enchanted_player() != players.enchanted_player.is_some() {
             return Err("snapshot enchanted player does not match event".into());
         }
         txn.validate_trigger_branch(
             source,
-            controller,
+            players,
             death_controller,
             (definition, pattern, evidence),
         )

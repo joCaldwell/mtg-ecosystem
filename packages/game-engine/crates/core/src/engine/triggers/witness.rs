@@ -1292,7 +1292,7 @@ fn first_milled(
     observers: &RulesTxn,
     card: &Pred,
     movements: &[MoveOutcome],
-    you: PlayerView,
+    players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Option<ObjectId> {
     movements
@@ -1305,7 +1305,7 @@ fn first_milled(
                     holds(
                         card,
                         Some(&observers.object_facts(c)),
-                        you,
+                        players,
                         milled,
                         identity,
                     )

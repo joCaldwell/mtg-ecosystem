@@ -793,8 +793,9 @@ pub(in crate::compose) fn action_operands(
     let mut nested = Vec::new();
     let mut options = BTreeMap::new();
     let mut sentences = BTreeMap::new();
+    let repeats_action = rules_text(line).contains("does the same");
     ability.visit_nodes(|path, node| match node {
-        ast::AbilityNode::Sentence(sentence) if !path.contains("/options/") => {
+        ast::AbilityNode::Sentence(sentence) if repeats_action && !path.contains("/options/") => {
             sentences.insert(path.to_owned(), sentence);
         }
         // A quoted ability has its own text and proof scope.
@@ -868,6 +869,9 @@ pub(in crate::compose) fn action_operands(
                     && repeats(previous, current, actor)
                 {
                     continue;
+                }
+                if repeats_action && rules_text(text).contains("does the same") {
+                    return Err(format!("printed:action:{}", actions[0].0));
                 }
                 prove_clause(text, &actions)?;
                 proved = sentence.map(|(at, sentence, _)| (at, sentence));

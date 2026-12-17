@@ -1,4 +1,4 @@
-//! CR 508.3a: the player declaring attackers against the enchanted player.
+//! CR 508.3b: the player declaring attackers against the enchanted player.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -46,16 +46,19 @@ pub(crate) fn whole_operands(ability: &ast::Ability) -> Vec<String> {
         return vec![];
     }
     let mut whole = vec![];
-    ability.visit_nodes(|path, node| {
-        if let ast::AbilityNode::Player(who) = node
-            && let Some(step) = path.strip_suffix("/who")
-            && step.starts_with("/effects/")
-            && step.contains("/steps/")
-            && attacking_opponent(who)
-        {
-            whole.push(path.to_owned());
-            whole.push(format!("{step}/what/filter/controlledBy"));
+    let paths = crate::resolution::AbilityPaths::new(ability);
+    for (i, sentence) in triggered.effects.iter().enumerate() {
+        for j in 0..sentence.steps.len() {
+            let step = format!("/effects/{i}/steps/{j}");
+            let actor = format!("{step}/who");
+            if paths.player(&actor).is_some_and(attacking_opponent) {
+                whole.push(actor);
+                let control = format!("{step}/what/filter/controlledBy");
+                if matches!(paths.player(&control), Some(ast::PlayerRef::They(_))) {
+                    whole.push(control);
+                }
+            }
         }
-    });
+    }
     whole
 }
