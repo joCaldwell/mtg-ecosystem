@@ -27,7 +27,7 @@ pub(super) fn move_witness(
     observers: &RulesTxn,
     pattern: &EventPattern,
     witness: &TriggerEventWitness,
-    you: PlayerId,
+    players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
     let (
@@ -42,8 +42,10 @@ pub(super) fn move_witness(
     else {
         return Ok(None);
     };
-    if !cast_zone_holds(*from, *not_from, change.from, you)
-        || to.is_some_and(|zone| !history_query::zone_matches(zone, Some(change.destination), you))
+    if !cast_zone_holds(*from, *not_from, change.from, players.you)
+        || to.is_some_and(|zone| {
+            !history_query::zone_matches(zone, Some(change.destination), players.you)
+        })
     {
         return Ok(None);
     }
@@ -57,7 +59,7 @@ pub(super) fn move_witness(
             holds(
                 object,
                 Some(&observers.object_facts(c)),
-                you,
+                players,
                 moved,
                 identity,
             )
@@ -82,7 +84,7 @@ pub(super) fn damage_holds(
     kind: DamageKind,
     damage: &ActualDamage,
     (source, target): (Option<Frozen<'_>>, Option<Frozen<'_>>),
-    controller: PlayerId,
+    players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
     let EventPattern::DealsDamage {
@@ -98,13 +100,13 @@ pub(super) fn damage_holds(
         && (!*combat || kind == DamageKind::Combat)
         && recipient.as_ref().is_none_or(|recipient| {
             matches!(damage.recipient, DamageRecipient::Player { player }
-                if player_in(recipient, Some(player), controller))
+                if player_in(recipient, Some(player), players))
         })
         && permanent_recipient.as_ref().is_none_or(|pred| {
             let DamageRecipient::Permanent { object } = damage.recipient else { return false };
             target.is_some_and(|target| {
                 target.facts.object == object && target.facts.zone == Zone::Battlefield
-                    && holds(pred, Some(&target), controller, object, identity)
+                    && holds(pred, Some(&target), players, object, identity)
             })
         })
         // CR 113.7a, 603.10, 608.2h: identity tests survive departure.
@@ -113,7 +115,7 @@ pub(super) fn damage_holds(
             source.is_some_and(|source| {
                 source.facts.object == damage.source.object
                     && source.facts.zone == Zone::Battlefield
-                    && holds(pred, Some(&source), controller, damage.source.object, identity)
+                    && holds(pred, Some(&source), players, damage.source.object, identity)
             })
         } else {
             identity_holds(pred, damage.source.object, identity)
@@ -127,7 +129,7 @@ impl RulesTxn {
         context: &ActualTriggerContext<'_>,
         pattern: &EventPattern,
         by: EventGroupBy,
-        controller: PlayerId,
+        controller: PlayerView,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
         grouped_match(self, context, pattern, by, controller, identity)
@@ -137,7 +139,7 @@ impl RulesTxn {
     pub(super) fn valid_grouped_match(
         &self,
         source: Option<ObjectId>,
-        controller: PlayerId,
+        controller: PlayerView,
         definition: &TriggeredAbility,
         event: &EventPattern,
         player: Option<PlayerId>,
@@ -152,7 +154,7 @@ impl RulesTxn {
         member: &Actual,
         pattern: &EventPattern,
         by: EventGroupBy,
-        controller: PlayerId,
+        controller: PlayerView,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
         grouped_member(self, member, pattern, by, controller, identity)
@@ -164,7 +166,7 @@ impl RulesTxn {
         member: &Actual,
         pattern: &EventPattern,
         by: EventGroupBy,
-        controller: PlayerId,
+        controller: PlayerView,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
         grouped_primitive(self, member, pattern, by, controller, identity)
@@ -190,7 +192,7 @@ fn grouped_match(
     context: &ActualTriggerContext<'_>,
     pattern: &EventPattern,
     by: EventGroupBy,
-    controller: PlayerId,
+    players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
     let Some(WitnessMember::Actual(id)) = &context.member else {
@@ -219,7 +221,7 @@ fn grouped_match(
     // A group is only emitted from its first matching member. The group
     // boundary comes from settlement, so ordered siblings are independent.
     if txn
-        .grouped_member(seed, pattern, by, controller, identity)?
+        .grouped_member(seed, pattern, by, players, identity)?
         .is_none()
     {
         return Ok(None);
@@ -234,7 +236,7 @@ fn grouped_match(
             && player.is_none_or(|player| damage_player(member) == Some(player))
             && source.is_none_or(|source| damage_source(member) == Some(source))
     }) {
-        if let Some(witness) = txn.grouped_member(member, pattern, by, controller, identity)? {
+        if let Some(witness) = txn.grouped_member(member, pattern, by, players, identity)? {
             if matching.is_empty() && member.id != seed.id {
                 return Ok(None);
             }
@@ -252,7 +254,7 @@ fn grouped_match(
 fn valid_grouped_match(
     txn: &RulesTxn,
     source: Option<ObjectId>,
-    controller: PlayerId,
+    players: PlayerView,
     definition: &TriggeredAbility,
     event: &EventPattern,
     player: Option<PlayerId>,
@@ -292,7 +294,7 @@ fn valid_grouped_match(
             || !pattern.alternatives().any(|branch| {
                 txn.validate_trigger_branch(
                     source,
-                    controller,
+                    players,
                     None,
                     (definition, branch, (&member.witness, &BTreeSet::new())),
                 )
@@ -309,11 +311,11 @@ fn grouped_member(
     member: &Actual,
     pattern: &EventPattern,
     by: EventGroupBy,
-    controller: PlayerId,
+    players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
     for branch in pattern.alternatives() {
-        if let Some(witness) = txn.grouped_primitive(member, branch, by, controller, identity)? {
+        if let Some(witness) = txn.grouped_primitive(member, branch, by, players, identity)? {
             return Ok(Some(witness));
         }
     }
@@ -324,7 +326,7 @@ fn grouped_primitive(
     member: &Actual,
     pattern: &EventPattern,
     by: EventGroupBy,
-    controller: PlayerId,
+    players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
     match pattern {
@@ -332,7 +334,7 @@ fn grouped_primitive(
             let Some(witness) = RulesTxn::actual_witness(member) else {
                 return Ok(None);
             };
-            move_witness(txn, pattern, &witness, controller, identity)
+            move_witness(txn, pattern, &witness, players, identity)
         }
         EventPattern::Enters {
             object: pred,
@@ -343,7 +345,7 @@ fn grouped_primitive(
                 return Ok(None);
             };
             let witness = RulesTxn::actual_witness(member).ok_or("missing grouped entry")?;
-            if !witness.entry_from_holds(None, *created, controller) {
+            if !witness.entry_from_holds(None, *created, players.you) {
                 return Ok(None);
             }
             if !pred.reads_characteristics() {
@@ -356,7 +358,7 @@ fn grouped_primitive(
                 && holds(
                     pred,
                     Some(&txn.frozen_event_fact(&entrant)),
-                    controller,
+                    players,
                     subject,
                     identity,
                 );
@@ -386,15 +388,15 @@ fn grouped_primitive(
                 .as_deref()
                 .map(|facts| txn.frozen_event_fact(facts));
             Ok(
-                damage_holds(pattern, *kind, hit, (frozen, None), controller, identity).then(
-                    || TriggerEventWitness::DamageDealt {
+                damage_holds(pattern, *kind, hit, (frozen, None), players, identity).then(|| {
+                    TriggerEventWitness::DamageDealt {
                         kind: *kind,
                         transaction: *transaction,
                         damage: hit.clone(),
                         match_source: appearance,
                         match_recipient: None,
-                    },
-                ),
+                    }
+                }),
             )
         }
         _ => Err("event pattern has no grouped member projection".into()),

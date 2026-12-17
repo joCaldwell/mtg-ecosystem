@@ -2973,19 +2973,6 @@
           },
           {
             "additionalProperties": false,
-            "properties": {
-              "test": {
-                "const": "attached_player",
-                "type": "string"
-              }
-            },
-            "required": [
-              "test"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "CR 702.105a: most life among all players still in the game, including ties.",
             "properties": {
               "test": {
@@ -4954,6 +4941,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 303.4m: the player the source enchants at the event or static read.",
+            "properties": {
+              "ref": {
+                "const": "attached_player",
                 "type": "string"
               }
             },
@@ -7739,19 +7740,6 @@
             "required": [
               "test",
               "who"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "test": {
-                "const": "attached_player",
-                "type": "string"
-              }
-            },
-            "required": [
-              "test"
             ],
             "type": "object"
           },
@@ -16504,6 +16492,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 303.4m: the player the source enchants at the event or static read.",
+            "properties": {
+              "ref": {
+                "const": "attached_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
             "properties": {
               "ref": {
@@ -22696,19 +22698,6 @@
           },
           {
             "additionalProperties": false,
-            "properties": {
-              "test": {
-                "const": "attached_player",
-                "type": "string"
-              }
-            },
-            "required": [
-              "test"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
             "description": "CR 702.105a: most life among all players still in the game, including ties.",
             "properties": {
               "test": {
@@ -24871,6 +24860,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 303.4m: the player the source enchants at the event or static read.",
+            "properties": {
+              "ref": {
+                "const": "attached_player",
                 "type": "string"
               }
             },
@@ -27882,19 +27885,6 @@
             "required": [
               "test",
               "who"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "test": {
-                "const": "attached_player",
-                "type": "string"
-              }
-            },
-            "required": [
-              "test"
             ],
             "type": "object"
           },
@@ -39566,6 +39556,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 303.4m: the player the source enchants at the event or static read.",
+            "properties": {
+              "ref": {
+                "const": "attached_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.7c, 608.2h: the creator's target a delayed ability captured\n(`Node::Delayed::capture_target`), read only as its controller.",
             "properties": {
               "ref": {
@@ -50149,19 +50153,6 @@
             "required": [
               "test",
               "who"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "test": {
-                "const": "attached_player",
-                "type": "string"
-              }
-            },
-            "required": [
-              "test"
             ],
             "type": "object"
           },
@@ -61918,6 +61909,20 @@
             "properties": {
               "ref": {
                 "const": "attached_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 303.4m: the player the source enchants at the event or static read.",
+            "properties": {
+              "ref": {
+                "const": "attached_player",
                 "type": "string"
               }
             },

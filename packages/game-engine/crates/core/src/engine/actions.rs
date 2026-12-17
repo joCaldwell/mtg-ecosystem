@@ -21,6 +21,8 @@ pub enum StackKind {
         /// triggered. Its face is the one `ability` names.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grantor: Option<Box<GrantorFacts>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enchanted_player: Option<PlayerId>,
         /// CR 603.2d: which additional time the ability triggered on its
         /// occurrence (0 for the first).
         #[serde(default, skip_serializing_if = "crate::engine::state::is_zero_count")]

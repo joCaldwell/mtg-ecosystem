@@ -426,13 +426,20 @@ fn printed_actions_operands_and_symbols() {
         fx!("a8abd966-de7b-46a3-8ac7-8747ab35653a"), // Wheel of Fortune
         fx!("abc37d6c-6300-47b5-a679-9db5b83eb54f"), // Syphon Mind
         fx!("c724dd2e-c62d-4a20-a1b9-54264d0b811a"), // Indignation
+        fx!("c6f76fa7-095e-4bfe-a38c-5c4531880880"),
     ];
     for c in cards {
         lc(c).unwrap();
     }
+    let mut aura = lc(cards[11]).unwrap();
+    let pacifism = lc(fx!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330")).unwrap();
+    aura.spell.as_mut().unwrap().targets = pacifism.spell.unwrap().targets;
+    assert!(kir::definition_tiers(&aura).is_err());
     let hv = lc(HYMN).unwrap().spell.unwrap();
     assert!(dbg(hv.instructions[0].verb().unwrap()).contains("random: true"));
     for row in [
+        "11|1|/effects/1/steps/0/amount/value|2|printed:action:/effects/1/steps/0",
+        r#"11|1|/effects/1/steps/0/amount|{"amount":"attribute-extremum","extremum":"maximum","attribute":"power","among":{"types":["creature"],"control":"you"}}|printed:action:/effects/1/steps/0"#,
         "0|0|/effects/0/steps/1/amount/value|3|printed:count:/effects/0/steps/1",
         r#"0|0|/effects/0/steps/1/who|{"player":"you"}|printed:recipient:/effects/0/steps/1"#,
         r#"0|0|/effects/0/steps/0/forEach|{"types":["creature"],"control":"you"}|printed:count:/effects/0/steps/0"#,

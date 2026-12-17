@@ -16,7 +16,7 @@ impl TriggerInstance<'_> {
                 validate_trigger_pattern(
                     txn,
                     None,
-                    self.controller,
+                    self.controller.into(),
                     None,
                     definition,
                     definition.condition.pattern(),
@@ -85,7 +85,7 @@ impl RulesTxn {
         source: ObjectId,
         key: Option<copiable_identity::ValuesKey>,
         ability: EffectiveTriggerAbility,
-        controller: PlayerId,
+        controller: PlayerView,
         death_controller: Option<PlayerId>,
         evidence: (
             &TriggerEventWitness,
@@ -108,7 +108,7 @@ impl RulesTxn {
     pub(super) fn validate_trigger_branch(
         &self,
         source: Option<ObjectId>,
-        controller: PlayerId,
+        controller: PlayerView,
         death_controller: Option<PlayerId>,
         arg3: (
             &TriggeredAbility,
@@ -209,6 +209,7 @@ fn validate_emblem_registration(
         event,
         source_handles,
         grantor,
+        enchanted_player,
         trigger_id,
         ..
     } = origin
@@ -237,7 +238,7 @@ fn validate_emblem_registration(
     {
         return Err("invalid delayed emblem invocation".into());
     }
-    instance.validate_binding(txn)?;
+    instance.validate_binding(txn, *enchanted_player)?;
     txn.validate_match_condition(&instance, match_condition.as_ref())
 }
 
@@ -545,7 +546,7 @@ fn validate_trigger_witness(
     source: ObjectId,
     key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
-    controller: PlayerId,
+    players: PlayerView,
     death_controller: Option<PlayerId>,
     (witness, handle_roles, source_facts): (
         &TriggerEventWitness,
@@ -588,7 +589,7 @@ fn validate_trigger_witness(
     validate_trigger_pattern(
         txn,
         Some(source),
-        controller,
+        players,
         death_controller,
         &definition,
         pattern,
@@ -599,7 +600,7 @@ fn validate_trigger_witness(
 fn validate_trigger_pattern(
     txn: &RulesTxn,
     source: Option<ObjectId>,
-    controller: PlayerId,
+    players: PlayerView,
     death_controller: Option<PlayerId>,
     definition: &TriggeredAbility,
     pattern: &EventPattern,
@@ -607,10 +608,13 @@ fn validate_trigger_pattern(
 ) -> Result<(), String> {
     let mut alternatives = pattern.alternatives();
     let first = alternatives.next().ok_or("missing trigger event")?;
-    let check = |pattern| {
+    let check = |pattern: &EventPattern| {
+        if pattern.names_enchanted_player() != players.enchanted_player.is_some() {
+            return Err("snapshot enchanted player does not match event".into());
+        }
         txn.validate_trigger_branch(
             source,
-            controller,
+            players,
             death_controller,
             (definition, pattern, evidence),
         )
@@ -626,7 +630,7 @@ fn validate_trigger_pattern(
 fn validate_trigger_branch(
     txn: &RulesTxn,
     source: Option<ObjectId>,
-    controller: PlayerId,
+    players: PlayerView,
     death_controller: Option<PlayerId>,
     (definition, pattern, (witness, handle_roles)): (
         &TriggeredAbility,
@@ -634,6 +638,7 @@ fn validate_trigger_branch(
         (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
     ),
 ) -> Result<(), String> {
+    let controller = players.you;
     // CR 500.1: no turn ends while the ability waits or is on the stack,
     // so "during your turn" still names the current active player.
     if definition.condition.your_turn() && txn.state.rules.active != Some(controller) {
@@ -684,7 +689,7 @@ fn validate_trigger_branch(
     }
     let valid = match witness {
         TriggerEventWitness::Grouped { player, members } => {
-            txn.valid_grouped_match(source, controller, definition, pattern, *player, members)?
+            txn.valid_grouped_match(source, players, definition, pattern, *player, members)?
         }
         TriggerEventWitness::CounterChanged {
             member,
@@ -718,7 +723,7 @@ fn validate_trigger_branch(
                     pattern,
                     change,
                     &frozen(holder),
-                    controller,
+                    players,
                     &identity(holder.object),
                 )
         }
@@ -808,7 +813,7 @@ fn validate_trigger_branch(
                         *kind,
                         damage,
                         (match_source.as_deref().map(frozen), match_recipient.as_deref().map(frozen)),
-                        controller,
+                        players,
                         &identity(fact.object),
                     )
                     && death_controller.is_none()
@@ -822,7 +827,6 @@ fn validate_trigger_branch(
             player,
             attackers,
             per_defender,
-            attached_player,
         } => {
             let mut distinct = BTreeSet::new();
             let group = attackers.first().map(|row| row.defender);
@@ -842,30 +846,22 @@ fn validate_trigger_branch(
             }
             !attackers.is_empty()
                 && txn.state.rules.original_seating.contains(player)
-                && valid_attacked_attachment(txn, pattern, *attached_player)
                 && death_controller.is_none()
-                && attack_declaration_holds(
-                    pattern,
-                    witness,
-                    controller,
-                    *attached_player,
-                    |attacker, pred| {
-                        holds(
-                            pred,
-                            Some(&frozen(attacker)),
-                            controller,
-                            attacker.object,
-                            &identity(attacker.object),
-                        )
-                    },
-                )
+                && attack_declaration_holds(pattern, witness, players, |attacker, pred| {
+                    holds(
+                        pred,
+                        Some(&frozen(attacker)),
+                        players,
+                        attacker.object,
+                        &identity(attacker.object),
+                    )
+                })
         }
         TriggerEventWitness::CreatureAttacked {
             attacker,
             defender,
             alone,
             outpowered,
-            attached_player,
         } => {
             // CR 603.3a: the controller of the attacking source at the
             // event controls its own attack trigger.
@@ -895,24 +891,19 @@ fn validate_trigger_branch(
                     .is_some_and(|c| c.owner == attacker.owner)
                 && attacker.characteristics.has_type(CardKind::Creature)
                 && valid_attack_destination(txn, *defender, attacker)
-                && valid_attacked_attachment(txn, pattern, *attached_player)
                 && match pattern {
                     EventPattern::Attacks {
                         attacker: pred,
                         defender: test,
                     } => {
-                        attack_defender_holds(
-                            test.as_ref(),
-                            *defender,
-                            controller,
-                            *attached_player,
-                        ) && holds(
-                            pred,
-                            Some(&frozen(attacker)),
-                            controller,
-                            attacker.object,
-                            &identity(attacker.object),
-                        )
+                        attack_defender_holds(test.as_ref(), *defender, players)
+                            && holds(
+                                pred,
+                                Some(&frozen(attacker)),
+                                players,
+                                attacker.object,
+                                &identity(attacker.object),
+                            )
                     }
                     EventPattern::AttacksAlone { attacker: pred }
                     | EventPattern::AttacksWithGreaterPower { attacker: pred } => {
@@ -923,7 +914,7 @@ fn validate_trigger_branch(
                         }) && holds(
                             pred,
                             Some(&frozen(attacker)),
-                            controller,
+                            players,
                             attacker.object,
                             &identity(attacker.object),
                         )
@@ -982,14 +973,14 @@ fn validate_trigger_branch(
                     .get(&attacker.object.card)
                     .is_some_and(|card| card.owner == attacker.owner)
                 && matches!(pattern, EventPattern::AttacksUnblocked { attacker: pred }
-                        if holds(pred, Some(&frozen(attacker)), controller, attacker.object, &identity(attacker.object)))
+                        if holds(pred, Some(&frozen(attacker)), players, attacker.object, &identity(attacker.object)))
         }
         TriggerEventWitness::AbilityActivated { activation } => {
             valid_activation_facts(txn, activation)?
                 && matches!(pattern, EventPattern::Activates { player, source, from }
-                    if player_in(player, Some(activation.player), controller)
+                    if player_in(player, Some(activation.player), players)
                         && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), controller))
-                        && holds(source, Some(&frozen(&activation.source)), controller, activation.source.object, &identity(activation.source.object)))
+                        && holds(source, Some(&frozen(&activation.source)), players, activation.source.object, &identity(activation.source.object)))
                 && death_controller.is_none()
         }
         TriggerEventWitness::CardDrawn {
@@ -1000,7 +991,7 @@ fn validate_trigger_branch(
             *controller_at_match == controller
                 && txn.state.rules.original_seating.contains(player)
                 && matches!(pattern, EventPattern::Draws { player: expected, .. }
-                        if player_in(expected, Some(*player), controller))
+                        if player_in(expected, Some(*player), players))
         }
         TriggerEventWitness::StaticApplied {
             object,
@@ -1021,7 +1012,7 @@ fn validate_trigger_branch(
             *controller_at_match == controller
                 && txn.state.rules.original_seating.contains(player)
                 && matches!(pattern, EventPattern::CoinFlip { player: expected, won: printed }
-                    if printed == won && player_in(expected, Some(*player), controller))
+                    if printed == won && player_in(expected, Some(*player), players))
                 && death_controller.is_none()
         }
         TriggerEventWitness::KeywordAction {
@@ -1038,9 +1029,9 @@ fn validate_trigger_branch(
                 && txn.state.rules.original_seating.contains(player)
                 && matches!(pattern, EventPattern::KeywordAction { subject, action: printed }
                 if printed == action && match (subject,participant.as_deref()) {
-                    (kir::ActionSubject::Player(expected), None)=>player_in(expected,Some(*player),controller),
+                    (kir::ActionSubject::Player(expected), None)=>player_in(expected,Some(*player),players),
                     (kir::ActionSubject::Object(pred), Some(object))=>object.zone==Zone::Battlefield
-                        && holds(pred,Some(&frozen(object)),controller,object.object,&identity(object.object)),
+                        && holds(pred,Some(&frozen(object)),players,object.object,&identity(object.object)),
                     _=>false,
                 })
                 && death_controller.is_none()
@@ -1056,7 +1047,7 @@ fn validate_trigger_branch(
                 && *amount > Quantity::zero()
                 && txn.state.rules.original_seating.contains(player)
                 && matches!(pattern, EventPattern::GainsLife { player: expected, .. }
-                        if player_in(expected, Some(*player), controller))
+                        if player_in(expected, Some(*player), players))
                 && death_controller.is_none()
         }
         TriggerEventWitness::Discarded {
@@ -1075,7 +1066,7 @@ fn validate_trigger_branch(
                 && movement.from == (Zone::Hand { owner: *player })
                 && matches!(movement.destination, Zone::Graveyard { .. })
                 && matches!(pattern, EventPattern::Discards { player: expected, card: pred, cycled: cycle, .. }
-                if player_in(expected, Some(*player), controller)
+                if player_in(expected, Some(*player), players)
                     && (!*cycle || *cycled)
                     // Accepted-input replay proves the cost that
                     // discarded it and the frozen card facts.
@@ -1083,7 +1074,7 @@ fn validate_trigger_branch(
                         Some(facts) => pred.reads_characteristics()
                             && facts.object == movement.successor
                             && facts.owner == *player
-                            && holds(pred, Some(&frozen(facts)), controller,
+                            && holds(pred, Some(&frozen(facts)), players,
                                 facts.object, &identity(facts.object)),
                         None => !pred.reads_characteristics()
                             && identity_holds(pred, movement.successor,
@@ -1110,12 +1101,12 @@ fn validate_trigger_branch(
                     .iter()
                     .all(|moved| moved.from == (Zone::Library { owner: *player }))
                 && matches!(pattern, EventPattern::Mills { player: expected, card: pred }
-                if player_in(expected, Some(*player), controller)
+                if player_in(expected, Some(*player), players)
                     && match card {
                         Some(facts) => pred.reads_characteristics()
                             && facts.owner == *player
                             && movements.iter().any(|moved| moved.successor == facts.object)
-                            && holds(pred, Some(&frozen(facts)), controller,
+                            && holds(pred, Some(&frozen(facts)), players,
                                 facts.object, &identity(facts.object)),
                         None => !pred.reads_characteristics(),
                     })
@@ -1151,12 +1142,12 @@ fn validate_trigger_branch(
                 && movement.from != Zone::Battlefield
                 && movement.destination == Zone::Battlefield
                 && matches!(pattern, EventPattern::LandPlayed { player: expected, land: pred, from, not_from }
-                if player_in(expected, Some(*player), controller)
+                if player_in(expected, Some(*player), players)
                     && cast_zone_holds(*from, *not_from, movement.from, controller)
                     && match land {
                         Some(facts) => pred.reads_characteristics()
                             && facts.owner == *player
-                            && holds(pred, Some(&frozen(facts)), controller,
+                            && holds(pred, Some(&frozen(facts)), players,
                                 facts.object, &identity(facts.object)),
                         None => !pred.reads_characteristics()
                             && identity_holds(pred, movement.successor,
@@ -1217,14 +1208,14 @@ fn validate_trigger_branch(
                 && holds(
                     pred,
                     Some(&frozen(source_facts)),
-                    controller,
+                    players,
                     source_facts.object,
                     &identity(source_facts.object),
                 )
                 && holds(
                     other,
                     Some(&frozen(other_facts)),
-                    controller,
+                    players,
                     other_facts.object,
                     &identity(other_facts.object),
                 )
@@ -1267,7 +1258,7 @@ fn validate_trigger_branch(
                         && holds(
                             pred,
                             Some(&frozen(facts)),
-                            controller,
+                            players,
                             facts.object,
                             &identity(facts.object),
                         )
@@ -1283,7 +1274,7 @@ fn validate_trigger_branch(
                         && holds(
                             pred,
                             Some(&frozen(facts)),
-                            controller,
+                            players,
                             facts.object,
                             &identity(facts.object),
                         )
@@ -1319,8 +1310,8 @@ fn validate_trigger_branch(
                     .get(&object.object.card)
                     .is_some_and(|c| c.owner == object.owner)
                 && matches!(pattern, EventPattern::Sacrifices { player: expected, object: pred }
-                        if player_in(expected, Some(*player), controller)
-                            && holds(pred, Some(&frozen(object)), controller, object.object,
+                        if player_in(expected, Some(*player), players)
+                            && holds(pred, Some(&frozen(object)), players, object.object,
                                 &identity(object.object)))
                 && death_controller.is_none()
         }
@@ -1359,10 +1350,10 @@ fn validate_trigger_branch(
                         if (!*targets_source || source.is_some_and(|id| cast.targets.contains(&id)))
                             && (target.is_empty() || cast.target_facts.iter().any(|f| {
                                 f.zone == Zone::Battlefield
-                                    && holds(target, Some(&frozen(f)), controller, f.object,
+                                    && holds(target, Some(&frozen(f)), players, f.object,
                                         &identity(f.object))
                             }))
-                            && cast_spell_holds(txn, pattern, cast, controller, true, &identity(cast.spell.object)))
+                            && cast_spell_holds(txn, pattern, cast, players, true, &identity(cast.spell.object)))
                     }
                 }
                 && death_controller.is_none()
@@ -1370,8 +1361,8 @@ fn validate_trigger_branch(
         TriggerEventWitness::SpellCopied { copy } => {
             valid_copy_facts(txn, copy)?
                 && matches!(pattern, EventPattern::Copy { copier, spell }
-                    if player_in(copier, Some(copy.copier), controller)
-                        && copy_spell_holds(spell, copy, controller, true, &identity(copy.spell.object)))
+                    if player_in(copier, Some(copy.copier), players)
+                        && copy_spell_holds(spell, copy, players, true, &identity(copy.spell.object)))
                 && death_controller.is_none()
         }
 
@@ -1384,7 +1375,7 @@ fn validate_trigger_branch(
                 && turn.number <= txn.state.rules.turn.number
                 && owner.0 < 4
                 && active.is_none_or(|p| p == *owner)
-                && step_pattern_holds(pattern, witness, controller)
+                && step_pattern_holds(pattern, witness, players)
                 && death_controller.is_none()
         }
         TriggerEventWitness::TokenEntered { object } => {
@@ -1420,8 +1411,8 @@ fn validate_trigger_branch(
                         && evidence.tap.as_ref().is_some_and(|tap| tap < member)
                         && matches!(pattern, EventPattern::BecomesTapped {
                             object: pred, activator: Some(who), untapped: false,payment:None,
-                        } if player_in(who, Some(evidence.activator), controller)
-                            && mana_producer_holds(txn, source, pred, frozen(facts), controller,
+                        } if player_in(who, Some(evidence.activator), players)
+                            && mana_producer_holds(txn, source, pred, frozen(facts), players,
                                 &identity(facts.object)))
                 })
                 && !production.buckets.is_empty()
@@ -1447,9 +1438,9 @@ fn validate_trigger_branch(
                 && matches!(pattern, EventPattern::BecomesTapped {
                         object: pred, activator: None, untapped: expected,payment:required,
                     } if expected == untapped && tap_payment_holds(required.as_ref(),payment.as_deref(),|filter,facts|{
-                            holds(filter,Some(&frozen(facts)),controller,facts.object,&identity(facts.object))
+                            holds(filter,Some(&frozen(facts)),players,facts.object,&identity(facts.object))
                         })
-                        && holds(pred, Some(&frozen(object)), controller, object.object,
+                        && holds(pred, Some(&frozen(object)), players, object.object,
                             &identity(object.object)))
                 && death_controller.is_none()
         }
@@ -1474,7 +1465,7 @@ fn validate_trigger_branch(
                         if witness.entry_from_holds(*from, *created, controller)
                             && (pred.reads_characteristics() || binds_object)
                             && (Some(entrant.object) != source || entrant.controller == controller)
-                            && holds(pred, Some(&frozen(entrant)), controller, entrant.object,
+                            && holds(pred, Some(&frozen(entrant)), players, entrant.object,
                                 &identity(entrant.object)))
         }
         TriggerEventWitness::ZoneChange {
@@ -1542,7 +1533,7 @@ fn validate_trigger_branch(
                                         && holds(
                                             pred,
                                             Some(&frozen(facts)),
-                                            controller,
+                                            players,
                                             moved,
                                             &identity(moved),
                                         )
@@ -1600,19 +1591,6 @@ fn valid_attack_destination(
                         .is_none_or(|current| object.incarnation <= current.id.incarnation)
             }
         }
-}
-
-fn valid_attacked_attachment(
-    txn: &RulesTxn,
-    pattern: &EventPattern,
-    player: Option<PlayerId>,
-) -> bool {
-    player.is_none_or(|player| {
-        txn.state.rules.original_seating.contains(&player)
-            && pattern
-                .attack_defender()
-                .is_some_and(|test| test.player == Some(kir::AttackPlayerTest::AttachedPlayer))
-    })
 }
 
 /// The precision with which the state check can identify the triggering event.
@@ -1994,6 +1972,7 @@ fn check_trigger_entry(
     let StackKind::Triggered {
         ability,
         grantor,
+        enchanted_player,
         source_handles,
         trigger_id,
         event,
@@ -2015,7 +1994,7 @@ fn check_trigger_entry(
     }
     let mut instance = entry.trigger_instance().ok_or("missing trigger instance")?;
     instance.controller = controller;
-    instance.validate_binding(txn)?;
+    instance.validate_binding(txn, *enchanted_player)?;
     if is_immediate_trigger(txn, entry.source_key, *ability, witness)? {
         return Err("snapshot immediate mana trigger on stack".into());
     }
@@ -2075,7 +2054,10 @@ fn check_trigger_entry(
             entry.source_id()?,
             entry.source_key,
             *ability,
-            controller,
+            PlayerView {
+                you: controller,
+                enchanted_player: *enchanted_player,
+            },
             entry.death_controller,
             (
                 witness,
@@ -2164,7 +2146,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .map(|trigger| (trigger, false));
     for (trigger, immediate) in pending.chain(immediate.map(|trigger| (trigger, true))) {
         let instance = trigger.instance();
-        instance.validate_binding(txn)?;
+        instance.validate_binding(txn, trigger.enchanted_player)?;
         validate_trigger_grantor(txn, trigger.ability, trigger.grantor.as_deref())?;
         let checked = check_trigger_occurrence(
             txn,
@@ -2224,7 +2206,10 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                     trigger.source_id()?,
                     trigger.source_key,
                     trigger.ability,
-                    trigger.controller,
+                    PlayerView {
+                        you: trigger.controller,
+                        enchanted_player: trigger.enchanted_player,
+                    },
                     trigger.death_controller,
                     (
                         &trigger.witness,

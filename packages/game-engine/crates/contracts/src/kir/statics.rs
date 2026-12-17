@@ -2096,34 +2096,9 @@ fn action_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
             .is_none_or(|p| declaration_pred_valid(&p) && choice_predicate_linked(&p, d))
 }
 
-fn declaration_scope_valid(scope: &Scope, d: &crate::Definition, kind: CardKind) -> bool {
-    action_scope_valid(scope, d)
-        && match scope {
-            Scope::Source => kind == CardKind::Creature,
-            // CR 508.1a, 509.1a: declarations already require a creature.
-            // A restriction can name a bare subtype such as "Survivors".
-            Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
-        }
-}
-
-/// CR 301.5, 303.4: only an Aura or an Equipment is attached to an object,
-/// so only one names its host. The host is whatever the source is attached
-/// to; the compiler matches "enchanted" or "equipped" to the subtype.
-fn host_bound(scope: &Scope, d: &crate::Definition) -> bool {
-    scope.attachment().is_none()
-        || d.characteristics
-            .subtypes
-            .iter()
-            .any(|s| s == "Aura" || s == "Equipment")
-}
-
-fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) -> bool {
-    host_bound(scope, d)
-        && scope.filter().is_none_or(|p| {
-            (predicate_in_layer(&p, layer) || layer == Layer::Type && layer4_scope(&p))
-                && choice_predicate_linked(&p, d)
-        })
-}
+mod scopes;
+pub(super) use scopes::enchants_player;
+use scopes::{declaration_scope_valid, host_bound, scope_valid};
 
 /// CR 613.6, 613.8: a static whose first layer is 4 may read card types in
 /// its scope. The layer-4 resolver re-tests every static's recipients after

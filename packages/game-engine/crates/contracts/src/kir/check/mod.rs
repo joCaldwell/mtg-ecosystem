@@ -1415,6 +1415,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 return unaudited("spell host as an object operand");
             }
             Ref::AttachedTo => RefKind::Object,
+            Ref::AttachedPlayer => return scope("enchanted player outside event or static scope"),
             // CR 603.7c: a departed target is read only as its controller.
             Ref::Captured => return scope("captured target outside its controller"),
             // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger

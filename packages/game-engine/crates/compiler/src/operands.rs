@@ -1176,6 +1176,16 @@ pub(crate) fn lower_filter_for(
         atoms.push(Atom::NotColor { color: color(c) });
     }
     lower_color_cardinality(filter, &mut atoms)?;
+    if let Some(player) = filter.controlled_by.as_deref() {
+        if !matches!(player, ast::PlayerRef::EnchantedPlayer(_)) {
+            return Err(operand("filter", "controlled_by"));
+        }
+        atoms.push(Atom::ControlledBy {
+            player: PlayerExpr::Is {
+                who: kir::Ref::AttachedPlayer,
+            },
+        });
+    }
     if let Some(control) = &filter.control {
         atoms.push(lower_control(control, you)?);
     }
@@ -2104,7 +2114,8 @@ fn lower_filter_at(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 28] = [
+const BOARD_FILTER_TERMS: [&str; 29] = [
+    "controlled_by",
     "ring_bearer",
     "cls",
     "name",

@@ -92,7 +92,7 @@ pub(super) fn pick<'a>(
                 let affected = filter
                     .iter()
                     .filter(|&atom| atom != choice)
-                    .all(|atom| query::matches_atom(&facts, view.viewer, atom).is_yes());
+                    .all(|atom| query::matches_atom(&facts, view.viewer.into(), atom).is_yes());
                 o.characteristics.as_ref().filter(|_| affected)
             })
         })

@@ -259,6 +259,12 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
         });
     }
     match who {
+        // CR 508.3b: the declaring opponent attacking the enchanted player.
+        who if crate::compose::attached_player::attacking_opponent(who) => {
+            referent::player(cx, who)?
+                .filter(|p| *p == PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent))
+                .ok_or_else(|| operand("player", "attacking_opponent"))
+        }
         // CR 608.2c, 608.2h: "that player" or "they" is the player the
         // block account resolved it to.
         ast::PlayerRef::ThatPlayer(_)

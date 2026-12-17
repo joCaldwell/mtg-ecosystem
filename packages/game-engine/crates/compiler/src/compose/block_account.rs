@@ -141,8 +141,10 @@ mod groups;
 use groups::{SpellMention, spell_mentions};
 mod object_evidence;
 mod related;
+mod trigger_players;
 use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
 use related::{CostObject, cost_object};
+use trigger_players::trigger_player_mentions;
 
 /// The account Rust proves for `card` with each face's typed abilities,
 /// decoded and split once (each face's lines become its split lines), or
@@ -1776,125 +1778,6 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
     fields
         .iter()
         .map(|(field, role)| (format!("{at}/{field}"), *role))
-        .collect()
-}
-
-/// CR 603.2, 608.2c: the participants the printed event actually names.
-fn trigger_player_mentions(
-    paths: &AbilityPaths<'_>,
-    trigger: &ast::Trigger,
-    at: &str,
-) -> Vec<PlayerRow> {
-    use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
-    use mtg_contracts::kir::EventPlayerRole as Role;
-    let named = |who: &PlayerRef| matches!(who, PlayerRef::APlayer(_) | PlayerRef::AnOpponent(_));
-    if let Trigger::EventGated(gated) = trigger {
-        return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
-    }
-    // CR 603.2c: one alternative occurred, so a participant every branch
-    // names is one player ("whenever an opponent casts or copies …, they").
-    // Each branch's mention names it, and a participant only some branches
-    // name is no mention.
-    if let Trigger::AnyOf(any) = trigger {
-        if any.grouping.is_some() {
-            return Vec::new();
-        }
-        let branches: Vec<_> = any
-            .events
-            .iter()
-            .enumerate()
-            .map(|(index, event)| {
-                trigger_player_mentions(paths, event, &format!("{at}/events/{index}"))
-            })
-            .collect();
-        let common = |named: &Result<Candidate, &'static str>| {
-            named.is_ok()
-                && branches
-                    .iter()
-                    .all(|branch| branch.iter().any(|row| row.named == *named))
-        };
-        return branches
-            .iter()
-            .flatten()
-            .filter(|row| common(&row.named))
-            .cloned()
-            .collect();
-    }
-    let participant = match trigger {
-        Trigger::TapsForMana(tap) if tap.who.as_deref().is_some_and(named) => {
-            Some(("who", Role::ActivatingPlayer))
-        }
-        Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Caster)),
-        Trigger::Copy(copy) if named(&copy.who) => Some(("who", Role::Caster)),
-        // CR 116.2a: the player who played the land.
-        Trigger::Plays(plays) if named(&plays.who) => Some(("who", Role::Caster)),
-        Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
-        Trigger::Activate(activated) if named(&activated.who) => {
-            Some(("who", Role::ActivatingPlayer))
-        }
-        // CR 115.1: "an opponent controls" names the targeting player.
-        Trigger::BecomesTarget(targeted)
-            if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>
-        {
-            Some(("of", Role::TargetingPlayer))
-        }
-        Trigger::PlayerAttacks(attack) if named(&attack.who) => {
-            Some(("who", Role::AttackingPlayer))
-        }
-        // CR 508.1b, 508.5: the player is the direct destination of the
-        // attack. A planeswalker's controller is not that destination.
-        Trigger::Attacks(attack)
-            if matches!(attack.whom.as_deref(), Some([ast::AmountCounterCountOn::PlayerRef(who)])
-                if named(who) && super::events::attack_player(who).is_some()) =>
-        {
-            Some(("whom/0", Role::DefendingPlayer))
-        }
-        Trigger::DealsDamage(damage)
-            if super::events::damage_to_opponent(damage)
-                || (damage.recipients.is_none()
-                    && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any)) =>
-        {
-            Some(("to", Role::DamagedPlayer))
-        }
-        Trigger::Variant37(phase)
-            if matches!(
-                &*phase.whose,
-                TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer | TurnOwner::EachOpponent)
-            ) =>
-        {
-            Some(("whose", Role::ActivePlayer))
-        }
-        _ => None,
-    };
-    // CR 508.3e: only a declaration per attacked player names one
-    // destination. Keep both mentions when the attacker is also named.
-    let attacked = match trigger {
-        Trigger::PlayerAttacks(attack)
-            if attack.per == ast::TriggerPlayerAttacksPer::Declaration
-                && attack.whom_grouping.is_none()
-                && attack.whom_permanents.is_none()
-                && attack.whom.as_deref().is_some_and(named) =>
-        {
-            Some(("whom", Role::DefendingPlayer))
-        }
-        _ => None,
-    };
-    // CR 603.2, 603.10a: the event description itself can name its
-    // object's controller as the event occurred.
-    let controller = (paths
-        .filter(&format!("{at}/what/filter"))
-        .is_some_and(|filter| filter.control == Some(ast::ObjectFilterControl::Opponent))
-        && !trigger.grouped())
-    .then_some(("what", Role::ControllerOfEventObject));
-    participant
-        .into_iter()
-        .chain(attacked)
-        .chain(controller)
-        .map(|(field, role)| PlayerRow {
-            at: format!("{at}/{field}"),
-            named: Ok(Candidate::Named(kernel_player_ref(role))),
-            member: false,
-        })
         .collect()
 }
 
@@ -3960,7 +3843,13 @@ impl<'a> Walker<'a> {
                 }
                 // CR 508.3: these complete player filters are read by the
                 // defender matcher, independently of a body player's scope.
-                P::Filtered(_) | P::EnchantedPlayer(_)
+                P::EnchantedPlayer(_)
+                    if in_trigger
+                        || (self.kind == "static" && path.ends_with("/filter/controlledBy")) =>
+                {
+                    self.evaluated(path.to_owned())
+                }
+                P::Filtered(_)
                     if matches!(
                         self.trigger,
                         Some(ast::Trigger::Attacks(_) | ast::Trigger::PlayerAttacks(_))

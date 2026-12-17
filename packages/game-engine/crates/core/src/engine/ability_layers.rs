@@ -549,6 +549,9 @@ fn player_expr_reads_board(expr: &mtg_contracts::kir::PlayerExpr) -> bool {
     match expr {
         PlayerExpr::EachPlayer
         | PlayerExpr::Is {
+            who: Ref::AttachedPlayer,
+        }
+        | PlayerExpr::Is {
             who:
                 Ref::Controller {
                     role: ControllerRole::StaticController,
@@ -1149,7 +1152,7 @@ fn spell_granted_triggers(
                 &grant.spells,
                 entry.id,
                 &facts,
-                source.controller,
+                source.controller.into(),
                 txn.is_live(caster),
                 &|_| None,
             )

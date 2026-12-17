@@ -973,8 +973,11 @@ fn possible_ability_loss<'a>(
                                             Atom::Type { .. }
                                                 | Atom::NotType { .. }
                                                 | Atom::AnyType { .. }
-                                        ) && query::matches_atom(object, holder.controller, atom)
-                                            == query::Tri::No
+                                        ) && query::matches_atom(
+                                            object,
+                                            holder.controller.into(),
+                                            atom,
+                                        ) == query::Tri::No
                                     }))
                         }
                     };

@@ -6,8 +6,8 @@
 //! satisfy, relative to the ability's controller ("you", CR 109.5) and its
 //! source: [`Atom::Is`] and [`Atom::IsNot`] compare the event's object with
 //! [`Ref::Source`] (CR 201.5) or [`Ref::AttachedTo`] (CR 301.5, 303.4). A
-//! player operand is "you", each opponent or each player: the player the
-//! event names must be one of them.
+//! player operand names "you", each opponent, each player or the enchanted
+//! player (CR 303.4m).
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -90,7 +90,6 @@ pub enum AttackPlayerTest {
     Player {
         who: PlayerExpr,
     },
-    AttachedPlayer,
     /// CR 702.105a: most life among all players still in the game, including ties.
     MostLife,
 }
@@ -505,6 +504,136 @@ impl EventPattern {
         }
     }
 
+    /// CR 303.4m: whether matching this event needs the Aura's player host.
+    pub fn names_enchanted_player(&self) -> bool {
+        use EventPattern::*;
+        let named = |p: &PlayerExpr| {
+            matches!(
+                p,
+                PlayerExpr::Is {
+                    who: Ref::AttachedPlayer
+                }
+            )
+        };
+        let filter = |p: &Pred| {
+            any_atom(p, &|a| {
+                matches!(a, Atom::ControlledBy { player }
+                    | Atom::OwnedBy { player }
+                    | Atom::CommanderOf { player } if named(player))
+            })
+        };
+        let destination = |d: &AttackDefenderTest| {
+            matches!(&d.player, Some(AttackPlayerTest::Player { who }) if named(who))
+                || d.planeswalker_controller.as_ref().is_some_and(named)
+        };
+        match self {
+            AnyOf { first, second } => {
+                first.names_enchanted_player() || second.names_enchanted_player()
+            }
+            Grouped { pattern, .. } => pattern.names_enchanted_player(),
+            CountersPlaced { object, placer, .. } => {
+                filter(object) || placer.as_ref().is_some_and(named)
+            }
+            BecomesTapped {
+                object,
+                activator,
+                payment,
+                ..
+            } => {
+                filter(object)
+                    || activator.as_ref().is_some_and(named)
+                    || payment.as_ref().is_some_and(|p| filter(&p.source))
+            }
+            Attacks { attacker, defender } => {
+                filter(attacker) || defender.as_ref().is_some_and(destination)
+            }
+            AttackDeclaration {
+                player,
+                attackers,
+                including,
+                defender,
+                ..
+            } => {
+                named(player)
+                    || filter(attackers)
+                    || including.as_ref().is_some_and(filter)
+                    || defender.as_ref().is_some_and(destination)
+            }
+            Cast {
+                caster,
+                spell,
+                target,
+                ..
+            } => named(caster) || filter(spell) || filter(target),
+            Copy {
+                copier: player,
+                spell: object,
+            }
+            | Activates {
+                player,
+                source: object,
+                ..
+            }
+            | BecomesTarget {
+                by: player, object, ..
+            }
+            | Sacrifices { player, object }
+            | LandPlayed {
+                player,
+                land: object,
+                ..
+            }
+            | Discards {
+                player,
+                card: object,
+                ..
+            }
+            | Mills {
+                player,
+                card: object,
+            } => named(player) || filter(object),
+            StepBegins { active: player, .. }
+            | Draws { player }
+            | GainsLife { player }
+            | CoinFlip { player, .. }
+            | KeywordAction {
+                subject: ActionSubject::Player(player),
+                ..
+            } => named(player),
+            BlockingPair {
+                attacker, blocker, ..
+            } => filter(attacker) || filter(blocker),
+            DealsDamage {
+                source,
+                recipient,
+                permanent_recipient,
+                ..
+            } => {
+                filter(source)
+                    || recipient.as_ref().is_some_and(named)
+                    || permanent_recipient.as_ref().is_some_and(filter)
+            }
+            CounterThreshold { object, .. }
+            | Enters { object, .. }
+            | Dies { object }
+            | BecomesStatus { object, .. }
+            | AttacksAlone { attacker: object }
+            | AttacksWithGreaterPower { attacker: object }
+            | AttacksUnblocked { attacker: object }
+            | ManaSpent { spell: object }
+            | KeywordAction {
+                subject: ActionSubject::Object(object),
+                ..
+            }
+            | Moves { object, .. }
+            | LeavesBattlefield { object, .. }
+            | Blocks { blocker: object }
+            | BecomesBlocked { attacker: object }
+            | IsDealtDamage { object, .. } => filter(object),
+            LinkedStaticApplied { .. } => false,
+        }
+    }
+
     pub fn alternatives(&self) -> impl Iterator<Item = &Self> {
         let mut next = Some(self);
         let mut remaining = Vec::new();
@@ -907,7 +1036,11 @@ impl EventPattern {
                 event,
                 Self::AttackDeclaration {
                     defender: Some(AttackDefenderTest {
-                        player: Some(AttackPlayerTest::AttachedPlayer),
+                        player: Some(AttackPlayerTest::Player {
+                            who: PlayerExpr::Is {
+                                who: Ref::AttachedPlayer
+                            }
+                        }),
                         planeswalker_controller: None,
                     }),
                     per_defender: true,
@@ -1153,6 +1286,8 @@ fn event_players(player: &PlayerExpr) -> bool {
                 who: Ref::Controller {
                     role: ControllerRole::AbilityController
                 }
+            } | PlayerExpr::Is {
+                who: Ref::AttachedPlayer
             } | PlayerExpr::EachPlayer
         )
 }
@@ -1557,6 +1692,17 @@ fn check_event_branches(
     {
         return Err(KirError::Scope("keyword action subject".into()));
     }
+    if (!attachment
+        || matches!(
+            pattern,
+            EventPattern::BecomesTarget { .. } | EventPattern::ManaSpent { .. }
+        ))
+        && pattern.names_enchanted_player()
+    {
+        return Err(KirError::Scope(
+            "enchanted player without an event host".into(),
+        ));
+    }
     let players: &[&PlayerExpr] = match pattern {
         EventPattern::Cast { caster, .. } => &[caster],
         EventPattern::Copy { copier, .. } => &[copier],
@@ -1603,11 +1749,6 @@ fn check_event_branches(
                 .is_some_and(|who| !event_players(who))
         {
             return Err(KirError::Unaudited("attack defender selector".into()));
-        }
-        if !attachment && defender.player == Some(AttackPlayerTest::AttachedPlayer) {
-            return Err(KirError::Scope(
-                "attached player event without a host".into(),
-            ));
         }
     }
     if let EventPattern::AttackDeclaration {

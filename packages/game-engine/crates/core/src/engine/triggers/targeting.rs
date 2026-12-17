@@ -163,8 +163,8 @@ fn collect_target_drafts(
                 let matched = ability.condition.pattern().alternatives().any(|event| {
                     matches!(event, EventPattern::BecomesTarget { object: pred, by, kind }
                             if kind.matches(is_spell)
-                                && player_in(by, Some(actor), object.controller)
-                                && holds(pred, Some(&facts), object.controller, subject, &identity))
+                                && player_in(by, Some(actor), object.controller.into())
+                                && holds(pred, Some(&facts), object.controller.into(), subject, &identity))
                 });
                 if matched {
                     if drafts.len() >= unreserved {
@@ -247,7 +247,7 @@ fn publish_target_drafts(
             let binding = txn.followup_event_binding(&draft.witness)?;
             txn.enqueue_trigger(
                 draft.ability,
-                draft.controller,
+                draft.controller.into(),
                 Some(*draft.source),
                 draft.grantor.map(|grantor| *grantor),
                 None,
@@ -307,8 +307,14 @@ fn valid_target_match(
             .get(&target.object.card)
             .is_some_and(|c| c.owner == target.owner)
         && (target.object != source || controller == target.controller)
-        && player_in(by, Some(actor), controller)
-        && holds(object, Some(&facts), controller, target.object, &identity))
+        && player_in(by, Some(actor), controller.into())
+        && holds(
+            object,
+            Some(&facts),
+            controller.into(),
+            target.object,
+            &identity,
+        ))
 }
 fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     if entry.target_triggers.is_empty() {
@@ -385,7 +391,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             draft.source.object,
             txn.fact_key(&draft.source)?,
             draft.ability,
-            draft.controller,
+            draft.controller.into(),
             None,
             (&draft.witness, &BTreeSet::new(), Some(&draft.source)),
         )?;

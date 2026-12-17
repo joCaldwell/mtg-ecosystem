@@ -44,7 +44,7 @@ impl RulesTxn {
     pub(in crate::engine) fn enqueue_trigger(
         &mut self,
         ability: EffectiveTriggerAbility,
-        controller: PlayerId,
+        controller: PlayerView,
         source_facts: Option<ObjectBefore>,
         grantor: Option<ObjectBefore>,
         death_controller: Option<PlayerId>,
@@ -375,7 +375,10 @@ fn followup_event_binding(
 fn enqueue_trigger(
     txn: &mut RulesTxn,
     ability: EffectiveTriggerAbility,
-    controller: PlayerId,
+    PlayerView {
+        you: controller,
+        enchanted_player,
+    }: PlayerView,
     source_facts: Option<ObjectBefore>,
     grantor: Option<ObjectBefore>,
     death_controller: Option<PlayerId>,
@@ -468,6 +471,7 @@ fn enqueue_trigger(
     }
     txn.rules_mut().pending_triggers.push(PendingTrigger {
         grantor,
+        enchanted_player,
         source_key,
         death_controller,
         match_condition,
@@ -677,7 +681,9 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     .position(|t| t.id == id)
                     .ok_or("missing ordered trigger")?;
                 let trigger = txn.rules_mut().pending_triggers.remove(index);
-                trigger.instance().validate_binding(txn)?;
+                trigger
+                    .instance()
+                    .validate_binding(txn, trigger.enchanted_player)?;
                 txn.validate_match_condition(
                     &trigger.instance(),
                     trigger.match_condition.as_ref(),
@@ -765,6 +771,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         match_condition: trigger.match_condition,
                         ability: trigger.ability,
                         grantor: trigger.grantor,
+                        enchanted_player: trigger.enchanted_player,
                         source_handles: trigger.source_handles,
                         trigger_id: id,
                         event: trigger.event,
