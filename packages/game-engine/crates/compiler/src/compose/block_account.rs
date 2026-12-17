@@ -1083,6 +1083,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::AttributeSum(_)
             | A::CastCount(_)
             | A::Chosen(_)
+            | A::CommanderColorIdentityCount(_)
             | A::Count(_)
             | A::CounterCount(_)
             | A::Devotion(_)

@@ -2312,12 +2312,20 @@ impl Strategy<'_> {
             || terms
                 .removed_counters()
                 .is_some_and(|cost| !o.can_remove_counters(cost))
-            || terms.life().is_some_and(|life| {
-                // CR 119.4: keep a margin above the printed payment.
+            || terms.life().is_some_and(|amount| {
+                // CR 119.4: keep a margin above the payment; a commander
+                // color count is at most 5.
                 v.players
                     .iter()
                     .find(|r| r.player == v.viewer)
-                    .is_none_or(|r| r.life <= *life)
+                    .is_none_or(|r| {
+                        r.life
+                            <= match amount {
+                                kir::Amount::Fixed { value } => value.clone(),
+                                kir::Amount::Half { round_up, .. } => r.life.halved(*round_up),
+                                _ => mtg_contracts::Quantity::from(5),
+                            }
+                    })
             })
             || (terms.has_source_object_cost(Discard)
                 && (self.library_count(v) < 2

@@ -223,7 +223,7 @@ fn read_rest(
     };
     activation_restrictions::lower(r.as_ref(), &|_| Ok(Some(p.clone())))
 }
-fn sourced_costs(raw: &str) -> Result<ActivationCost, Failure> {
+fn sourced_costs(raw: &str) -> Result<ActivationCost<kir::Amount>, Failure> {
     let (ab, refs) =
         crate::references::source_fragment(json!({"kind":"activated","costs":j(raw),"effects":[]}));
     let _src = crate::references::install(&ab, &refs);
