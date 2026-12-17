@@ -58,7 +58,7 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
               {effect.by && <><span className={styles.by} style={seatTone(names?.seats.get(effect.by) ?? 0)}>{effect.by}</span>{' '}</>}
               <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
               <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
-              {effect.affects && <> → <PlayPanelWords text={effect.affects} names={names} /></>}
+              {effect.affects && <>{' '}<span className={styles.affects}>→ <PlayPanelWords text={effect.affects} names={names} /></span></>}
               {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}
             </button>
             {onRemove && <button type="button" className={styles.remove} aria-label={`End ${effect.text}`} title="End"

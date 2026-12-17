@@ -221,6 +221,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     { spell: spell.handle, controller: 0, cast_complete: true, copy: true, targets: [], x: '2', handle: 'c1', bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: { exile: { from: 'graveyard' } } } },
     // A sacrificed Blood token's ability keeps the token's name (CR 111.4) and creator.
     { spell: null, controller: 0, cast_complete: true, targets: [], handle: 'b1', bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: 'discard' }, ability: { handle: 'b1', oracle_id: '', source_name: 'Blood Token', creator_oracle_id: creator, ability: { ability: 'printed', index: 0 }, source: { announced: 'gone-2', current: null } } },
+    { spell: null, controller: 1, cast_complete: true, targets: [], handle: 'curse', triggered: { handle: 'curse', ability: { origin: 'intrinsic', index: 0 }, oracle_id: cmd.oracle_id, source: { announced: cmd.handle, current: cmd.handle } } },
   ];
   const grantor = metadata.cards.find((c) => c.oracle_id !== spell.oracle_id && c.faces.length === 1)!;
   v.stack[0]!.permission_oracle_id = grantor.oracle_id;
@@ -254,6 +255,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const passed = departedToken({ source_name: 'Blood Token', creator_oracle_id: creator }, bloods, route);
   assert.deepEqual([passed?.name, passed?.image], ['Blood Token', art]);
   assert.deepEqual(stTable.stack!.cards[3]!.onStack!.lines, ['Discarded Back Name']);
+  // A Curse's trigger names whom the Curse enchants.
+  assert.deepEqual(stTable.stack!.cards[4]!.onStack!.lines, ['Enchanted player: You']);
   const cmdCard = stTable.player.zones[0]!.cards.find(c => c.id === cmd.handle)!;
   assert.ok(cmdCard.facts?.includes('Attached to You'));
   assert.ok(cmdCard.facts?.includes("Can't block") && cmdCard.facts.includes('Chosen color: Red'));
