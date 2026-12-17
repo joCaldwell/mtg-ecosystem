@@ -128,6 +128,16 @@ test('a card attached to a player marks and lights that player, from the card an
   await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');
   await shoot(page, info, 'attached-effect-hovered');
 });
+test('a cursed player\'s standing mark counts the Curses, and a tap lists them', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await host(page, false, (view) => {
+    for (const o of view.objects) if (o.handle === 'v0-o1' || o.handle === 'v0-o8') Object.assign(o, { attached_player: 1, characteristics: { ...o.characteristics, subtypes: ['Aura', 'Curse'] } });
+  });
+  await page.getByRole('button', { name: 'Seat 2: 2 Curses', exact: true }).click();
+  const list = page.getByRole('dialog', { name: 'Seat 2: 2 Curses', exact: true });
+  await expect(list.getByRole('button', { name: 'Plains', exact: false })).toBeVisible();
+  await expect(list.getByRole('button', { name: 'Yargle and Multani', exact: false })).toBeVisible();
+});
 test('an effect on a card in a closed pile lights that pile, or the chip of the seat it belongs to', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page, true, (view) => {

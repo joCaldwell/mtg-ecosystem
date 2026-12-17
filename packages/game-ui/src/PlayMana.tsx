@@ -144,6 +144,11 @@ export function PlayManaChips({ pool, owner }: { pool: PlayManaPool | undefined;
   </span>;
 }
 
+/** What a pool holds, in words: "2 Red mana, 1 Green mana". */
+export function poolWords(pool: PlayManaPool): string {
+  return slots(pool).filter((slot) => !amountIsZero(slot.total)).map(slotTitle).join(', ');
+}
+
 /** Whether a pool holds any mana. */
 export function poolHeld(pool: PlayManaPool | undefined): boolean {
   return !!pool && slots(pool).some((slot) => !amountIsZero(slot.total));

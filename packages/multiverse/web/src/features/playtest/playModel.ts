@@ -1,4 +1,4 @@
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, RING_BEARER, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import { attachedKind, blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, RING_BEARER, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -255,7 +255,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: obj.attacking ? `→ ${obj.attacking}` : "→ You",
         label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking } : null,
       ...(enchants !== undefined ? { enchanting: { seat: seatId(enchants), short: enchants ? String(enchants) : "You",
-        label: `Attached to ${seatName(view, enchants)}`, tone: enchants } } : {}),
+        label: `Attached to ${seatName(view, enchants)}`, tone: enchants, ...attachedKind(faces?.face.typeLine?.split(" — ")[1]?.split(" ") ?? []) } } : {}),
       counters,
       marks,
       ...(bottom >= 0 ? { setAside: true } : {}),

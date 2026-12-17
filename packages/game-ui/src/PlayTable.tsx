@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
 import { dragQuiet, SLIDE, useDragControl, useDrop } from './play-drag.tsx';
-import { attachmentTree, bandSeats, boardSeats, candidateCount, candidateSplit, closedIds, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandSeats, boardSeats, candidateCount, candidateSplit, closedIds, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, pileCandidates, playerAttachments, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
 import { PlayRevealNotice, type PlayReveal } from './PlayRevealNotice.tsx';
 import { TableDice } from './TableThrow.tsx';
@@ -286,12 +286,20 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     setCounters({ id, ids, element: card });
   }, [actable]);
 
+  // What the host lights, or the cards a seat's mark points at, which dim nothing else.
+  const [beam, setBeam] = useState<Pick<PlayEffect, 'cards' | 'seats' | 'source'> | null>(null);
+  const light = useCallback((cards: readonly string[]) => {
+    const mine = { cards, source: { name: '' } };
+    setBeam(mine);
+    return () => setBeam((now) => now === mine ? null : now);
+  }, []);
+  const lighting = beam ?? highlight;
   const effectLit = useMemo(() => {
-    if (!highlight) return undefined;
-    const roles = new Map<string, 'source' | 'target'>((highlight.cards ?? []).map((id) => [id, 'target']));
-    if (highlight.source.id) roles.set(highlight.source.id, 'source');
+    if (!lighting) return undefined;
+    const roles = new Map<string, 'source' | 'target'>((lighting.cards ?? []).map((id) => [id, 'target']));
+    if (lighting.source.id) roles.set(lighting.source.id, 'source');
     return (id: string) => roles.get(id);
-  }, [highlight]);
+  }, [lighting]);
   // Effect marks, while the host shows them: per card and per seat. A
   // table-wide effect has no mark; the host's list shows it.
   const marked = settings.effectMarks ? model.effects ?? NO_EFFECTS : NO_EFFECTS;
@@ -322,8 +330,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
     adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
-    counting: counters?.id ?? null, renderText, actable, lit: effectLit, marks, tip: showTip,
-  }), [adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, marks, showTip]);
+    counting: counters?.id ?? null, renderText, actable, lit: effectLit, light, marks, tip: showTip,
+  }), [adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, light, marks, showTip]);
   // The tip sits above its mark (below, without room), inside the table.
   const tipRef = useRef<HTMLDivElement>(null);
   const [tipBox, setTipBox] = useState<CSSProperties | null>(null);
@@ -383,10 +391,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // The chips an effect lights: its players', and each board or pile not
   // shown that holds its source or a card it applies to.
   const litSeats = useMemo(() => {
-    if (!highlight) return null;
+    if (!lighting) return null;
     const boards = boardSeats(model), showing = shownSeat?.seat.id ?? model.player.id ?? 'player';
-    const seats = new Set(highlight.seats ?? []);
-    const ids = [...(highlight.cards ?? []), ...(highlight.source.id ? [highlight.source.id] : [])];
+    const seats = new Set(lighting.seats ?? []);
+    const ids = [...(lighting.cards ?? []), ...(lighting.source.id ? [lighting.source.id] : [])];
     for (const id of ids) {
       const board = boards.get(id);
       if (board !== undefined && board !== showing) seats.add(board);
@@ -398,7 +406,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       if (ids.some((id) => held.includes(id))) seats.add(seat.id);
     }
     return seats;
-  }, [highlight, model, shownSeat]);
+  }, [lighting, model, shownSeat]);
+  // The cards attached to players, less what is phased out (CR 702.26b).
+  const attached = useMemo(() => playerAttachments(model).filter(({ card }) => !card.phasedOut), [model]);
   // So do the players selected cards are attached to.
   const selectedSeats = useMemo(() => new Set([...selected].flatMap((id) => cards.get(id)?.enchanting?.seat ?? [])), [selected, cards]);
   const rollBoard = shownSeat?.seat.id ?? model.player.id ?? 'player';
@@ -798,7 +808,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
-          {seats.flatMap(({ seat, shown, readOnly, self, player, handle }, i) => [...i === firstBreak && peek ? [peek] : [], <PlaySeatView key={seat.id} seat={seat}
+          {seats.flatMap(({ seat, shown, readOnly, self, player, handle }, i) => [...i === firstBreak && peek ? [peek] : [], <PlaySeatView key={seat.id} seat={seat} attached={attached.filter((on) => on.seat === seat.id)}
             width={fit?.seatWidths[i]} cells={fit?.seatCells} rowStart={fit?.seatBreaks[i]} peeking={peeking} plain={plain} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />]).concat(firstBreak < 0 && peek ? [peek] : [])}
