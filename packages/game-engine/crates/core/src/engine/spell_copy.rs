@@ -1270,6 +1270,7 @@ fn place_spell_copies(
                     tokens::TokenIdentity {
                         source: *original,
                         origin: None,
+                        replaced_by: None,
                         spec: TokenTemplate::SpellCopy {
                             original: *original,
                             stack_id: id,

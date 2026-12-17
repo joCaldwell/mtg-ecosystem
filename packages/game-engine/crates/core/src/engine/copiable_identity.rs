@@ -277,11 +277,24 @@ impl<'d> CopiableValues<'d, '_> {
     }
 }
 
-/// CR 707.9a, 707.9b, 707.9d: `definition` with copy exceptions applied:
+/// CR 707.8a, 707.9b: a double-faced token keeps the modified copiable
+/// values of both faces, regardless of which face enters face up.
+pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyException]) {
+    change_face(definition, changes);
+    if matches!(
+        definition.layout,
+        FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+    ) && let Some(back) = definition.back_face.as_deref_mut()
+    {
+        change_face(back, changes);
+    }
+}
+
+/// CR 707.9a, 707.9b, 707.9d: one face with copy exceptions applied:
 /// its characteristics and keywords changed, and a characteristic-defining
 /// ability that defines the power and toughness an exception sets is not
 /// copied.
-pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyException]) {
+fn change_face(definition: &mut Definition, changes: &[CopyException]) {
     change_characteristics(&mut definition.characteristics, changes);
     change_keywords(&mut definition.keywords, changes);
     if changes.iter().any(CopyException::sets_power_toughness) {
@@ -570,10 +583,17 @@ impl RulesTxn {
         key_oracle_id(self, key)
     }
 
+    /// Whether `key` does not name `token` or a token created after it.
+    #[inline]
+    pub(crate) fn earlier_key(&self, key: ValuesKey, token: CardId) -> bool {
+        earlier_key(self, key, token)
+    }
+
     /// The printed card whose Related Card Objects list a recipe token
-    /// (Scryfall `all_parts`): the card whose program created it (its
-    /// origin's key, CR 111.1, 113.7a), or, for a token made by a recipe
-    /// token, that token's creator. A copy of a recipe token names its
+    /// (Scryfall `all_parts`): the card whose replacement recipe made it
+    /// (CR 614.6), else the one whose program created it (its origin's key,
+    /// CR 111.1, 113.7a), or, for a token made by a recipe token, that
+    /// token's creator. A copy of a recipe token names its
     /// original's (CR 707.2). A key names face-up values only (CR 708.2), so
     /// a face-down creator names none. Display only (CR 203.1).
     #[inline]
@@ -582,6 +602,18 @@ impl RulesTxn {
         token: &'t tokens::TokenIdentity,
     ) -> Result<Option<String>, String> {
         token_creator_oracle_id(self, token)
+    }
+
+    /// The creator ([`RulesTxn::token_creator_oracle_id`]) of the token whose
+    /// values `object` has, or last had in `kept` once it left (CR 608.2h);
+    /// none for a card's values. Only for an object those values name.
+    #[inline]
+    pub(crate) fn source_creator_oracle_id(
+        &self,
+        object: ObjectId,
+        kept: Option<&ObjectBefore>,
+    ) -> Result<Option<String>, String> {
+        source_creator_oracle_id(self, object, kept)
     }
 
     /// CR 707.2, 707.3, 708.2: the Oracle ID of the printed card a copy made
@@ -697,21 +729,27 @@ fn token_creator_oracle_id<'t>(
     for _ in 0..=txn.state.rules.tokens.len() {
         let next = match &token.spec {
             tokens::TokenTemplate::Recipe(_) => {
-                let (Some(origin), Some(recipe)) = (&token.origin, token.spec.creation_recipe())
-                else {
-                    return Ok(None);
+                let key = if let Some(key) = token.replaced_by {
+                    key
+                } else {
+                    let (Some(origin), Some(recipe)) =
+                        (&token.origin, token.spec.creation_recipe())
+                    else {
+                        return Ok(None);
+                    };
+                    // CR 113.10a: a granted ability's key is its grantor's or
+                    // holder's, whose printed programs do not hold the granted
+                    // recipe; only the printing program names a creator.
+                    if !tokens::creator_program_holds(txn, Some(origin), &mut |program| {
+                        tokens::matches_origin_recipe(program, origin, &recipe)
+                    })? {
+                        return Ok(None);
+                    }
+                    origin.key
                 };
-                // CR 113.10a: a granted ability's key is its grantor's or
-                // holder's, whose printed programs do not hold the granted
-                // recipe; only the printing program names a creator.
-                if !tokens::creator_program_holds(txn, Some(origin), &mut |program| {
-                    tokens::matches_origin_recipe(program, origin, &recipe)
-                })? {
-                    return Ok(None);
-                }
-                match txn.state.rules.tokens.get(&origin.key.card) {
+                match txn.state.rules.tokens.get(&key.card) {
                     Some(maker) if maker.spec.copied_oracle_id().is_none() => maker,
-                    _ => return key_oracle_id(txn, origin.key),
+                    _ => return key_oracle_id(txn, key),
                 }
             }
             // CR 707.2, 707.3: a copy of values a recipe token had names
@@ -737,6 +775,26 @@ fn token_creator_oracle_id<'t>(
         token = next;
     }
     Err("token creator walk exceeds the token history".into())
+}
+
+fn earlier_key(txn: &RulesTxn, key: ValuesKey, token: CardId) -> bool {
+    key.card < token || !txn.state.rules.tokens.contains_key(&key.card)
+}
+
+fn source_creator_oracle_id(
+    txn: &RulesTxn,
+    object: ObjectId,
+    kept: Option<&ObjectBefore>,
+) -> Result<Option<String>, String> {
+    let key = match kept {
+        _ if txn.current(object).is_ok() => Some(txn.values_key(object)?),
+        Some(facts) => txn.fact_key(facts)?,
+        None => None,
+    };
+    match key.and_then(|key| txn.state.rules.tokens.get(&key.card)) {
+        Some(token) => txn.token_creator_oracle_id(token),
+        None => Ok(None),
+    }
 }
 
 fn card_oracle_id(txn: &RulesTxn, card: Option<CardId>) -> Result<Option<String>, String> {

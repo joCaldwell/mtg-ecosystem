@@ -1542,8 +1542,10 @@ fn apply_leaf(
     } else {
         None
     };
+    let mut replaced_by = None;
     let replaced = if let ProposedEvent::CreateTokens { controller, .. } = proposed {
         let row = creation.ok_or("missing token group settlement")?;
+        replaced_by = row.replaced_by;
         if !matches!(&row.event, ProposedEvent::CreateTokens { controller: settled, .. } if settled == controller)
         {
             return Err("token settlement changed the creator".into());
@@ -1587,6 +1589,9 @@ fn apply_leaf(
         authority,
         MoveContext::for_leaf(batch, path, cause, common),
     )?;
+    if let Some(key) = replaced_by {
+        txn.stamp_token_replacement(&actual, key)?;
+    }
     if let Some(production) = actual
         .mana
         .as_mut()

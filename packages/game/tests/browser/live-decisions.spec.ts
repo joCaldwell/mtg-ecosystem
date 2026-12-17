@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; watching?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -145,13 +145,13 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   // `late`: the first answer (a command, or a plan the host pays) waits for `release`; the next view is already published.
   let release = () => {}; const released = new Promise<void>(resolve => { release = resolve; });
   // The first answer commits the next view: Main 2's priority, or with
-  // `announce` core asking for X, a decision of another kind.
+  // `announce` core asking for X, a decision of another kind; with `handover` another player acts.
   let moved = false;
   const commit = async (command?: string) => {
     if (moved || read.state.status !== 'available') return;
     if (command) consumed.add(command);
     moved = true; read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
-    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
+    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: options.handover ? null : { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
     if (options.announce && read.state.status === 'available') read.state.observation.decision_context!.candidates = [];
     await released;
   };
@@ -773,11 +773,13 @@ test('Brainstorm: row keys put two hand cards on top, in order, and Put back sen
   await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [1, 0] }]);
 });
 
-test('a looked-at card is chosen on the stage by its face', async ({ page }) => {
-  const proof = await host(page, 'inspected');
+test('a looked-at card is chosen on the stage by its face, and the stage closes once another player acts', async ({ page }) => {
+  const proof = await host(page, 'inspected', { late: true, handover: true });
   await page.locator('[data-stage-card] [data-face]').nth(2).click();
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[2]] }]);
+  proof.release();
+  await expect(page.locator('[data-stage-card]')).toHaveCount(0);
 });
 
 test('a long list of values finds by name', async ({ page }) => {

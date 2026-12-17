@@ -305,7 +305,10 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn paid_object_cost(&self, entry: &StackInstance) -> Result<Option<ChosenObjectCost>, String> {
+    pub(super) fn paid_object_cost(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<Option<ChosenObjectCost>, String> {
         paid_object_cost(self, entry)
     }
 
