@@ -200,11 +200,12 @@ interface BarFit {
   readonly width: number;
   /** The options did not fit: they open in a tray above the bar. */
   readonly tray: boolean;
-  /** L with C and R beside it did not fit (`stack` only): 2, L takes a
+  /** L with C and R beside it did not fit (`stack` only): `under`, only
+   * the note did not, so it takes a row under all three; 2, L takes a
    * row above C and R; `ends`, C does not fit beside R but does beside the
    * whole of L, at the far end of its row; 3, each zone has its own row,
    * R's buttons wrapping. */
-  readonly stacked: 2 | 'ends' | 3 | null;
+  readonly stacked: 'under' | 2 | 'ends' | 3 | null;
 }
 
 /** A decision in one bar of three zones: L the name, the progress and the
@@ -218,10 +219,11 @@ interface BarFit {
  * the tray keeps the bar's width at open, centred over it.
  * `find` stays in C before them, so a long list filters in its tray.
  * A name or prompt wider than
- * the room L is left wraps, as a `note` under it does, and the bar grows upward. With `stack`, a room
- * too narrow for L beside C and R puts L in a row above them, or L and C
- * above R, and each in a row of its own only if neither fits; so does one
- * too narrow for a note beside options that fit under it, which a tray would hide. */
+ * the room L is left wraps, as a `note` under it does, and the bar grows upward. With `stack`, a note
+ * that takes fewer lines across the bar goes there, under the name, the
+ * prompt and the answers; a room too narrow for L beside C and R puts L in
+ * a row above them, or L and C above R, and each in a row of its own only
+ * if neither fits. Above its answers, a noted L with no progress keeps its name and prompt on one line if they fit. */
 export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, note, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
@@ -253,23 +255,31 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     if (!probing || !element) return;
     const zone = (z: string) => element.querySelector<HTMLElement>(`[data-zone="${z}"]`)?.getBoundingClientRect().width ?? 0;
     const host = roomOf(element), room = (host && roomWidth(host)) || Infinity;
-    const l = zone('l'), c = zone('c'), r = zone('r'), found = zone('find');
+    // Measuring, the note lies outside L, on one line; shown, it wraps from 640 px.
+    const head = zone('l'), c = zone('c'), r = zone('r'), found = zone('find');
+    const words = element.querySelector('[data-about]')?.getBoundingClientRect().width ?? 0;
+    const about = words > 0, l = Math.max(head, Math.min(words, 640));
     // The trayed C zone: its inset and the find box beside the toggle.
     const zc = element.querySelector<HTMLElement>('[data-zone="c"]'), zs = zc && getComputedStyle(zc);
     const inset = zs && parseFloat(zs.paddingInlineStart) || 0;
     const toggle = zone('toggle') + inset + (found ? found + (zs && parseFloat(zs.columnGap) || 0) : 0);
-    const chrome = element.getBoundingClientRect().width - l - c - r;
+    const chrome = element.getBoundingClientRect().width - head - c - r;
     const gap = parseFloat(getComputedStyle(element.querySelector<HTMLElement>('[data-flow]')!).columnGap) || 0;
     // Options stay in the bar while the prompt keeps its own width beside
     // them, up to 380 px (a longer one wraps); stacked, L goes above them
     // once it would narrow below 140. A note wraps from 260 px either way.
-    const about = element.querySelector('[data-about]') !== null, lead = Math.min(l, about ? 260 : 380);
+    const lead = Math.min(l, about ? 260 : 380);
     const least = c ? trayed ? toggle : Math.min(c, toggle) : 0;
     // Stacked, C has no inset.
     const pad = chrome - 2 * gap, whole = Math.max(0, c - inset), small = toggle - inset;
     const pair = (a: number, b: number) => pad + a + gap + b <= room;
     const tight = c > 0 && (!!trayed || chrome + lead + c + r > room);
-    if (stack && (chrome + Math.min(l, about ? 260 : 140) + least + r > room || (about && tight && !trayed && pair(whole, r)))) {
+    // A row of its own is worth it once it saves height: a lone prompt is
+    // shorter than the answers beside it, so it must save two lines.
+    const beside = room - chrome - c - r, lines = (width: number) => Math.ceil(words / Math.min(640, width));
+    if (stack && about && !trayed && head <= beside && (beside < Math.min(l, 260) || lines(beside) - lines(room - pad) >= (shown(name) || shown(progress) ? 1 : 2))) {
+      setFit({ key: layoutKey, room, voided, width: Math.min(room, Math.max(chrome + head + c + r, pad + l)), tray: false, stacked: 'under' });
+    } else if (stack && (chrome + Math.min(l, about ? 260 : 140) + least + r > room || (about && tight && !trayed && pair(whole, r)))) {
       // L spans the bar; C (or its toggle) and R share the row under it, or
       // C goes up beside L, or, too wide for either, each takes a row.
       const ends = c > 0 && !trayed && !pair(whole, r) && pair(l, whole) && pad + r <= room;

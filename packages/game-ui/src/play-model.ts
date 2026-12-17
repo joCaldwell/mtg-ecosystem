@@ -127,8 +127,8 @@ export interface PlayCard {
    * card is in (the viewer's own areas: the viewer). Visibility and
    * permission follow it, never the host a card is attached to. */
   readonly seat?: string;
-  /** The seat this card attacks: the card shows `short` (such as "→ 2") in
-   * the seat's colour, and pointing at the card lights the seat. */
+  /** The seat this card attacks: the card shows `short` (such as "→ 2", or
+   * "→ Jace" for its planeswalker) in the seat's colour, and pointing at the card lights the seat. */
   readonly attack?: PlayAttack | null;
   /** The player this card is attached to, as an Aura enchants a player (CR
    * 303.4): shown and lit like `attack`, and listed among the effects. */
@@ -168,7 +168,9 @@ export interface PlayStackInfo {
   /** How the live host says it left the stack, held on it as a tag while it
    * goes: only the exceptions, never a plain resolution or a removal. */
   readonly outcome?: 'countered' | 'fizzled';
-  /** A copy (CR 707.10): a folded run says "copy ×N". */
+  /** What it is where it is named by its source, which may be a spell under it. */
+  readonly kind?: 'trigger' | 'ability' | undefined;
+  /** A copy (CR 707.10). */
   readonly copy?: boolean;
 }
 
@@ -206,6 +208,12 @@ export interface PlayEnchanting extends PlayAttack { readonly kind?: 'curse' | '
 /** What a card attached to a player is, from its current subtypes (a Curse is an Aura, CR 205.3h). */
 export function attachedKind(subtypes: readonly string[]): Pick<PlayEnchanting, 'kind'> {
   return subtypes.includes('Curse') ? { kind: 'curse' } : subtypes.includes('Aura') ? { kind: 'aura' } : {};
+}
+
+/** An attacked planeswalker in an attack mark's few letters: its planeswalker
+ * type ("Jace"); any other card has none, and the mark names the seat. */
+export function attackedShort(typeLine: string | null | undefined): string | undefined {
+  return /\bPlaneswalker\b.* — (\S+)/.exec(typeLine ?? '')?.[1];
 }
 
 /** How many cards of one stack attack one seat. */

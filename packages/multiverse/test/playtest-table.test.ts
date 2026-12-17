@@ -341,15 +341,18 @@ test("seats count attackers and track manual life and commander damage edits", (
     object("bear", "creature", { tapped: true, attacking: 2, power: "3", toughness: "3" }),
     object("cmdr", "creature", { role: "commander", tapped: true, attacking: 2, power: "5", toughness: "5" }),
     object("theirs", "creature", { controller: 1, owner: 1, token: true }),
-  ], { battlefield: ["bear", "cmdr", "theirs"] }, [opponent(1), opponent(2, { life: 33, commander_damage: { cmdr: 16 } })]);
+    object("jace", "walker", { controller: 2, owner: 2 }), object("raider", "creature", { attacking: 2, attacking_permanent: { id: "jace", name: "Test Walker" } }),
+  ], { battlefield: ["bear", "cmdr", "theirs", "jace", "raider"] }, [opponent(1), opponent(2, { life: 33, commander_damage: { cmdr: 16 } })]);
   const model = buildModel(view, options);
-  assert.deepEqual(model.battlefield.flat().flatMap((lane) => lane.cards).map((c) => c.id), ["bear", "cmdr"]);
+  assert.deepEqual(model.battlefield.flat().flatMap((lane) => lane.cards).map((c) => c.id), ["bear", "cmdr", "raider"]);
   const [one, two] = model.opponents!;
   assert.deepEqual(one.cards.map((c) => c.id), ["theirs"]);
-  assert.equal(two.attackers, 2);
+  assert.equal(two.attackers, 3);
   assert.deepEqual(two.damage.map((b) => [b.key, b.value, b.tone]), [["damage:cmdr", 16, "bad"]]);
   // Each attacker wears its seat's number in that seat's colour.
   assert.deepEqual(cardMaker(view, options)("bear").attack, { seat: "opponent:2", short: "→ 2", label: "Attacking Opponent 2", tone: 2 });
+  // One attacking a planeswalker names it there.
+  assert.equal(cardMaker(view, options)("raider").attack!.short, "→ Test");
   assert.deepEqual(model.opponents!.map((seat) => seat.tone), [1, 2]);
   // A face-down commander keeps its tally but shows only its public label.
   view.session.frame.objects.cmdr.face_down = true;

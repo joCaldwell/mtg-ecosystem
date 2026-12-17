@@ -69,9 +69,12 @@ export function stackLine(card: PlayCard): ReactNode {
   return <>{targets}{targets && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
 }
 
-/** A row's second line: its stack line, else its type. */
+/** A row's second line: its stack line, an ability's led by its kind, as it
+ * shares its source's name; else its type. */
 function subline(card: PlayCard): ReactNode {
-  return stackLine(card) ?? card.face.typeLine ?? '';
+  const line = stackLine(card), kind = card.onStack?.kind;
+  if (!line) return card.face.typeLine ?? '';
+  return kind === 'trigger' || kind === 'ability' ? <>{kind === 'trigger' ? 'Trigger' : 'Ability'}{card.onStack?.targets?.length ? ' ' : ' · '}{line}</> : line;
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top
@@ -531,7 +534,8 @@ export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle 
   const drop = useDrop({ zone: zone.id }, false);
   const play = usePlay();
   const top = zone.cards.at(-1) ?? order?.cards[0];
-  const name = top ? `${stackName(top)}${top.onStack?.copy ? ' · copy' : ''}` : null;
+  const what = [top?.onStack?.kind, top?.onStack?.copy && 'copy'].filter(Boolean);
+  const name = top ? `${stackName(top)}${what.length ? ` · ${what.join(' ')}` : ''}` : null;
   const count = zone.cards.length + (order?.cards.length ?? 0);
   const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
   return <div ref={drop.ref} className={styles.peek} {...drop.state} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>
