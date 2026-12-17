@@ -764,6 +764,12 @@ pub struct PilotPass {
     pub object: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oracle: Option<String>,
+    /// The ability's `source_name` and `creator_oracle_id`: what names a
+    /// token source that may have left since (CR 111.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_oracle_id: Option<String>,
     pub why: PilotWhy,
     pub times: u32,
 }
