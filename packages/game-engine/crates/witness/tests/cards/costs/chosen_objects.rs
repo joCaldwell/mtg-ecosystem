@@ -170,7 +170,7 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
             &[transmuter, RAPACIOUS_DRAGON],
             "0B Master Transmuter; 0H Rapacious Dragon; 0H Sol Ring; 0B Island; 0B Mountain*5; libs Island*6",
             &format!(
-                "play 1 pay=4,5,6,7,8 check; act 0; pay 3; req; chk reason=0:ChosenObjectCost; pickc {returned}; req; chk reason=0:Priority"
+                "play 1 pay=4,5,6,7,8 check; chk can_act 0={{U}}, {{T}}, return an artifact: Put into play=-; act 0; pay 3; req; chk reason=0:ChosenObjectCost; pickc {returned}; req; chk reason=0:Priority"
             ),
             &format!("tok 0:Treasure Token={treasures}; zone {put}=H0"),
         );

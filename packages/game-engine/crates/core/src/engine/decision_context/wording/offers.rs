@@ -302,13 +302,12 @@ pub(super) fn chosen(
         _ => None,
     };
     if let Some(cost) = cost.filter(|c| CostChoiceAction::from(c.action) == *action) {
-        if let Some(power) = cost.minimum_power {
+        if cost.minimum_power.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
             if program.is_some_and(|p| p.keyword == Some(ActivationKeyword::Crew)) {
                 return ("Tap creatures to crew".into(), "Crew", "Finish crew");
             }
-            let prompt = format!("Tap creatures with total power {power} or greater");
-            return (prompt, "Tap", "Finish tapping");
+            return (object_cost_name(&cost), "Tap", "Finish tapping");
         }
         let (verb, _, item) = object_terms(&cost, true);
         let mut prompt = single_object(verb, &item, cost.another);
@@ -585,14 +584,26 @@ fn single_object(verb: &str, item: &str, another: bool) -> String {
 }
 
 fn object_cost_name(cost: &ChosenObjectCost) -> String {
-    let (verb, _, item) = object_terms(cost, cost.fixed_count() == Some(1));
+    if let Some(power) = cost.minimum_power {
+        return format!("Tap creatures with total power {power} or greater");
+    }
+    let single = cost.fixed_count() == Some(1);
+    let (verb, _, item) = object_terms(cost, single);
+    // A counted subtype qualifies the plural noun (e.g. "Elf permanents").
+    let item = match cost.filter.0.as_slice() {
+        [Atom::Token] => "token".into(),
+        [Atom::Subtype { subtype }] if !single => format!("{subtype} {item}"),
+        _ => item,
+    };
     let color = cost.filter.0.iter().find_map(|atom| match atom {
         Atom::Color { color } => Some(colour(color).to_lowercase()),
         _ => None,
     });
     let noun = color.map_or_else(|| item.to_owned(), |color| format!("{color} {item}"));
-    if cost.fixed_count() == Some(1) {
+    if single {
         single_object(verb, &noun, cost.another)
+    } else if cost.another {
+        object_count(verb, cost, &format!("other {noun}"))
     } else {
         object_count(verb, cost, &noun)
     }
@@ -756,12 +767,16 @@ fn entry(
 /// The specific words for a step's action, or `None` when it has none.
 fn action_words(step: &Node) -> Option<Selection> {
     use Verb::*;
+    let move_words = |to| ("Move the card?", destination(to), "Skip move");
     Some(match step.verb() {
         Some(Draw { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1i64)) => {
             ("Draw a card?", "Draw", "Skip draw")
         }
         Some(Draw { .. }) => ("Draw cards?", "Draw", "Skip draw"),
-        Some(Search { .. }) => ("Search your library?", "Search", "Skip search"),
+        Some(Search { search, .. }) if search.from.is_library() => {
+            ("Search your library?", "Search", "Skip search")
+        }
+        Some(Search { search, .. }) => move_words(&search.to),
         Some(Discard { .. }) => ("Discard?", "Discard", "Skip discard"),
         Some(Sacrifice { .. }) => ("Sacrifice a permanent?", "Sacrifice", "Skip sacrifice"),
         Some(Untap { .. }) => ("Untap?", "Untap", "Leave tapped"),
@@ -773,10 +788,17 @@ fn action_words(step: &Node) -> Option<Selection> {
         }
         Some(CreateTokens { .. }) => ("Create tokens?", "Create tokens", "Skip tokens"),
         Some(Destroy { .. }) => ("Destroy it?", "Destroy", "Leave in play"),
-        Some(Move { to, .. }) => ("Move the card?", destination(to), "Skip move"),
+        Some(Move { to, .. }) => move_words(to),
         Some(Shuffle { .. }) => ("Shuffle the library?", "Shuffle", "Keep order"),
         Some(Damage { .. }) => ("Deal damage?", "Deal damage", "Skip damage"),
         Some(Attach { .. }) => ("Attach it?", "Attach", "Skip attachment"),
+        Some(verb @ PutCounters { .. })
+            if verb
+                .sole_counter_part()
+                .is_some_and(|part| part.amount.as_fixed() == Some(&Quantity::from(1))) =>
+        {
+            ("Put a counter on it?", "Put a counter", "Skip counters")
+        }
         Some(PutCounters { .. }) => ("Put counters on it?", "Put counters", "Skip counters"),
         Some(Mill { .. }) => ("Mill cards?", "Mill", "Skip milling"),
         Some(Counter { .. }) => ("Counter it?", "Counter", "Skip counter"),
@@ -1130,8 +1152,114 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
     }
 }
 
-/// Use a complete short printed activation when available. Longer lines stay
-/// in Details and the menu names the compiled effect, including loyalty costs.
+/// CR 602.1a: the full printed cost, before choices, modifiers or payment subjects.
+fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
+    use mtg_contracts::{CounterCostAmount, HybridPayment, kir::PlayerCounterKind};
+    let mut mana = "{X}".repeat(usize::from(ability.x_mana));
+    let mut words = Vec::new();
+    let counters = |amount: &Quantity, counter: Option<&CounterKind>| {
+        let kind = counter.map_or(String::new(), |c| format!("{} ", counter_name(c)));
+        if *amount == Quantity::from(1) {
+            format!("{} {kind}counter", article(&kind))
+        } else {
+            format!("{amount} {kind}counters")
+        }
+    };
+    let permanent = |filter| {
+        let name = noun(filter, "permanent", true);
+        format!("{} {name}", article(&name))
+    };
+    for term in &ability.cost.0 {
+        words.push(match term {
+            CostTerm::Mana { cost } => {
+                mana.push_str(&mana_symbols(cost));
+                if mana.is_empty() && ability.hybrid_mana.is_empty() {
+                    mana.push_str("{0}");
+                }
+                continue;
+            }
+            CostTerm::TapSource => "{T}".into(),
+            CostTerm::Object {
+                cost: ObjectCost::Source { action },
+            } => {
+                format!("{} this", object_action(*action).0)
+            }
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            } => {
+                let mut name = object_cost_name(cost);
+                match cost.action {
+                    ChosenCostAction::EXILE_FROM_GRAVEYARD => name.push_str(" from your graveyard"),
+                    ChosenCostAction::Exile {
+                        from: CostCardZone::Hand,
+                    } => name.push_str(" from your hand"),
+                    _ => {}
+                }
+                name
+            }
+            CostTerm::PayLife { amount } => format!("Pay {amount} life"),
+            CostTerm::RemovePlayerCounters { counter, amount } => match counter {
+                PlayerCounterKind::Energy => format!("Pay {amount} energy"),
+                PlayerCounterKind::Poison => format!("Remove {amount} poison"),
+            },
+            CostTerm::RemoveSourceCounters { cost } => match &cost.amount {
+                CounterCostAmount::Fixed(n) => format!("Remove {}", counters(n, Some(&cost.kind))),
+                CounterCostAmount::Chosen { minimum } => {
+                    let count = if *minimum == Quantity::zero() {
+                        "any number of".into()
+                    } else if *minimum == Quantity::from(1) {
+                        "one or more".into()
+                    } else {
+                        format!("{minimum} or more")
+                    };
+                    format!("Remove {count} {} counters", counter_name(&cost.kind))
+                }
+            },
+            CostTerm::RemoveChosenCounters {
+                filter,
+                counter,
+                amount,
+            } => {
+                format!(
+                    "Remove {} from {}",
+                    counters(amount, counter.as_ref()),
+                    permanent(filter)
+                )
+            }
+            CostTerm::PlaceCounters {
+                subject,
+                counter,
+                amount,
+            } => {
+                let on = match subject {
+                    CounterPlacementSubject::Source => "this".into(),
+                    CounterPlacementSubject::Chosen { filter } => permanent(filter),
+                };
+                format!("Put {} on {on}", counters(amount, Some(counter)))
+            }
+            CostTerm::Loyalty { change } => change.to_string(),
+        });
+    }
+    for symbol in &ability.hybrid_mana {
+        let [left, right] = symbol.colors.map(|payment| match payment {
+            HybridPayment::Mana(color) => format!("{color:?}"),
+            HybridPayment::PayTwoGeneric => "2".into(),
+            HybridPayment::PayTwoLife => "P".into(),
+        });
+        mana.push_str(&format!("{{{left}/{right}}}"));
+    }
+    if !mana.is_empty() {
+        words.insert(0, mana);
+    }
+    for word in words.iter_mut().skip(1) {
+        if let Some(initial) = word.get_mut(..1) {
+            initial.make_ascii_lowercase();
+        }
+    }
+    words.join(", ")
+}
+
+/// Keep short printed activations intact. For longer lines shorten only the effect.
 pub(in crate::engine::decision_context) fn activation(
     ability: &mtg_contracts::ActivatedAbility,
     source: Option<&DecisionSource>,
@@ -1142,6 +1270,7 @@ pub(in crate::engine::decision_context) fn activation(
     {
         return text.into();
     }
+    let pump;
     let effect = if ability.modal.is_some() {
         "Choose modes"
     } else if let Some(Instruction::Kernel { node, .. }) = ability.program.instructions.first() {
@@ -1161,12 +1290,11 @@ pub(in crate::engine::decision_context) fn activation(
                 match changes.first() {
                     Some(Change::PowerToughness { power, toughness }) => {
                         if let (Some(p), Some(t)) = (power.as_fixed(), toughness.as_fixed()) {
-                            let label = format!("Give {p:+}/{t:+}");
-                            if label.chars().count() <= 36 {
-                                return label;
-                            }
+                            pump = format!("Give {p:+}/{t:+}");
+                            &pump
+                        } else {
+                            "Change power and toughness"
                         }
-                        "Change power and toughness"
                     }
                     Some(Change::SetPowerToughness { .. }) => "Set power and toughness",
                     Some(Change::SwitchPowerToughness) => "Switch power and toughness",
@@ -1192,14 +1320,10 @@ pub(in crate::engine::decision_context) fn activation(
     } else {
         "Activate ability"
     };
-    let label = match ability.cost.0.as_slice() {
-        [CostTerm::Loyalty { change }] => format!("{change}: {effect}"),
-        [CostTerm::TapSource] => format!("{{T}}: {effect}"),
-        _ => effect.into(),
-    };
-    if label.chars().count() <= 36 {
-        label
-    } else {
+    let cost = activation_cost(ability);
+    if cost.is_empty() {
         effect.into()
+    } else {
+        format!("{cost}: {effect}")
     }
 }
