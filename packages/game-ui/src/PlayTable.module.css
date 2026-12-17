@@ -669,7 +669,7 @@
 .drawerBody { flex: 1; min-block-size: 0; overflow: auto; padding: .875rem; }
 .drawerBody[data-fill] { display: flex; flex-direction: column; overflow: hidden; padding-block-end: 0; }
 .drawerBody[data-fill] > * { flex: 1; min-block-size: 0; }
-/* The bare drawer starts level with the seat row. */
+/* The bare drawer is a panel set in from the table's edge, which the seat band runs to. */
 .drawer[data-bare] {
   --game-drawer-w: min(18.25rem, calc(100% - 2rem));
   inset-block: .75rem .5rem;

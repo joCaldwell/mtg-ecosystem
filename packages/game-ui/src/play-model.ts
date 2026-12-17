@@ -101,6 +101,8 @@ export interface PlayCard {
   readonly liveStats?: string | null;
   /** Current state lines for the hover preview, such as "Attached to Forest". */
   readonly facts?: readonly string[];
+  /** The one of `facts` that only corrects the image: the face's own type line says it, so a text preview leaves it out. */
+  readonly imageFact?: string;
   /** Equal keys in one lane group into a stack. Absent means never grouped. */
   readonly stackKey?: string | null;
   /** Cards tucked under this one on the battlefield. */

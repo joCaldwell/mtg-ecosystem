@@ -87,6 +87,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
   // (CR 708.5), otherwise its back; either way marked, with whatever stats the host states.
   const down = current.faceDown;
   const real = down ? current.hiddenFace : face;
+  const facts = (current.facts ?? []).filter((fact) => !(textOnly && real === shown && fact === current.imageFact));
   const frame = useRef<HTMLDivElement>(null), faceBox = useRef<HTMLDivElement>(null);
   // Fitted before the frame is measured, so the dock places its final height,
   // and measured again as the art arrives or fails and the face changes size.
@@ -115,8 +116,8 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
         {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
         {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
       </div>}
-      {(current.facts?.length ?? 0) > 0 && <ul className={styles.facts}>
-        {current.facts!.map((fact, i) => <li key={i}>{stackLines.has(fact) ? <PlayManaText text={fact} /> : fact}</li>)}
+      {facts.length > 0 && <ul className={styles.facts}>
+        {facts.map((fact, i) => <li key={i}>{stackLines.has(fact) ? <PlayManaText text={fact} /> : fact}</li>)}
       </ul>}
       {on.length > 0 && <PlayEffectLines effects={on} className={styles.effects} />}
       {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
