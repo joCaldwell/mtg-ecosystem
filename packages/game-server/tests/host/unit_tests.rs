@@ -244,6 +244,10 @@ mod autopilot {
                 let passed = pilot.status(Some(&observation)).unwrap().passed;
                 assert_eq!(passed.len(), 1, "{name}");
                 assert_eq!(passed[0].times, 1, "{name}");
+                let top = (observation.view.stack.last()).and_then(|e| e.ability.as_ref());
+                let token = top.map(|a| (&a.source_name, &a.creator_oracle_id));
+                let kept = (&passed[0].source_name, &passed[0].creator_oracle_id);
+                assert_eq!(kept, token.unwrap_or((&None, &None)), "{name}");
             }
             // The same pilot at a later view of the turn.
             if let Some(then) = case.get("then") {

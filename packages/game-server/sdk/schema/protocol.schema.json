@@ -139,6 +139,12 @@
         "additionalProperties": false,
         "description": "One host answer this turn: the stack object on top (its id and card, as\nthe seat saw them) or the step, and how many times.",
         "properties": {
+          "creator_oracle_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "object": {
             "type": [
               "string",
@@ -153,6 +159,13 @@
           },
           "own": {
             "type": "boolean"
+          },
+          "source_name": {
+            "description": "The ability's `source_name` and `creator_oracle_id`: what names a\ntoken source that may have left since (CR 111.4).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "step": {
             "$ref": "#/definitions/TurnStep"

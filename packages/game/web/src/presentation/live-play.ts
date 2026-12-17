@@ -659,7 +659,7 @@ export function printedSources(metadata: PresentationArtifact | null, images: Ca
 /** A decision option's image. An object the table shows keeps its own
  * face's image decision, even none (face-down, token, private zone); the
  * printed card stands in only when no object resolves. */
-export function decisionImage(card: Pick<PlayCard, 'face'> | undefined, printed: PrintedSource | undefined): string | null {
+export function decisionImage(card: Pick<PlayCard, 'face'> | undefined, printed: Pick<PlayFace, 'image'> | null | undefined): string | null {
   return card ? card.face.image ?? null : printed?.image ?? null;
 }
 
@@ -795,18 +795,12 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
 export const steppedAbilities = ({ observation, events }: { readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }) =>
   [...observation.view.stack, ...(events ?? []).filter((e) => e.kind === 'pushed')].flatMap((entry) => entry.ability ?? entry.triggered ?? []);
 
-/** The token each ability with a token source names (CR 111.4), by its stack
- * handle: a passed ability has usually left the stack when it is named. */
-export function tokenSources(steps: readonly Parameters<typeof steppedAbilities>[0][], tokens: TokenPrintings = NO_TOKENS, images: CardImages = textOnlyImages): ReadonlyMap<string, PrintedSource> {
-  return new Map(steps.flatMap(steppedAbilities).flatMap((row) => {
-    const face = departedToken(row, tokens, images);
-    return face ? [[row.handle, { oracle_id: row.oracle_id ?? '', name: face.name, image: face.image ?? null }] as const] : [];
-  }));
-}
+/** What names an ability's token source: a stack row and the host's passes keep it. */
+export type TokenNamed = Pick<ReturnType<typeof steppedAbilities>[number], 'source_name' | 'creator_oracle_id'>;
 
-/** The face of a token source that may have left: the name its ability kept,
- * with the one printing its creator and that name give. */
-function departedToken(source: ReturnType<typeof steppedAbilities>[number], tokens: TokenPrintings, images: CardImages): PlayFace | null {
+/** The face of a token source that may have left: the name its ability kept
+ * (CR 111.4), with the one printing its creator and that name give. */
+export function departedToken(source: TokenNamed, tokens: TokenPrintings, images: CardImages): PlayFace | null {
   if (!source.source_name) return null;
   const prints = namedPrintings(tokens.get(source.creator_oracle_id ?? '') ?? [], source.source_name);
   const print = prints.length === 1 ? prints[0] : undefined;

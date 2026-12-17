@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { sameOriginRead } from '../session/effects/browser.ts';
 import type { TrailStep } from '../session/read-state.ts';
-import { isOwnOriginRoute, steppedAbilities, type TokenPrinting, type TokenPrintings } from '../presentation/live-play.ts';
+import { isOwnOriginRoute, steppedAbilities, type TokenNamed, type TokenPrinting, type TokenPrintings } from '../presentation/live-play.ts';
 
 /** The deck-builder's per-read cap (`TOKEN_PRINTINGS_LIMIT`). */
 const PER_READ = 100;
 const NONE: TokenPrintings = new Map();
 
-/** The token printings of every creator the committed views name, read once
+/** The token printings of every creator the committed views and the host's passes name, read once
  * each from the host's same-origin route, through the host's request budget,
  * as tokens appear. A failed read leaves those tokens bare until the next new
  * creator asks again; the table never waits for it. */
-export function useTokenPrintings(route: string | undefined, trail: readonly TrailStep[],
+export function useTokenPrintings(route: string | undefined, trail: readonly TrailStep[], passed: readonly TokenNamed[],
   requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>): TokenPrintings {
   const [printings, setPrintings] = useState<TokenPrintings>(NONE);
   const asked = useRef(new Set<string>());
@@ -19,13 +19,10 @@ export function useTokenPrintings(route: string | undefined, trail: readonly Tra
   // view, or before its first: an ability names its creator too.
   const creators = useMemo(() => {
     const ids = new Set<string>();
-    for (const step of trail) {
-      for (const named of [...step.observation.view.objects.map((object) => object.token), ...steppedAbilities(step)]) {
-        if (named?.creator_oracle_id) ids.add(named.creator_oracle_id);
-      }
-    }
+    const named = trail.flatMap((step) => [...step.observation.view.objects.map((object) => object.token), ...steppedAbilities(step)]);
+    for (const token of [...named, ...passed]) if (token?.creator_oracle_id) ids.add(token.creator_oracle_id);
     return [...ids].sort().join(',');
-  }, [trail]);
+  }, [trail, passed]);
   useEffect(() => {
     if (!route || !isOwnOriginRoute(route) || !creators) return;
     const missing = creators.split(',').filter((id) => !asked.current.has(id));
