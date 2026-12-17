@@ -28539,6 +28539,13 @@
       "CandidateLabel": {
         "additionalProperties": false,
         "properties": {
+          "departed_oracle_id": {
+            "description": "Printed card of a departed candidate as it last existed (CR 701.50b).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "event_reads": {
             "items": {
               "$ref": "#/definitions/TriggerEventRead"
@@ -31880,6 +31887,13 @@
       "DecisionContext": {
         "additionalProperties": false,
         "properties": {
+          "about": {
+            "description": "This seat’s current handle for the object the question concerns.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cancel": {
             "type": [
               "string",
@@ -50988,6 +51002,13 @@
       "CandidateLabel": {
         "additionalProperties": false,
         "properties": {
+          "departed_oracle_id": {
+            "description": "Printed card of a departed candidate as it last existed (CR 701.50b).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "event_reads": {
             "items": {
               "$ref": "#/definitions/TriggerEventRead"
@@ -54329,6 +54350,13 @@
       "DecisionContext": {
         "additionalProperties": false,
         "properties": {
+          "about": {
+            "description": "This seat’s current handle for the object the question concerns.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cancel": {
             "type": [
               "string",
@@ -71078,6 +71106,13 @@
               "accepted": {
                 "type": "boolean"
               },
+              "answer": {
+                "description": "Public words of the chosen instruction, when safe to name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "kind": {
                 "const": "optional_answered",
                 "type": "string"
@@ -71492,7 +71527,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.17a, 701.50a: `player` completed `action`, after the moves it\nmade. `objects` are this seat's handles, in its handle order: the\nmilled cards in whatever public zone they reached (701.17c), the\npermanent that explored or connived, or the chosen Ring-bearer. One\nwithout a handle for this seat is dropped, so a mill's `count` can\nexceed them. A mill that moved no card is not sent.",
+            "description": "CR 701.17a, 701.50a: `player` completed `action`, after the moves it\nmade. `objects` are this seat's handles, in its handle order: the\nmilled cards in whatever public zone they reached (701.17c), the\npermanent that explored or connived (possibly only its convoke\nreceipt handle after departure), or the chosen Ring-bearer. One\nwithout a handle for this seat is dropped, so a mill's `count` can\nexceed them. A mill that moved no card is not sent.",
             "properties": {
               "action": {
                 "$ref": "#/definitions/TableKeywordAction"

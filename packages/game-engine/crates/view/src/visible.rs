@@ -1468,6 +1468,9 @@ pub struct ChoiceGroup {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateLabel {
+    /// Printed card of a departed candidate as it last existed (CR 701.50b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub departed_oracle_id: Option<String>,
     /// None for no card list or if the decider cannot identify every card.
     /// An empty pile is Some([]) (CR 700.3d).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1552,6 +1555,9 @@ pub struct DeclarationProduction {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionContext {
+    /// This seat’s current handle for the object the question concerns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<ObjectHandle>,
     pub name: String,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2129,6 +2135,9 @@ pub enum VisibleTableEvent {
     /// Neither answer to a question conditional on privately looked-at
     /// cards is published (CR 402.3, 701.20e).
     OptionalAnswered {
+        /// Public words of the chosen instruction, when safe to name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
         player: PlayerId,
         accepted: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2242,7 +2251,8 @@ pub enum VisibleTableEvent {
     /// CR 701.17a, 701.50a: `player` completed `action`, after the moves it
     /// made. `objects` are this seat's handles, in its handle order: the
     /// milled cards in whatever public zone they reached (701.17c), the
-    /// permanent that explored or connived, or the chosen Ring-bearer. One
+    /// permanent that explored or connived (possibly only its convoke
+    /// receipt handle after departure), or the chosen Ring-bearer. One
     /// without a handle for this seat is dropped, so a mill's `count` can
     /// exceed them. A mill that moved no card is not sent.
     KeywordAction {

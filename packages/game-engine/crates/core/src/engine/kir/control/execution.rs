@@ -1060,7 +1060,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     && let Node::Optional { node: child, .. } = &node
                     && !offered_without_private_read(child)
                 {
-                    optional_answered(txn, player, perform)?;
+                    optional_answered(txn, &task, &node, player, perform)?;
                 }
                 return txn.decide(task, &node, offered, perform);
             }
@@ -1074,7 +1074,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 }
                 remaining.remove(0);
                 if offered {
-                    optional_answered(txn, player, draw_accepted(&count))?;
+                    optional_answered(txn, &task, &node, player, draw_accepted(&count))?;
                     choices.push((player, count));
                 }
                 if remaining.is_empty() {

@@ -113,6 +113,14 @@ fn token_controllers_lki_damage_theft_and_batches() {
         let answer = VisibleTableEvent::OptionalAnswered {
             player: PlayerId(seat),
             accepted,
+            answer: Some(
+                if accepted {
+                    "Create token"
+                } else {
+                    "Skip token"
+                }
+                .into(),
+            ),
             source: Some(handle.clone()),
         };
         assert_eq!(events[1][0], answer);

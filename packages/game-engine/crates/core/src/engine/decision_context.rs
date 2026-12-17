@@ -3,6 +3,7 @@
 use super::*;
 use mtg_contracts::ClauseAt;
 mod wording;
+pub(in crate::engine) use wording::answer_words;
 pub use wording::{PickRoute, requirement_reason};
 
 impl RulesTxn {
@@ -532,6 +533,18 @@ fn zone_words(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle) -> &'stat
     }
 }
 
+/// CR 701.50b, 707.2, 708.2: both fields use the same last known face.
+fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
+    let key = txn.fact_key(facts).ok().flatten();
+    CandidateLabel {
+        text: key
+            .and_then(|key| txn.face_definition(key).ok())
+            .map_or_else(|| "Face-down permanent".into(), |d| d.name.clone()),
+        departed_oracle_id: key.and_then(|key| txn.key_oracle_id(key).ok().flatten()),
+        ..Default::default()
+    }
+}
+
 fn object_candidate_text(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -539,19 +552,7 @@ fn object_candidate_text(
     back: bool,
 ) -> String {
     let Ok(id) = txn.resolve_handle(viewer, handle) else {
-        // CR 701.44c, 701.50b: a permanent that left can still act; it is
-        // named as it was when its cost was paid.
-        let departed = txn.departed_offers().unwrap_or_default();
-        let left = departed.iter().find(|row| {
-            txn.object_handle_id(viewer, row.object)
-                .map(ObjectHandle::from)
-                .is_ok_and(|named| named == *handle)
-        });
-        return match left {
-            Some(row) => row.name.as_deref().unwrap_or("Face-down permanent"),
-            None => "Card",
-        }
-        .into();
+        return "Card".into();
     };
     let definition = identified_candidate_object(txn, viewer, id).and_then(|object| {
         if back {
@@ -1058,7 +1059,19 @@ fn candidate_label(
                 "Add mana".into()
             }
         },
-        Candidate::Object { object } => object_candidate_text(txn, viewer, object, false),
+        Candidate::Object { object } => {
+            if txn.resolve_handle(viewer, object).is_err()
+                && let Some(facts) = txn
+                    .departed_offers()
+                    .unwrap_or_default()
+                    .iter()
+                    .find(|row| txn.handle_for(viewer, row.object).as_ref() == Ok(object))
+                    .and_then(|row| last_known::departed(txn, row.object))
+            {
+                return departed_label(txn, facts);
+            }
+            object_candidate_text(txn, viewer, object, false)
+        }
         Candidate::Replacement {
             choice: ReplacementOption::Source { object },
         } => {
