@@ -355,7 +355,7 @@ impl ResolutionTrigger {
         occurrence.batch >= self.first_batch
             && turn.position() > self.position()
             && (!event.next_turn_only || self.turn.checked_add(1) == Some(turn.number))
-            && triggers::step_pattern_holds(&event.pattern, witness, self.controller)
+            && triggers::step_pattern_holds(&event.pattern, witness, self.controller.into())
     }
 
     /// CR 603.7b–c, 603.10a, 700.4: the looked-back subject is the
@@ -390,7 +390,7 @@ impl ResolutionTrigger {
             && triggers::holds::<triggers::Frozen<'_>>(
                 object,
                 None,
-                self.controller,
+                self.controller.into(),
                 change.previous,
                 &identity,
             )
@@ -1401,7 +1401,7 @@ fn collect_delayed_triggers(
                     txn,
                     &watch.pattern,
                     cast,
-                    row.controller,
+                    row.controller.into(),
                     true,
                     &|_| None,
                 )
@@ -1471,7 +1471,7 @@ fn fire_resolution_trigger(
             creator: key.creator,
             cursor: key.cursor,
         },
-        controller,
+        controller.into(),
         source_facts,
         None,
         None,
@@ -1829,7 +1829,7 @@ fn validate_cast_watch(
                 txn,
                 &event.pattern,
                 cast,
-                row.controller,
+                row.controller.into(),
                 true,
                 &|_| None,
             ))

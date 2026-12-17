@@ -461,7 +461,11 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
             && query::matches_battlefield_pred(&seen(phased), you, &Pred::creatures()) == Tri::No
     );
     assert!(
-        query::matches_atom(&seen(attacker), you, &Atom::Attacking { defender: None }) == Tri::Yes
+        query::matches_atom(
+            &seen(attacker),
+            you.into(),
+            &Atom::Attacking { defender: None }
+        ) == Tri::Yes
             && seen(blocker).blocking() == Tri::Yes
             && seen(grown).blocking() == Tri::Unknown
             && query::matches_permanent_filter(&seen(grown), you, &blocking) == Tri::Unknown

@@ -648,6 +648,11 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
     );
 
     let e = spell(&[]);
+    assert!(!damage_source_pred_valid(&Pred(vec![Atom::ControlledBy {
+        player: PlayerExpr::Is {
+            who: Ref::AttachedPlayer
+        }
+    }])));
     for raw in [
         r#"[{"atom":"named","name":"Clever Conjurer"}]"#,
         r#"[{"atom":"not_named","name":"Clever Conjurer"}]"#,

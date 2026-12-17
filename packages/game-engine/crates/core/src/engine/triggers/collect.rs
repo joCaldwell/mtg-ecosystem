@@ -428,7 +428,6 @@ fn collect_triggers(
                         outpowered: row.attacker.characteristics.power.as_ref().is_some_and(
                             |own| greatest_power.is_some_and(|greatest| greatest > own),
                         ),
-                        attached_player: None,
                     });
                 }
                 for attackers in by_defender.into_values() {
@@ -436,7 +435,6 @@ fn collect_triggers(
                         player: active,
                         attackers,
                         per_defender: true,
-                        attached_player: None,
                     });
                 }
                 if !declared.is_empty() {
@@ -444,7 +442,6 @@ fn collect_triggers(
                         player: active,
                         attackers: declared,
                         per_defender: false,
-                        attached_player: None,
                     });
                 }
                 witnesses
@@ -935,7 +932,7 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
             let binding = txn.followup_event_binding(&witness)?;
             txn.enqueue_trigger(
                 EffectiveTriggerAbility::Intrinsic { index: ability },
-                cast.caster,
+                cast.caster.into(),
                 Some(facts),
                 None,
                 None,

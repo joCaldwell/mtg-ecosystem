@@ -2332,7 +2332,15 @@ fn spend_next_spell_rules(
                     && from.is_none_or(|zone| {
                         history_query::zone_matches(zone, Some(cast_from), player)
                     })
-                    && triggers::cast_facts_hold(txn, spells, id, facts, player, true, &|_| None)
+                    && triggers::cast_facts_hold(
+                        txn,
+                        spells,
+                        id,
+                        facts,
+                        player.into(),
+                        true,
+                        &|_| None,
+                    )
             }
             _ => false,
         })

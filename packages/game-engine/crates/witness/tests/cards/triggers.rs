@@ -13,6 +13,7 @@ mod combat_keywords;
 mod delayed_event_objects;
 mod departed_objects;
 mod discard_events;
+mod enchanted_player;
 mod event_alternatives;
 mod event_gates;
 mod grouped_damage_source;

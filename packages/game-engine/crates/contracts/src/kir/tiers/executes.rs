@@ -1600,19 +1600,8 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         kir::statics::entry_choice(d, false),
     )
     .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
-    if pattern
-        .alternatives()
-        .filter_map(kir::EventPattern::attack_defender)
-        .any(|defender| defender.player == Some(kir::AttackPlayerTest::AttachedPlayer))
-        && !(d.characteristics.has_supported_aura_subtypes()
-            && d.spell.as_ref().is_some_and(|spell| {
-                spell
-                    .targets
-                    .first()
-                    .is_some_and(|target| target.domain == TargetDomain::AnyPlayer)
-            }))
-    {
-        return cell("trigger", "attached_player_attacked:aura_host");
+    if pattern.names_enchanted_player() && !kir::statics::enchants_player(d) {
+        return cell("trigger", "enchanted_player:aura_host");
     }
     if let Some(chapter) = a.chapter
         && (d.characteristics.subtypes != ["Saga"]
