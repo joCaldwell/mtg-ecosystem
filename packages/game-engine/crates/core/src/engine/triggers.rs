@@ -41,7 +41,7 @@ pub struct PendingTrigger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_facts: Option<ObjectBefore>,
     pub(super) source_handles: Vec<publish::StoredObjectHandle>,
-    pub(super) event: TriggerOccurrenceId,
+    event: TriggerOccurrenceId,
     pub witness: TriggerEventWitness,
     pub(super) binding: EventBinding,
     #[serde(default, skip_serializing_if = "order_reads::OrderReads::is_empty")]

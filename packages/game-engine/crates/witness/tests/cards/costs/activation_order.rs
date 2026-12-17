@@ -65,6 +65,13 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
         "mana 0; pickc 1; chk reason=ManaColor; col G; req; chk mana 0=G:1; settle",
         "tok 0:Soldier Token=1",
     );
+    // Kresh sees the same 2/2 Bears die in either order.
+    run(
+        &[QUAGMIRE_DRUID, KRESH],
+        "any; unstarted; 0B Quagmire Druid; 0B Forest; 0B Grizzly Bears; 1B Kresh the Bloodbraided; 1B Glorious Anthem; empty",
+        "act 0; t 4; pay 1; req; chk reason=0:SacrificeCost; pickc 2; to_choice; chk reason=1:OptionalEffect; flag y; settle",
+        "ctr 3:+1=2",
+    );
 
     // Synthetic discard + sacrifice: CR 601.2h/404.2 distinct graveyard orders.
     let mut cat = FixtureCatalog::Witness.get().clone();

@@ -662,9 +662,7 @@ impl BoundPayment {
                         }
                     };
                     for trigger in &mut fork.rules_mut().pending_triggers {
-                        if let TriggerOccurrenceId::Batch(id) = &mut trigger.event {
-                            erase_position(id);
-                        }
+                        trigger.visit_occurrences(&erase_position);
                     }
                     for row in &mut history.records[txn.state.rules.history.records.len()..] {
                         if let HistoryId::Actual(id) | HistoryId::Declaration(id) = &mut row.id {
