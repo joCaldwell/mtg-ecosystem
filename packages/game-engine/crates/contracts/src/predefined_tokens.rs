@@ -709,13 +709,13 @@ fn mana_cost(generic: u32) -> ManaCost {
     }
 }
 
-fn generic(amount: u32) -> CostTerm {
+fn generic<A>(amount: u32) -> CostTerm<ManaCost, A> {
     CostTerm::Mana {
         cost: mana_cost(amount),
     }
 }
 
-fn sacrifice() -> CostTerm {
+fn sacrifice<A>() -> CostTerm<ManaCost, A> {
     CostTerm::Object {
         cost: ObjectCost::Source {
             action: ChosenCostAction::Sacrifice,
@@ -782,7 +782,7 @@ fn powerstone_mana() -> PrintedAbilities {
 }
 
 fn activated(
-    terms: impl Into<Vec<CostTerm>>,
+    terms: impl Into<Vec<CostTerm<ManaCost, Amount>>>,
     timing: SpellTiming,
     targets: Vec<TargetSpec>,
     verbs: impl IntoIterator<Item = Verb>,
@@ -800,7 +800,7 @@ fn activated(
 }
 
 fn activated_ability(
-    terms: impl Into<Vec<CostTerm>>,
+    terms: impl Into<Vec<CostTerm<ManaCost, Amount>>>,
     timing: SpellTiming,
     targets: Vec<TargetSpec>,
     instructions: Vec<Instruction>,

@@ -427,7 +427,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
     if entry.copy_of.is_none() {
         let activated = txn.entry_activated(entry)?;
         let targets = super::costs::entry_object_targets(entry);
-        let lock = txn
+        let mut lock = txn
             .activation_cost_lock(
                 entry.source_id()?,
                 entry.controller,
@@ -436,6 +436,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
             )?
             .0
             .unwrap_or_else(|| costs::CostLock::activation(vec![]));
+        lock.set_life(txn.locked_activation_life(entry)?);
         let total = costs::locked_activation_total(
             activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
             Some(&lock),

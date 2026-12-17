@@ -1850,6 +1850,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             // CR 601.2f: read only as a spell cost change's multiplier.
             Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
+            // CR 903.4f: read only as an activation's life cost.
+            Amount::CommanderIdentityColors { .. } => {
+                scope("commander identity colors outside an activation's life cost")
+            }
             // CR 107.1b: admitted only by `resolving_change`.
             Amount::SignedStatOf { .. } => scope("a signed stat outside a P/T change's own delta"),
             Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),

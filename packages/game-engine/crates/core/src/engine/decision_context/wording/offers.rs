@@ -3,7 +3,7 @@ use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
     kir::{
-        ChoiceBy, EntryChoiceSpec, KeywordAction, PlayCost, PlayerExpr, Ref, SelectionZone,
+        Amount, ChoiceBy, EntryChoiceSpec, KeywordAction, PlayCost, PlayerExpr, Ref, SelectionZone,
         ZoneExpr,
     },
 };
@@ -1387,7 +1387,15 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
                 }
                 name
             }
-            CostTerm::PayLife { amount } => format!("Pay {amount} life"),
+            CostTerm::PayLife { amount } => match amount {
+                Amount::Fixed { value } => format!("Pay {value} life"),
+                Amount::Half { round_up, .. } => format!(
+                    "Pay half your life, rounded {}",
+                    if *round_up { "up" } else { "down" }
+                ),
+                _ => "Pay life equal to the number of colors in your commanders' color identity"
+                    .into(),
+            },
             CostTerm::RemovePlayerCounters { counter, amount } => match counter {
                 PlayerCounterKind::Energy => format!("Pay {amount} energy"),
                 PlayerCounterKind::Poison => format!("Remove {amount} poison"),

@@ -4,7 +4,8 @@
 use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
 use activation_payment::PaymentBinding;
-use mtg_contracts::kir::{Atom, CounterKind, Pred, ValueKind};
+use mtg_contracts::LifeAmount;
+use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred, ValueKind};
 
 mod ceiling;
 pub(super) mod contribution;
@@ -86,7 +87,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn stack_cost_terms(&self, entry: &StackInstance) -> Option<&ActivationCost> {
+    pub(super) fn stack_cost_terms(&self, entry: &StackInstance) -> Option<&ActivationCost<Amount>> {
         stack_cost_terms(self, entry)
     }
     /// CR 107.3a, 601.2b, 602.2b: the most objects an X count can take now.
@@ -144,11 +145,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn can_choose_cost(
+    pub(super) fn can_choose_cost<A: LifeAmount>(
         &self,
         player: PlayerId,
         source: ObjectId,
-        terms: &ActivationCost,
+        terms: &ActivationCost<A>,
         cost: &ChosenObjectCost,
         label: Option<ActivationKeyword>,
         mana: Option<&ManaCost>,
@@ -336,11 +337,11 @@ fn counter_cost_choices(txn: &RulesTxn, player: PlayerId, filter: &Pred) -> Vec<
 
 /// CR 118.3, 601.2h: an open removal sees all counters before selection.
 /// After binding, only the exact kind the payer chose can fund the cost.
-pub(super) fn counter_term_recipient(
+pub(super) fn counter_term_recipient<A>(
     txn: &RulesTxn,
     player: PlayerId,
     object: ObjectId,
-    term: &CostTerm,
+    term: &CostTerm<ManaCost, A>,
     bound: Option<&CounterKind>,
 ) -> bool {
     counter_cost_recipient(txn, player, object, term.chosen_counter_subject())
@@ -354,10 +355,10 @@ pub(super) fn counter_term_recipient(
         }
 }
 
-pub(super) fn counter_term_choices(
+pub(super) fn counter_term_choices<A>(
     txn: &RulesTxn,
     player: PlayerId,
-    term: &CostTerm,
+    term: &CostTerm<ManaCost, A>,
 ) -> Vec<ObjectId> {
     txn.state
         .rules
@@ -373,7 +374,12 @@ fn invocation_counter_term(
     entry: &StackInstance,
 ) -> Result<Option<CostTerm>, String> {
     let terms = match entry.kind {
-        StackKind::Activated { .. } => txn.entry_activated(entry)?.cost.0.clone(),
+        // The counter term pays no life, so its life map never runs.
+        StackKind::Activated { .. } => {
+            let terms = &txn.entry_activated(entry)?.cost.0;
+            let term = terms.iter().find(|term| term.chosen_counter_subject().is_some());
+            return Ok(term.map(|term| term.map_life(|_| Quantity::zero())));
+        }
         _ if entry.kind.is_spell() && !txn.is_spell_copy(entry) => txn.spell_cost_terms(entry)?,
         _ => return Ok(None),
     };
@@ -453,7 +459,7 @@ fn locked_activation_chosen(
 fn stack_cost_terms<'txn>(
     txn: &'txn RulesTxn,
     entry: &StackInstance,
-) -> Option<&'txn ActivationCost> {
+) -> Option<&'txn ActivationCost<Amount>> {
     entry.kind.activated()?;
     Some(&txn.entry_activated(entry).ok()?.cost)
 }
@@ -679,11 +685,11 @@ fn total_power_choices(
     });
     Ok(choices)
 }
-fn can_choose_cost(
+fn can_choose_cost<A: LifeAmount>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    terms: &ActivationCost,
+    terms: &ActivationCost<A>,
     cost: &ChosenObjectCost,
     label: Option<ActivationKeyword>,
     mana: Option<&ManaCost>,

@@ -4,6 +4,7 @@ use super::*;
 use history_query::{HistoryId, HistoryLedger};
 use mtg_contracts::kir::CounterKind;
 use payments::{AnnouncementCompleted, AnnouncementPayment};
+use activation_life::{ActivationLife, LifeQuote};
 use std::borrow::Cow;
 
 impl RulesTxn {
@@ -19,11 +20,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn check_activation_source_terms(
+    pub(super) fn check_activation_source_terms<A: LifeQuote>(
         &self,
         player: PlayerId,
         source: ObjectId,
-        terms: &ActivationCost,
+        terms: &ActivationCost<A>,
     ) -> Result<(), String> {
         check_activation_source_terms(self, player, source, terms)
     }
@@ -39,11 +40,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn check_cost_term(
+    fn check_cost_term<A: LifeQuote>(
         &self,
         player: PlayerId,
         source: ObjectId,
-        term: &CostTerm,
+        term: &CostTerm<ManaCost, A>,
     ) -> Result<(), String> {
         check_cost_term(self, player, source, term)
     }
@@ -73,11 +74,11 @@ pub(super) fn payment_terms(txn: &RulesTxn) -> Option<Vec<BoundCostTerm>> {
     Some(payment.terms)
 }
 
-fn check_activation_source_terms(
+fn check_activation_source_terms<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    terms: &ActivationCost,
+    terms: &ActivationCost<A>,
 ) -> Result<(), String> {
     for term in &terms.0 {
         txn.check_cost_term(player, source, term)?;
@@ -160,11 +161,11 @@ pub(super) fn bind_counter_removal_terms<'a>(
     }
 }
 
-fn check_cost_term(
+fn check_cost_term<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    term: &CostTerm,
+    term: &CostTerm<ManaCost, A>,
 ) -> Result<(), String> {
     match term {
         CostTerm::TapSource if !txn.source_tap_payable(player, source)? => {
@@ -175,9 +176,11 @@ fn check_cost_term(
         {
             Err(ILLEGAL_ORDER.into())
         }
-        CostTerm::PayLife { amount } if !txn.can_pay_life(player, amount)? => {
-            Err(ILLEGAL_ORDER.into())
-        }
+        // CR 601.2h, 903.4f: a computed amount pays what it reads now.
+        CostTerm::PayLife { amount } => match amount.quote(txn, player)? {
+            ActivationLife::Pay(life) if txn.can_pay_life(player, &life)? => Ok(()),
+            _ => Err(ILLEGAL_ORDER.into()),
+        },
         CostTerm::RemoveSourceCounters { cost } => {
             if txn.counter_removal_balance(player, source, cost)? < *cost.amount.minimum() {
                 return Err(ILLEGAL_ORDER.into());
@@ -878,10 +881,7 @@ fn stack_activation_payment(
         return Err("activation payment requires a stack ability".into());
     };
     // CR 601.2f, 602.2b: an X count pays the announced X.
-    let terms = txn
-        .stack_cost_terms(stack)
-        .ok_or("missing activation terms")?
-        .locked(stack.x.as_ref())?;
+    let terms = txn.locked_activation_terms(stack)?;
     let player = stack.controller;
     let source = stack.source_id()?;
     if stack.id != cast.stack_id || stack.paid.is_some() || cast.origin.is_spell() {

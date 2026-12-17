@@ -1911,6 +1911,7 @@ pub fn cda_amount(amount: &Amount) -> bool {
         | Amount::Greatest { .. }
         | Amount::Least { .. }
         | Amount::LifeOf { .. }
+        | Amount::CommanderIdentityColors { .. }
         | Amount::PlayerCounters { .. }
         | Amount::BlockersOf { .. }
         | Amount::Difference { .. }

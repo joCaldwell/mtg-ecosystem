@@ -1266,8 +1266,10 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             || !txn.mana_resume_player(txn.saved_frame(a.resume)?, a.player)
             || (a.stage == ManaStage::Color) != a.paid.is_some()
             || !a.hybrid_bound()
-            // A lock belongs only to a priced ability and carries no tax.
+            // A lock belongs only to a priced ability and carries no tax
+            // or life (a mana ability's life is printed).
             || (a.cost_lock.is_some() && a.payment_cost()?.is_none())
+            || a.cost_lock.as_ref().is_some_and(|lock| lock.life().is_some())
             || (a.stage == ManaStage::Order) != a.order.is_some()
             // CR 601.2b, 601.2g-h: the count is announced first, then a mana
             // cost (if any) is paid in the ability's own window.

@@ -92,6 +92,12 @@ pub enum Amount {
     LifeOf {
         player: PlayerExpr,
     },
+    /// CR 903.4f, 702.124c: the number of colors in the color identity of
+    /// `player`'s commanders, partners counted together. Undefined, and a
+    /// cost that reads it unpayable, if that player has no commander.
+    CommanderIdentityColors {
+        player: PlayerExpr,
+    },
     /// CR 122.1, 608.2h: how many counters of the named kind (or of all
     /// kinds) are on one object, using last known information if it has left.
     /// CR 701.10e: only in AddExistingCounters, Recipient with no named

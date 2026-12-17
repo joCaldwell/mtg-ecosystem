@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{Cond as KirCond, CondSite, check_cond};
+use mtg_contracts::kir::{Amount, Cond as KirCond, CondSite, check_cond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1026,7 +1026,7 @@ fn validate_source_exile(
     txn: &RulesTxn,
     entry: &StackInstance,
     activator: PlayerId,
-    terms: &ActivationCost,
+    terms: &ActivationCost<Amount>,
 ) -> Result<(), String> {
     let source = entry.source_id()?;
     let fact = entry
