@@ -176,9 +176,12 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
     check(&unpaid, "zone 4=H0");
     unpaid.checked_recoverable();
 
-    exec(&mut g, "pay 2");
+    exec(&mut g, "pay 2; req");
+    check(&g, "title 0=Blood Token");
     finish_discard(&mut g, 4);
     check(&g, "zone 4=E; hand 0=0");
+    let blood_use = g.observe_seat(1).view.stack.remove(0).ability.unwrap();
+    assert_eq!(blood_use.source_name.as_deref(), Some("Blood Token"));
     let recs = &g.state.rules.history.records;
     assert!(g.object_id(blood.card).is_none()
         && recs.iter().filter(|r| r.player == PlayerId(0) && matches!(r.fact, HistoryFact::Discarded { cycled: false })).count() == 1

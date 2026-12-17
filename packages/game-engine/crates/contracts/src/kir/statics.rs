@@ -3103,7 +3103,9 @@ impl crate::StaticAbility {
                         Change::GrantAbility {
                             ability: GrantedAbility::Triggered(ability),
                         } => granted_triggered_supported(condition.as_ref(), ability),
-                        Change::Controller { .. } | Change::Copy { .. } => false,
+                        Change::Controller { .. }
+                        | Change::Copy { .. }
+                        | Change::SwitchPowerToughness => false,
                         Change::RemoveKeywords { keywords }
                         | Change::ForbidKeywords { keywords } => {
                             removable_keywords(keywords) && creature_type_scope(affects, definition)

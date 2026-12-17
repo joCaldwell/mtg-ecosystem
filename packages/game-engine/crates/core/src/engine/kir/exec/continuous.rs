@@ -12,7 +12,8 @@
 //! layer 4 adds card types,
 //! adds or sets subtypes or gives all creature types, layer 5 sets colors,
 //! layer 6 adds keywords or removes all abilities, layer 7b sets either
-//! base stat and layer 7c adds a signed delta. Every amount is read once,
+//! base stat, layer 7c adds a signed delta and layer 7d switches the two
+//! stats. Every amount is read once,
 //! as the effect begins (CR 107.3, 608.2h, 611.2c-d, 613.1, 613.4).
 //! Counters survive expiry (CR 122.2). `until` ends the effect at cleanup,
 //! at the beginning of the controller's next turn (including a skipped
@@ -163,6 +164,7 @@ fn fixed_resolved_change(
             subtypes: subtypes.clone(),
         },
         Change::AllCreatureTypes => ResolvedChange::AllCreatureTypes,
+        Change::SwitchPowerToughness => ResolvedChange::SwitchPowerToughness,
         Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
         Change::GrantAbility { .. }
         | Change::AddSupertype { .. }

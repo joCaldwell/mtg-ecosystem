@@ -111,6 +111,24 @@ pub(super) fn multiply(
     )))
 }
 
+/// CR 613.4d: "switch its power and toughness", over a pump's recipients.
+/// The checker admits only the source or announced permanents, until end of
+/// turn.
+pub(super) fn switch(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    duration: &ast::Duration,
+) -> Result<Instruction, Failure> {
+    let until = continuous::until(cx, Some(duration), None)
+        .ok_or_else(|| operand("duration", variant(duration)))?;
+    let set = recipients(cx, what)?;
+    Ok(cx.act(continuous::effect(
+        set,
+        vec![kir::Change::SwitchPowerToughness],
+        until,
+    )))
+}
+
 /// CR 608.2h: "+N/+N for each [filter]" changes by N times the count; a
 /// zero part stays fixed.
 fn per_object(value: &ast::SignedAmount, count: &Amount) -> Result<Amount, Failure> {

@@ -2078,6 +2078,10 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
             reads_only(s, &["what", "stat", "factor", "times", "duration"])?;
             pump::multiply(cx, e)
         }
+        E::SwitchPt(e) => {
+            reads_only(s, &["what", "duration"])?;
+            pump::switch(cx, &e.what, required(name, &e.duration)?)
+        }
         E::Draw(draw) => draw::lower(cx, draw),
         E::Mill(action) => mill::lower(cx, action),
         E::Discard(action) => discard::lower(cx, action),
@@ -2309,7 +2313,6 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
         | E::ShufflePile(_)
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
-        | E::SwitchPt(_)
         | E::PlayerGainAbilities(_)
         | E::LoseUnspentMana(_)
         | E::SetLifeTotal(_)
