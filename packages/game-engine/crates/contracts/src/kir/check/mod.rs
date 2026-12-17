@@ -3093,7 +3093,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::ForEach { var, over, body } => {
                 let bound = match over {
                     Domain::Players { players } => {
-                        self.control_player(players, false)?;
+                        // Distributed actions re-evaluate their domain instead
+                        // of keeping the controller in a saved member task.
+                        if over.event_controller()
+                            && !signatures::distributes_player_actions(*var, body)
+                        {
+                            // reference() proves the role on every trigger alternative.
+                            self.player(players)?;
+                        } else {
+                            self.control_player(players, false)?;
+                        }
                         RefKind::Player
                     }
                     Domain::Objects { set } => {
@@ -3153,7 +3162,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                             .chosen_opponent
                             .is_some_and(|(_, member)| member == *var)
                             && body.creates_chosen_recipes();
-                        self.nested_with(body, true, !creates)
+                        self.nested_with(
+                            body,
+                            true,
+                            !(creates || node.creates_after_controller_declines()),
+                        )
                     }
                     // CR 120.3, 608.2f, 608.2h: every member deals its damage,
                     // or is copied, in the one simultaneous event; a copied

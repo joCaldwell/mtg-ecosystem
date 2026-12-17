@@ -1,5 +1,5 @@
 import type { Observation, SeatResume, VisiblePaidObject, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { attachedKind, blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { counterName } from './counter-name.ts';
@@ -192,6 +192,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   for (const attack of view.combat) for (const blocker of attack.blockers) blocking.set(blocker, [...blocking.get(blocker) ?? [], attack.attacker]);
   // A planeswalker attacked is named; once it has left, core drops it and
   // the creature attacks nothing (CR 506.4).
+  const attackShort = (attack: View['combat'][number]) => attack.defender_removed ? 'none'
+    : (attack.planeswalker && attackedShort(faceOf(byHandle.get(attack.planeswalker), printed, images).typeLine))
+      || (attack.defender === view.viewer ? 'You' : attack.defender + 1);
   const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
     : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
       : `Attacking ${name(attack.defender)}`;
@@ -280,7 +283,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(now && shown.face.image && object.copy_exceptions?.length ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
-      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender_removed ? '→ none' : attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
+      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: `→ ${attackShort(attack)}`,
         label: attackLabel(attack), tone } } : {}),
       ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),
         short: object.attached_player === view.viewer ? 'You' : String(object.attached_player + 1),
@@ -808,9 +811,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
       facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
   }
   const source = sourceFace(entry, byHandle, printed, images);
-  const rule = triggerLabel(entry);
+  const rule = triggerLabel(entry), kind = entry.ability ? 'ability' : 'trigger';
   const face: PlayFace = {
-    name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
+    name: rule ?? (source ? `${source.name}: ${kind}` : entry.ability ? 'Ability' : 'Trigger'),
     image: source?.image ?? null,
     art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
@@ -818,7 +821,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
   };
   return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
-    onStack: { ...info, ...(source && !rule ? { name: source.name } : {}), lines, run: run(face) } };
+    onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), lines, run: run(face) } };
 }
 
 /** The abilities and triggers a step's stack held or took. */

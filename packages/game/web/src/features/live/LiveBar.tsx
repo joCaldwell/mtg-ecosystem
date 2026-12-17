@@ -37,6 +37,8 @@ export interface PassOffer {
  * table waits on. `cue` marks a move that just became the viewer's. */
 export type LivePrimary =
   | { readonly kind: 'pass'; /** The decision it answers: a new one starts closed. */ readonly id: string; readonly label: string;
+    /** Another object of that name is on the stack, such as the spell whose trigger this is: the label keeps its kind. */
+    readonly twin?: boolean;
     readonly onPass: () => void; readonly disabled: boolean; readonly offers: readonly PassOffer[] }
   | { readonly kind: 'yield'; readonly held: PriorityYield; readonly onCancel: () => void }
   | { readonly kind: 'status'; readonly text: ReactNode; readonly title?: string | undefined;
@@ -435,7 +437,7 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
   return <>
     <TableBarPrimary keys={['Space']} aria-keyshortcuts="Space" disabled={primary.disabled} onClick={primary.onPass} cue={cue}
       title={primary.label} aria-label={primary.label} tone={full ? 'warn' : undefined}>
-      {label.name}{label.title && <TableBarPrimaryMinor>{label.title}</TableBarPrimaryMinor>}{label.kind && <TableBarPrimaryMinor fit>{label.kind}</TableBarPrimaryMinor>}
+      {label.name}{label.title && <TableBarPrimaryMinor>{label.title}</TableBarPrimaryMinor>}{primary.twin ? label.kind : label.kind && <TableBarPrimaryMinor fit>{label.kind}</TableBarPrimaryMinor>}
     </TableBarPrimary>
     {/* Kept, disabled, with nothing to offer, as the command's one end. */}
     {offered ? <TableBarPrimaryMore label="Pass until" aria-keyshortcuts="Y" tone={full ? 'warn' : undefined} {...offers.trigger} />

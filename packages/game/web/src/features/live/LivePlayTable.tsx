@@ -485,6 +485,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const topEntry = view.stack.at(-1);
   const topId = stackIds.at(-1) ?? null;
   const topCard = topId ? cardAt(topId) : undefined;
+  const topSource = sourceName(topCard?.face.name);
+  const passes = { label: passLabel(topCard?.face.name, topCard?.onStack?.copy),
+    twin: Boolean(topSource) && stackIds.slice(0, -1).some((id) => id && sourceName(cardAt(id)?.face.name) === topSource) };
   const topOracle = topEntry ? topEntry.triggered?.oracle_id ?? topEntry.ability?.oracle_id
     ?? view.objects.find((o) => o.handle === topEntry.spell)?.oracle_id ?? null : null;
   // The host's trigger key per stack entry, while its stack is this one.
@@ -563,7 +566,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (floatWarn() && emptying()) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
     answerBy(token, key, stopsNow);
   };
-  const topName = sourceName(topCard?.face.name) ?? 'This object';
+  const topName = topSource ?? 'This object';
   const triggers = stackKeys && pilotStatus?.run && topKey ? { key: topKey, count: pilotStatus.run } : null;
   // What Pass ▾ offers the open priority decision: yields (taking one passes
   // now and keeps passing), Always pass for a trigger on top, Full control.
@@ -1531,9 +1534,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     : running ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
     : passing || move?.to === 'pass' || askState === 'sent' ? { kind: 'status', busy: true, text: 'Passing' }
-    : catching ? offeredPass(request) !== null ? { kind: 'pass', id: requestKey, label: passLabel(topCard?.face.name), disabled: false, onPass: hold, offers: [] }
+    : catching ? offeredPass(request) !== null ? { kind: 'pass', id: requestKey, ...passes, disabled: false, onPass: hold, offers: [] }
       : { kind: 'status', busy: true, text: 'Your move', move: requestKey }
-    : passIndex !== null ? { kind: 'pass', id: requestKey, label: passLabel(topCard?.face.name), disabled: !current,
+    : passIndex !== null ? { kind: 'pass', id: requestKey, ...passes, disabled: !current,
       // While what led here plays, a click shows it to its end first.
       onPass: beat.hurried ? beat.skip : () => passNow(), offers }
     : { kind: 'status', busy: !current, text: 'Your move', move: requestKey };

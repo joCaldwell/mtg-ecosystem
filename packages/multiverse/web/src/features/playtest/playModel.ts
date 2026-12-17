@@ -1,4 +1,4 @@
-import { attachedKind, blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, RING_BEARER, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import { attachedKind, attackedShort, blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, RING_BEARER, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -241,6 +241,9 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     // A face-down permanent reads as a 2/2 with no name; its real face is the
     // owner's, shown only in the preview.
     const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(faceOf(tc, obj.face), obj) : null;
+    // The planeswalker it attacks, named on its mark.
+    const at = obj.attacking_permanent?.id ? f.objects[obj.attacking_permanent.id] : undefined;
+    const walker = at && !at.face_down ? attackedShort(playFace(s.cards[at.oracle_id], at.face).typeLine) : undefined;
     const shown: PlayCard = {
       id,
       face: faces?.face ?? { ...FACE_DOWN, name: nameOf(id) },
@@ -252,7 +255,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // or whatever it is attached to.
       ...(onField ? { seat: seatId(obj.controller) } : {}),
       // Each seat has its colour; an attacker wears its seat's number in it.
-      attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: obj.attacking ? `→ ${obj.attacking}` : "→ You",
+      attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: `→ ${walker ?? (obj.attacking || "You")}`,
         label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking } : null,
       ...(enchants !== undefined ? { enchanting: { seat: seatId(enchants), short: enchants ? String(enchants) : "You",
         label: `Attached to ${seatName(view, enchants)}`, tone: enchants, ...attachedKind(faces?.face.typeLine?.split(" — ")[1]?.split(" ") ?? []) } } : {}),
@@ -279,6 +282,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       ...(zone === "stack" ? { onStack: { tone: obj.controller, controller: seatName(view, obj.controller), ...(obj.ability ? { ability: true } : {}),
         // A copied ability says so, as a live spell copy does (CR 707.10).
         ...(obj.ability?.copy || obj.copy ? { copy: true, lines: ["Copy"] } : {}),
+        ...(obj.ability ? { kind: obj.ability.kind === "activated" ? "ability" as const : "trigger" as const } : {}),
         ...(obj.targets ? { targets: obj.targets.map(stackTarget) } : {}) } } : {}),
     };
     // On the stack, its face's art crop is its banner: a two-sided card's back
