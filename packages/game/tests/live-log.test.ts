@@ -182,6 +182,9 @@ test('an activation completing between views is named once unless withdrawn', ()
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [push, end] }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...aiming!, events: [push] }, { ...last!, events: [end] }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [push, { ...end, outcome: { result: 'withdrawn' } }] }])), []);
+  // CR 707.2, 113.7a: its source became a copy as it resolved; the ability keeps the card it was printed on.
+  const bears = view({ objects: [card('r', 'relic', field, 1, { copied_oracle_id: 'bear' })] }), became = { kind: 'became_copy', object: 'r', copied_oracle_id: 'bear' } as const;
+  assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...steps(view(), bears)[1]!, events: [push, became, end] }])), [expected[0], 'Seat 2: [Relic] became a copy of [Bear]', expected[1]]);
   const token = { ...push, ability: { ...push.ability, oracle_id: '', source_name: 'Blood Token', source: { announced: 'gone', current: null } } };
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [token, end] }])), ['Seat 2: Activated Blood Token', 'Seat 2: Blood Token resolved']);
 });
@@ -392,6 +395,7 @@ test('cards core names as they go to another player\'s hand read by name, the re
   const library: Zone = { zone: 'library', owner: 1 };
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [moved('bear', library), moved('alpha', library), moved('elf', field, 'b1')] }])),
     ['Seat 2: Put 3 into hand from the library: [Bear], [Alpha] and 1 more', 'Seat 2: Returned [Elf] to hand']);
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ ...moved('elf', field, 'b1'), to: library }] }])).at(-1), 'Seat 2: [Elf] was put into the library');
 });
 test('a card that stops showing in another player\'s hand logs nothing', () => {
   const a = view({ objects: [card('r1', 'alpha', hand(1), 1)], players: [seat(0), seat(1, { hand_count: 4 })] });

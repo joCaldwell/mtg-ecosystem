@@ -152,6 +152,10 @@ pub struct VisibleDamageEffectCandidate {
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleEffectSource<O = ObjectHandle> {
     pub source: VisibleTarget<O>,
+    /// CR 113.7a: for a resolved effect, the card whose printed ability or
+    /// spell made it, even while `source` is a copy of another card. A granted
+    /// ability's effect, a static ability and a shield counter name `source` as
+    /// it is now. Empty when no card may be named (CR 708.2a, 111.4).
     pub oracle_id: String,
     pub controller: PlayerId,
 }
@@ -253,7 +257,8 @@ visible_effects! {
         duration: VisibleDuration,
     },
     // CR 707.2, 613.2a, 400.7: the incarnation's copiable values are the
-    // card `copied_oracle_id` names, or face-down values with none.
+    // card `copied_oracle_id` names; none for face-down or recipe-token
+    // values, or while the incarnation is face down to this seat.
     Copy(handle) {
         origin: VisibleEffectSource<O> => nested,
         target: VisibleTarget<O> => nested,
