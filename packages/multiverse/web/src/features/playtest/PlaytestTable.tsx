@@ -285,7 +285,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     setTokenSeat(token === seat ? null : seat);
   };
   const closeToken = (refocus: boolean) => {
-    // Focus goes back to its opener (the seat's button, or the Game menu's)
+    // Focus goes back to its opener (the seat's button, or the table after a menu)
     // while the seat's button still shows, expanded; once focused it stays shown.
     const opener = tokenOpener.current?.isConnected ? tokenOpener.current : null;
     if (refocus && tokenSeat !== null)

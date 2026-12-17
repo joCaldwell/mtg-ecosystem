@@ -662,9 +662,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       else if (!stageOpenNow && child.hasAttribute('data-stage-inert')) { child.removeAttribute('inert'); child.removeAttribute('data-stage-inert'); }
     }
   });
-  // Back from the table, focus returns to the stage's first card.
+  // Back from the table, or asked for again as it closes, focus returns to
+  // the stage's first card.
   const stageRef = useRef<HTMLDivElement>(null);
-  const stageOpen = given_stage?.open;
+  const stageOpen = stage?.open;
   const wasOpen = useRef(stageOpen);
   useEffect(() => {
     if (stageOpen && wasOpen.current === false) stageRef.current?.querySelector<HTMLElement>('[data-face]')?.focus({ preventScroll: true });

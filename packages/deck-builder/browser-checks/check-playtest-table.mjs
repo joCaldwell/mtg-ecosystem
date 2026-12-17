@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Consolidated playtest table-interaction regressions against a disposable
 // fixture server: counter badge & panel, drag from hand onto a crowded
-// battlefield, and library look count prompt / staging / Escape.
+// battlefield, and library look count prompt / staging / Escape / Cancel / Done.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { expandView } from "../src/playtest/lean.ts";
@@ -109,88 +109,57 @@ try {
     await panel.waitFor({ state: "detached" });
   }
 
-  // ---- 2. Library look: prompt before cards, quick number, Escape hierarchy, Done applies once ----
+  // ---- 2. Library look: prompt before cards, quick number, Escape keeps the draft, Cancel drops it, Done applies once ----
   {
     await resetGame();
     const library = view.session.frame.zones.library;
     await openTable();
-    const strip = page.locator('section[role="dialog"][aria-label$="of library"]');
     const prompt = page.getByRole("dialog", { name: "Library", exact: true });
-    const looked = () => strip.locator("[data-look]").evaluateAll((els) => els.map((el) => el.getAttribute("data-look")));
+    const look = (n) => page.getByRole("group", { name: `Look at ${n}`, exact: true });
+    const looked = (n) => look(n).locator("[data-stage-card]").evaluateAll((els) => els.map((el) => el.getAttribute("data-stage-card")));
+    const button = (name) => page.getByRole("button", { name, exact: true });
 
     await page.mouse.click(5, 300);
     await page.keyboard.press("s");
     await prompt.waitFor();
-    assert.equal(await strip.count(), 0, "no card shows before N is chosen");
+    assert.equal(await page.locator("[data-stage-card]").count(), 0, "no card shows before N is chosen");
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("type")), "number");
     await prompt.getByRole("spinbutton").fill("1");
     await page.keyboard.press("Enter");
-    await strip.waitFor();
-    assert.deepEqual(await looked(), [library[0]]);
-    assert.equal(await page.locator(`[data-look="${library[1]}"]`).count(), 0);
-    await page.keyboard.press("Escape");
-    await strip.waitFor({ state: "detached" });
+    await look(1).waitFor();
+    assert.deepEqual(await looked(1), [library[0]]);
+    await button("Cancel").click();
+    await look(1).waitFor({ state: "detached" });
 
     const pile = page.locator('[data-play-pile="library"]');
     await pile.click();
     await prompt.waitFor();
     assert.equal(await prompt.getByRole("spinbutton").inputValue(), "1");
-    await prompt.getByRole("button", { name: "2", exact: true }).click();
-    await strip.waitFor();
-    assert.deepEqual(await looked(), library.slice(0, 2));
-    await page.keyboard.press("Escape");
-    await strip.waitFor({ state: "detached" });
-
-    await pile.click();
-    await prompt.getByRole("spinbutton").fill("3");
-    await page.keyboard.press("Enter");
-    await strip.waitFor();
-    await strip.locator(`[data-look="${library[0]}"]`).focus();
-    await page.keyboard.press("g");
-    const graveyard = strip.locator('[data-place="graveyard"] [data-look]');
-    assert.equal(await graveyard.count(), 1);
-    await strip.locator(`li[data-look="${library[1]}"]`).click();
-    await strip.getByRole("button", { name: "Put on…" }).click();
-    await strip.getByRole("menu").waitFor();
-    await page.keyboard.press("Escape");
-    assert.equal(await strip.getByRole("menu").count(), 0, "Escape closes menu first");
-    assert.equal(await graveyard.count(), 1, "staged placements survive");
-
-    await page.getByRole("button", { name: "Notes" }).click();
-    const field = page.locator("textarea").first();
-    await field.waitFor();
-    await field.focus();
-    await page.keyboard.press("Escape");
-    assert.equal(await strip.count(), 1, "Escape in Notes keeps the look open");
-    await page.getByRole("button", { name: "Notes" }).click();
-
-    await strip.locator(`li[data-look="${library[1]}"]`).focus();
-    await page.keyboard.press("Escape");
-    await strip.waitFor({ state: "detached" });
-    await page.waitForFunction(() => document.activeElement?.closest("[data-play-pile]")?.getAttribute("data-play-pile") === "library", null, { timeout: 2000 });
-    assert.deepEqual((await api("GET")).session.frame.zones.library.slice(0, 3), library.slice(0, 3));
-
-    await pile.click();
-    await prompt.getByRole("spinbutton").fill("3");
-    await page.keyboard.press("Enter");
-    await strip.waitFor();
-    await strip.locator(`[data-look="${library[0]}"]`).focus();
+    await prompt.getByRole("button", { name: "3", exact: true }).click();
+    await look(3).waitFor();
+    assert.deepEqual(await looked(3), library.slice(0, 3));
     await page.keyboard.press("b");
-    await page.getByRole("button", { name: "Game", exact: true }).click();
-    await page.locator('[focusgroup~="menu"] button, [role="menuitem"]').filter({ hasText: /^Draw several…/ }).click();
-    const drawPrompt = page.getByRole("dialog", { name: "Library", exact: true });
-    await drawPrompt.waitFor();
-    assert.equal(await drawPrompt.getByRole("button", { name: "Draw", exact: true }).getAttribute("aria-pressed"), "true");
+    const staged = [library[1], library[2], library[0]];
+    assert.deepEqual(await looked(3), staged, "B stages the focused top card on the bottom");
     await page.keyboard.press("Escape");
-    await drawPrompt.waitFor({ state: "detached" });
-    await strip.waitFor();
-    assert.equal(await strip.locator('[data-place="bottom"] [data-look]').count(), 1);
+    await look(3).waitFor({ state: "hidden" });
+    await button("Show cards").click();
+    await look(3).waitFor();
+    assert.deepEqual(await looked(3), staged, "Escape keeps the staged placement");
+    await button("Cancel").click();
+    await look(3).waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.activeElement?.closest("[data-play-pile]")?.getAttribute("data-play-pile") === "library", null, { timeout: 2000 });
+    assert.deepEqual((await api("GET")).session.frame.zones.library, library, "Cancel changes nothing");
+
+    await pile.click();
+    await prompt.getByRole("button", { name: "3", exact: true }).click();
+    await look(3).waitFor();
+    await page.keyboard.press("b");
     const doneWrite = savedAction(page);
-    await strip.getByRole("button", { name: "Done", exact: true }).click();
+    await button("Done").click();
     await doneWrite;
-    await strip.waitFor({ state: "detached" });
-    const afterLook = (await api("GET")).session.frame.zones.library;
-    assert.equal(afterLook.at(-1), library[0], "Done applied the staged bottom placement");
+    await look(3).waitFor({ state: "detached" });
+    assert.deepEqual((await api("GET")).session.frame.zones.library, [...library.slice(1), library[0]], "Done applies the staged bottom placement");
   }
 
   // ---- 3. Battlefield (1280×800): a crowded board stays inside the field, and a drop lands where it points ----

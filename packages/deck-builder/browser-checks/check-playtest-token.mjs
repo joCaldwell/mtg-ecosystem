@@ -3,7 +3,8 @@
 // button opens the token search under that seat, yours or an opponent's; it
 // finds catalog tokens by name and by Scryfall syntax, Enter creates the
 // highlighted token for that seat and Escape returns focus to the button.
-// Without opponents the Game menu opens it for you.
+// Without opponents the Game menu opens it for you, and Escape returns focus
+// to the table, as every command of that menu does.
 // CHECKS_SHOTS=<dir> saves screenshots at 1440×900 and 1280×800.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -141,7 +142,7 @@ try {
     await shot('5-created');
 
     // No opponents, so no seat buttons: the Game menu opens the search for
-    // you; Escape returns focus to the menu's button.
+    // you; Escape returns focus to the table, so its keys work at once.
     view = await api('GET');
     await act({ type: 'opponents', count: 0 });
     await page.reload();
@@ -158,7 +159,7 @@ try {
     assert.equal(await search.evaluate((e) => e === document.activeElement), true, 'the search takes focus');
     await page.keyboard.press('Escape');
     await search.waitFor({ state: 'detached' });
-    assert.equal(await game.evaluate((e) => e === document.activeElement), true, 'Escape refocuses the Game menu button');
+    assert.equal(await page.getByRole('region', { name: 'Playtest table' }).evaluate((e) => e === document.activeElement), true, 'Escape refocuses the table');
     await fromMenu();
     await search.fill('treasure');
     await settle();
