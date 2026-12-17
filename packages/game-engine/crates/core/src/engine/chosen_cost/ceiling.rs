@@ -1,0 +1,257 @@
+//! CR 106.1, 601.2g-h, 605.3a: the most mana a player could make for one
+//! payment. An upper bound for viewer hints only: it may count mana that
+//! can't all be made together, never less than can.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+use crate::query::production::{BoardReads, moves_no_counter, pred_reads_pt, tap_stable};
+use mana::board_interference;
+use mtg_contracts::kir::{Amount, Ref, SetExpr, ZoneExpr};
+
+type Bound = (usize, [usize; 6]);
+
+pub(in crate::engine) struct ManaCeiling {
+    pub all: Bound,
+    /// What each source adds by tapping it.
+    taps: BTreeMap<ObjectId, Bound>,
+}
+
+impl ManaCeiling {
+    // CR 602.2b, 601.2h: a source tapped for an ability's cost can't also
+    // tap for mana; what it adds by sacrifice alone stays counted.
+    pub(in crate::engine) fn reserving(&self, source: ObjectId) -> Bound {
+        let (mut total, mut colors) = self.all;
+        if let Some((count, units)) = self.taps.get(&source) {
+            total -= count;
+            for (available, n) in colors.iter_mut().zip(units) {
+                *available -= n;
+            }
+        }
+        (total, colors)
+    }
+}
+
+/// The most each colour and all sources together could add. A source
+/// counts its best tapping ability plus its best that only sacrifices it,
+/// whatever condition, restriction, rider or extra cost those have; a
+/// flexible one counts toward every colour it could make. `None` (no
+/// hint) when production could rise during the payment or isn't bounded.
+pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Option<ManaCeiling> {
+    let board = board_interference(txn, false).ok()??;
+    let account = &txn.state.rules.players[player.0 as usize];
+    let mut all = (0usize, [0usize; 6]);
+    for (color, amount) in account.mana.iter().chain(
+        account
+            .restricted_mana
+            .iter()
+            .map(|u| (&u.color, &u.amount)),
+    ) {
+        add(
+            &mut all,
+            (amount.to_usize()?, unit(*color, amount.to_usize()?)),
+        )?;
+    }
+    let mut taps = BTreeMap::new();
+    for object in txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.present_on_battlefield() && o.controller == player)
+    {
+        let id = object.id;
+        // CR 602.5: a published ban outlasts this payment.
+        if txn.activation_forbidden(player, id, true).ok()? {
+            continue;
+        }
+        let tappable = txn.source_tap_payable(player, id).ok()?;
+        let mut tap = (0, [0; 6]);
+        let mut sacrifice = (0, [0; 6]);
+        for color in txn
+            .intrinsic_choice_colors(player, id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|_| tappable)
+        {
+            join(&mut tap, (1, unit(color, 1)));
+        }
+        for (slot, ability) in txn.current_mana_abilities(id).ok()? {
+            let taps_source = ability.taps_source();
+            if (!taps_source && !ability.costs.has_source_object_cost(Sacrifice))
+                || !moves_no_counter(&ability.costs)
+            {
+                return None;
+            }
+            // Tapped, summoning sick or used up: unusable all payment.
+            if (taps_source && !tappable)
+                || (ability.restriction.is_some()
+                    && slot
+                        .printed()
+                        .is_none_or(|index| txn.mana_ability_index_used(id, index)))
+            {
+                continue;
+            }
+            let (mut total, colors) =
+                production_bound(txn, player, id, &ability.production, board)?;
+            // CR 605.3a: a priced source nets its output less its fixed
+            // price; hybrid symbols are left unpriced.
+            if ability.costs.mana().is_some() {
+                let price = txn
+                    .mana_ability_quote(player, id, &ability)
+                    .ok()?
+                    .unwrap_or_else(|| ability.costs.fixed_mana());
+                total = total
+                    .saturating_sub(price.generic.to_usize()?.checked_add(price.colored.len())?);
+            }
+            join(
+                if taps_source {
+                    &mut tap
+                } else {
+                    &mut sacrifice
+                },
+                (total, colors),
+            );
+        }
+        if tap.0 > 0 {
+            taps.insert(id, tap);
+        }
+        add(&mut all, tap)?;
+        add(&mut all, sacrifice)?;
+    }
+    Some(ManaCeiling { all, taps })
+}
+
+/// The most one activation of `production` could add now, if tapping
+/// and sacrificing can only lower it.
+fn production_bound(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    production: &ManaProduction,
+    board: BoardReads,
+) -> Option<Bound> {
+    let count = |amount: &Amount| match amount.as_fixed() {
+        Some(n) => n.to_usize(),
+        None => {
+            lowers_only(amount, board)?;
+            txn.immediate_mana_count(player, Some(source), amount)
+                .ok()?
+                .to_usize()
+        }
+    };
+    let each = |colors: &[Color], n: usize| {
+        let mut bound = (n * usize::from(!colors.is_empty()), [0; 6]);
+        for &color in colors {
+            bound.1[color as usize] = n;
+        }
+        bound
+    };
+    // An unlisted choice may be any colour.
+    let any = |colors: &[Color]| {
+        if colors.is_empty() {
+            WUBRG.to_vec()
+        } else {
+            colors.to_vec()
+        }
+    };
+    Some(match production {
+        ManaProduction::Fixed { symbols } => tally(symbols)?,
+        ManaProduction::Bundles { options } => {
+            let mut bound = (0, [0; 6]);
+            for option in options {
+                join(&mut bound, tally(option)?);
+            }
+            bound
+        }
+        ManaProduction::Repeated { symbols, count: n } => {
+            let n = count(n)?;
+            let (total, colors) = tally(symbols)?;
+            (total.checked_mul(n)?, colors.map(|c| c * n))
+        }
+        ManaProduction::Combination { colors, count: n } => each(&any(colors), count(n)?),
+        ManaProduction::Choose { colors, amount, .. } => each(&any(colors), count(amount)?),
+        ManaProduction::AnyColor | ManaProduction::SourceChosenColor => each(&WUBRG, 1),
+        // CR 903.4f, 106.7: no colours, no mana.
+        ManaProduction::CommanderColor | ManaProduction::LandsCouldProduce { .. } => {
+            each(&txn.mana_colors(player, production, Some(source)).ok()?, 1)
+        }
+        // One mana of each colour in the set (CAP-272 resolves it from the
+        // full state); an unreadable set gives no hint.
+        ManaProduction::EachColorAmong { .. } => {
+            tally(&txn.mana_colors(player, production, Some(source)).ok()?)?
+        }
+        // CR 700.5: one colour, as many as the devotion to it.
+        ManaProduction::ChooseDevotion {} => {
+            let mut bound = (0, [0; 6]);
+            for color in WUBRG {
+                let n = txn.devotion(player, &[color]).ok()?.to_usize()?;
+                join(&mut bound, (n, unit(color, n)));
+            }
+            bound
+        }
+        ManaProduction::Instead {
+            original,
+            replacement,
+            ..
+        } => {
+            let mut bound = production_bound(txn, player, source, original, board)?;
+            join(
+                &mut bound,
+                production_bound(txn, player, source, replacement, board)?,
+            );
+            bound
+        }
+        ManaProduction::EventProducedType {} => return None,
+    })
+}
+
+/// A count that tapping or sacrificing can only lower.
+fn lowers_only(amount: &Amount, board: BoardReads) -> Option<()> {
+    match amount {
+        Amount::Fixed { .. } => Some(()),
+        Amount::Count {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+        } => (tap_stable(filter, board.counters_move) && !pred_reads_pt(filter)).then_some(()),
+        Amount::CountersOn {
+            object: Ref::Source,
+            ..
+        } => (!board.counters_move).then_some(()),
+        Amount::Times { of, .. } => lowers_only(of, board),
+        _ => None,
+    }
+}
+
+const WUBRG: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
+
+fn unit(color: Color, n: usize) -> [usize; 6] {
+    let mut colors = [0; 6];
+    colors[color as usize] = n;
+    colors
+}
+
+fn tally(symbols: &[Color]) -> Option<Bound> {
+    let mut bound = (0, [0; 6]);
+    for &color in symbols {
+        add(&mut bound, (1, unit(color, 1)))?;
+    }
+    Some(bound)
+}
+
+/// The larger of two alternatives, per total and per colour.
+fn join(bound: &mut Bound, other: Bound) {
+    bound.0 = bound.0.max(other.0);
+    for (max, n) in bound.1.iter_mut().zip(other.1) {
+        *max = (*max).max(n);
+    }
+}
+
+fn add(bound: &mut Bound, other: Bound) -> Option<()> {
+    bound.0 = bound.0.checked_add(other.0)?;
+    for (sum, n) in bound.1.iter_mut().zip(other.1) {
+        *sum = sum.checked_add(n)?;
+    }
+    Some(())
+}

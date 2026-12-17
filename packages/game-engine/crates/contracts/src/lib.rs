@@ -1671,6 +1671,10 @@ pub const MAX_MANA_BUNDLES: usize = 128;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "mana", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaProduction {
+    /// CR 106.1a, 605.3b, 608.2h: one simultaneous bundle of the colors present.
+    EachColorAmong {
+        set: kir::SetExpr,
+    },
     Fixed {
         symbols: Vec<Color>,
     },

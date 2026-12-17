@@ -322,7 +322,11 @@ pub(super) fn shuffle(
     library: &ast::ZoneRef,
     optional: bool,
 ) -> Result<Instruction, Failure> {
-    if !matches!(who, ast::PlayerRef::You(_)) || optional || !library_of(library, who, None) {
+    if !matches!(who, ast::PlayerRef::You(_))
+        || optional
+        || !(library_of(library, who, None)
+            || zone_is(library, ast::Zone::Library, Some(&Owner::Your), None))
+    {
         return Err(step("shuffle", "library"));
     }
     Ok(cx.act(Verb::Shuffle {

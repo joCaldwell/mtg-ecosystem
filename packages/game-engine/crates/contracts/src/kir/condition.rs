@@ -217,7 +217,7 @@ impl Checker<'_> {
                     object: Ref::Source,
                 },
             } if let CondSite::Trigger { pattern } = self.site => trigger_source(pattern),
-            Cond::Exists { set } => match (self.site, attached_to_source(set)) {
+            Cond::Exists { set } => match (self.site, attachment_condition(set, self.site)) {
                 (CondSite::Static | CondSite::Rule { source: true }, Some(rest)) => self.set(&rest),
                 _ => self.set(set),
             },
@@ -933,9 +933,9 @@ fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
     }
 }
 
-/// A battlefield set whose filter names the source as its one top-level
-/// attachment host, without that atom; `None` for any other set.
-fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
+/// CR 301.5a, 303.4b: strip the one top-level attachment relation
+/// answered by the static source. Only battlefield rules read its host.
+fn attachment_condition(set: &SetExpr, site: CondSite<'_>) -> Option<SetExpr> {
     let SetExpr::Matching {
         zone: ZoneExpr::Battlefield,
         filter,
@@ -943,7 +943,18 @@ fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
     else {
         return None;
     };
-    let host = |atom: &Atom| matches!(atom, Atom::AttachedTo { host: Ref::Source });
+    let host = |atom: &Atom| {
+        matches!(atom, Atom::AttachedTo { host: Ref::Source })
+            || matches!(
+                (site, atom),
+                (
+                    CondSite::Rule { source: true },
+                    Atom::Is {
+                        object: Ref::AttachedTo
+                    }
+                )
+            )
+    };
     (filter.0.iter().filter(|atom| host(atom)).count() == 1).then(|| {
         SetExpr::battlefield(Pred(
             filter
@@ -973,7 +984,7 @@ enum Subject {
 /// CR 301.5, 303.4b, 611.2c: an attachment atom names a host only at the
 /// top level of a duration's battlefield set, where that host is the
 /// effect's captured recipient, or of a static's battlefield Exists, where
-/// it is the source ([`attached_to_source`] strips that one before this).
+/// it is the source ([`attachment_condition`] strips that one before this).
 fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
     fn nested(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {

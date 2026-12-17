@@ -1394,6 +1394,15 @@ fn cost_amount(
 ) -> Result<Option<Quantity>, String> {
     use mtg_contracts::kir::Stat;
     let (set, stat) = match amount {
+        // CR 601.2f, 602.2b: use current colors when locking the cost.
+        Amount::Distinct {
+            set,
+            characteristic: characteristic @ mtg_contracts::kir::DistinctCharacteristic::Color,
+        } => {
+            let members = txn.characteristic_set(source, set)?;
+            return effects::distinct_values(*characteristic, members.iter().map(|(_, c)| c))
+                .map(Some);
+        }
         Amount::CountPlayers { players } if players.is_opponents_of_you() => {
             return Ok(Some(Quantity::from(
                 txn.opponents(source.controller).len() as i64

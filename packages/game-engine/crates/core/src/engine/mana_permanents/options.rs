@@ -159,12 +159,11 @@ fn mana_option(
     }
     // CR 107.4e: a hybrid announcement, or a cost beyond tapping,
     // mana, life and sacrifice, is a further choice or resource.
+    // `moves_no_counter` keeps `tap_stable`'s counter arm sound for Auto.
     if !ability.hybrid_mana.is_empty()
+        || !crate::query::production::moves_no_counter(costs)
         || costs.0.iter().any(|term| match term {
-            CostTerm::RemovePlayerCounters { .. }
-            | CostTerm::RemoveSourceCounters { .. }
-            | CostTerm::PlaceCounters { .. }
-            | CostTerm::Loyalty { .. } => true,
+            CostTerm::RemovePlayerCounters { .. } => true,
             CostTerm::Object {
                 cost: ObjectCost::Source { action },
             } => *action != ChosenCostAction::Sacrifice,
@@ -199,7 +198,10 @@ fn mana_outputs(
         let n = amount.to_usize()?;
         (symbols.len() * n <= MAX_OUTPUT_MANA).then(|| symbols.repeat(n))
     };
-    let outputs = match txn.active_mana_production(player, Some(source), &ability.production)? {
+    let outputs = match txn
+        .active_mana_production(player, Some(source), &ability.production)?
+        .as_ref()
+    {
         ManaProduction::Fixed { symbols } => vec![symbols.clone()],
         production @ ManaProduction::Repeated { symbols, count } => {
             if production.counter_removal_colors().is_some() {

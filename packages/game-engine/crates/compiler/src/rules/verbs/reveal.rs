@@ -75,8 +75,11 @@ fn your_prefix(reveal: &ast::EffectReveal) -> Result<u32, Failure> {
         .ok_or_else(|| reject("count"))
 }
 
-fn plain(sentence: &ast::Sentence) -> bool {
-    sentence.condition.is_none()
+pub(super) fn plain(sentence: &ast::Sentence) -> bool {
+    sentence.condition_position.is_none()
+        && sentence.otherwise.is_none()
+        && sentence.after_conditional.is_none()
+        && sentence.condition.is_none()
         && sentence.condition_kind.is_none()
         && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
 }
@@ -223,13 +226,7 @@ fn otherwise_to_hand(otherwise: &ast::SentenceOtherwise) -> Option<(ast::Zone, O
     else {
         return None;
     };
-    let card = match what {
-        ast::ObjectRef::It(_) => true,
-        ast::ObjectRef::That(that) => {
-            that.plural.is_none() && super::card_result::bare_card_filter(&that.filter)
-        }
-        _ => false,
-    };
+    let card = found_card(what, 1);
     (otherwise.on == ast::SentenceOtherwiseOn::ConditionFalse && card)
         .then(|| (*zone, (**owner).clone()))
 }
@@ -408,8 +405,14 @@ fn owner_word(opponents: bool) -> &'static Owner {
 enum Put {
     /// The found cards, into your hand.
     FoundHand,
+    /// Exile the single found card, then offer it after the other moves.
+    FoundExile,
+    CastExiled,
     /// The found cards, onto the battlefield.
-    FoundEnters { may: bool, tapped: bool },
+    FoundEnters {
+        may: bool,
+        tapped: bool,
+    },
     /// Every revealed card, into your hand.
     AllHand,
     /// Every revealed card, into its owner's graveyard.
@@ -431,6 +434,22 @@ fn puts(
         ([all], _) => every_card(all, reveal).map(|put| (vec![put], 0)),
         // With several libraries revealed, "that card" is one per player.
         _ if reveal.opponents => None,
+        // "Exile that card and put the rest ... You may cast the exiled card".
+        ([], [both, cast])
+            if reveal.count == 1
+                && !reveal.may
+                && plain(both)
+                && matches!(both.steps.first(), Some(ast::Effect::Exile(_))) =>
+        {
+            let [exile @ ast::Effect::Exile(hit), rest] = both.steps.as_slice() else {
+                return None;
+            };
+            (exile.first_unread_field(&["what"]).is_none()
+                && found_card(&hit.what, reveal.count)
+                && rest_bottom(rest)
+                && exile::casts_hit(cast))
+            .then(|| (vec![Put::FoundExile, Put::Rest, Put::CastExiled], 2))
+        }
         // "Put that card [somewhere] and the rest on the bottom": one
         // instruction. The rest moves first: no card it names can be affected
         // by a found card entering the battlefield.
@@ -470,6 +489,18 @@ fn puts(
     }
 }
 
+/// "It", "that card" or "those cards", matching the printed number.
+fn found_card(what: &ast::ObjectRef, count: u32) -> bool {
+    match what {
+        ast::ObjectRef::It(_) => count == 1,
+        ast::ObjectRef::That(that) => {
+            super::card_result::bare_card_filter(&that.filter)
+                && that.plural.is_some() == (count > 1)
+        }
+        _ => false,
+    }
+}
+
 /// "Put that card (those cards, it) into your hand (onto the battlefield
 /// [tapped])", of the `count` found cards.
 fn found_put(step: &ast::Effect, count: u32) -> Option<Put> {
@@ -484,14 +515,7 @@ fn found_put(step: &ast::Effect, count: u32) -> Option<Put> {
     else {
         return None;
     };
-    let found = match what {
-        ast::ObjectRef::It(_) => count == 1,
-        ast::ObjectRef::That(that) => {
-            super::card_result::bare_card_filter(&that.filter)
-                && that.plural.is_some() == (count > 1)
-        }
-        _ => false,
-    };
+    let found = found_card(what, count);
     let battlefield = library::zone_is(to, ast::Zone::Battlefield, None, None);
     match tapped {
         _ if !found => None,
@@ -601,10 +625,16 @@ fn found_and_rest(next: &ast::Sentence, count: u32) -> Option<Put> {
         .flatten()
 }
 
-/// CR 608.2c-d: whether a decision printed after a reveal "until" is about
+/// CR 608.2c-d: whether a decision printed after a library scan is about
 /// the found card, so it is read with the reveal and not peeled off first.
 pub(crate) fn until_asks(effects: &[ast::Sentence]) -> bool {
     effects.iter().enumerate().any(|(at, sentence)| {
+        if matches!(sentence.steps.as_slice(), [ast::Effect::ScanLibrary(scan)]
+            if scan.operation == ast::EffectScanLibraryOperation::Exile)
+            && effects.get(at + 1).is_some_and(exile::casts_hit)
+        {
+            return true;
+        }
         let next: Vec<_> = effects[at + 1..].iter().collect();
         sentence
             .steps
@@ -613,7 +643,7 @@ pub(crate) fn until_asks(effects: &[ast::Sentence]) -> bool {
             .and_then(|reveal| puts(&reveal, &[], &next))
             .is_some_and(|(puts, _)| {
                 puts.iter()
-                    .any(|put| matches!(put, Put::FoundEnters { may: true, .. }))
+                    .any(|put| matches!(put, Put::FoundEnters { may: true, .. } | Put::CastExiled))
             })
     })
 }
@@ -628,6 +658,16 @@ pub(crate) fn until_put(
     rest: &[ast::Effect],
     next: &[&ast::Sentence],
 ) -> Option<Result<(Instruction, usize), Failure>> {
+    if let ast::Effect::ScanLibrary(scan) = step
+        && scan.operation == ast::EffectScanLibraryOperation::Exile
+    {
+        return Some((|| {
+            if !rest.is_empty() {
+                return Err(super::step("scan-library", "followup"));
+            }
+            Ok((exile::printed_until(cx, step, next)?, next.len()))
+        })());
+    }
     let reveal = reveal_until(step)?;
     let (puts, sentences) = puts(&reveal, rest, next)?;
     Some((|| {
@@ -673,6 +713,8 @@ pub(crate) fn until_put(
                         enters
                     }
                 }
+                Put::FoundExile => put(found.id(), None, Destination::Exile { counters: vec![] }),
+                Put::CastExiled => exile::cast_exiled(kir::Pred::default()),
                 Put::AllHand => put(shown.id(), None, Destination::OwnerHand),
                 Put::AllGraveyard => put(shown.id(), None, Destination::OwnerGraveyard),
                 Put::Rest => put(

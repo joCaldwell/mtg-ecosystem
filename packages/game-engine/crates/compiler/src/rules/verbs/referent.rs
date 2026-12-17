@@ -609,7 +609,7 @@ pub(super) fn zone_owner_names(filter: &ast::ObjectFilter, who: &ast::PlayerRef)
 /// The account's player, spelled in KIR. Event roles must be supplied by
 /// the checked pattern. An object relation outside the trigger description
 /// reads the object's current or last known information (CR 608.2h).
-fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
+pub(super) fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
     match &resolved.entry {
         RefEntry::Ref(entry) => match &*entry.r#ref {
             ResolvedRef::Target(target) => Ok(PlayerExpr::target(slot(cx, target.slot)?)),

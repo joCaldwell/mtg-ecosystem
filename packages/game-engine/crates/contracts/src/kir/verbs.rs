@@ -747,6 +747,8 @@ pub enum Supertype {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColorsValue {
+    /// CR 903.4f, 702.124c: colors outside the controller's combined commander identity.
+    OutsideCommanderIdentity {},
     /// The printed colors.
     Listed { colors: Vec<Color> },
     /// CR 608.2d, 608.2h: the colors an enclosing decided
@@ -759,11 +761,11 @@ pub enum ColorsValue {
 }
 
 impl ColorsValue {
-    /// The printed colors; `None` for a value read from a choice.
+    /// The printed colors; `None` for a dynamic value.
     pub fn listed(&self) -> Option<&[Color]> {
         match self {
             Self::Listed { colors } => Some(colors),
-            Self::Chosen { .. } | Self::SourceChosen {} => None,
+            Self::Chosen { .. } | Self::SourceChosen {} | Self::OutsideCommanderIdentity {} => None,
         }
     }
 }

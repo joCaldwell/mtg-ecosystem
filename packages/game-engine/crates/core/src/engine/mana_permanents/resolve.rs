@@ -224,9 +224,8 @@ fn combination_split(
     txn: &RulesTxn,
     a: &ManaActivation,
 ) -> Result<Option<(Vec<Color>, Quantity)>, String> {
-    let ManaProduction::Combination { colors, count } =
-        txn.active_mana_production(a.player, Some(a.source), &a.ability.production)?
-    else {
+    let active = txn.active_mana_production(a.player, Some(a.source), &a.ability.production)?;
+    let ManaProduction::Combination { colors, count } = active.as_ref() else {
         return Ok(None);
     };
     let count = match count.as_fixed() {
@@ -359,7 +358,10 @@ fn mana_production_units(
     read_count: impl FnOnce(&Amount) -> Result<Quantity, String>,
 ) -> Result<Vec<(Color, Quantity)>, String> {
     Ok(
-        match txn.active_mana_production(player, source, production)? {
+        match txn
+            .active_mana_production(player, source, production)?
+            .as_ref()
+        {
             ManaProduction::Fixed { symbols } => symbols
                 .iter()
                 .map(|color| (*color, Quantity::from(1)))

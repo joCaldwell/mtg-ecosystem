@@ -1339,7 +1339,10 @@ fn settle_mana_ability(
         };
         return Ok(());
     }
-    match rules_txn.active_mana_production(a.player, Some(a.source), &a.ability.production)? {
+    match rules_txn
+        .active_mana_production(a.player, Some(a.source), &a.ability.production)?
+        .as_ref()
+    {
         ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => {
             rules_txn.resolve_mana_ability(a, None)
         }
@@ -1387,7 +1390,10 @@ fn settle_mana_ability(
 /// CR 106.1a, 605.3b: the productions the Color stage offers, in order.
 fn mana_color_choices(txn: &RulesTxn, a: &ManaActivation) -> Result<Vec<Candidate<Rules>>, String> {
     Ok(
-        match txn.active_mana_production(a.player, Some(a.source), &a.ability.production)? {
+        match txn
+            .active_mana_production(a.player, Some(a.source), &a.ability.production)?
+            .as_ref()
+        {
             ManaProduction::Bundles { options } => options
                 .iter()
                 .cloned()
