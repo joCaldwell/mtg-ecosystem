@@ -27,8 +27,11 @@ export function effectSubline(effect: PlayEffect): string {
  * player's in their colour first, what it does,
  * its source as a chip, then what it applies to, players in their seat's
  * colour. Pointing at or focusing a line reports it (the host lights it on
- * the table); pressing it reports it to show its board. A host that keeps
- * effects by hand passes `onRemove`, and each line gets its own end control. */
+ * the table); pressing it reports it to show its board. Alike effects, such
+ * as one spell cast three times on one card, share a line with their count;
+ * it reports them joined, so the table lights every source and target. A
+ * host that keeps effects by hand passes `onRemove`, and each line gets its
+ * own end control, which ends one of a line's effects. */
 export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove }: {
   effects: readonly PlayEffect[];
   /** The line the table lights. */
@@ -51,12 +54,12 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
         return <PlayPanelGroup key={group.label} aria-label={group.label} label={group.label} open={open}
           onToggle={() => setFolded((f) => ({ ...f, [group.label]: open }))}
           summary={<PlayPanelCounts><PlayPanelCount count={n} word={n === 1 ? 'effect' : 'effects'} /></PlayPanelCounts>}>
-          <ol>{group.effects.map((effect) => <li key={effect.id} className={onRemove ? styles.removable : undefined}>
-            <button type="button" className={styles.effect} data-active={active === effect.id || undefined} data-effect-id={effect.id}
-              onPointerEnter={() => onHover?.(effect)} onFocus={() => onHover?.(effect)} onBlur={() => onHover?.(null)}
-              onClick={() => onShow?.(effect)}>
+          <ol>{alike(group.effects, panelLine).map(({ key, effect, count, all }) => <li key={key} className={onRemove ? styles.removable : undefined}>
+            <button type="button" className={styles.effect} data-active={all.some((one) => one.id === active) || undefined} data-effect-id={effect.id}
+              onPointerEnter={() => onHover?.(joined(all))} onFocus={() => onHover?.(joined(all))} onBlur={() => onHover?.(null)}
+              onClick={() => onShow?.(joined(all))}>
               {effect.by && <><span className={styles.by} style={seatTone(names?.seats.get(effect.by) ?? 0)}>{effect.by}</span>{' '}</>}
-              <PlayManaText text={effect.text} />{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
+              <PlayManaText text={effect.text} />{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
               <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
               {effect.affects && <>{' '}<span className={styles.affects}>→ <PlayPanelWords text={effect.affects} names={names} /></span></>}
               {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}
@@ -136,14 +139,37 @@ export function PlayEffectTip({ effects, cards, style }: { effects: readonly Pla
 }
 
 /** A source's effects that read alike (the same words, both pending or
- * not), such as one trigger resolved three times: one line with its count. */
-function alike(group: readonly PlayEffect[]): { effect: PlayEffect; count: number }[] {
-  const lines = new Map<string, { effect: PlayEffect; count: number }>();
+ * not, and the same `more`), such as one trigger resolved three times: one
+ * line with its count. */
+function alike(group: readonly PlayEffect[], more: (effect: PlayEffect) => string = () => ''): { key: string; effect: PlayEffect; count: number; all: PlayEffect[] }[] {
+  const lines = new Map<string, { key: string; effect: PlayEffect; count: number; all: PlayEffect[] }>();
   for (const effect of group) {
-    const key = `${effect.text}\u0000${effect.pending ? 1 : 0}`, line = lines.get(key);
-    if (line) line.count += 1; else lines.set(key, { effect, count: 1 });
+    const key = alikeKey(effect, more), line = lines.get(key);
+    if (line) { line.count += 1; line.all.push(effect); } else lines.set(key, { key, effect, count: 1, all: [effect] });
   }
   return [...lines.values()];
+}
+const alikeKey = (effect: PlayEffect, more: (effect: PlayEffect) => string) => `${effect.text}\u0000${effect.pending ? 1 : 0}\u0000${more(effect)}`;
+
+/** The rest of what a side panel line shows: alike there means the same whole line. */
+const panelLine = (effect: PlayEffect) => [effect.by, effect.source.id ?? effect.source.name, effect.affects, effect.unmet].join('\u0000');
+
+/** The side panel line holding effect `id`, as it is now, its alike effects
+ * joined: what the table lights while that line is pointed at. Null once
+ * the effect has gone. */
+export function effectLine(effects: readonly PlayEffect[], id: string): PlayEffect | null {
+  const one = effects.find((effect) => effect.id === id);
+  if (!one) return null;
+  const key = alikeKey(one, panelLine);
+  return joined(effects.filter((effect) => effect.ends === one.ends && effect.endsLabel === one.endsLabel && alikeKey(effect, panelLine) === key));
+}
+
+/** A line's effects as one, applying to all their cards and players. */
+function joined(all: readonly PlayEffect[]): PlayEffect {
+  const [first] = all;
+  if (all.length === 1) return first!;
+  return { ...first!, cards: [...new Set(all.flatMap((effect) => effect.cards ?? []))], seats: [...new Set(all.flatMap((effect) => effect.seats ?? []))],
+    table: all.some((effect) => effect.table) };
 }
 
 function capital(text: string): string {

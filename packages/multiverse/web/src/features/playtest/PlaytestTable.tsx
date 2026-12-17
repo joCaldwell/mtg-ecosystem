@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departPeek, effectBoard, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departPeek, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
@@ -254,6 +254,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       ...(built.opponents ? { opponents: built.opponents.map((seat) => seat.battlefield ? { ...seat, battlefield: rows(seat.battlefield) } : seat) } : {}),
       ...(built.stack ? { stack: { ...built.stack, cards: built.stack.cards.map(ring) } } : {}) };
   }, [built, picking]);
+  // The pointed-at Effects line, its alike effects joined, as the table lights it.
+  const litLine = useMemo(() => lit ? effectLine(model.effects ?? [], lit) : null, [model, lit]);
   const card = useMemo(() => cardMaker(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
   const library = ownedIds(v, "library", side);
   // A pile's press opens its Gallery, closes it while it shows, or swaps to it
@@ -590,7 +592,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               }))}
               onClose={(escaped) => { setDialog(null); if (escaped) returnFocus(); else lookOpener.current = null; }} />
           ) : null}
-          highlight={drawer === "effects" ? model.effects?.find((e) => e.id === lit) ?? null : null}
+          highlight={drawer === "effects" ? litLine : null}
           drawer={{
             open: drawer !== null,
             title: drawer === "log" ? "Log" : drawer === "effects" ? "Effects" : "Notes",
