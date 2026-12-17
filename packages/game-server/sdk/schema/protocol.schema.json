@@ -5365,6 +5365,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 702.51c: the exact permanents tapped to pay this cost of\nthe spell, or of the spell that became this permanent.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/TapCost"
+              },
+              "set": {
+                "const": "tapped_for",
+                "type": "string"
+              }
+            },
+            "required": [
+              "set",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7j: live successors that reached this public destination,\nand that match `filter` as the verb is performed (CR 608.2h).",
             "properties": {
               "filter": {
@@ -5533,6 +5551,16 @@
           {
             "const": "amount",
             "description": "The number the step actually produced (cards drawn, damage dealt).",
+            "type": "string"
+          }
+        ]
+      },
+      "TapCost": {
+        "description": "A cost paid by tapping permanents whose payers an ability reads.",
+        "oneOf": [
+          {
+            "const": "convoke",
+            "description": "CR 702.51c: each creature that convoked the spell.",
             "type": "string"
           }
         ]
@@ -17338,6 +17366,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 702.51c: the exact permanents tapped to pay this cost of\nthe spell, or of the spell that became this permanent.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/TapCost"
+              },
+              "set": {
+                "const": "tapped_for",
+                "type": "string"
+              }
+            },
+            "required": [
+              "set",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7j: live successors that reached this public destination,\nand that match `filter` as the verb is performed (CR 608.2h).",
             "properties": {
               "filter": {
@@ -18979,6 +19025,16 @@
           "snow"
         ],
         "type": "string"
+      },
+      "TapCost": {
+        "description": "A cost paid by tapping permanents whose payers an ability reads.",
+        "oneOf": [
+          {
+            "const": "convoke",
+            "description": "CR 702.51c: each creature that convoked the spell.",
+            "type": "string"
+          }
+        ]
       },
       "TapKeyword": {
         "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
@@ -25335,6 +25391,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 702.51c: the exact permanents tapped to pay this cost of\nthe spell, or of the spell that became this permanent.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/TapCost"
+              },
+              "set": {
+                "const": "tapped_for",
+                "type": "string"
+              }
+            },
+            "required": [
+              "set",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7j: live successors that reached this public destination,\nand that match `filter` as the verb is performed (CR 608.2h).",
             "properties": {
               "filter": {
@@ -25559,6 +25633,16 @@
           {
             "const": "amount",
             "description": "The number the step actually produced (cards drawn, damage dealt).",
+            "type": "string"
+          }
+        ]
+      },
+      "TapCost": {
+        "description": "A cost paid by tapping permanents whose payers an ability reads.",
+        "oneOf": [
+          {
+            "const": "convoke",
+            "description": "CR 702.51c: each creature that convoked the spell.",
             "type": "string"
           }
         ]
@@ -40680,6 +40764,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 702.51c: the exact permanents tapped to pay this cost of\nthe spell, or of the spell that became this permanent.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/TapCost"
+              },
+              "set": {
+                "const": "tapped_for",
+                "type": "string"
+              }
+            },
+            "required": [
+              "set",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7j: live successors that reached this public destination,\nand that match `filter` as the verb is performed (CR 608.2h).",
             "properties": {
               "filter": {
@@ -42630,6 +42732,16 @@
           "snow"
         ],
         "type": "string"
+      },
+      "TapCost": {
+        "description": "A cost paid by tapping permanents whose payers an ability reads.",
+        "oneOf": [
+          {
+            "const": "convoke",
+            "description": "CR 702.51c: each creature that convoked the spell.",
+            "type": "string"
+          }
+        ]
       },
       "TapKeyword": {
         "description": "CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a\nspell's total cost.",
@@ -63137,6 +63249,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 400.7, 702.51c: the exact permanents tapped to pay this cost of\nthe spell, or of the spell that became this permanent.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/TapCost"
+              },
+              "set": {
+                "const": "tapped_for",
+                "type": "string"
+              }
+            },
+            "required": [
+              "set",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 400.7j: live successors that reached this public destination,\nand that match `filter` as the verb is performed (CR 608.2h).",
             "properties": {
               "filter": {
@@ -65192,6 +65322,16 @@
               "keyword"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "TapCost": {
+        "description": "A cost paid by tapping permanents whose payers an ability reads.",
+        "oneOf": [
+          {
+            "const": "convoke",
+            "description": "CR 702.51c: each creature that convoked the spell.",
+            "type": "string"
           }
         ]
       },
