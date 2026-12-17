@@ -1585,18 +1585,6 @@ pub(crate) fn append_spell_effects(
                 at = sentence.steps.len();
                 continue;
             }
-            // CR 701.20a, 608.2c: a one-card reveal ending the sentence and
-            // the next sentence's put of that card if it matches.
-            if at + 1 == sentence.steps.len()
-                && !reads(at..at + 1)
-                && let Some(next) = sentences.peek().copied()
-                && let Some(instruction) = reveal::top_card_put(&mut cx, s, next)
-            {
-                program.instructions.push(instruction?);
-                sentences.next();
-                at += 1;
-                continue;
-            }
             // CR 608.2c-d, 706.2: a resolution choice ("choose a <type>", a
             // roll without a table, a random pick, a kept set) and the one step that
             // reads what it binds. Every other chosen value rejects in the
