@@ -74,7 +74,9 @@
 .row:hover:not(:disabled), .row:focus-visible { background: rgb(255 255 255 / .086); outline: none; }
 .row:disabled { opacity: .38; cursor: default; }
 .row[data-tone='cut'] { color: var(--game-bad, #ff9786); }
-.label { flex: 1; min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
+/* The detail and key sit on a wrapped label's first line. */
+.label { flex: 1; align-self: baseline; min-inline-size: 0; padding-block: .0625rem; white-space: normal; overflow-wrap: anywhere; }
+.detail, .kbd { align-self: baseline; }
 .detail { flex: none; color: var(--game-muted, #b8bab6); font-size: .75rem; }
 .kbd { flex: none; color: var(--game-muted, #c5c7c1); font: 500 .75rem var(--game-sans, system-ui, sans-serif); }
 .rule { block-size: 1px; margin: .25rem .375rem; border: 0; background: rgb(255 255 255 / .08); }

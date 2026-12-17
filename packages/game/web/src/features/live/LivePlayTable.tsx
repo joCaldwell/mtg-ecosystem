@@ -1270,7 +1270,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
     const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
-    // Choices name their card, after a "Cast", when they span more than one
+    // Choices name their card, after a "Cast" and set off from a "cost: effect", when they span more than one
     // card or come from off the table (a graveyard, exile, library or command zone).
     const cardsListed = new Set(matching.flatMap((option) => option.handle ? [option.handle] : [])).size > 1;
     const offTable = (handle: string) => OFF_TABLE.has(view.objects.find((o) => o.handle === handle)?.zone.zone ?? '');
@@ -1279,7 +1279,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // A label that already names either face (a play or cast names its card) keeps its words.
       const says = (name?: string) => !!name && said!.includes(name);
       if (!said || !card || !(cardsListed || offTable(option.handle!)) || says(card) || says(held?.otherFace?.name) || !option.label.startsWith(said)) return option;
-      const words = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : `${said} ${card}`;
+      const words = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : said.includes(': ') ? `${said} · ${card}` : `${said} ${card}`;
       return { ...option, label: words + option.label.slice(said.length) };
     };
     const asButtons = (list: readonly TableOption[]): RowOption[] => list.map(named).map<RowOption>((option) => {
