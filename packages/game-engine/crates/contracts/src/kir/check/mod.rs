@@ -713,6 +713,8 @@ struct Walk<'a, 'e> {
     captured_facts: Option<bool>,
     /// Scan only: a body read [`SetExpr::Captured`] or [`Ref::Captured`].
     reads_capture: bool,
+    /// CR 110.2a: the member variable of the enclosing owner return.
+    returned_member: Option<u32>,
     /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
     /// may keep no source facts.
     nested_trigger: bool,
@@ -987,6 +989,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             required_target: None,
             capture: false,
             reads_capture: false,
+            returned_member: None,
             captured_facts: None,
             nested_trigger: false,
             event_subject: None,
@@ -1034,6 +1037,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             required_target: None,
             capture: false,
             reads_capture: false,
+            returned_member: None,
             captured_facts: None,
             nested_trigger: false,
             event_subject,
@@ -2892,6 +2896,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         ..
                     }) if own_until == Some(until)
                 );
+            // CR 110.2a, 608.2f: the owner return still moves its whole set
+            // in one event, and that set may be an earlier step's result.
+            let owners = !in_control && node.returned_to_owners().is_some();
             // CR 608.2c: a member reads earlier steps directly or
             // through single-child control bodies (`control_body`);
             // an object choice reads them in its domain only (its
@@ -2912,7 +2919,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                             over: Domain::Players { .. },
                             ..
                         }
-                );
+                )
+                || owners;
             // CR 608.2c: a repeat can also be the producer in a top-level sequence.
             let repeat = !in_control && node.repeated_flipper().is_some();
             // A single token distribution still performs once and may
@@ -2938,7 +2946,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 || tempt(node) && index > 0 && grant(&nodes[index - 1]);
             let checked = self.node(
                 node,
-                !(final_followup || own_effect || reads_own_effect || repeat || tokens),
+                !(final_followup || own_effect || reads_own_effect || repeat || tokens || owners),
             );
             self.tempting = false;
             checked?;
@@ -3245,6 +3253,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                     },
                 body,
             } => self.one_at_a_time(*var, body),
+            Node::ForEach { var, body, .. }
+                if !in_control && let Some((_, set)) = node.returned_to_owners() =>
+            {
+                self.owner_return(*var, set, body)
+            }
             Node::ForEach { var, over, body } => {
                 let bound = match over {
                     Domain::Players { players } => {

@@ -4,6 +4,7 @@ mod activation_costs;
 mod actuals;
 mod added_phases;
 mod additional_triggers;
+mod all_graveyards;
 mod antecedents;
 mod artifact_lands;
 mod attachments;

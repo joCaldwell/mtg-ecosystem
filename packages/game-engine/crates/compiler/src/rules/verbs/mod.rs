@@ -611,6 +611,8 @@ fn graveyard_filter(
         return Err(operand("set", "graveyard_position"));
     }
     let zone = match zone.owner.as_deref() {
+        // CR 404.1: each player's own graveyard, which the caller proved
+        // ([`referent::each_graveyard`]), is every graveyard.
         Some(Owner::Their) if mover == Some(PlayerExpr::EachPlayer) => kir::ZoneExpr::Graveyards,
         Some(Owner::Their | Owner::ThatPlayer) if let Some(of) = mover => {
             kir::ZoneExpr::Graveyard { of }

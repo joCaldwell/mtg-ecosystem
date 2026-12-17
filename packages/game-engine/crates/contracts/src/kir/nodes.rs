@@ -860,23 +860,27 @@ impl Node {
     /// CR 110.2a, 400.7j, 603.7c: the body moves each captured object
     /// under its own owner's control. The producer proves cardinality and zone.
     pub(crate) fn returns_captured_members(&self) -> bool {
-        let Self::ForEach {
-            var,
-            over: Domain::Objects {
-                set: SetExpr::Captured {},
-            },
-            body,
-        } = self
-        else {
-            return false;
-        };
-        matches!(body.as_ref(), Self::Do(Verb::Move {
-            what: SetExpr::One { object: Ref::BoundVar { id: subject } },
-            to: crate::kir::Destination::Battlefield {
-                controller: PlayerExpr::OwnerOf { object: Ref::BoundVar { id: owner_of } },
-                ..
-            },
-        }) if subject == var && owner_of == var)
+        self.returned_to_owners()
+            .is_some_and(|(_, set)| *set == SetExpr::Captured {})
+    }
+
+    /// CR 110.2a, 608.2f: the owner return, which moves every member of its
+    /// set onto the battlefield in one event, each under its owner's
+    /// control: its member variable and set. The one object-distributed
+    /// action that may also be a step of a direct sequence (CR 608.2c).
+    pub fn returned_to_owners(&self) -> Option<(u32, &SetExpr)> {
+        match self {
+            Self::ForEach {
+                var,
+                over: Domain::Objects { set },
+                body,
+            } if matches!(body.as_ref(), Self::Do(Verb::Move { .. }))
+                && distributes_object_actions(*var, body) =>
+            {
+                Some((*var, set))
+            }
+            _ => None,
+        }
     }
 
     /// The final action may create one independent resolution trigger.
@@ -1094,7 +1098,12 @@ impl Node {
                     var,
                     over: Domain::Objects { .. },
                     body,
-                } => depth == 0 && distributes_object_actions(*var, body),
+                } => {
+                    depth == 0 && distributes_object_actions(*var, body)
+                        || depth == 1
+                            && matches!(self, Self::Seq(_))
+                            && node.returned_to_owners().is_some()
+                }
                 _ => false,
             };
             if !once {

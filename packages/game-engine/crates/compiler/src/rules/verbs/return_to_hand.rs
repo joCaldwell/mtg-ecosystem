@@ -38,10 +38,8 @@ pub(super) fn lower(
         let player = pilot_player(cx, who)?;
         // CR 400.3, 608.2f: each player returns all matching cards
         // simultaneously. No member makes a selection.
-        if player == PlayerExpr::EachPlayer
-            && let ast::ObjectRef::All(all) = what.as_ref()
-            && all.filter.zone.as_deref().and_then(|z| z.owner.as_deref())
-                == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their)
+        if let ast::ObjectRef::All(all) = what.as_ref()
+            && referent::each_graveyard(who, what)
         {
             let what = graveyard_filter(cx, &all.filter, Some(player))?
                 .ok_or_else(|| step("return-to-hand", "mover_zone"))?;
