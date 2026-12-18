@@ -3,7 +3,8 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Atom, Destination, MoveCause, MoveSubject, Pred, ReplacementRule, Scope, ZoneExpr,
+    Atom, Destination, MoveCause, MoveSubject, ObjectDesignation, Pred, ReplacementRule, Scope,
+    ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +122,8 @@ pub(in crate::engine) fn settle_move(
 pub(in crate::engine) struct EntryRules {
     pub tapped: bool,
     pub additions: BTreeMap<CounterKind, Quantity>,
+    /// CR 723.3a: settled once the entrant is live (`tokens::settle_prepared`).
+    pub prepared: bool,
 }
 
 /// CR 614.12, 616.1c, 707.5: cards and tokens share one lookahead,
@@ -150,6 +153,7 @@ pub(in crate::engine) fn entry_rules(
                     affects
                 }
                 StaticEffect::EntersWithCounters { affects, .. } => affects,
+                StaticEffect::EntersDesignated { .. } => &Scope::Source,
                 _ => continue,
             };
             if self_entry != matches!(affects, Scope::Source) {
@@ -192,6 +196,17 @@ pub(in crate::engine) fn entry_rules(
                             .ok_or("nonfixed external entry addition")?;
                         rules.additions.entry(kind.clone()).or_default().add(count);
                     }
+                }
+                StaticEffect::EntersDesignated { designation } => {
+                    // CR 723.3c: the exile copy's controller is the
+                    // entrant's, settled at insertion.
+                    if *controller != draft.controller {
+                        return Err("entry designation controller differs from the proposal".into());
+                    }
+                    if *designation != ObjectDesignation::Prepared {
+                        return Err("unadmitted entry designation".into());
+                    }
+                    rules.prepared = true;
                 }
                 _ => unreachable!(),
             }

@@ -177,6 +177,7 @@ pub(crate) fn static_interference(
         StaticEffect::ChooseOnEntry { .. }
         | StaticEffect::EnterAsCopy { .. }
         | StaticEffect::EntersTapped { .. }
+        | StaticEffect::EntersDesignated { .. }
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }
         | StaticEffect::EntersWithCounters { .. }

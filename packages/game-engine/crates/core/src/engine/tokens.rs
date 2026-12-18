@@ -870,10 +870,33 @@ fn enter_token(
     };
     txn.insert_token_definition(card, controller, identity);
     txn.rules_mut().objects.insert(card, entrant);
+    settle_prepared(txn, id, true)?;
     if let Some(defender) = defender {
         txn.enter_attacking(id, defender);
     }
     Ok(Some((id, defender)))
+}
+/// CR 723.3a, 723.3c: a live permanent that entered or phased in prepared
+/// gets its fresh exile copy. An entrant without a prepare spell never
+/// gains the mark; a permanent that already has it keeps it.
+pub(super) fn settle_prepared(
+    txn: &mut RulesTxn,
+    id: ObjectId,
+    entered: bool,
+) -> Result<(), String> {
+    if !txn.current(id)?.designations.prepared {
+        return Ok(());
+    }
+    if entered && prepare_spell(txn, id)?.is_none() {
+        txn.rules_mut()
+            .objects
+            .get_mut(&id.card)
+            .ok_or("missing prepared entrant")?
+            .designations
+            .prepared = false;
+        return Ok(());
+    }
+    create_prepare_copy(txn, id)
 }
 /// CR 723.2b, 723.3c: the inset follows copiable values, without
 /// exceptions to the copying process. Its printing is immutable.
