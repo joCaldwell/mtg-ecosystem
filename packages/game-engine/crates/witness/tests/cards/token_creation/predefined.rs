@@ -119,7 +119,8 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
     let ident = &g.state.rules.tokens[&blood.card];
     let b_obj = g.current(blood).unwrap().clone();
     assert!(
-        ident.definition.provenance != g.copiable_definition(ident.source).unwrap().provenance
+        g.definition(blood.card).unwrap().provenance
+            != g.copiable_definition(ident.source).unwrap().provenance
             && g.state.rules.cards[&blood.card].owner == PlayerId(0)
             && b_obj.controller == PlayerId(0)
             && !b_obj.tapped

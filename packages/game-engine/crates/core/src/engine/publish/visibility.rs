@@ -2403,8 +2403,8 @@ fn object_core(
             _ => None,
         };
         Some(VisibleToken {
-            name: token.definition.name.clone(),
-            keywords: token.definition.keywords.clone(),
+            name: token.generated_definition()?.name.clone(),
+            keywords: token.generated_definition()?.keywords.clone(),
             quiet: printed_recipe.is_some_and(|recipe| {
                 recipe.abilities.static_abilities.is_empty()
                     && recipe.abilities.triggered.is_empty()
@@ -3915,7 +3915,7 @@ fn publish_full(
                         && !looked_set.contains(&object.id)
                 });
                 let disclosed =
-                    actuals::unordered_visibility_order(_txn, unordered.map(|object| object.id));
+                    actuals::unordered_visibility_order(_txn, unordered.map(|object| object.id))?;
                 let disclosed_set = disclosed.iter().copied().collect::<BTreeSet<_>>();
                 (looked, looked_set, disclosed, disclosed_set)
             } else {

@@ -435,6 +435,10 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
         let already = match designation {
             ObjectDesignation::RingBearer => prior.ring_bearer,
             ObjectDesignation::Monstrous => prior.monstrous,
+            // CR 723.3a: neither case is a designation event.
+            ObjectDesignation::Prepared => {
+                prior.prepared || tokens::prepare_spell(txn, object)?.is_none()
+            }
             ObjectDesignation::Goaded => prior.goaders.contains(&controller),
         };
         if !already {
@@ -507,6 +511,13 @@ pub(super) fn apply_designation(
             designation: ObjectDesignation::Monstrous,
             ..
         } if !marks.monstrous => marks.monstrous = true,
+        ProposedEvent::DesignateObject {
+            designation: ObjectDesignation::Prepared,
+            ..
+        } if !marks.prepared => {
+            marks.prepared = true;
+            tokens::create_prepare_copy(txn, *object)?;
+        }
         ProposedEvent::DesignateObject {
             designation: ObjectDesignation::Goaded,
             controller,

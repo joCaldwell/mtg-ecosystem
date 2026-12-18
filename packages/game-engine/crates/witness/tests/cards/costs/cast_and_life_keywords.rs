@@ -296,11 +296,11 @@ fn extort_spectacle_and_copied_double_faced_permanent_spell() {
     let copy_entry = g.state.rules.stack.last().unwrap();
     let (copy_id, copy_obj) = (copy_entry.id, copy_entry.source.unwrap());
     assert!(copy_entry.paid.is_none() && copy_obj.face == CardFace::Back);
-    let tok = &g.state.rules.tokens[&copy_obj.card];
+    let tok = g.definition(copy_obj.card).unwrap();
     assert_eq!(
         (
-            tok.definition.name.as_str(),
-            tok.definition.face(CardFace::Back).unwrap().name.as_str()
+            tok.name.as_str(),
+            tok.face(CardFace::Back).unwrap().name.as_str()
         ),
         ("Beloved Beggar", "Generous Soul")
     );

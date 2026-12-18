@@ -1185,7 +1185,16 @@ fn definition(txn: &RulesTxn, card: CardId) -> Result<&Definition, String> {
         && card.0 >= txn.state.rules.min_token_id()
         && let Some(token) = txn.state.rules.tokens.get(&card)
     {
-        return Ok(&token.definition);
+        if let tokens::TokenTemplate::PrepareCopy { prepare_oracle_id } = &token.spec {
+            return txn
+                .prepared
+                .catalog
+                .definition_by_oracle_id(prepare_oracle_id)
+                .filter(|d| d.layout == FaceLayout::Preparation)
+                .and_then(|d| d.back_face.as_deref())
+                .ok_or_else(|| "missing prepare spell".into());
+        }
+        return token.generated_definition();
     }
     if Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards)
         && let Some(&row) = txn.card_index.data.definitions.get(card.0 as usize)

@@ -1116,7 +1116,7 @@ fn record_chosen_payment(
         .chosen_payment = paid;
     // The reveal must already be recorded for visible_to. Reserve in
     // public order so an unordered cost cannot disclose selection order.
-    for object in actuals::unordered_visibility_order(txn, visible.into_iter()) {
+    for object in actuals::unordered_visibility_order(txn, visible.into_iter())? {
         for seat in 0..4 {
             let viewer = PlayerId(seat);
             if txn

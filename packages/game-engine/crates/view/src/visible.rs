@@ -11,6 +11,8 @@ pub struct ObjectDesignations {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class_level: Option<u8>,
     pub monstrous: bool,
+    /// CR 723.3a: the permanent has the prepared designation.
+    pub prepared: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ring_bearer: bool,
     pub goaders: Vec<PlayerId>,
@@ -20,6 +22,7 @@ impl ObjectDesignations {
     pub fn is_empty(&self) -> bool {
         self.class_level.is_none()
             && !self.monstrous
+            && !self.prepared
             && !self.ring_bearer
             && self.goaders.is_empty()
     }
@@ -36,6 +39,7 @@ impl ObjectDesignations {
         use mtg_contracts::kir::ObjectDesignation::*;
         match designation {
             Monstrous => self.monstrous,
+            Prepared => self.prepared,
             RingBearer => self.ring_bearer,
             Goaded => !self.goaders.is_empty(),
         }

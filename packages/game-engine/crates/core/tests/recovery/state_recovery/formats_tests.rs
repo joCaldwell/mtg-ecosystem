@@ -1215,7 +1215,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     pick_p(&mut g, 0);
     assert_eq!(req1(&mut g).reason, Reason::Priority);
     let src_c = g.state.rules.stack.last().unwrap().source.unwrap().card;
-    let ms = g.state.rules.tokens[&src_c].definition.modal_spell.as_ref();
+    let ms = g.definition(src_c).unwrap().modal_spell.as_ref();
     let mc = ms.unwrap().mode_cost.as_ref().unwrap();
     assert!(
         matches!(mc, ModeCost::All { terms } if terms.len() == 1 && terms[0].chosen_object().is_some())

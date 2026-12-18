@@ -37,6 +37,8 @@ pub(crate) enum PlayPermissionId {
     /// CR 716.3d, 702.143a: the rule that exiled this card so; see
     /// [`ExilePermission`].
     Exile(ExileDesignation),
+    /// CR 723.3c: cast the prepared permanent's copy from exile.
+    Prepare,
     /// CR 608.2g: the resolving instruction of this stack entry.
     Resolution(StackId),
 }
@@ -717,7 +719,8 @@ fn priority_spell_with_grant(
                     || transformed_cast))
             || (matches!(object.zone, Zone::Exile | Zone::Library { .. })
                 && play_permission.is_some()))
-        || txn.state.rules.cards[&card].owner != player
+        || (txn.state.rules.cards[&card].owner != player
+            && play_permission != Some(PlayPermissionId::Prepare))
         || definition.spell.is_none()
         || !permission_mana_payable(txn, play_permission.as_ref(), definition)
     {
@@ -1734,6 +1737,25 @@ fn play_permissions(
     land: bool,
 ) -> Result<Vec<(PlayPermissionId, Option<TurnUseLimit>)>, String> {
     let mut matches = Vec::new();
+    // CR 723.3c: only the permanent's current controller may cast this
+    // copy, even if somebody else created it. No other grant applies.
+    if let Some(source) = txn
+        .state
+        .rules
+        .tokens
+        .get(&object.id.card)
+        .and_then(tokens::TokenIdentity::prepare_source)
+    {
+        if !land
+            && face == CardFace::Front
+            && object.zone == Zone::Exile
+            && txn.cessation(object).is_none()
+            && txn.current(source)?.controller == player
+        {
+            matches.push((PlayPermissionId::Prepare, None));
+        }
+        return Ok(matches);
+    }
     let library_top = object.zone == (Zone::Library { owner: player })
         && txn.top_library_card(player) == Some(object.id.card);
     if (!library_top
@@ -1997,6 +2019,18 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
         }))
     };
     let permission = match &id {
+        PlayPermissionId::Prepare => {
+            return Ok(entry.cast_from == Zone::Exile
+                && source.face == CardFace::Front
+                && incarnation == 0
+                && txn
+                    .state
+                    .rules
+                    .tokens
+                    .get(&source.card)
+                    .and_then(tokens::TokenIdentity::prepare_source)
+                    .is_some());
+        }
         &PlayPermissionId::Resolved(id) => txn
             .state
             .rules

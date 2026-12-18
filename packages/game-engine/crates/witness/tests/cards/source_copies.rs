@@ -17,10 +17,7 @@ fn verify_copy(g: &Game, expected_name: &str, expected_orig: ObjectId, tapped: b
     else {
         panic!()
     };
-    assert!(
-        g.state.rules.tokens[&tok.card].definition.name == expected_name
-            && original == expected_orig
-    );
+    assert!(g.definition(tok.card).unwrap().name == expected_name && original == expected_orig);
     let c = g.current(tok).unwrap();
     assert!(
         g.state.rules.cards[&tok.card].owner == PlayerId(0)
@@ -119,7 +116,7 @@ fn source_copies_unpumped_lki_transformed_and_end_step_conditional() {
     let ret = g.obj(0);
     assert!(ret != antag && g.current(ret).unwrap().face() == CardFace::Front);
     let tok = verify_copy(&g, "Thraben Gargoyle", antag, false);
-    let def = &g.state.rules.tokens[&tok.card].definition;
+    let def = g.definition(tok.card).unwrap();
     assert!(
         g.current(tok).unwrap().face() == CardFace::Back
             && def.face(CardFace::Front).is_some()

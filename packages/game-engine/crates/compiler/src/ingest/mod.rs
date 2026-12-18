@@ -254,6 +254,7 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
         "modal_dfc" => FaceLayout::ModalDoubleFaced,
         "transform" => FaceLayout::Transforming,
         "adventure" => FaceLayout::Adventurer,
+        "prepare" => FaceLayout::Preparation,
         "split" => FaceLayout::Split,
         layout => return Err(unsupported("source.layout", format!("layout:{layout}"))),
     };
@@ -305,10 +306,13 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
                     "card name does not match its printed parts",
                 ));
             }
-            // CR 709.4b, 716.2, 202.2: split and adventurer parts have no color indicator,
+            // CR 709.4b, 716.2, 723.2, 202.2: split and inset parts have no color indicator,
             // and each part's colors follow its own mana cost; double-faced
             // faces print their colors (CR 712.6).
-            let colors_from_cost = matches!(layout, FaceLayout::Adventurer | FaceLayout::Split);
+            let colors_from_cost = matches!(
+                layout,
+                FaceLayout::Adventurer | FaceLayout::Preparation | FaceLayout::Split
+            );
             if faces.iter().any(|face| {
                 face.colors.is_some() == colors_from_cost
                     || (colors_from_cost && face.color_indicator.is_some())

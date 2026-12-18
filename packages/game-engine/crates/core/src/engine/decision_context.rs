@@ -536,12 +536,12 @@ fn zone_words(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle) -> &'stat
 /// CR 701.50b, 707.2: keep the last known face for a departed candidate.
 fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
     let card = facts.object.card;
-    let token = txn
-        .state
-        .rules
-        .tokens
-        .get(&card)
-        .filter(|t| t.form() != tokens::IdentityForm::CardCopy);
+    let token = txn.state.rules.tokens.get(&card).filter(|t| {
+        !matches!(
+            t.form(),
+            tokens::IdentityForm::CardCopy | tokens::IdentityForm::PrepareCopy
+        )
+    });
     // CR 708.9, 712.12a: only a permanent leaving face down reveals its
     // actual front here. A face-down token has no printing (CR 708.2).
     let key = if facts.face_down.is_some() {
