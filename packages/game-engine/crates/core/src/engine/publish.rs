@@ -13,6 +13,7 @@
 use super::*;
 
 pub mod handles;
+mod paid_costs;
 mod reads;
 pub(in crate::engine) use reads::{AmountRead, ObjectRead, PaymentReads, StackBound};
 pub(in crate::engine) mod table_events;

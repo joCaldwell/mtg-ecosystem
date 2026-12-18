@@ -1142,68 +1142,6 @@ fn validate_counter_removal_binding(
     }
 }
 
-/// Check the payment facts retained by a live or detached invocation.
-pub(super) fn validate_payment_receipt(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-) -> Result<(), String> {
-    // CR 702.51c, 707.10: only a spell is convoked, and its copy keeps the
-    // creatures. Its convoke may be gone by now (a grantor left); the 601.2h
-    // payment checked it.
-    if !entry.convoked_by.is_empty() && !entry.kind.is_spell() {
-        return Err("only a spell is convoked".into());
-    }
-    last_known::validate_paid(txn, &entry.convoked_by)?;
-    // CR 707.10. Copies can retain announced choices, but paid nothing.
-    if entry.paid.is_none()
-        || entry.copy_of.is_some()
-        || txn.is_spell_copy(entry)
-        || matches!(entry.kind, StackKind::Triggered { .. })
-    {
-        return if entry.paid_costs.is_none() {
-            Ok(())
-        } else {
-            Err("unexpected stack payment receipt".into())
-        };
-    }
-    let returned = chosen_cost::returned_permanents(txn, entry)?;
-    let Some(costs) = &entry.paid_costs else {
-        return if returned.is_empty() {
-            Ok(())
-        } else {
-            Err("missing returned payment subjects".into())
-        };
-    };
-    if costs.returned.len() != returned.len()
-        || costs
-            .returned
-            .iter()
-            .any(|row| !returned.contains(&row.object))
-    {
-        return Err("invalid returned payment subjects".into());
-    }
-    if costs.is_empty() {
-        return Err("invalid stack payment receipt".into());
-    }
-    let source_sacrifice = txn
-        .stack_cost_terms(entry)
-        .is_some_and(|cost| cost.has_source_object_cost(ChosenCostAction::Sacrifice));
-    let chosen = txn
-        .invocation_sacrifice(entry)
-        .map_or(0, |(_, count, _)| count as usize);
-    if costs.sacrificed.len() != chosen + usize::from(source_sacrifice)
-        || source_sacrifice
-            && !costs
-                .sacrificed
-                .iter()
-                .any(|row| Some(row.object) == entry.source)
-    {
-        return Err("invalid sacrificed payment subjects".into());
-    }
-    last_known::validate_paid(txn, &costs.sacrificed)?;
-    last_known::validate_paid(txn, &costs.returned)
-}
-
 fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let retargeted = spell_copy::validate_live_target_update(txn, entry)?;
     if (entry.mana_uncounterable || !entry.mana_entry_counters.is_empty())
@@ -1221,7 +1159,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         return Err("snapshot entry-counter rider invariant".into());
     }
     txn.validate_paid_chosen_cost(entry)?;
-    validate_payment_receipt(txn, entry)?;
+    payment_receipt::validate(txn, entry)?;
     // CR 601.2a, 702.34a, 903.8: a spell is cast by its owner from that
     // owner's own hand, from the command zone as that owner's commander,
     // or from that owner's own graveyard with a supported permission. No other

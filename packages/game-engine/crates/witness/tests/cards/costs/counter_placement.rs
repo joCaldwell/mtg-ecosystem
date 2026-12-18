@@ -85,14 +85,10 @@ fn counter_cost_replacements_bloodletter_quill_and_requiting_hex() {
         g.state.rules.stack.last().unwrap().paid.is_some()
             && placements(&g, druid, &CounterKind::MinusOneMinusOne).is_empty()
     );
-    let cost = g.trace().occurrences().find(|r| matches!(r.proposed, ProposedEvent::PayCounterCost { object, .. } if object == druid)).unwrap();
-    assert!(
-        cost.counter_changes.is_empty()
-            && cost.quantities[0].original == 1.into()
-            && cost.quantities[0].amount == 0.into()
-            && cost.quantities[0].applied.len() == 1
+    exec(
+        &mut g,
+        "chk receipt 0=-; settle; chk zone 0=B; chk tap 0=n; chk ctr 0:-1=0",
     );
-    exec(&mut g, "settle; chk zone 0=B; chk tap 0=n; chk ctr 0:-1=0");
     assert!(!crate::placed_on_creature(&g, 0));
 
     // Bloodletter Quill: blood counter cost + forged order & history holder rejections + removal ability.
@@ -116,7 +112,10 @@ fn counter_cost_replacements_bloodletter_quill_and_requiting_hex() {
         },
         "",
     );
-    exec(&mut g, "pick 0; settle; chk life 0=39; chk hand 0=1");
+    exec(
+        &mut g,
+        "pick 0; req; chk receipt 1=put:1 blood; settle; chk life 0=39; chk hand 0=1",
+    );
     assert_eq!(
         placements(&g, quill, &blood),
         [(1.into(), vec![PlayerId(0)], "cost".into())]

@@ -166,6 +166,7 @@ pub use triggers::{PendingTrigger, TriggerPlacement};
 pub mod history;
 pub mod history_query;
 mod last_known;
+mod payment_receipt;
 pub use history::History;
 pub mod recovery;
 pub use recovery::SnapshotVerifier;

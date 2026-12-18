@@ -1073,6 +1073,7 @@ fn check_one(g: &Game, raw: &str) {
     let arg = arg.trim();
     let context = || g.observe_seat(parse_u8(arg)).decision_context.unwrap();
     let obj = || g.current(resolve_obj(g, arg)).unwrap();
+    let top = || g.state.rules.stack.last().expect("empty stack");
     let permission = |name: &str| (name != "-").then(|| oracle_id(&g.prepared.catalog, name));
     let keywords = |s: &str| values(s).map(parse_keyword).collect::<Vec<_>>();
     let colors = || values(rhs).map(parse_color).collect::<Vec<_>>();
@@ -1096,24 +1097,14 @@ fn check_one(g: &Game, raw: &str) {
         }
         "inc" => assert_eq!(resolve_obj(g, arg).incarnation, parse_u32(rhs), "{raw}"),
         "pt" => {
-            let (p, t) = rhs
-                .split_once('/')
-                .unwrap_or_else(|| panic!("bad pt {rhs:?}"));
-            assert_eq!(
-                g.pt(resolve_obj(g, arg)),
-                (Quantity::from(parse_i64(p)), Quantity::from(parse_i64(t))),
-                "{raw}"
-            );
+            let (p, t) = rhs.split_once('/').expect("pt P/T");
+            let want = (Quantity::from(parse_i64(p)), Quantity::from(parse_i64(t)));
+            assert_eq!(g.pt(resolve_obj(g, arg)), want, "{raw}");
         }
         "ctr" => {
-            let (c, kind) = arg
-                .split_once(':')
-                .unwrap_or_else(|| panic!("bad ctr arg {arg:?}"));
-            assert_eq!(
-                g.counters(resolve_obj(g, c), parse_counter(kind)),
-                Quantity::from(parse_i64(rhs)),
-                "{raw}"
-            );
+            let (c, kind) = arg.split_once(':').expect("ctr C:KIND");
+            let got = g.counters(resolve_obj(g, c), parse_counter(kind));
+            assert_eq!(got, Quantity::from(parse_i64(rhs)), "{raw}");
         }
         "tap" => assert_eq!(obj().tapped, parse_bool(rhs), "{raw}"),
         "dmg" => assert_eq!(obj().marked_damage, Quantity::from(parse_i64(rhs)), "{raw}"),
@@ -1174,26 +1165,27 @@ fn check_one(g: &Game, raw: &str) {
             let got = format!("{}/{}", view.known_searched_hand.len(), pos.join(","));
             assert_eq!(got, rhs, "{raw}");
         }
-        "hand" | "gy" | "exile" => {
+        "hand" | "gy" | "exile" | "lib" | "lib_order" => {
             let owner = PlayerId(if key == "exile" { 0 } else { parse_u8(arg) });
+            let library = g
+                .state
+                .rules
+                .libraries
+                .get(&owner)
+                .cloned()
+                .unwrap_or_default();
             let zone = match key {
+                "lib_order" => {
+                    let want: Vec<_> = parse_u32_list(rhs).into_iter().map(CardId).collect();
+                    return assert_eq!(library, want, "{raw}");
+                }
+                "lib" => return assert_eq!(library.len(), parse_u32(rhs) as usize, "{raw}"),
                 "hand" => Zone::Hand { owner },
                 "gy" => Zone::Graveyard { owner },
                 _ => Zone::Exile,
             };
             let count = g.state.rules.objects.values().filter(|o| o.zone == zone);
             assert_eq!(count.count(), parse_u32(rhs) as usize, "{raw}");
-        }
-        "lib" | "lib_order" => {
-            let libraries = &g.state.rules.libraries;
-            let seat = PlayerId(parse_u8(arg));
-            let got = libraries.get(&seat).map(Vec::as_slice).unwrap_or_default();
-            if key == "lib" {
-                assert_eq!(got.len(), parse_u32(rhs) as usize, "{raw}");
-            } else {
-                let want = parse_u32_list(rhs).into_iter().map(CardId);
-                assert!(got.iter().copied().eq(want), "{raw}");
-            }
         }
         "stack" | "triggers" => {
             let rules = &g.state.rules;
@@ -1234,10 +1226,34 @@ fn check_one(g: &Game, raw: &str) {
                 .collect();
             assert!(got.iter().eq(values(rhs)), "{raw}: {got:?}");
         }
+        // `receipt V=<action:name|remove:N kind|put:N kind|loyalty:N|life:N|->`: seat V's
+        // paid costs of the top entry; `src` is its own source, `~` an object V can't name.
+        "receipt" => {
+            let stack = g.observe_seat(parse_u8(arg)).view.stack;
+            let (v, mut got) = (json!(stack.last().unwrap().paid_costs), vec![]);
+            let t = |v: &serde_json::Value| v.to_string().replace('"', "");
+            for o in v["objects"].as_array().into_iter().flatten() {
+                let named = ["", "~"][o["handle"].is_null() as usize].to_owned() + &t(&o["name"]);
+                let who = if o["source"] == true { "src" } else { &named };
+                got.push(format!("{}:{who}", t(&o["action"])));
+            }
+            for c in v["counters"].as_array().into_iter().flatten() {
+                let verb = if c["removed"] == false {
+                    "put"
+                } else {
+                    "remove"
+                };
+                let kind = c["counter"].get("name").unwrap_or(&c["counter"]);
+                got.push(format!("{verb}:{} {}", t(&c["count"]), t(kind)));
+            }
+            for k in ["loyalty", "life"].into_iter().filter(|k| !v[*k].is_null()) {
+                got.push(format!("{k}:{}", t(&v[k])));
+            }
+            assert_eq!(got.join("|"), rhs.trim_start_matches('-'), "{raw}");
+        }
         "tok" => {
-            let (seat, name) = arg
-                .split_once(':')
-                .map_or((arg, None), |(s, n)| (s, Some(n)));
+            let mut parts = arg.splitn(2, ':');
+            let (seat, name) = (parts.next().unwrap(), parts.next());
             let count = g.tokens(parse_u8(seat), name).len();
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
@@ -1254,8 +1270,8 @@ fn check_one(g: &Game, raw: &str) {
         }
         "blocks" => {
             let attacker = resolve_obj(g, rhs.trim_start_matches('!'));
-            let allowed = g.can_block(obj().id, attacker);
-            assert_eq!(allowed, !rhs.starts_with('!'), "{raw}");
+            let can = g.can_block(obj().id, attacker);
+            assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
         "kw_changes" | "qualities" | "level" | "prepared" => {
             let view = g.observe_seat(0).view;
@@ -1263,14 +1279,10 @@ fn check_one(g: &Game, raw: &str) {
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
             if key == "prepared" {
                 assert_eq!(row.designations.prepared, parse_bool(rhs), "{raw}");
-                return;
-            }
-            if key == "level" {
+            } else if key == "level" {
                 let expected = (rhs != "-").then(|| parse_u8(rhs));
                 assert_eq!(row.designations.class_level, expected, "{raw}");
-                return;
-            }
-            if key == "qualities" {
+            } else if key == "qualities" {
                 let changes = row.keyword_changes.as_ref();
                 let lost = changes.map_or(&[][..], |c| &c.lost_qualities);
                 let rows = [&row.protection_qualities[..], lost];
@@ -1278,15 +1290,12 @@ fn check_one(g: &Game, raw: &str) {
                     let names = got.iter().map(|q| q.protection_name().unwrap());
                     assert!(names.eq(values(want)), "{raw}");
                 }
-                return;
-            }
-            match &row.keyword_changes {
-                None => assert_eq!(rhs, "-", "{raw}"),
-                Some(changes) => {
-                    let (gained, lost) = rhs.split_once('/').expect("gained/lost");
-                    assert_eq!(changes.gained, keywords(gained), "{raw}");
-                    assert_eq!(changes.lost, keywords(lost), "{raw}");
-                }
+            } else if let Some(changes) = &row.keyword_changes {
+                let (gained, lost) = rhs.split_once('/').expect("gained/lost");
+                assert_eq!(changes.gained, keywords(gained), "{raw}");
+                assert_eq!(changes.lost, keywords(lost), "{raw}");
+            } else {
+                assert_eq!(rhs, "-", "{raw}");
             }
         }
         "has_kw" | "no_kw" => {
@@ -1311,9 +1320,7 @@ fn check_one(g: &Game, raw: &str) {
             let mut want = BTreeMap::new();
             if rhs != "-" {
                 for entry in items(rhs) {
-                    let (c, n) = entry
-                        .split_once(':')
-                        .unwrap_or_else(|| panic!("bad mana entry {entry:?}"));
+                    let (c, n) = entry.split_once(':').expect("mana C:N");
                     want.insert(parse_color(c), Quantity::from(parse_i64(n)));
                 }
             }
@@ -1325,34 +1332,25 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(pool, want, "{raw}");
         }
         "subtypes" => {
-            let want: Vec<_> = values(rhs).collect();
-            assert_eq!(
-                g.characteristics(resolve_obj(g, arg)).unwrap().subtypes,
-                want,
-                "{raw}"
-            );
+            let got = g.characteristics(resolve_obj(g, arg)).unwrap().subtypes;
+            assert_eq!(got, values(rhs).collect::<Vec<_>>(), "{raw}");
         }
         "has_type" | "kind" => {
             let kind: CardKind = serde_json::from_value(json!(rhs.to_ascii_lowercase()))
                 .unwrap_or_else(|_| panic!("unknown CardKind {rhs:?}"));
             let c = g.characteristics(resolve_obj(g, arg)).unwrap();
             let exact = (c.kind, c.additional_types.as_slice()) == (kind, &[][..]);
-            assert!(
-                if key == "kind" {
-                    exact
-                } else {
-                    c.has_type(kind)
-                },
-                "{raw}"
-            );
+            let ok = if key == "kind" {
+                exact
+            } else {
+                c.has_type(kind)
+            };
+            assert!(ok, "{raw}");
         }
         "no_pt" => {
             let c = g.characteristics(resolve_obj(g, arg)).unwrap();
-            assert_eq!(
-                c.power.is_none() && c.toughness.is_none(),
-                parse_bool(rhs),
-                "{raw}"
-            );
+            let none = c.power.is_none() && c.toughness.is_none();
+            assert_eq!(none, parse_bool(rhs), "{raw}");
         }
         "monarch" => {
             let want = (rhs != "-").then(|| PlayerId(parse_u8(rhs)));
@@ -1401,15 +1399,12 @@ fn check_one(g: &Game, raw: &str) {
             };
             assert_eq!(got, rhs, "{raw}");
         }
-        "cost" | "paid" => {
-            let entry = g.state.rules.stack.last().expect("empty stack for cost");
-            if key == "cost" {
-                assert_eq!(entry.total_cost, parse_mana_cost(rhs), "{raw}");
-            } else {
-                let want = (rhs != "-").then(|| parse_mana_cost(rhs));
-                assert_eq!(entry.paid, want, "{raw}");
-            }
-        }
+        "cost" => assert_eq!(top().total_cost, parse_mana_cost(rhs), "{raw}"),
+        "paid" => assert_eq!(
+            top().paid,
+            (rhs != "-").then(|| parse_mana_cost(rhs)),
+            "{raw}"
+        ),
         "reason" => {
             let d = g.next_test_decision();
             let kind = rhs.split_once(':').map_or(rhs, |(seat, kind)| {

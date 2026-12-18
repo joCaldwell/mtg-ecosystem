@@ -162,7 +162,9 @@ pub(in crate::engine) fn record(
         grantor: entry.kind.grantor_key(),
         label: program.keyword,
         minimum,
-        members: txn.copied_payment(entry)?,
+        members: (txn.copied_payment(entry)?.into_iter())
+            .map(PaidObject::without_display)
+            .collect(),
     };
     if !payment.valid(txn, entry.id, entry.controller)? {
         return Err("invalid total power payment".into());

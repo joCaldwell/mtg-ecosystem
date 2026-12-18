@@ -357,9 +357,9 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
     let events = g.capture_table_events(|g| {
         exec(g, "pickc 2; req; restore");
         let view = g.observe_seat(1).view;
-        let paid = view.stack[0].paid_costs.as_ref().unwrap();
+        let paid = &view.stack[0].paid_costs.as_ref().unwrap().objects;
         assert!(
-            matches!(paid.sacrificed.as_slice(), [bear] if bear.handle == old[1][0] && bear.name.as_deref() == Some("Grizzly Bears"))
+            matches!(paid.as_slice(), [bear] if bear.handle.as_ref() == Some(&old[1][0]) && bear.name.as_deref() == Some("Grizzly Bears"))
         );
         exec(g, "settle");
     });
@@ -768,9 +768,9 @@ fn delve_convoke_and_improvise_payments() {
     let view = g.observe_seat(1).view;
     let paid = view.stack[0].paid_costs.as_ref().unwrap();
     assert_eq!(
-        paid.convoked_by
+        paid.objects
             .iter()
-            .map(|p| p.handle.clone())
+            .map(|p| p.handle.clone().unwrap())
             .collect::<std::collections::BTreeSet<_>>(),
         (3..=8)
             .map(|i| g.handle_for(PlayerId(1), g.obj(i)).unwrap())

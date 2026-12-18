@@ -38238,6 +38238,44 @@
         },
         "type": "object"
       },
+      "PaidAction": {
+        "description": "CR 601.2h, 702.51a, 702.126a: how one object paid a cost.",
+        "oneOf": [
+          {
+            "enum": [
+              "convoke",
+              "improvise",
+              "discard",
+              "reveal",
+              "return_to_hand",
+              "sacrifice",
+              "tap"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "exile": {
+                "additionalProperties": false,
+                "properties": {
+                  "from": {
+                    "$ref": "#/definitions/CostCardZone"
+                  }
+                },
+                "required": [
+                  "from"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "exile"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PayAnswer": {
         "oneOf": [
           {
@@ -48116,21 +48154,37 @@
       },
       "VisiblePaidCosts": {
         "additionalProperties": false,
+        "description": "What a spell's or ability's cost did, mana excluded.",
         "properties": {
-          "convoked_by": {
+          "counters": {
             "items": {
-              "$ref": "#/definitions/VisiblePaidObject"
+              "$ref": "#/definitions/VisiblePaidCounters"
             },
             "type": "array"
           },
-          "returned": {
-            "description": "Battlefield identities paid as returns, including redirected moves.",
-            "items": {
-              "$ref": "#/definitions/VisiblePaidObject"
-            },
-            "type": "array"
+          "life": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 119.4, 107.4f: life paid, Phyrexian life included."
           },
-          "sacrificed": {
+          "loyalty": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 606.4: the loyalty cost's signed change."
+          },
+          "objects": {
             "items": {
               "$ref": "#/definitions/VisiblePaidObject"
             },
@@ -48139,22 +48193,124 @@
         },
         "type": "object"
       },
+      "VisiblePaidCounters": {
+        "description": "CR 118.3, 614.1: the counters a cost actually put or removed.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "count": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "on": {
+                "const": "source",
+                "type": "string"
+              },
+              "removed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on",
+              "removed",
+              "counter",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A permanent chosen as the cost was paid.",
+            "properties": {
+              "count": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "handle": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "on": {
+                "const": "object",
+                "type": "string"
+              },
+              "removed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on",
+              "removed",
+              "counter",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14: the payer's own counters, removed.",
+            "properties": {
+              "count": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "on": {
+                "const": "payer",
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "counter",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "VisiblePaidObject": {
         "additionalProperties": false,
-        "description": "A permanent as it was known on the battlefield when paying a cost.\nIts successor need not be visible or even exist (CR 400.7, 111.7).",
+        "description": "One object a cost used, as it was known when paid. Its successor need\nnot be visible or even exist (CR 400.7, 111.7).",
         "properties": {
-          "handle": {
-            "type": "string"
+          "action": {
+            "$ref": "#/definitions/PaidAction"
           },
-          "name": {
+          "handle": {
+            "description": "Absent for the source, and when this viewer had no handle for the\nobject before the payment moved it (CR 400.2).",
             "type": [
               "string",
               "null"
             ]
+          },
+          "name": {
+            "description": "Absent while the card stayed hidden or face down (CR 708.2).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "The invocation's own source, which the entry already names.",
+            "type": "boolean"
           }
         },
         "required": [
-          "handle"
+          "action"
         ],
         "type": "object"
       },
@@ -61061,6 +61217,44 @@
         },
         "type": "object"
       },
+      "PaidAction": {
+        "description": "CR 601.2h, 702.51a, 702.126a: how one object paid a cost.",
+        "oneOf": [
+          {
+            "enum": [
+              "convoke",
+              "improvise",
+              "discard",
+              "reveal",
+              "return_to_hand",
+              "sacrifice",
+              "tap"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "exile": {
+                "additionalProperties": false,
+                "properties": {
+                  "from": {
+                    "$ref": "#/definitions/CostCardZone"
+                  }
+                },
+                "required": [
+                  "from"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "exile"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PayAnswer": {
         "oneOf": [
           {
@@ -71676,21 +71870,37 @@
       },
       "VisiblePaidCosts": {
         "additionalProperties": false,
+        "description": "What a spell's or ability's cost did, mana excluded.",
         "properties": {
-          "convoked_by": {
+          "counters": {
             "items": {
-              "$ref": "#/definitions/VisiblePaidObject"
+              "$ref": "#/definitions/VisiblePaidCounters"
             },
             "type": "array"
           },
-          "returned": {
-            "description": "Battlefield identities paid as returns, including redirected moves.",
-            "items": {
-              "$ref": "#/definitions/VisiblePaidObject"
-            },
-            "type": "array"
+          "life": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 119.4, 107.4f: life paid, Phyrexian life included."
           },
-          "sacrificed": {
+          "loyalty": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 606.4: the loyalty cost's signed change."
+          },
+          "objects": {
             "items": {
               "$ref": "#/definitions/VisiblePaidObject"
             },
@@ -71699,22 +71909,124 @@
         },
         "type": "object"
       },
+      "VisiblePaidCounters": {
+        "description": "CR 118.3, 614.1: the counters a cost actually put or removed.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "count": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "on": {
+                "const": "source",
+                "type": "string"
+              },
+              "removed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on",
+              "removed",
+              "counter",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A permanent chosen as the cost was paid.",
+            "properties": {
+              "count": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "handle": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "on": {
+                "const": "object",
+                "type": "string"
+              },
+              "removed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on",
+              "removed",
+              "counter",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14: the payer's own counters, removed.",
+            "properties": {
+              "count": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "on": {
+                "const": "payer",
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "counter",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "VisiblePaidObject": {
         "additionalProperties": false,
-        "description": "A permanent as it was known on the battlefield when paying a cost.\nIts successor need not be visible or even exist (CR 400.7, 111.7).",
+        "description": "One object a cost used, as it was known when paid. Its successor need\nnot be visible or even exist (CR 400.7, 111.7).",
         "properties": {
-          "handle": {
-            "type": "string"
+          "action": {
+            "$ref": "#/definitions/PaidAction"
           },
-          "name": {
+          "handle": {
+            "description": "Absent for the source, and when this viewer had no handle for the\nobject before the payment moved it (CR 400.2).",
             "type": [
               "string",
               "null"
             ]
+          },
+          "name": {
+            "description": "Absent while the card stayed hidden or face down (CR 708.2).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "The invocation's own source, which the entry already names.",
+            "type": "boolean"
           }
         },
         "required": [
-          "handle"
+          "action"
         ],
         "type": "object"
       },
