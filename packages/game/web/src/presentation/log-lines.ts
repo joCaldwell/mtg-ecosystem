@@ -16,7 +16,8 @@ export type LogPart = string | { readonly object: VisibleObject } | { readonly o
 /** What a line says happened, for its resolution's digest and lists (live-log-details). */
 export interface Did {
   readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'control' | 'command' | 'left' | 'countered' | 'phased' | 'copied' | 'created'
-    | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'accepted' | 'declined' | 'targeted';
+    | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'accepted' | 'declined' | 'targeted'
+    | 'prevented' | 'kept';
   /** The cards it happened to. */
   readonly cards?: readonly Card[];
   /** How many cards, unnamed ones included, the life gained (lost: below 0), or the counters got in all. */
@@ -25,7 +26,7 @@ export interface Did {
   readonly counter?: string;
   /** When its cards lead the line: the words after them, as one card reads. */
   readonly words?: readonly LogPart[];
-  /** Damage: what dealt it, and each hit on a player or a card. */
+  /** Damage: what dealt it (or would have, prevented), and each hit on a player or a card. */
   readonly by?: readonly LogPart[];
   readonly hits?: readonly { readonly n: number; readonly to: number | VisibleObject }[];
   /** Its own words for the digest. */
@@ -126,7 +127,8 @@ export const shape = (parts: readonly LogPart[]) => JSON.stringify(parts.flatMap
   : 'object' in p || 'oracle_id' in p ? [0] : 'more' in p ? [p.count] : [p]));
 /** A line's only card, when it names exactly one and carries no more than handles. */
 function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
-  if (!Object.keys(entry).every((k) => MERGEABLE.has(k))) return null;
+  // A prevented hit reads alone, as its details do.
+  if (!Object.keys(entry).every((k) => MERGEABLE.has(k)) || entry.did?.what === 'prevented') return null;
   const cards = entry.parts.flatMap((p, at) => typeof p === 'object' && ('object' in p || 'oracle_id' in p) ? [{ at, p }] : []);
   const only = cards.length === 1 ? cards[0]! : null;
   return only && 'object' in only.p ? { at: only.at, object: only.p.object } : null;

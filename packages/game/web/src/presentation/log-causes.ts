@@ -31,7 +31,7 @@ export function causesOf(events: readonly VisibleTableEvent[], open: Resolving |
       else if (by.kind === 'state_based') cause = last;
       else if (by.kind === 'combat') {
         const end = events.findIndex((n, j) => j > i && n.kind === 'batch'), own = events.slice(i + 1, end < 0 ? undefined : end);
-        cause = own.some((n) => n.kind === 'damage_dealt') ? `d:${i}` : own.some((n) => n.kind === 'attackers_declared' || n.kind === 'blockers_declared') ? `a:${i}` : null;
+        cause = own.some((n) => n.kind === 'damage_dealt' || n.kind === 'damage_prevented') ? `d:${i}` : own.some((n) => n.kind === 'attackers_declared' || n.kind === 'blockers_declared') ? `a:${i}` : null;
       } else cause = null;
       return null;
     }
