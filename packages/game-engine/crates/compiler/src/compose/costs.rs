@@ -404,7 +404,7 @@ pub(super) fn keyword(
     k: &ast::KeywordInstance,
     line: &SourceLine,
 ) -> Result<Vec<CostTerm>, Failure> {
-    use ast::Cost::{Energy, Mana, PayLife, Sacrifice, TapObjects};
+    use ast::Cost::{Discard, Energy, Mana, PayLife, Sacrifice, TapObjects};
     let reject = || unsupported("keyword", format!("keyword:{}:cost", k.keyword));
     if keywords::parameters(k) != ["cost"] {
         return Err(reject());
@@ -420,6 +420,7 @@ pub(super) fn keyword(
     // Only the shapes with a checked payment route have a dash spelling.
     match (k.keyword.as_str(), costs) {
         ("kicker" | "buyback" | "equip", [Sacrifice(_)])
+        | ("ward", [PayLife(_) | Sacrifice(_) | Discard(_)])
         | ("unearth", [Energy(_)])
         | ("entwine" | "escalate", [Sacrifice(_) | TapObjects(_)])
         | ("flashback", [PayLife(_) | Sacrifice(_)] | [Mana(_), PayLife(_) | Sacrifice(_)]) => {}
@@ -435,7 +436,7 @@ pub(super) fn keyword(
         let span = line.recorded_costs.get(&path).ok_or_else(reject)?;
         let end = span.end;
         let term = line.text.get(start..end).ok_or_else(reject)?;
-        let chosen = matches!(cost, TapObjects(_));
+        let chosen = matches!(cost, TapObjects(_) | Discard(_));
         let offset = if matches!(cost, Energy(_)) {
             "Pay ".len()
         } else {
@@ -448,8 +449,12 @@ pub(super) fn keyword(
             return Err(reject());
         }
         match cost {
-            Sacrifice(_) | TapObjects(_) => {
-                let verb = if chosen { "Tap " } else { "Sacrifice " };
+            Sacrifice(_) | TapObjects(_) | Discard(_) => {
+                let verb = match cost {
+                    TapObjects(_) => "Tap ",
+                    Discard(_) => "Discard ",
+                    _ => "Sacrifice ",
+                };
                 if !term.starts_with(verb)
                     || line.recorded_costs.get(&format!("{path}/what"))
                         != Some(&(start + verb.len()..end))

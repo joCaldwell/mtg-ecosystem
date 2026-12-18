@@ -165,14 +165,14 @@ impl Site<'_> {
                         if x.is_none() && reads_x(&pay.costs) {
                             return reject("payment:x_unread");
                         }
-                        payment(
+                        sentence_payment(
                             &pay.costs,
                             x.map(|id| kir::Amount::Var {
                                 of: kir::Ref::BoundVar { id },
                             }),
                         )?
                     }
-                    PaymentStep::Sacrifice(sacrifice) => payment(
+                    PaymentStep::Sacrifice(sacrifice) => sentence_payment(
                         &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice {
                             what: sacrifice.what.clone(),
                         }))],
