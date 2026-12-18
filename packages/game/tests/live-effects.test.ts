@@ -22,6 +22,7 @@ const names: EffectNames = {
   player: (n) => n === 0 ? 'You' : `Seat ${n + 1}`,
   object: (handle) => OBJECTS[handle] ?? null,
   zone: (handle) => handle === 'c' ? 'exile' : 'battlefield',
+  faceDown: (handle) => handle === 'c',
   oracle: (oracleId) => oracleId === 'copied' ? 'Copied Card' : null,
   source: () => ({ name: 'Source Card', image: null, id: 'src' }),
   card: (handle) => `card-${handle}`,
@@ -158,7 +159,7 @@ test('every effect arm is said from its structure', () => {
   assert.equal(exile.text, 'You may play an exiled card');
   assert.deepEqual(exile.cards, ['card-c']);
   assert.equal(say(effect('play_permission', { targets: [target('a'), target('b')], action: 'cast', zone: 'own_graveyard' }, thisTurn, 1)).text,
-    'Seat 2 may cast 2 cards from their graveyard');
+    'Seat 2 may cast Alpha and Bravo from their graveyard');
   assert.equal(say(effect('play_permission', { targets: [], action: 'cast', zone: 'own_graveyard', filter: [{ atom: 'any_type', kinds: ['instant', 'sorcery'] }] })).text,
     'You may cast instant or sorcery spells from your graveyard');
   assert.equal(say(effect('play_permission', { targets: [], action: 'play', filter: [{ atom: 'type', kind: 'land' }] })).text,
@@ -322,9 +323,9 @@ test('review cases: next-turn durations, spent permissions and object-only preve
     ['Through Seat 2’s next turn', 'through Seat 2’s next turn', 'until']);
 
   // Only cards still where the permission finds them count.
-  assert.equal(say(effect('play_permission', { targets: [target('a'), target(null)], action: 'play' })).text, 'You may play an exiled card');
+  assert.equal(say(effect('play_permission', { targets: [target('a'), target(null)], action: 'play' })).text, 'You may play Alpha from exile');
   assert.equal(say(effect('play_permission', { targets: [target('a'), target('b'), target(null)], action: 'cast', zone: 'own_graveyard' })).text,
-    'You may cast 2 cards from your graveyard');
+    'You may cast Alpha and Bravo from your graveyard');
   const spent = say(effect('play_permission', { targets: [target(null), target(null)], action: 'play' }));
   assert.equal(spent.text, 'Permission from Source Card');
   assert.deepEqual(spent.cards, []);

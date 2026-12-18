@@ -445,6 +445,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.flatMap((p) => p.status === 'left' ? [] : [p.player]), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
     zone: (handle) => byHandle.get(handle)?.zone.zone ?? null,
+    faceDown: (handle) => byHandle.get(handle)?.face_down === true,
     qualities: (handle) => {
       const object = byHandle.get(handle);
       return object?.zone.zone === 'battlefield' && !object.phased_out && !object.face_down ? object.protection_qualities ?? [] : null;
