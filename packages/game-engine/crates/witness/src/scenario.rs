@@ -1175,7 +1175,7 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(got, rhs, "{raw}");
         }
         "hand" | "gy" | "exile" => {
-            let owner = PlayerId(arg.parse().unwrap_or(0));
+            let owner = PlayerId(if key == "exile" { 0 } else { parse_u8(arg) });
             let zone = match key {
                 "hand" => Zone::Hand { owner },
                 "gy" => Zone::Graveyard { owner },
