@@ -2796,35 +2796,7 @@ fn project_stack_entry<
         })
         .collect::<Result<Vec<_>, String>>()?;
     let (chosen_modes, chosen_mode_labels) = txn.announced_modes(instance)?.unzip();
-    let paid = |item: &PaidPermanent| -> Result<_, String> {
-        Ok(VisiblePaidObject {
-            handle: O::from(
-                item.handles[viewer.0 as usize]
-                    .as_ref()
-                    .ok_or("missing payment handle")?,
-            ),
-            name: item.name.clone(),
-        })
-    };
-    let rows = |items: &[PaidPermanent]| items.iter().map(paid).collect::<Result<_, String>>();
-    // CR 707.10: a copy keeps the creatures that convoked the original, but
-    // nothing was paid for it.
-    let convoked =
-        !instance.convoked_by.is_empty() && instance.paid.is_some() && !txn.is_spell_copy(instance);
-    let paid_costs = if convoked || instance.paid_costs.is_some() {
-        let costs = instance.paid_costs.as_deref();
-        Some(VisiblePaidCosts {
-            convoked_by: if convoked {
-                rows(&instance.convoked_by)?
-            } else {
-                vec![]
-            },
-            returned: rows(costs.map_or(&[], |costs| &costs.returned))?,
-            sacrificed: rows(costs.map_or(&[], |costs| &costs.sacrificed))?,
-        })
-    } else {
-        None
-    };
+    let paid_costs = paid_costs::project(txn, viewer, instance)?;
     let (tax, cost_changes) = instance
         .cost_lock
         .as_ref()

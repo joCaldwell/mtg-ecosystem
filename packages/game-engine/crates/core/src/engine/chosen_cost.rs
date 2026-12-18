@@ -20,11 +20,21 @@ pub(in crate::engine) struct PaidObject {
     outcome: CostOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attack: Option<PaidAttack>,
+    /// CR 400.2, 400.7: each seat's handle issued before the payment.
+    pub(in crate::engine) handles: [Option<publish::StoredObjectHandle>; 4],
+    /// CR 701.20a, 708.2: the name the payment made public, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) name: Option<String>,
 }
 impl PaidObject {
     #[inline]
     pub(in crate::engine) fn is_revealed(&self) -> bool {
         self.outcome == CostOutcome::Revealed
+    }
+    /// CR 400.2: paid from a hand, where only some seats knew the card.
+    #[inline]
+    pub(in crate::engine) fn hidden_origin(&self) -> bool {
+        matches!(self.before.zone, Zone::Hand { .. })
     }
 }
 
@@ -204,11 +214,12 @@ impl RulesTxn {
     #[inline]
     pub(super) fn record_chosen_payment(
         &mut self,
+        before: &RulesTxn,
         occurrences: Vec<OccurrenceResult>,
         tap_facts: Vec<ObjectBefore>,
         attacks: &[(ObjectId, PaidAttack)],
     ) -> Result<(), String> {
-        record_chosen_payment(self, occurrences, tap_facts, attacks)
+        record_chosen_payment(self, before, occurrences, tap_facts, attacks)
     }
 
     /// CR 506.4: each selected attacking creature's record before payment.
@@ -291,6 +302,23 @@ impl RulesTxn {
         paid: &[PaidObject],
     ) -> Result<bool, String> {
         valid_copied_payment(self, program, caster, paid)
+    }
+
+    /// CR 601.2h: the objects `entry`'s chosen term paid and its action;
+    /// a reserved source tap is the source's own term.
+    #[inline]
+    pub(super) fn chosen_paid_objects<'e>(
+        &self,
+        entry: &'e StackInstance,
+    ) -> Result<Option<(ChosenCostAction, &'e [PaidObject])>, String> {
+        let Some(cost) = self.paid_object_cost(entry)? else {
+            return Ok(None);
+        };
+        let reserved = entry.copy_of.is_none() && self.chosen_tap_reservation(entry);
+        Ok(entry
+            .chosen_payment
+            .get(usize::from(reserved)..)
+            .map(|paid| (cost.action, paid)))
     }
 
     #[inline]
@@ -976,6 +1004,7 @@ fn paid_cost_attack(txn: &RulesTxn, entry: &StackInstance) -> Option<AttackDefen
 }
 fn record_chosen_payment(
     txn: &mut RulesTxn,
+    pre: &RulesTxn,
     occurrences: Vec<OccurrenceResult>,
     mut tap_facts: Vec<ObjectBefore>,
     attacks: &[(ObjectId, PaidAttack)],
@@ -1018,6 +1047,13 @@ fn record_chosen_payment(
                 ),
                 _ => return Err("unexpected chosen-object payment outcome"),
             };
+            let after = match &outcome {
+                CostOutcome::Moved(movement) => Some(movement.successor),
+                CostOutcome::Revealed => None,
+                CostOutcome::Tapped { .. } => Some(id),
+            };
+            let name = payment_receipt::public_name(pre, txn, id, after)
+                .map_err(|_| "unreadable chosen-object payment")?;
             // CR 406.3, 701.20a: reserve aliases before binding reads.
             // A sacrifice or return redirected to exile is still paid
             // with the old permanent, never with its successor.
@@ -1046,6 +1082,8 @@ fn record_chosen_payment(
                 before,
                 outcome,
                 attack,
+                handles: pre.issued_object_handles(id),
+                name,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -1069,31 +1107,6 @@ fn record_chosen_payment(
     }
     Ok(())
 }
-/// CR 601.2h: the announced return subjects, excluding a reserved source
-/// tap. A replacement may have changed any of the actual destinations.
-pub(super) fn returned_permanents(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-) -> Result<BTreeSet<ObjectId>, String> {
-    let mut returned = BTreeSet::new();
-    if !entry.chosen_payment.is_empty()
-        && txn
-            .invocation_chosen_cost(entry)?
-            .is_some_and(|cost| cost.action == ReturnToHand)
-    {
-        returned.extend(entry.chosen_payment.iter().filter_map(|paid| {
-            matches!(paid.outcome, CostOutcome::Moved(_)).then_some(paid.before.object)
-        }));
-    }
-    if txn
-        .stack_cost_terms(entry)
-        .is_some_and(|cost| cost.has_source_object_cost(ReturnToHand))
-    {
-        returned.insert(entry.source_id()?);
-    }
-    Ok(returned)
-}
-
 fn cost_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
     let rules = &txn.state.rules;
     rules.stack.iter().chain(rules.detached.values()).any(|e| {
@@ -1440,6 +1453,11 @@ fn validate_paid_object(
         return Err("snapshot phased-out chosen-object payment".into());
     }
     txn.validate_fact_identity(&paid.before)?;
+    // CR 400.2: every seat knew a public object; a hand card only its lookers.
+    if !paid.hidden_origin() && paid.handles.iter().any(Option::is_none) {
+        return Err("snapshot chosen-object payment handle invariant".into());
+    }
+    txn.check_issued_object_handles(id, &paid.handles)?;
     let valid = match (&paid.outcome, action) {
         (CostOutcome::Tapped { later_untapped, .. }, Tap) => {
             paid.before.zone == Zone::Battlefield
