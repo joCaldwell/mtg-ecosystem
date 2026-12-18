@@ -925,7 +925,23 @@ fn play_offer(
     if prompt.chars().count() > 36 {
         // Keep the named question in preference to the printed instruction.
         ctx.detail = Some(prompt);
-        return offer(&format!("{verb} this card?"), verb, decline);
+        let short = match actions.as_slice() {
+            [
+                (
+                    Action::Cast { card }
+                    | Action::CastBackFace { card }
+                    | Action::PlayLand { object: card }
+                    | Action::PlayLandBackFace { object: card },
+                    text,
+                ),
+            ] if offered_owner(txn, d.player, card).is_some() => {
+                // The verb and possessive (Seat N, a u8) fit whole in the
+                // first 34 characters. Only the card name loses its tail.
+                format!("{text:.34}…?")
+            }
+            _ => format!("{verb} this card?"),
+        };
+        return offer(&short, verb, decline);
     }
     offer(&prompt, verb, decline)
 }

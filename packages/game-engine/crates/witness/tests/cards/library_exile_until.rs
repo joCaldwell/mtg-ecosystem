@@ -164,7 +164,7 @@ fn printed_free_cast_from_library() {
             6,
             1,
             7,
-            "recover; pick {cast}; t p2; settle",
+            "recover; chk prompt 0=Cast Seat 2's Lightning Bolt?; pick {cast}; t p2; settle",
             "zone 5=L1; life 2=37; zone 6=G1",
         ),
         (
