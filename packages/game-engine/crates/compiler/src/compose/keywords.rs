@@ -2042,6 +2042,7 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("myriad", false),
     ("battle cry", false),
     ("flanking", false),
+    ("decayed", false),
     ("annihilator", true),
     ("mentor", false),
     ("ravenous", false),
@@ -3745,6 +3746,7 @@ pub(super) fn triggered(
         // CR 702.25a: the reviewed whole ability; its keyword marker is
         // added with it (`compose_face`).
         "flanking" if creature => return Ok(TriggeredAbility::flanking(block)),
+        "decayed" if creature => return Ok(TriggeredAbility::decayed(block)),
         // CR 702.116a: the reviewed whole ability (tokens copy the card).
         _ => return Err(source()),
     };

@@ -1849,8 +1849,9 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
                 | K::Horsemanship
                 | K::Fear
                 | K::Skulk
-                // CR 702.25a: with its trigger (`triggered`).
+                // CR 702.25a, 702.147a: with their triggers.
                 | K::Flanking
+                | K::Decayed
         ),
         CardKind::Artifact | CardKind::Enchantment => matches!(k, K::Flash | K::Indestructible),
         CardKind::Land => k == K::Indestructible,
@@ -1858,12 +1859,24 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     }
 }
 
-/// CR 702.25a: the flanking marker and the flanking trigger come together.
-fn flanking(d: &Definition) -> Result<(), String> {
-    if d.keywords.contains(&KeywordAbility::Flanking)
-        != d.triggered.iter().any(TriggeredAbility::is_flanking)
-    {
+/// CR 702.25a, 702.147a: on either a card face or a token recipe,
+/// the marker and the trigger defined by the keyword come together.
+fn paired_keywords(d: &Definition) -> Result<(), String> {
+    let paired = |marker, build: fn(u32) -> TriggeredAbility| {
+        let present = d.triggered.iter().any(|ability| {
+            ability
+                .program
+                .instructions
+                .first()
+                .is_some_and(|instruction| *ability == build(instruction.source_block()))
+        });
+        d.keywords.contains(&marker) == present
+    };
+    if !paired(KeywordAbility::Flanking, TriggeredAbility::flanking) {
         return cell("keyword", "flanking");
+    }
+    if !paired(KeywordAbility::Decayed, TriggeredAbility::decayed) {
+        return cell("keyword", "decayed");
     }
     Ok(())
 }
@@ -1875,7 +1888,6 @@ pub(crate) fn validate<T>(
     archive: Option<&AcceptedArchive>,
     inspect_source: impl FnOnce(&serde_json::Value) -> T,
 ) -> Result<T, String> {
-    flanking(d)?;
     let p = &d.provenance;
     let source: serde_json::Value = strict_read(&p.source_json)?;
     let abilities_json = match &d.back_face {
@@ -1904,7 +1916,6 @@ pub(crate) fn validate<T>(
 /// Every check but agreement with that printed source runs here; a sidecar
 /// reader attaches the text and runs [`validate`].
 pub(crate) fn validate_detached(d: &Definition) -> Result<(), String> {
-    flanking(d)?;
     let p = &d.provenance;
     let detached = |p: &SourceProvenance| p.source_json.is_empty() && p.abilities_json.is_empty();
     if !detached(p)
@@ -2965,6 +2976,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
 /// CR 602.2, 603.1, 605.3: the decision and resolution surfaces of a face's
 /// own mana, activated and triggered abilities.
 pub(super) fn ability_surfaces(d: &Definition) -> Result<(), String> {
+    paired_keywords(d)?;
     for a in &d.mana_abilities {
         kir::check_printed_mana(d, a)?;
     }

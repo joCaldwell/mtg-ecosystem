@@ -378,6 +378,11 @@ impl Walk<'_, '_> {
                 if keywords.is_empty() {
                     return kind("empty keyword change");
                 }
+                // CR 702.147a: changing the marker alone would leave
+                // the recipient's attack triggers unchanged.
+                if keywords.contains(&KeywordAbility::Decayed) {
+                    return unaudited("unpaired decayed keyword change");
+                }
                 if matches!(change, Change::AddKeywords { .. })
                     && keywords.iter().any(|k| k.is_color_protection())
                 {
