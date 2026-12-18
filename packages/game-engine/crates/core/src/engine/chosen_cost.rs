@@ -95,6 +95,7 @@ impl RulesTxn {
     ) -> Result<Option<CostTerm>, String> {
         invocation_counter_term(self, entry)
     }
+
     #[inline]
     pub(super) fn chosen_cost_frame(cast: Casting) -> Frame {
         chosen_cost_frame(cast)
@@ -115,6 +116,7 @@ impl RulesTxn {
     ) -> Option<&ActivationCost<Amount>> {
         stack_cost_terms(self, entry)
     }
+
     /// CR 107.3a, 601.2b, 602.2b: the most objects an X count can take now.
     #[inline]
     pub(super) fn object_x_limit(&self, entry: &StackInstance) -> Result<Option<Quantity>, String> {
@@ -323,14 +325,7 @@ impl RulesTxn {
         &self,
         entry: &'e StackInstance,
     ) -> Result<Option<(ChosenCostAction, &'e [PaidObject])>, String> {
-        let Some(cost) = self.paid_object_cost(entry)? else {
-            return Ok(None);
-        };
-        let reserved = entry.copy_of.is_none() && self.chosen_tap_reservation(entry);
-        Ok(entry
-            .chosen_payment
-            .get(usize::from(reserved)..)
-            .map(|paid| (cost.action, paid)))
+        chosen_paid_objects(self, entry)
     }
 
     #[inline]
@@ -350,6 +345,21 @@ impl RulesTxn {
     ) -> Result<(), String> {
         validate_paid_object(self, player, paid, action)
     }
+}
+
+#[inline]
+fn chosen_paid_objects<'e>(
+    txn: &RulesTxn,
+    entry: &'e StackInstance,
+) -> Result<Option<(ChosenCostAction, &'e [PaidObject])>, String> {
+    let Some(cost) = txn.paid_object_cost(entry)? else {
+        return Ok(None);
+    };
+    let reserved = entry.copy_of.is_none() && txn.chosen_tap_reservation(entry);
+    Ok(entry
+        .chosen_payment
+        .get(usize::from(reserved)..)
+        .map(|paid| (cost.action, paid)))
 }
 
 fn counter_cost_recipient(
