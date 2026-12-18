@@ -172,9 +172,9 @@ fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
             }
         }
         check(&g, end);
-        // CR 402.3: a seat that saw no card move is told no cause either.
-        let marked = |e: &_| matches!(e, VisibleTableEvent::Batch { .. });
-        assert_eq!(events[1].iter().any(marked), split.is_some());
+        // CR 401.4: another seat is told how many went to the bottom, never which.
+        let placed = |e: &_| matches!(e, VisibleTableEvent::LibraryPlaced { count: 3, cards, .. } if cards.is_empty());
+        assert_eq!(events[1].iter().any(placed), split.is_none());
         let owner = PlayerId(0);
         let seen = events[1].iter().filter_map(|event| match event {
             VisibleTableEvent::Moved {

@@ -13,6 +13,15 @@ enum Told {
     Tap(usize, bool),
 }
 
+/// Cards, board, script, state check and what every seat is told.
+type Row = (
+    &'static [&'static str],
+    String,
+    &'static str,
+    &'static str,
+    Vec<Told>,
+);
+
 fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
     use VisibleTableEvent as E;
     let mut resolving = false;
@@ -46,7 +55,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [(&[&str], String, &str, &str, Vec<Told>); 7] = [
+    let rows: [Row; 7] = [
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
