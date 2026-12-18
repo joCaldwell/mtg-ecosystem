@@ -21,12 +21,24 @@ pub(in crate::engine) struct PaidObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attack: Option<PaidAttack>,
     /// CR 400.2, 400.7: each seat's handle issued before the payment.
+    #[serde(default, skip_serializing_if = "no_handles")]
     pub(in crate::engine) handles: [Option<publish::StoredObjectHandle>; 4],
     /// CR 701.20a, 708.2: the name the payment made public, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) name: Option<String>,
 }
+fn no_handles(handles: &[Option<publish::StoredObjectHandle>; 4]) -> bool {
+    handles.iter().all(Option::is_none)
+}
 impl PaidObject {
+    /// The payment fact alone: the stack entry keeps its display handles and name.
+    pub(in crate::engine) fn without_display(self) -> Self {
+        Self {
+            handles: Default::default(),
+            name: None,
+            ..self
+        }
+    }
     #[inline]
     pub(in crate::engine) fn is_revealed(&self) -> bool {
         self.outcome == CostOutcome::Revealed
