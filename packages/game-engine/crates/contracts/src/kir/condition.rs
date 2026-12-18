@@ -626,6 +626,18 @@ impl Checker<'_> {
     fn satisfies(&self, object: &Ref, filter: &Pred) -> Result<bool, KirError> {
         require(!filter.0.is_empty(), "satisfies")?;
         match (self.site, object) {
+            // CR 717.2a: the bar and its grant read only the source's level.
+            (CondSite::Static | CondSite::Activation { source: true }, Ref::Source)
+                if matches!(
+                    filter.0.as_slice(),
+                    [Atom::ClassLevel {
+                        cmp: Cmp::Exactly | Cmp::AtLeast,
+                        level: 1..
+                    }]
+                ) =>
+            {
+                Ok(false)
+            }
             // CR 701.37b, 110.5: a persistent marker or the tap status,
             // independent of continuous layers.
             (CondSite::Static, Ref::Source)
@@ -1021,6 +1033,7 @@ fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
 fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
     filter.0.len() <= 16
         && filter.0.iter().all(|atom| match atom {
+            Atom::ClassLevel { .. } => false,
             Atom::Type { .. }
             | Atom::NotType { .. }
             | Atom::Legendary

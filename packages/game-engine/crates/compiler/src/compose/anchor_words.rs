@@ -31,6 +31,9 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
     let typed = mtg_contracts::check_unique_json(face.abilities.get())
         .ok()
         .and_then(|()| ast::decode_abilities_str(face.abilities.get()).ok());
+    let typed = typed
+        .map(|abilities| super::class::split(face, abilities))
+        .transpose()?;
     let unsplit = |typed| SplitFace {
         anchors: vec![None; face.lines.len()],
         typed,
@@ -86,20 +89,7 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
             let ability = option_ability(*option.ability, &words[word])?;
             let shift = start + BULLET.len();
             let prefix = format!("/options/{word}/ability");
-            let mut part = part_line(&line, text, shift, |key| {
-                let rest = key.strip_prefix(prefix.as_str())?;
-                (rest.is_empty() || rest.starts_with('/')).then(|| rest.to_owned())
-            });
-            for at in part
-                .node_starts
-                .values_mut()
-                .flatten()
-                .chain(part.node_ends.values_mut())
-            {
-                *at = at
-                    .checked_sub(shift)
-                    .ok_or_else(|| invalid("lines", "anchor-words:node-start"))?;
-            }
+            let part = nested_line(&line, text, shift, &prefix)?;
             lines.push(part);
             typed.push(ability);
             anchors.push(Some(Anchor::Option { choice, word }));
@@ -118,7 +108,7 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
 /// and the block's reminders. The printed-line check has already run and
 /// the returned typed abilities carry the AST from here, so the part keeps no
 /// raw ability.
-fn part_line(
+pub(super) fn part_line(
     line: &SourceLine,
     text: &str,
     offset: usize,
@@ -215,4 +205,28 @@ pub(super) fn link_option(
         _ => return Err(invalid("anchor-words", "choice is not an anchor choice")),
     }
     Ok(())
+}
+
+/// Re-root the printed evidence for an ability split from a containing block.
+pub(super) fn nested_line(
+    line: &SourceLine,
+    text: &str,
+    shift: usize,
+    prefix: &str,
+) -> Result<SourceLine, Failure> {
+    let mut part = part_line(line, text, shift, |key| {
+        let rest = key.strip_prefix(prefix)?;
+        (rest.is_empty() || rest.starts_with('/')).then(|| rest.to_owned())
+    });
+    for at in part
+        .node_starts
+        .values_mut()
+        .flatten()
+        .chain(part.node_ends.values_mut())
+    {
+        *at = at
+            .checked_sub(shift)
+            .ok_or_else(|| invalid("lines", "nested node start"))?;
+    }
+    Ok(part)
 }

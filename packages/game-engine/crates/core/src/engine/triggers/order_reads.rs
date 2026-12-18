@@ -176,6 +176,9 @@ impl OrderReads {
         ),
         (event, witness, binding): (&TriggerOccurrenceId, &TriggerEventWitness, &EventBinding),
     ) -> Result<Self, String> {
+        // CR 717.2a: a Class level is a source-status match, not a
+        // resolution operand. It contributes no TriggerEventRead. The
+        // granted bearer still belongs to the order choice below.
         let mut reads = kir::EventReads::default();
         let mut add = |program: &SpellProgram| -> Result<(), String> {
             let next = kir::event_reads(program).map_err(|err| err.to_string())?;

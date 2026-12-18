@@ -1734,6 +1734,10 @@ pub enum Verb {
         players: Option<PlayerExpr>,
         amount: Amount,
     },
+    /// CR 717.2a: the source permanent's level becomes N.
+    SetClassLevel {
+        level: u8,
+    },
     /// CR 701.15, 701.37: set an object designation.
     DesignateObjects {
         on: SetExpr,
@@ -1963,6 +1967,7 @@ impl Verb {
             Self::GiveCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
+            | Self::SetClassLevel { .. }
             | Self::DesignateObjects { .. }
             | Self::TransferCounters { .. }
             | Self::RemoveCounters { .. } => F::Counters,

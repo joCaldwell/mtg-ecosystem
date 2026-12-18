@@ -24,6 +24,11 @@ pub enum TokenCreationSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProposedEvent {
+    /// CR 717.2a: a change in the level of the bar’s source.
+    SetClassLevel {
+        object: ObjectId,
+        level: u8,
+    },
     DesignateObject {
         object: ObjectId,
         designation: mtg_contracts::kir::ObjectDesignation,

@@ -282,6 +282,7 @@ fn execute_kernel(
                 | Verb::GiveCounters { .. }
                 | Verb::RemoveCounters { .. }
                 | Verb::TransferCounters { .. }
+                | Verb::SetClassLevel { .. }
                 | Verb::DesignateObjects { .. }
         )
     ) || node.verb().is_some_and(Verb::is_evaluated)

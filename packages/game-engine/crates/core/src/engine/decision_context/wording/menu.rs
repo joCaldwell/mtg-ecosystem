@@ -218,6 +218,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> 
             FaceChange::RevealFront => "Turn face up",
         }
         .into(),
+        Verb::SetClassLevel { level } => format!("Level {level}"),
         Verb::Shuffle { .. } => "Shuffle".into(),
         // No short words are true of these yet.
         Verb::SetDesignation { .. }

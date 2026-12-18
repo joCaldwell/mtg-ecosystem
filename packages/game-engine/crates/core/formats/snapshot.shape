@@ -2616,7 +2616,8 @@ $.state.objects{}.counters[].kind.counter: string
 $.state.objects{}.counters[].kind.name: string
 $.state.objects{}.counters[].timestamp: number
 $.state.objects{}.default_controller: number
-$.state.objects{}.designations {goaders,monstrous}
+$.state.objects{}.designations {class_level,goaders,monstrous}
+$.state.objects{}.designations.class_level: number
 $.state.objects{}.designations.goaders[]: number
 $.state.objects{}.designations.monstrous: bool
 $.state.objects{}.entry_haste: bool
@@ -4619,7 +4620,8 @@ $.state.visibility[].last_view.objects[].counters[].kind {counter,name}
 $.state.visibility[].last_view.objects[].counters[].kind {counter}
 $.state.visibility[].last_view.objects[].counters[].kind.counter: string
 $.state.visibility[].last_view.objects[].counters[].kind.name: string
-$.state.visibility[].last_view.objects[].designations {goaders,monstrous}
+$.state.visibility[].last_view.objects[].designations {class_level,goaders,monstrous}
+$.state.visibility[].last_view.objects[].designations.class_level: number
 $.state.visibility[].last_view.objects[].designations.goaders[]: number
 $.state.visibility[].last_view.objects[].designations.monstrous: bool
 $.state.visibility[].last_view.objects[].entered_this_turn: bool

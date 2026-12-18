@@ -1624,6 +1624,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
 // Only a scope linked to its source can read that source's entry choice.
 fn layered_predicate(filter: &Pred, layer: Layer, source: Option<&crate::Definition>) -> bool {
     filter.0.iter().all(|atom| match atom {
+        Atom::ClassLevel { .. } => false,
         // CR 613.8: do not consult another permanent's controller in layers.
         Atom::Attacking {
             defender: Some(test),
@@ -1784,6 +1785,7 @@ pub(super) fn condition_amount(amount: &Amount) -> bool {
 /// make one CDA depend on another's layer-7 result, CR 613.8).
 fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
+        Atom::ClassLevel { .. } => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::Legendary
@@ -2064,6 +2066,7 @@ pub(super) fn entry_pred(filter: &Pred) -> bool {
 /// the source.
 pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
+        Atom::ClassLevel { .. } => false,
         atom if atom.unreadable_attack() => false,
         Atom::Type { .. }
         | Atom::NotType { .. }

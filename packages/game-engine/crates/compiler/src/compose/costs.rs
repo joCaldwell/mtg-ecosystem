@@ -125,12 +125,14 @@ pub(super) struct PrintedCosts<'a> {
 
 impl<'a> PrintedCosts<'a> {
     pub(super) fn outer(line: &'a SourceLine, ability: &'a ast::Ability) -> Result<Self, Failure> {
-        let ast::Ability::Activated(activated) = ability else {
-            return Err(unsupported("compose.cost", "missing printed activation"));
+        let original = match ability {
+            ast::Ability::Activated(activated) => &activated.costs,
+            ast::Ability::ClassLevelBar(bar) => &bar.costs,
+            _ => return Err(unsupported("compose.cost", "missing printed activation")),
         };
         Ok(Self {
             text: &line.text,
-            original: &activated.costs,
+            original,
             line,
             path: "",
             offset: 0,

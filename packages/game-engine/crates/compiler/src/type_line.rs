@@ -80,7 +80,8 @@ pub(super) fn parse(line: &str, adventure: bool) -> Result<ParsedTypes, Failure>
         ));
     }
     for subtype in tail.split_whitespace() {
-        if unsupported_rules_subtype(subtype) && !adventure && subtype != "Saga" {
+        if unsupported_rules_subtype(subtype) && !adventure && !matches!(subtype, "Saga" | "Class")
+        {
             return Err(unsupported(
                 "source.type_line.subtypes",
                 format!("subtype:{}", subtype.to_lowercase()),

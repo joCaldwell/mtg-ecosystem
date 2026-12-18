@@ -453,7 +453,8 @@ impl Walk<'_, '_> {
                     .flat_map(|pred| &pred.0)
                     .try_for_each(|atom| Self::library_card_atom(atom, search))?;
             }
-            Atom::Designated { .. }
+            Atom::ClassLevel { .. }
+            | Atom::Designated { .. }
             | Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking { .. }

@@ -8,6 +8,7 @@ pub(super) struct Counters;
 impl VerbDesc for Counters {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            Verb::SetClassLevel { .. } => Ok(()),
             Verb::DesignateObjects { on, .. } => walk.set(on),
             Verb::GiveCounters { player, amount, .. } => {
                 walk.player(player)?;
@@ -160,6 +161,15 @@ impl VerbDesc for Counters {
         evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
     ) -> Result<Tiers, KirError> {
         match (verb, evaluated) {
+            (Verb::SetClassLevel { level }, None) => {
+                if *level < 2
+                    || walk.env.source_zone != FunctioningZone::Battlefield
+                    || walk.env.context != Context::Activated
+                {
+                    return unaudited("class level activation");
+                }
+                Ok(Tiers::EXECUTES)
+            }
             (Verb::DesignateObjects { on, designation }, None) => {
                 match (designation, on) {
                     (
@@ -355,7 +365,8 @@ impl VerbDesc for Counters {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::DesignateObjects { .. }
+            Verb::SetClassLevel { .. }
+            | Verb::DesignateObjects { .. }
             | Verb::GiveCounters { .. }
             | Verb::TransferCounters { .. }
             | Verb::RemoveCounters { .. } => Ok(()),
@@ -377,7 +388,7 @@ impl VerbDesc for Counters {
                     capabilities(&part.counter, &part.amount, out);
                 }
             }
-            Verb::DesignateObjects { .. } => {}
+            Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. } => {}
             Verb::TransferCounters { counter, .. } => {
                 if let CounterSelection::Named(kind) = counter {
                     counter_capabilities(kind, out);

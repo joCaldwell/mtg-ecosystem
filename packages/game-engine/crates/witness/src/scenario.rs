@@ -21,7 +21,7 @@
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`,
+//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -1184,22 +1184,16 @@ fn check_one(g: &Game, raw: &str) {
             let count = g.state.rules.objects.values().filter(|o| o.zone == zone);
             assert_eq!(count.count(), parse_u32(rhs) as usize, "{raw}");
         }
-        "lib" => {
+        "lib" | "lib_order" => {
+            let libraries = &g.state.rules.libraries;
             let seat = PlayerId(parse_u8(arg));
-            let count = g.state.rules.libraries.get(&seat).map_or(0, Vec::len);
-            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
-        }
-        "lib_order" => {
-            let seat = PlayerId(parse_u8(arg));
-            let got = g
-                .state
-                .rules
-                .libraries
-                .get(&seat)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            let want: Vec<CardId> = parse_u32_list(rhs).into_iter().map(CardId).collect();
-            assert_eq!(got, want.as_slice(), "{raw}");
+            let got = libraries.get(&seat).map(Vec::as_slice).unwrap_or_default();
+            if key == "lib" {
+                assert_eq!(got.len(), parse_u32(rhs) as usize, "{raw}");
+            } else {
+                let want = parse_u32_list(rhs).into_iter().map(CardId);
+                assert!(got.iter().copied().eq(want), "{raw}");
+            }
         }
         "stack" | "triggers" => {
             let rules = &g.state.rules;
@@ -1266,10 +1260,15 @@ fn check_one(g: &Game, raw: &str) {
                 "{raw}"
             );
         }
-        "kw_changes" | "qualities" => {
+        "kw_changes" | "qualities" | "level" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
+            if key == "level" {
+                let expected = (rhs != "-").then(|| parse_u8(rhs));
+                assert_eq!(row.designations.class_level, expected, "{raw}");
+                return;
+            }
             if key == "qualities" {
                 let changes = row.keyword_changes.as_ref();
                 let lost = changes.map_or(&[][..], |c| &c.lost_qualities);

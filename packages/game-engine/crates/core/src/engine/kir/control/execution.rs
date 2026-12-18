@@ -1605,7 +1605,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
-        Node::Do(Verb::DesignateObjects { .. }) => {
+        Node::Do(Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. }) => {
             if let Some((cause, group)) = txn.designation_batch()? {
                 txn.commit_batch(cause, group)?;
             }
