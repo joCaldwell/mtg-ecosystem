@@ -1,4 +1,4 @@
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, RING_BEARER, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -217,6 +217,9 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf)));
     const bearer = onField && bearers.has(id);
     if (bearer) marks.push(RING_BEARER);
+    // Recorded by hand, never enforced (CR 717.2b, 723.3a).
+    if (onField && obj.class_level) marks.push(classLevelMark(obj.class_level));
+    if (onField && obj.prepared) marks.push(PREPARED);
     // Last, so it folds first.
     const tax = obj.role === "commander" ? commanderTaxMark(commanderTax(obj)) : null;
     if (tax) marks.push(tax);
@@ -275,7 +278,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // so no free-text name can collide with another field.
       stackKey: onField && !bearer && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
-          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
       // On the stack it wears its controller's colour; you are seat 0.

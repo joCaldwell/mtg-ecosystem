@@ -42,6 +42,14 @@ export function blockingBadge(names: readonly string[]): PlayBadge {
 /** The permanent's designation, also named in its preview facts. */
 export const RING_BEARER: PlayBadge = { key: 'ring-bearer', short: 'Ring', label: 'Ring-bearer' };
 
+/** CR 723.3a: a permanent with the prepared designation. */
+export const PREPARED: PlayBadge = { key: 'prepared', short: 'Prepared', label: 'Prepared' };
+
+/** CR 717.2b: a Class above level 1 (level 1 is what the card prints). */
+export function classLevelMark(level: number): PlayBadge {
+  return { key: 'class-level', short: `Level ${level}`, label: `Level ${level}` };
+}
+
 /** Times the Ring has tempted a player, even when they have no bearer. */
 export function temptationsBadge(value: PlayAmount, adjustable = false): PlayBadge {
   return { key: 'temptations', short: 'Ring', label: 'Times tempted by the Ring', value, adjustable };

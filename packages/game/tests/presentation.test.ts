@@ -159,11 +159,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   obj.gained_abilities = [{ oracle_id: obj.oracle_id, index: 0 }];
   fd.state.observation.view.objects.push({ ...obj, handle: 'linked', zone: { zone: 'exile' }, exiled_by: obj.handle, face_down: true, gained_abilities: [] });
   obj.keywords = ['haste', 'first strike'];
-  obj.keyword_changes = { gained: ['first strike'], lost: ['flying'] };
-  obj.protection_qualities = [[{ atom: 'type', kind: 'artifact' }]];
+  obj.keyword_changes = { gained: ['first strike'], lost: ['flying'], gained_qualities: [[{ atom: 'type', kind: 'artifact' }]],
+    lost_qualities: [[{ atom: 'subtype', subtype: 'Demon' }], [{ atom: 'subtype', subtype: 'Dragon' }]] };
   const linked = livePlayModel(fd, metadata, route)!, source = findCard(linked), copy = source.face;
   assert.deepEqual(source.facts?.filter(f => /^(Gained|Lost|Keywords now):/.test(f)), ['Gained: First strike, protection from artifacts']);
-  assert.deepEqual(source.marks?.filter(m => m.struck).map(m => m.short), ['Flying']);
+  assert.deepEqual(source.marks?.filter(m => m.struck).map(m => [m.short, m.label]),
+    [['Flying', 'Lost flying'], ['Protection', 'Lost protection from Demons and from Dragons']]);
   delete obj.keyword_changes;
   assert.ok(source.facts?.includes(`Gained an activated ability from ${printed.get(obj.oracle_id)?.name}`));
   assert.ok(source.facts?.includes('Exiled: Face-down card'));
@@ -323,6 +324,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const spModel = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] }, route)!;
   const splitCard = spModel.hand.cards.find(c => c.id === inHand.handle)!;
   assert.deepEqual([splitCard.face.name, splitCard.otherFace?.name], ['Left // Right', 'Right']);
+  // CR 702.102b: a fused split spell on the stack is both halves.
+  const fused = { ...inHand, zone: { zone: 'stack' }, faces: { ...inHand.faces!, active_face: 'fused' } } as typeof inHand;
+  assert.equal(facesOf(fused, printedCards({ ...metadata, cards: [...metadata.cards, halves] }), route).face.name, 'Left // Right');
   // Urza, Prince of Kroog copying a transformed card: named by the face that is up, its added type stated beside art that lacks it.
   Object.assign(inHand, { oracle_id: '', copied_oracle_id: halves.oracle_id, zone: { zone: 'battlefield' }, token: { name: 'Left', keywords: [] }, copy_exceptions: [{ exception: 'subtypes', add: ['Soldier'] }],
     faces: { layout: 'transforming', front_name: 'Left', back_name: 'Right', active_face: 'back' }, characteristics: { kind: 'creature', subtypes: ['Gargoyle', 'Soldier'], power: '1', toughness: '1' } });
