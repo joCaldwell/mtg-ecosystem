@@ -229,6 +229,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             txn.payment_decision(
                 entry.controller,
                 txn.mana_due(entry, cast)?,
+                Some(txn.announcement_life_cost(entry)?),
                 None,
                 matches!(txn.state.rules.frame, Frame::Mana { .. }),
                 txn.announced_mana_use(entry)?,

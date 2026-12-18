@@ -447,6 +447,7 @@ impl Game {
                     cost,
                     pool,
                     step: PayStep::Spend { .. },
+                    ..
                 },
             ..
         }) = self.advance(Budget::unlimited())

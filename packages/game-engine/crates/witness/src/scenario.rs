@@ -32,7 +32,7 @@
 //!   `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
 //!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
-//!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
+//!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `choosing V=C,M,N[,k|s][,2y,3n]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
 use mtg_contracts::{
@@ -1414,7 +1414,8 @@ fn check_one(g: &Game, raw: &str) {
                 "Attackers" => matches!(d.reason, Reason::Attackers),
                 "Blockers" => matches!(d.reason, Reason::Blockers),
                 "Targets" => matches!(d.reason, Reason::Targets { .. }),
-                "Pay" => matches!(d.shape, Shape::Pay { .. }),
+                "Pay" => matches!(&d.shape, Shape::Pay { life, .. }
+                    if arg.is_empty() || *life == (arg != "-").then(|| Quantity::from(parse_i64(arg)))),
                 "AdditionalCosts" => matches!(d.reason, Reason::AdditionalCosts),
                 "Modes" | "ChooseModes" => matches!(d.reason, Reason::ChooseModes),
                 "OptionalEffect" => matches!(d.reason, Reason::OptionalEffect),
@@ -1429,18 +1430,15 @@ fn check_one(g: &Game, raw: &str) {
                 "OrderTriggers" => matches!(d.reason, Reason::OrderTriggers),
                 "OrderCosts" => matches!(d.reason, Reason::OrderCosts),
                 "Discard" => matches!(d.reason, Reason::Discard),
-                "LibraryPartitionBottom" => matches!(
-                    d.reason,
-                    Reason::LibraryPartition {
-                        destination: mtg_contracts::kir::LibraryPartitionDestination::Bottom
-                    }
-                ),
-                "LibraryPartitionGraveyard" => matches!(
-                    d.reason,
-                    Reason::LibraryPartition {
-                        destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard
-                    }
-                ),
+                "LibraryPartitionBottom" | "LibraryPartitionGraveyard" => {
+                    use mtg_contracts::kir::LibraryPartitionDestination as D;
+                    let want = if kind == "LibraryPartitionBottom" {
+                        D::Bottom
+                    } else {
+                        D::Graveyard
+                    };
+                    matches!(d.reason, Reason::LibraryPartition { destination } if destination == want)
+                }
                 "OrderLibraryTop" => matches!(d.reason, Reason::OrderLibraryTop),
                 "OrderLibraryBottom" => matches!(d.reason, Reason::OrderLibraryBottom),
                 "ManaColor" => matches!(&d.reason, Reason::ManaColor { amount, .. }

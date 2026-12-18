@@ -192,6 +192,7 @@ fn resolution_payment_request(
             payment.payer,
             payment.cost.clone(),
             None,
+            None,
             payment.stage == ResolutionPaymentStage::Mana,
             resolution_use(txn, payment)?,
         ),

@@ -83,6 +83,7 @@ pub fn staged_payment(
         step: PayStep::Produce {
             sources, tapped, ..
         },
+        ..
     } = &decision.shape
     else {
         return None;

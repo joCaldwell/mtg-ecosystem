@@ -167,6 +167,7 @@ impl Shape {
             step: PayStep::Produce {
                 tap_payers, tapped, ..
             },
+            ..
         } = self
         else {
             return None;
@@ -193,6 +194,7 @@ impl Shape {
             step: PayStep::Produce {
                 tap_payers, tapped, ..
             },
+            ..
         } = self
         else {
             return Err("tap payment not offered".into());

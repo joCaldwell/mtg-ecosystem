@@ -92,7 +92,10 @@ fn current_quote<'a>(
         return None;
     }
     let d = view.decision.as_ref()?;
-    let Shape::Pay { cost, pool, step } = &d.shape else {
+    let Shape::Pay {
+        cost, pool, step, ..
+    } = &d.shape
+    else {
         return None;
     };
     matches!(

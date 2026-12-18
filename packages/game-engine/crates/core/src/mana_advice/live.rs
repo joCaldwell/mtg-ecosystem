@@ -65,7 +65,10 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
     };
     let view = &observation.view;
     let decision = observation.decision.as_ref()?;
-    let Shape::Pay { cost, pool, step } = &decision.shape else {
+    let Shape::Pay {
+        cost, pool, step, ..
+    } = &decision.shape
+    else {
         return None;
     };
     if decision.player != view.viewer

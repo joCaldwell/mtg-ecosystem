@@ -246,6 +246,7 @@ impl Composer {
                 step: PayStep::Spend { .. },
                 cost,
                 pool,
+                ..
             } => Answer::Pay {
                 pay: pool.spend(cost).ok_or("insufficient mana")?,
             },
