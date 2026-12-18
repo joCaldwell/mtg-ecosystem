@@ -990,7 +990,7 @@ function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string,
   lines.at = undefined;
 }
 
-/** Life, counters, the monarch, shuffles and leaving the game, by player. */
+/** Life, counters, the monarch, the city's blessing, shuffles and leaving the game, by player. */
 function players(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
   shuffles(lines, before, view, events);
   for (const player of view.players) {
@@ -1020,6 +1020,8 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
     }
     lines.at = undefined;
     if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
+    // Core sends no event for it; a player keeps it for the rest of the game (CR 702.131a-b).
+    if (player.citys_blessing && !prior.citys_blessing) lines.add(id, ["Got the city's blessing"]);
     const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
     const removed = gone?.kind === 'player_left' && gone.permanents ? ` · ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
     lines.at = left < 0 ? undefined : left;

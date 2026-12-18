@@ -560,6 +560,9 @@ test('a player leaving reads after the life it cost, with the permanents removed
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'life_changed', player: 1, previous: '3', current: '-2' },
     { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Left the game · 2 permanents removed']);
 });
+test('the monarch and the city\'s blessing read once gained', () => {
+  assert.deepEqual(lines(read(view(), view({ players: [seat(0, { monarch: true, citys_blessing: true }), seat(1)] }))), ['You: Became the monarch', "You: Got the city's blessing"]);
+});
 
 test('rounds keep counting passes around the table after the first player leaves', () => {
   const players = (left: boolean) => [seat(0, left ? { status: 'left' } : {}), seat(1), seat(2)];
