@@ -64,7 +64,8 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
 }) {
   const total = BigInt(shape.cost.generic);
   const choices = spell?.hybrid_colors ?? [];
-  const life = choices.filter(c => c === 'pay_two_life').length * 2;
+  // The life this payment will still take, as core counts it (CR 119.4).
+  const life = shape.life && shape.life !== '0' ? shape.life : null;
   const hasChosenCosts = !!spell?.selected_additional_costs?.length;
   const symbols = printed?.match(/[^{}]+(?=})/g) ?? (base ? [
     ...Array.from({ length: base.mana_cost_x ?? 0 }, () => 'X'),
@@ -89,7 +90,7 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
     {full.colored.map(({ color, at }, i) => <PlayCostPip key={i} symbol={color}
       fill={at === null || committed?.colored[at] ? [{ color, percent: 100 }] : []}
       dotted={at !== null && !committed?.colored[at] && !!projected?.colored[at]} />)}
-    {life > 0 && <span>+{life} life</span>}
+    {life && <span className={styles.life}>· {life} life</span>}
     {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic - baseTaps, committed, projected, full.generic - baseTaps)}</>}
   </span>;
 }

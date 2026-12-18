@@ -5,7 +5,7 @@ import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
 import { bindingKey, completeDecision, draftValue, setDraftValue, xCost, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
-import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, optionCostText, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costText, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type PayShape, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, pausedLabel, putRule, sameKey, stepName, toggleStop, yieldLabel, type AbilityMute, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { muteItems } from './ability-mutes.ts';
@@ -664,10 +664,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const nameOf = (id: string) => cardAt(id)?.face.name ?? 'source';
   const available = useMemo(() => new Map(sources?.map(s => [s.handle, productions(s, nameOf(s.handle))] as const)), [sources]);
   const offeredAs = (steps: readonly PlannedMana[]) => steps.flatMap(step => available.get(step.source)?.filter(p =>
-    p.plan.option === step.option && (p.plan.output ?? null) === (step.output ?? null)) ?? []);
+    p.plan.option === step.option && (p.plan.output ?? null) === (step.output ?? null))
+    .map(p => step.hybrid?.length ? { ...p, plan: { ...p.plan, hybrid: step.hybrid } } : p) ?? []);
   // Null means the untouched, dotted suggestion. The first manual pick
   // replaces it. Even an empty edit inhibits automatic payment.
-  const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null; from?: string } | null>(null);
+  // `half`: the production chosen on the card whose hybrid halves the player picks next.
+  const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null; from?: string; half?: Production } | null>(null);
   // Lands staged by hand stay staged across a tap reservation's new decision,
   // less any source the reservation took.
   const carryKey = payStack && produce ? `taps:${payStack}:${payResolving}` : null;
@@ -774,6 +776,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   });
   // Without a stack entry the server accepts one activation per decision.
   const commit = (p: Production) => stage(payStack && pilot ? [...manual, p] : [p]);
+  // CR 107.4e: a production stages once each hybrid symbol has its half;
+  // until then the card asks for the next one.
+  const commitHalves = (p: Production) => {
+    const next = announce(p);
+    if (next.ask) setEdit((e) => ({ key: identity, picks: e?.key === identity ? e.picks : null, chooser: p.plan.source, half: next.p }));
+    else commit(next.p);
+  };
   // A click commits core's one output for the source, staging on the staged
   // plan; until that answer arrives the click waits, at most one at a time.
   const [clicked, setClicked] = useState<{ key: string; id: string } | null>(null);
@@ -781,7 +790,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const release = (id: string) => {
     setClicked(null);
     const best = answered ? offeredAs(staging!.recommended.filter(r => r.source === id))[0] : undefined;
-    if (best) commit(best);
+    if (best) commitHalves(best);
     else openChooser(id);
   };
   useEffect(() => {
@@ -809,14 +818,21 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Cost orders name cards, too long for the bar: they open on their source, or stay in the bar when it is not on the battlefield.
   const orderSource = pick?.single && reason?.reason === 'order_costs' && !browse ? explanation?.source?.object : null;
   const orderAt = orderSource && view.objects.some((o) => o.handle === orderSource && o.zone.zone === 'battlefield') ? orderSource : null;
-  if (chooser && shape) {
+  const halfAsk = chooser && edited?.half ? announce(edited.half) : null;
+  if (chooser && shape && halfAsk?.ask) {
+    // The chosen output's next hybrid symbol: one row per colour half.
+    const { p, ask } = halfAsk, symbol = `{${hybridToken(ask.symbol)}}`;
+    for (const color of ask.colors) choices.push({ mana: [color], label: `pays ${symbol}`,
+      choose: () => commitHalves({ ...p, plan: { ...p.plan, hybrid: [...p.plan.hybrid ?? [], color] } }) });
+  } else if (chooser && shape) {
     // Core's recommended output first; restricted mana says whether this cost may spend it.
-    const best = offeredAs(staging?.recommended.filter(r => r.source === chooser) ?? [])[0];
+    // A hybrid cost's halves are the player's here, asked after the output.
+    const best = available.get(chooser)?.find(o => staging?.recommended.some(r => r.source === chooser && r.option === o.plan.option && (r.output ?? null) === (o.plan.output ?? null)));
     const options = available.get(chooser) ?? [];
     for (const p of best ? [best, ...options.filter(o => o !== best)] : options) choices.push({ mana: p.mana,
       label: [optionCostText(p.ability), p.effect, p.ability.restricted && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
         !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
-      choose: () => commit(p) });
+      choose: () => commitHalves(p) });
   } else if ((follow || orderAt) && pick && asked && !edited) {
     // Bundles already show every symbol in the output.
     if (reason?.reason === 'mana_color' && pick.options.every(o => o.color)) manaAmount = reason.amount ?? undefined;
@@ -826,10 +842,20 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       choices.push({ mana, label: mana.length ? '' : o.label, choose: () => take([o]) });
     }
   }
-  const activate = (first: PlannedMana) => {
+  // An activation's hybrid halves: core asks them as a pick after the
+  // activation, answered here from the player's halves, never asked again.
+  const announced = useRef<{ from: string; halves: NonNullable<PlannedMana['hybrid']> } | null>(null);
+  const activate = ({ hybrid, ...first }: PlannedMana) => {
     const source = sources?.find(s => s.handle === first.source);
-    if (source) respond({ answer: 'pay', pay: { step: 'activate', ...first, source: source.index } });
+    if (source && respond({ answer: 'pay', pay: { step: 'activate', ...first, source: source.index } }))
+      announced.current = hybrid?.length ? { from: requestKey, halves: hybrid } : null;
   };
+  const halvesPick = current && asked && announced.current && announced.current.from !== requestKey ? hybridPick(asked, announced.current.halves) : null;
+  useEffect(() => {
+    if (!announced.current || announced.current.from === requestKey || !current) return;
+    announced.current = null;
+    if (halvesPick) respond(halvesPick);
+  });
   const pay = () => {
     if (!ready || !asked) return;
     if (pilot && payStack) {
@@ -1220,6 +1246,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         primary: moves ? moves[0]!.id : 'done', options: [view],
         commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
+    if (halvesPick) return { ...words, options: [], commits: [], busy: true };
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
     if (pick && openingAction) return openingActionRow(pick);
@@ -1460,7 +1487,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       ];
       return { ...words, options: [], commits, busy: !ready, primary: 'activate',
         ...(!production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
-        name: staged?.effect || words.name, about: payLine(shape.cost, shape.pool),
+        name: staged?.effect || words.name, about: payLine(shape),
         content: <PaymentCost shape={shape} paid={paid} committed={committed} projected={projected} /> };
     }
     // Core's Spend answer when the pool allows exactly one (CR 601.2h).
@@ -1468,7 +1495,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const commits: RowAction[] = only?.step === 'spend'
       ? [{ id: 'spend', label: explanation.submit!, onSelect: () => respond({ answer: 'pay', pay: only }) }]
       : pilot ? [{ id: 'pay', label: 'Auto-pay', disabled: !advised, onSelect: () => { if (advised) runPlan(advised, false); } }] : [];
-    return { ...words, about: payLine(shape.cost, shape.pool), alert: attention, options: [], commits,
+    return { ...words, about: payLine(shape), alert: attention, options: [], commits,
       primary: commits[0]?.id ?? null, busy: !ready, ...(only ? {} : spendForm(commits)) };
   }
   /** Spending from the pool by hand: a stepper per colour, then Spend. */
@@ -1500,8 +1527,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return { ...words, progress: stepProgress(asked, explanation.progress, form.progress), content: form.options, trayed: form.trayed, options: [], commits,
       primary: commits.at(-1)?.id ?? null, busy: !current };
   }
-  function payLine(cost: Payment['cost'], pool: Parameters<typeof poolText>[0]): string {
-    return `${costText(cost)}; pool ${poolText(pool)}`;
+  function payLine({ cost, life, pool }: PayShape): string {
+    return `${costText(cost)}${life && life !== '0' ? ` · ${life} life` : ''}; pool ${poolText(pool)}`;
   }
   /** The viewer's pool as the view states it. */
   function viewPool(): Parameters<typeof poolText>[0] {
