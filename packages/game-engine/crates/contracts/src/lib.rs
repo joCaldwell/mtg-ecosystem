@@ -340,6 +340,11 @@ impl Characteristics {
         self.kind == kind || self.additional_types.contains(&kind)
     }
 
+    /// CR 715.1a: a Saga can have other types and subtypes, including creature types.
+    pub fn is_saga(&self) -> bool {
+        self.has_type(CardKind::Enchantment) && self.has_subtype("Saga")
+    }
+
     /// CR 205.3d,m, 308.2: creatures and kindreds share creature types.
     pub fn can_have_creature_types(&self) -> bool {
         self.has_type(CardKind::Creature) || self.has_type(CardKind::Kindred)

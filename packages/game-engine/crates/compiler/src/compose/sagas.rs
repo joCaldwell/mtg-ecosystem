@@ -10,7 +10,7 @@ pub(super) fn chapters(
     text: &str,
     site: &control::Site<'_>,
 ) -> Result<Vec<TriggeredAbility>, Failure> {
-    if card.kind != CardKind::Enchantment || card.subtypes != ["Saga"] {
+    if !card.has_type(CardKind::Enchantment) || !card.subtypes.iter().any(|s| s == "Saga") {
         return Err(unsupported("compose.block", "chapter:source"));
     }
     const ROMAN: [&str; 10] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
@@ -43,7 +43,11 @@ pub(super) fn chapters(
             site.index,
             &mut BTreeMap::new(),
             Context::Triggered,
-            Scope::default(),
+            Scope {
+                // CR 715.2b: the object crossing the threshold is the source.
+                event_is_source: true,
+                ..Scope::default()
+            },
             site.vars,
         )?;
         Ok::<_, Failure>(program)

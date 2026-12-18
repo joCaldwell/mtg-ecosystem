@@ -160,3 +160,29 @@ fn saga_multi_chapter_crossing_and_source_lki() {
     exec(&mut g, "settle");
     check(&g, "tok 0=1");
 }
+
+/// CR 715.1a–4. Only the creature has lifelink from True Conviction (CR 120.3f).
+#[test]
+fn saga_creatures() {
+    mtg_witness::run_cases(&[
+        (
+            "Ixion returns the exiled creature on sacrifice after III",
+            &[record!(witness_only "1ccb8122-9135-4b8d-b1d1-18997fd7e9d2")],
+            "any; 0H Summon: Ixion; 0B Plains*3; 1B Grizzly Bears",
+            "play 0 pay=1..=3 prio; to_choice; recover; chk has_type 0=Creature; chk pt 0=3/3; \
+             chk ctr 0:lore=1; chk kw 0=first strike; t 4; settle; chk zone 4=E; \
+             to_choice; t 0; settle; chk pt 0=4/4; to_choice; chk ctr 0:lore=3; chk zone 4=E; t 0; settle",
+            "life 0=44; zone 0=G0; zone 4=B",
+        ),
+        (
+            "Ramuh deals chapter I damage as the creature",
+            &[
+                record!(witness_only "0d054301-8465-4a4c-91e7-9a28dda92e57"),
+                record!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7"),
+            ],
+            "any; 0H Summon: Esper Ramuh; 0B Mountain*4; 1B Grizzly Bears; 0B True Conviction; 0G Lightning Bolt",
+            "play 0 pay=1..=4 prio; to_choice; recover; t 5; settle",
+            "dmg 5=1; life 0=41",
+        ),
+    ]);
+}
