@@ -326,7 +326,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual([splitCard.face.name, splitCard.otherFace?.name], ['Left // Right', 'Right']);
   // CR 702.102b: a fused split spell on the stack is both halves.
   const fused = { ...inHand, zone: { zone: 'stack' }, faces: { ...inHand.faces!, active_face: 'fused' } } as typeof inHand;
-  const worded: typeof halves = { ...halves, faces: halves.faces.map((f) => ({ ...f, oracle_text: `${f.name} text.\nFuse` })) };
+  const worded: typeof halves = { ...halves, faces: [{ ...halves.faces[0]!, oracle_text: 'Left text.\nFuse' }, { ...halves.faces[1]!, oracle_text: 'Right text.\nFuse' }] };
   const fusedFace = facesOf(fused, printedCards({ ...metadata, cards: [...metadata.cards, worded] }), route).face;
   assert.deepEqual([fusedFace.name, fusedFace.text], ['Left // Right', 'Left text.\nRight text.\nFuse']);
   // Urza, Prince of Kroog copying a transformed card: named by the face that is up, its added type stated beside art that lacks it.
