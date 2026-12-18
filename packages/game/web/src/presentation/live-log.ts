@@ -302,7 +302,7 @@ function revealed(lines: Lines, before: View | null, view: View, events: readonl
   for (const [k, { player, looked, from, cards, source }] of revealsIn(events, view, before).entries()) {
     lines.at = at[k];
     const what = looked ? `Looked at ${seatOwns(view, player)} ${from}: ` : `Revealed from ${ZONE_WORDS[from]}: `;
-    lines.add(looked ? view.viewer : player, [what, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(source ? [' · ', { object: source }] : [])], { did: { what: 'revealed',
+    lines.add(looked ? view.viewer : player, [what, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(source ? ['\u00a0· ', { object: source }] : [])], { did: { what: 'revealed',
       phrase: looked ? [`looked at ${seatOwns(view, player)} ${from}`] : ['revealed ', cards.length === 1 ? { oracle_id: cards[0]! } : plural(cards.length, 'card')] } });
   }
 }
@@ -752,7 +752,7 @@ function cast(lines: Lines, entry: StackIdentity, object: VisibleObject, source:
   lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.now).pushes = entry.handle ?? undefined;
 }
 /** CR 107.3a: the X a spell or ability was put on the stack with, as its stack row shows it; only on the Cast or Activated line. */
-const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != null ? [` · X = ${entry.x}`] : []);
+const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != null ? [`\u00a0· X = ${entry.x}`] : []);
 
 /** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */
 function abilities(lines: Lines, prior: PreviousStack, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
@@ -1023,7 +1023,7 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
     // Core sends no event for it; a player keeps it for the rest of the game (CR 702.131a-b).
     if (player.citys_blessing && !prior.citys_blessing) lines.add(id, ["Got the city's blessing"]);
     const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
-    const removed = gone?.kind === 'player_left' && gone.permanents ? ` · ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
+    const removed = gone?.kind === 'player_left' && gone.permanents ? `\u00a0· ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
     lines.at = left < 0 ? undefined : left;
     if (player.status === 'left' && prior.status !== 'left') lines.add(id, [`Left the game${removed}`]);
   }
