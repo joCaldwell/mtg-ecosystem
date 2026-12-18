@@ -535,6 +535,9 @@ pub(crate) fn counter_capabilities(counter: &CounterKind, out: &mut BTreeSet<Cap
         CounterKind::Lore => {
             out.insert(Capability::SagaV1);
         }
+        CounterKind::Level => {
+            out.insert(Capability::LevelCountersV1);
+        }
         CounterKind::Time => {
             out.insert(Capability::TimeCountersV1);
         }
