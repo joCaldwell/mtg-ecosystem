@@ -568,7 +568,7 @@ fn beginning_candidates(
         // CR 712.8b-c, 712.9: evaluate each candidate using its chosen
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-        let exile = obj.zone == Zone::Exile && txn.card_owner(id.card) == Some(player);
+        let exile = obj.zone == Zone::Exile;
         let library_top = obj.zone == (Zone::Library { owner: player })
             && txn.top_library_card(player) == Some(id.card);
         if priority && (hand || command || graveyard || exile || library_top) {

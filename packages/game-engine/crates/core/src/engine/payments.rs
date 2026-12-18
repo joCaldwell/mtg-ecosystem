@@ -905,6 +905,15 @@ fn finish_paid_cast(
     let entry = txn.rules_mut().stack.last_mut().ok_or("missing stack")?;
     entry.mana_uncounterable = riders.uncounterable;
     entry.mana_entry_counters = riders.entry_counters;
+    // CR 723.3c, 601.2i: an abandoned proposal never reaches this point.
+    if stack.play_permission == Some(casting::PlayPermissionId::Prepare) {
+        let source = txn.state.rules.tokens[&stack.source_id()?.card].source;
+        if let Some(permanent) = txn.rules_mut().objects.get_mut(&source.card)
+            && permanent.id == source
+        {
+            permanent.designations.prepared = false;
+        }
+    }
     txn.record_event(Event::SpellCast { stack_id: stack.id })?;
     txn.finish_target_triggers(stack.id)?;
     txn.record_cast_history(

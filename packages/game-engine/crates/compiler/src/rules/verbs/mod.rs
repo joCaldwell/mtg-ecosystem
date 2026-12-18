@@ -1978,6 +1978,20 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
             reads_only(s, &["each", "effects", "processing"])?;
             for_each::lower(cx, &e.each, &e.effects)
         }
+        E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
+            reads_only(s, &["what"])?;
+            let on = if is_set(&e.what) {
+                pilot_board_set(cx, &e.what, None)?
+            } else {
+                SetExpr::One {
+                    object: pilot_object(cx, &e.what)?,
+                }
+            };
+            Ok(cx.act(Verb::DesignateObjects {
+                on,
+                designation: kir::ObjectDesignation::Prepared,
+            }))
+        }
         E::Goad(e) => {
             reads_only(s, &["what"])?;
             let on = if is_set(&e.what) {

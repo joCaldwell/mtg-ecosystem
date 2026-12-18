@@ -523,7 +523,7 @@ fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<bool, Strin
             .rules
             .tokens
             .get(&cast.spell.object.card)
-            .is_none_or(|t| t.form() == tokens::IdentityForm::CardCopy)
+            .is_none_or(|t| matches!(t.form(), tokens::IdentityForm::CardCopy | tokens::IdentityForm::PrepareCopy))
         && !cast.spell.characteristics.has_type(CardKind::Land)
         && txn
             .state

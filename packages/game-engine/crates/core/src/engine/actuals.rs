@@ -1870,22 +1870,27 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
             };
             // A generated definition's Oracle ID embeds an engine ID. Its
             // visible template has a name and public printed characteristics.
-            let token = txn.state.rules.tokens.get(&id.card).map(|token| {
-                let definition = &token.definition;
-                let chars = &definition.characteristics;
-                (
-                    definition.name.as_str(),
-                    chars.kind,
-                    &chars.additional_types,
-                    &chars.subtypes,
-                    &chars.colors,
-                    chars.all_creature_types,
-                    &chars.power,
-                    &chars.toughness,
-                    &definition.keywords,
-                    &definition.protection_qualities,
-                )
-            });
+            let token = txn
+                .state
+                .rules
+                .tokens
+                .get(&id.card)
+                .and_then(|token| token.definition.as_ref())
+                .map(|definition| {
+                    let chars = &definition.characteristics;
+                    (
+                        definition.name.as_str(),
+                        chars.kind,
+                        &chars.additional_types,
+                        &chars.subtypes,
+                        &chars.colors,
+                        chars.all_creature_types,
+                        &chars.power,
+                        &chars.toughness,
+                        &definition.keywords,
+                        &definition.protection_qualities,
+                    )
+                });
             let key = (
                 card.owner,
                 zone,

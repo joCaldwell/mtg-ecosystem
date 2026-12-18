@@ -414,6 +414,8 @@ pub enum CounterSelection {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ObjectDesignation {
+    /// CR 723.3a: a marker on a permanent with a prepare spell.
+    Prepared,
     Monstrous,
     Goaded,
     /// CR 701.54a: held only while control lasts.

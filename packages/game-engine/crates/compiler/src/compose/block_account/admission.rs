@@ -168,6 +168,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
             status.effect,
             ast::EffectVariant53Effect::BecomeMonarch | ast::EffectVariant53Effect::RingTempts
         ),
+        E::Variant32(e) => e.effect == ast::EffectVariant32Effect::Prepare,
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
         // CR 701.40a: manifest, never cloak.
         E::Variant27(manifest) => manifest.effect == ast::EffectVariant27Effect::Manifest,

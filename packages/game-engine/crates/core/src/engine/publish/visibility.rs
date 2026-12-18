@@ -2403,8 +2403,8 @@ fn object_core(
             _ => None,
         };
         Some(VisibleToken {
-            name: token.definition.name.clone(),
-            keywords: token.definition.keywords.clone(),
+            name: token.generated_definition()?.name.clone(),
+            keywords: token.generated_definition()?.keywords.clone(),
             quiet: printed_recipe.is_some_and(|recipe| {
                 recipe.abilities.static_abilities.is_empty()
                     && recipe.abilities.triggered.is_empty()

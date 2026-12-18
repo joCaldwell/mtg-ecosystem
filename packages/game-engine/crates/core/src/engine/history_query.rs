@@ -270,7 +270,7 @@ pub(super) fn completion_owner(
             return Err("completing spell has unordered copy provenance".into());
         }
         source = ObjectId {
-            face: if token.definition.back_face.is_some() {
+            face: if token.generated_definition()?.back_face.is_some() {
                 source.face
             } else {
                 original.face

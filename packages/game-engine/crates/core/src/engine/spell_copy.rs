@@ -1304,7 +1304,7 @@ fn place_spell_copies(
                             original_face_down: *original_face_down,
                             copied_oracle_id: copied_oracle_id.clone(),
                         },
-                        definition: tokens::token_copy_definition(definition, card),
+                        definition: Some(tokens::token_copy_definition(definition, card)),
                     },
                 );
                 let object = txn.new_zone_object(

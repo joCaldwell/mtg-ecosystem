@@ -1315,12 +1315,12 @@ fn compose_card(
                     Some(front.characteristics.printed_mana_value());
             }
             // CR 202.2: the card's printed colors are its normal part's.
-            FaceLayout::Adventurer => {
+            FaceLayout::Adventurer | FaceLayout::Preparation => {
                 let printed: BTreeSet<_> = card.printed_colors().into_iter().flatten().collect();
                 if front.characteristics.colors.iter().collect::<BTreeSet<_>>() != printed {
                     return Err(invalid(
                         "source.colors",
-                        "adventurer colors disagree with its mana cost",
+                        "normal part colors disagree with its mana cost",
                     ));
                 }
             }
