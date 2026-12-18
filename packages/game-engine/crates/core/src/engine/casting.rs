@@ -1255,7 +1255,7 @@ fn resolution_spell_announcement(
     // CR 709.3, 712.8b, 716.3: the caster chooses a split half, a modal
     // face or the Adventure. A transforming card is cast front face up
     // unless a rule casts it transformed (CR 712.8, 712.8a).
-    // CR 702.102a: a fused split card too, from its owner's hand.
+    // CR 702.102a: a fused split card too, only from the caster's hand.
     let castable = match face {
         CardFace::Front => true,
         CardFace::Back => {
@@ -1264,7 +1264,7 @@ fn resolution_spell_announcement(
                 FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
             ) && root.back_face.is_some()
         }
-        CardFace::Fused => root.fused.is_some(),
+        CardFace::Fused => root.fused.is_some() && current.zone == (Zone::Hand { owner: player }),
     };
     if !castable
         || txn.validate_cast_permission(player).is_err()
