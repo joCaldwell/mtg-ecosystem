@@ -40,7 +40,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn mana_ability_at(
+    pub(in crate::engine) fn mana_ability_at(
         &self,
         source: ObjectId,
         slot: ManaSlot,
@@ -80,7 +80,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn mana_ability_index_used(&self, source: ObjectId, index: u32) -> bool {
+    pub(in crate::engine) fn mana_ability_index_used(&self, source: ObjectId, index: u32) -> bool {
         mana_ability_index_used(self, source, index)
     }
 

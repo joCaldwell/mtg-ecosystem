@@ -3,17 +3,32 @@
 use crate::engine::*;
 use VisibleTableEvent as Event;
 
+mod facts;
+mod library;
+
 #[derive(Default)]
 pub struct TableEvents {
     pub(in crate::engine) pending: Vec<Queued>,
     pub(in crate::engine) published: [Vec<Event>; 4],
+    /// CR 110.2: control changes core made since the last settled batch:
+    /// object, previous and new controller. Never saved.
+    pub(in crate::engine) controls: Vec<(ObjectId, PlayerId, PlayerId)>,
+    /// Batches being applied; never saved.
+    open: u32,
 }
 
 /// A beat with the cause of the batch it settled in. A beat pushed outside
 /// [`TableEvents::settled`] has none: its event stands on its own.
 pub(in crate::engine) struct Queued {
-    cause: Option<Arc<BatchCause>>,
+    cause: Option<Arc<Settled>>,
     beat: Beat,
+}
+
+/// A batch's cause and, for mana made while a resolving object asks for a
+/// payment, that object (CR 605.3a, 608.2g). Never saved.
+struct Settled {
+    cause: BatchCause,
+    paid_for: Option<StackId>,
 }
 
 pub(in crate::engine) enum Exit {
@@ -29,9 +44,10 @@ pub(in crate::engine) enum Beat {
     EffectStarted,
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
-    OptionalAnswered(PlayerId, bool, StackId, Option<String>),
+    OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
-    /// The last field holds the seats shown the card as it moved.
+    /// The seats shown the card as it moved, whether it was sacrificed,
+    /// and the library end it went to when proven.
     Move(
         Zone,
         Zone,
@@ -39,10 +55,23 @@ pub(in crate::engine) enum Beat {
         ObjectId,
         Option<ZoneRedirect>,
         [bool; 4],
+        bool,
+        Option<LibraryEnd>,
     ),
+    /// CR 401.4: owner, end, count and each seat's already shown names.
+    Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>),
+    Shuffled(PlayerId),
+    /// CR 701.26: one occurrence's permanents and their new status.
+    Tap(Vec<ObjectId>, bool),
     Token(PlayerId, ObjectId),
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
+    /// CR 615.1a: one hit's summed prevented amount, to that recipient.
+    Prevented(Box<ActualDamage>, DamageKind),
+    /// CR 701.8, 614.8: a permanent kept from destruction, and what kept it.
+    Kept(ObjectId, Undestroyed),
+    /// CR 110.2: object, previous and new controller.
+    Control(ObjectId, PlayerId, PlayerId),
     Phased(Vec<ObjectId>, bool),
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
     BecameCopy(ObjectId, CopiedValues),
@@ -146,7 +175,23 @@ impl TableEvents {
         occurrences: &[OccurrenceResult],
         actuals: &[Vec<Actual>],
     ) {
-        let batch = Arc::new(cause.clone());
+        // CR 605.3a, 608.2g: mana made for a resolving object's payment,
+        // read from the payment its mana ability resumes.
+        let paid_for = matches!(
+            cause,
+            BatchCause::ManaActivation { .. } | BatchCause::TriggeredMana { .. }
+        )
+        .then(|| {
+            frame::retained_effect_frame(&before.state.rules.frames, &before.state.rules.frame)
+        })
+        .and_then(|frame| match frame {
+            Frame::ResolutionPayment { frame, .. } => Some(frame.stack_id),
+            _ => None,
+        });
+        let batch = Arc::new(Settled {
+            cause: cause.clone(),
+            paid_for,
+        });
         let mut push = |beat| {
             let cause = Some(Arc::clone(&batch));
             self.pending.push(Queued { cause, beat });
@@ -168,6 +213,7 @@ impl TableEvents {
                     movement.map(|m| m.destination),
                     movement.map(|m| m.successor),
                 ));
+                self.settle_batch_controls(&batch, cause);
                 return;
             }
         }
@@ -242,6 +288,13 @@ impl TableEvents {
                     push(Beat::EffectStarted);
                 }
             }
+            for beat in facts::beats(facts)
+                .into_iter()
+                .chain(library::beats(before, cause, facts, occurrence))
+                .chain(facts::scry(facts))
+            {
+                push(beat);
+            }
             // CR 120.4b-c: damage is dealt before it is processed into its
             // results (counters, life loss, lifelink) in the same occurrence.
             for actual in occurrence {
@@ -258,6 +311,11 @@ impl TableEvents {
                     push(Beat::Draw(*player));
                     continue;
                 }
+                // CR 701.21a: the sacrifice and its move share one member.
+                let sacrificed = matches!(
+                    actual.facet(FacetKind::ZoneAction),
+                    Some(Facet::ZoneAction(ZoneAction::Sacrifice { .. }))
+                );
                 for facet in &actual.facets {
                     let beat = match facet {
                         Facet::LeftGame {
@@ -305,6 +363,8 @@ impl TableEvents {
                                 m.successor,
                                 m.redirect.clone(),
                                 shown(m),
+                                sacrificed,
+                                library::position(&facts.proposed, m),
                             )
                         }
                         Facet::Created { creator, .. } => {
@@ -368,6 +428,7 @@ impl TableEvents {
                 }
             }
         }
+        self.settle_batch_controls(&batch, cause);
     }
 
     // CR 401.4, 402.3. A random bottom order is an ordered batch with one
@@ -383,6 +444,7 @@ impl TableEvents {
                 EventGroup::Simultaneous { .. } => true,
             }
         }
+        library::unproven_after_shuffle(&mut self.pending[start..]);
         let private = |queued: &Queued| match &queued.beat {
             Beat::Move(_, Zone::Library { .. }, ..) => true,
             Beat::Move(Zone::Hand { .. } | Zone::Library { .. }, ..)
@@ -396,6 +458,7 @@ impl TableEvents {
     }
 
     pub(in crate::engine) fn project(&mut self, before: &RulesTxn, after: &RulesTxn) {
+        self.settle_controls();
         let mut marked = [const { None }; 4];
         for queued in self.pending.drain(..) {
             for (seat, (events, marked)) in self.published.iter_mut().zip(&mut marked).enumerate() {
@@ -418,8 +481,11 @@ impl TableEvents {
                         }) => after.object_handle_id(viewer, *id).ok(),
                         _ => None,
                     });
-                    // CR 701.17a: keyword actions go last, after every move. The sort is stable.
-                    rows.sort_by_key(|row| matches!(row.beat, Beat::KeywordAction(..)));
+                    // CR 701.17a, 701.24a: keyword actions and shuffles go last,
+                    // after every move. The sort is stable.
+                    rows.sort_by_key(|row| {
+                        matches!(row.beat, Beat::KeywordAction(..) | Beat::Shuffled(_))
+                    });
                     for row in rows {
                         row.publish(before, after, viewer, events, marked);
                     }
@@ -443,8 +509,8 @@ impl Queued {
         events: &mut Vec<Event>,
         marked: &mut Option<VisibleBatchCause>,
     ) {
-        let project = |cause: &BatchCause| {
-            visible_cause(cause, |id| {
+        let project = |settled: &Settled| {
+            visible_cause(&settled.cause, settled.paid_for, |id| {
                 let old = before.stack_handle_for(seat, id);
                 old.or_else(|_| after.stack_handle_for(seat, id)).ok()
             })
@@ -495,10 +561,16 @@ impl Queued {
 /// object; a cause without one is `Other`, never a missing or wrong link.
 fn visible_cause(
     cause: &BatchCause,
+    paid_for: Option<StackId>,
     stack: impl Fn(StackId) -> Option<StackHandle>,
 ) -> VisibleBatchCause {
     use VisibleBatchCause as Cause;
     match *cause {
+        BatchCause::ManaActivation { .. } | BatchCause::TriggeredMana { .. }
+            if let Some(stack_id) = paid_for =>
+        {
+            stack(stack_id).map_or(Cause::Other, |stack| Cause::Resolution { stack })
+        }
         BatchCause::Instruction { stack_id, .. }
         | BatchCause::InstructionDraw { stack_id, .. }
         | BatchCause::SpellCompletion { stack_id, .. } => {
@@ -560,12 +632,17 @@ impl Beat {
                 handle: stack(id)?,
                 passed: passed.clone(),
             },
-            Self::OptionalAnswered(player, accepted, id, ref answer) => Event::OptionalAnswered {
-                answer: answer.clone(),
-                player,
-                accepted,
-                source: stack(id),
-            },
+            Self::OptionalAnswered(player, accepted, id, ref answer, only) => {
+                if only.is_some_and(|viewer| viewer != seat) {
+                    return None;
+                }
+                Event::OptionalAnswered {
+                    answer: answer.clone(),
+                    player,
+                    accepted,
+                    source: stack(id),
+                }
+            }
             Self::Depart(id, ref exit, destination, next) => Event::Departed {
                 handle: stack(id)?,
                 outcome: match exit {
@@ -580,7 +657,7 @@ impl Beat {
                     .filter(|_| !destination.is_some_and(hidden))
                     .and_then(new),
             },
-            Self::Move(from, to, prev, next, ref redirect, shown) => {
+            Self::Move(from, to, prev, next, ref redirect, shown, sacrificed, position) => {
                 let previous = old(prev).filter(|_| !hidden(from));
                 let successor = new(next).filter(|_| !hidden(to));
                 // The card that moved, read where it has left, so a face-down
@@ -599,6 +676,7 @@ impl Beat {
                     previous,
                     successor,
                     oracle_id,
+                    sacrificed,
                     replaced: redirect.as_ref().map(|r| VisibleMoveReplacement {
                         proposed: r.proposed_destination,
                         by: r
@@ -607,6 +685,33 @@ impl Beat {
                             .map(|key| move_reason(before, after, seat, key))
                             .collect(),
                     }),
+                    position,
+                }
+            }
+            Self::Placed(owner, end, count, ref names) => Event::LibraryPlaced {
+                owner,
+                end,
+                count,
+                cards: names[seat.0 as usize].clone(),
+            },
+            Self::Shuffled(player) => Event::Shuffled { player },
+            // CR 400.2: on the battlefield by the handle this seat has now or
+            // had; a face-down one stays unnamed and one without a handle drops.
+            Self::Tap(ref ids, tapped) => {
+                let mut objects: Vec<_> = ids
+                    .iter()
+                    .filter_map(|&id| {
+                        let new = after.object_handle_id(seat, id);
+                        new.or_else(|_| before.object_handle_id(seat, id)).ok()
+                    })
+                    .collect();
+                if objects.is_empty() {
+                    return None;
+                }
+                objects.sort();
+                Event::TapChanged {
+                    objects: objects.into_iter().map(ObjectHandle::from).collect(),
+                    tapped,
                 }
             }
             Self::Token(creator, id) => Event::TokenCreated {
@@ -628,33 +733,35 @@ impl Beat {
             // the handle the seat has now or had before. Its card is read from
             // the state that gave the handle, never for a face-down one (708.2).
             Self::Damage(ref hit, kind) => {
-                let id = hit.source.object;
-                let public = !matches!(hit.source.zone, Zone::Hand { .. } | Zone::Library { .. });
-                let named = public
-                    .then(|| {
-                        new(id)
-                            .map(|h| (h, after))
-                            .or_else(|| old(id).map(|h| (h, before)))
-                    })
-                    .flatten();
-                let oracle_id = named.as_ref().and_then(|(_, txn)| {
-                    let oracle = txn.visible_ability_oracle_id(id).ok()?;
-                    (!oracle.is_empty()).then(|| oracle.to_owned())
-                });
+                let (source, oracle_id, recipient) = facts::hit_names(before, after, seat, hit)?;
                 Event::DamageDealt {
-                    source: named.map(|(handle, _)| handle),
+                    source,
                     oracle_id,
                     controller: hit.controller,
-                    recipient: match hit.recipient {
-                        DamageRecipient::Player { player } => PlayerTargetEntity::Player { player },
-                        DamageRecipient::Permanent { object } => PlayerTargetEntity::Object {
-                            object: new(object).or_else(|| old(object))?,
-                        },
-                    },
+                    recipient,
                     amount: hit.amount.clone(),
                     combat: kind == DamageKind::Combat,
                 }
             }
+            Self::Prevented(ref hit, kind) => {
+                let (source, oracle_id, recipient) = facts::hit_names(before, after, seat, hit)?;
+                Event::DamagePrevented {
+                    source,
+                    oracle_id,
+                    controller: hit.controller,
+                    recipient,
+                    amount: hit.amount.clone(),
+                    combat: kind == DamageKind::Combat,
+                }
+            }
+            Self::Kept(object, by) => return facts::kept(before, after, seat, object, by),
+            // CR 110.2, 400.2: by the handle this seat has now or had; one
+            // without a handle drops.
+            Self::Control(object, previous, controller) => Event::ControlChanged {
+                object: new(object).or_else(|| old(object))?,
+                previous,
+                controller,
+            },
             // CR 400.2: phasing happens on the battlefield, so every seat
             // reads it; a member with no handle is dropped.
             Self::Phased(ref ids, out) => {

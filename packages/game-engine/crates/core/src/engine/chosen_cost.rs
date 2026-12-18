@@ -4,11 +4,14 @@
 use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
 use activation_payment::PaymentBinding;
-use mtg_contracts::kir::{Atom, CounterKind, Pred, ValueKind};
+use mtg_contracts::LifeAmount;
+use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred, ValueKind};
 
+mod ceiling;
 pub(super) mod contribution;
 mod mana;
-pub(super) use mana::{ChosenFunding, FundingVerdict, mana_ceiling};
+pub(super) use ceiling::mana_ceiling;
+pub(super) use mana::{ChosenFunding, FundingVerdict};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +87,10 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn stack_cost_terms(&self, entry: &StackInstance) -> Option<&ActivationCost> {
+    pub(super) fn stack_cost_terms(
+        &self,
+        entry: &StackInstance,
+    ) -> Option<&ActivationCost<Amount>> {
         stack_cost_terms(self, entry)
     }
     /// CR 107.3a, 601.2b, 602.2b: the most objects an X count can take now.
@@ -142,11 +148,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn can_choose_cost(
+    pub(super) fn can_choose_cost<A: LifeAmount>(
         &self,
         player: PlayerId,
         source: ObjectId,
-        terms: &ActivationCost,
+        terms: &ActivationCost<A>,
         cost: &ChosenObjectCost,
         label: Option<ActivationKeyword>,
         mana: Option<&ManaCost>,
@@ -334,11 +340,11 @@ fn counter_cost_choices(txn: &RulesTxn, player: PlayerId, filter: &Pred) -> Vec<
 
 /// CR 118.3, 601.2h: an open removal sees all counters before selection.
 /// After binding, only the exact kind the payer chose can fund the cost.
-pub(super) fn counter_term_recipient(
+pub(super) fn counter_term_recipient<A>(
     txn: &RulesTxn,
     player: PlayerId,
     object: ObjectId,
-    term: &CostTerm,
+    term: &CostTerm<ManaCost, A>,
     bound: Option<&CounterKind>,
 ) -> bool {
     counter_cost_recipient(txn, player, object, term.chosen_counter_subject())
@@ -352,10 +358,10 @@ pub(super) fn counter_term_recipient(
         }
 }
 
-pub(super) fn counter_term_choices(
+pub(super) fn counter_term_choices<A>(
     txn: &RulesTxn,
     player: PlayerId,
-    term: &CostTerm,
+    term: &CostTerm<ManaCost, A>,
 ) -> Vec<ObjectId> {
     txn.state
         .rules
@@ -371,7 +377,14 @@ fn invocation_counter_term(
     entry: &StackInstance,
 ) -> Result<Option<CostTerm>, String> {
     let terms = match entry.kind {
-        StackKind::Activated { .. } => txn.entry_activated(entry)?.cost.0.clone(),
+        // The counter term pays no life, so its life map never runs.
+        StackKind::Activated { .. } => {
+            let terms = &txn.entry_activated(entry)?.cost.0;
+            let term = terms
+                .iter()
+                .find(|term| term.chosen_counter_subject().is_some());
+            return Ok(term.map(|term| term.map_life(|_| Quantity::zero())));
+        }
         _ if entry.kind.is_spell() && !txn.is_spell_copy(entry) => txn.spell_cost_terms(entry)?,
         _ => return Ok(None),
     };
@@ -451,7 +464,7 @@ fn locked_activation_chosen(
 fn stack_cost_terms<'txn>(
     txn: &'txn RulesTxn,
     entry: &StackInstance,
-) -> Option<&'txn ActivationCost> {
+) -> Option<&'txn ActivationCost<Amount>> {
     entry.kind.activated()?;
     Some(&txn.entry_activated(entry).ok()?.cost)
 }
@@ -677,11 +690,11 @@ fn total_power_choices(
     });
     Ok(choices)
 }
-fn can_choose_cost(
+fn can_choose_cost<A: LifeAmount>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    terms: &ActivationCost,
+    terms: &ActivationCost<A>,
     cost: &ChosenObjectCost,
     label: Option<ActivationKeyword>,
     mana: Option<&ManaCost>,
@@ -1541,7 +1554,7 @@ impl PaidObject {
         program: &SpellProgram,
         context: mtg_contracts::kir::Context,
         action: ChosenCostAction,
-    ) -> Result<Option<Box<publish::BoundReads>>, String> {
+    ) -> Result<Option<Box<publish::PaymentReads>>, String> {
         use mtg_contracts::kir::{CostRead, cost_reads};
         let (object, stat_final) = match &self.outcome {
             CostOutcome::Moved(movement) => (movement.successor, true),
@@ -1557,23 +1570,22 @@ impl PaidObject {
             Some(Some(CostRead::Stat(stat))) => Some(txn.stat_of(&self.before, stat)),
             _ => None,
         };
-        Ok(publish::BoundReads::payment(txn, object, action, stat))
+        Ok(publish::PaymentReads::payment(txn, object, action, stat))
     }
 }
 
 pub(super) fn payment_reads(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Option<Box<publish::BoundReads>>, String> {
+) -> Result<Option<Box<publish::PaymentReads>>, String> {
     use mtg_contracts::kir::{Context, CostRead, cost_reads};
-    use publish::{AmountRead, BoundReads};
+    use publish::{AmountRead, PaymentReads};
     if entry.counter_removal.is_some() && entry.paid.is_some() {
         let read = cost_reads(txn.program_for(entry)?, Context::Activated, true)
             .map_err(|e| e.to_string())?;
         if matches!(read, Some(CostRead::Amount)) {
             let value = txn.paid_cost_amount(entry)?;
-            return Ok(BoundReads::new(
-                BTreeMap::new(),
+            return Ok(PaymentReads::new(
                 vec![],
                 Some(AmountRead {
                     value,

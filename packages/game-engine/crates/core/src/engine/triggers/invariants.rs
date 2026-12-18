@@ -2238,22 +2238,6 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .iter()
         .chain(txn.state.rules.detached.values())
     {
-        let expected = match &entry.kind {
-            StackKind::Triggered {
-                ability,
-                event,
-                witness,
-                binding,
-                ..
-            } => order_reads::OrderReads::capture(
-                txn,
-                (*ability, entry.source, entry.source_key),
-                (event, witness, binding),
-            )?
-            .into_bound(),
-            _ => chosen_cost::payment_reads(txn, entry)?,
-        };
-        publish::BoundReads::validate(txn, entry.bound.as_deref(), expected)?;
         let Some((id, checked)) = check_trigger_entry(txn, entry)? else {
             if entry.copy_of.is_some() && entry.kind.is_spell() {
                 return Err("snapshot copy of a spell records an ability's controller".into());
@@ -2288,6 +2272,26 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                 &mut occurrences,
             )?;
         }
+    }
+    // After each entry's event checks, so a forged event fails on its facts.
+    for entry in (txn.state.rules.stack.iter()).chain(txn.state.rules.detached.values()) {
+        let expected = match &entry.kind {
+            StackKind::Triggered {
+                ability,
+                event,
+                witness,
+                binding,
+                ..
+            } => order_reads::OrderReads::capture(
+                txn,
+                (*ability, entry.source, entry.source_key),
+                (event, witness, binding),
+            )?
+            .into_event(),
+            _ => chosen_cost::payment_reads(txn, entry)?
+                .map(|reads| publish::StackBound::Payment(*reads)),
+        };
+        publish::StackBound::validate(txn, entry.bound.as_deref(), expected)?;
     }
     if let Frame::TriggerOrder { placement }
     | Frame::TriggerTargets { placement, .. }

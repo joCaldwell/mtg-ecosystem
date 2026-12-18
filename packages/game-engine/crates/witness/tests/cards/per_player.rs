@@ -199,21 +199,10 @@ fn you_and_that_player_share_the_effect() {
         &[record!("911b8849-dd0a-4383-8403-ea80227c5d7d")],
         "0B Diviner Spirit; libs Forest*4",
     );
-    for script in ["atk 0->2; blk -; to CombatDamage; req", "recover"] {
-        exec(&mut g, script);
-        for seat in 0..4 {
-            let view = g.observe_seat(seat).view;
-            let bound = view.stack[0].bound.as_ref().unwrap();
-            assert_eq!(
-                bound.players,
-                [mtg_core::VisibleBoundPlayer {
-                    role: mtg_contracts::kir::EventPlayerRole::DamagedPlayer,
-                    player: PlayerId(2)
-                }]
-            );
-        }
-    }
-    exec(&mut g, "to PostcombatMain");
+    exec(
+        &mut g,
+        "atk 0->2; blk -; to CombatDamage; req; chk reads 3=damaged_player:p2,amount:2; recover; chk reads 1=damaged_player:p2,amount:2; to PostcombatMain",
+    );
     check(&g, "life 2=38; hand 0=2; hand 1=0; hand 2=2; hand 3=0");
 }
 
@@ -226,7 +215,7 @@ fn named_player_cards_and_permanents() {
             "the chosen opponent picks after the target returns",
             &[skullwinder],
             "0H Skullwinder; 0B Forest*3; 0G Plains; 1G Island; 2G Mountain; 2G Forest",
-            "cast 0; pay 1,2,3; choice; t 4; choice; chk zone 4=H0; pickp 2; choice; recover; chk reason=2:ResolveCardChoice; chk offer_objs=6,7; pickc 7; settle",
+            "cast 0; pay 1,2,3; choice; t 4; choice; chk zone 4=H0; pickp 2; choice; recover; chk reason=2:ResolveCardChoice; chk prompt 2=Return a card from graveyard to hand; chk offer_objs=6,7; pickc 7; settle",
             "zone 7=H2; zone 6=G2; zone 5=G1",
         ),
         (

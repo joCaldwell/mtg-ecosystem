@@ -5,7 +5,7 @@ use mtg_contracts::{
     kir::{Destination, ReplacementRule, Scope, StaticEffect, StaticRule, Tiers, ZoneExpr},
 };
 use mtg_core::testkit::*;
-use mtg_witness::{exec, record as r7, reject_forged, run_cases, setup};
+use mtg_witness::{check, exec, record as r7, reject_forged, run_cases, setup};
 
 const TOLARIAN_WINDS: &str = r7!("686cce6e-18ec-45b0-8d2e-74fa353a905e");
 const POWER_FIST: &str = r7!("bdfcf7df-8c06-4abe-af41-eccabb9fc2c8");
@@ -94,7 +94,7 @@ fn tolarian_winds_and_victimize_counted_and_conditional_results() {
     exec(&mut g, "use 0 t=1 pay=2,3; atk 1->1; blk -");
     drive_until(&mut g, |g, _| !g.state.rules.stack.is_empty());
     let v = g.observe_seat(1).view;
-    assert_eq!(v.stack[0].bound.as_ref().unwrap().amount, Some(2.into()));
+    check(&g, "reads 1=dealt_damage:1,amount:2");
     let fist = "Granted by Power Fist: Whenever this creature deals combat damage to a player, put that many +1/+1 counters on it.";
     assert_eq!(
         v.stack[0].triggered.as_ref().unwrap().text.as_deref(),
@@ -250,4 +250,50 @@ fn vito_awaken_dark_deal_and_plaguecrafter_group_results() {
         &mut g,
         "cast 0; pay 1..=3; pass 8; settle; chk zone 0=G0; chk zone 40=E; chk zone 41=B; chk zone 6=G2; chk zone 7=G3; chk hand 0=1; chk hand 1=1; chk hand 2=0; chk hand 3=0",
     );
+}
+
+// CR 506.4, 608.2c/h, 701.26a.
+#[test]
+fn tap_results_and_attacked_recipients() {
+    const HELLRIDER: &str = r7!(witness_only "f02557b0-f422-48cb-875e-2c814c39967d");
+    run_cases(&[
+        (
+            "the tap result sets both power and damage",
+            &[
+                r7!(witness_only "c53ba31a-ba27-4e17-9a92-311acb1cab29"),
+                r7!("d071e2fc-3be8-4168-afa9-ba34edad18b9"),
+            ],
+            "any; 0B Myr Battlesphere; 0B Myr Propagator*2; libs Forest*4",
+            "atk 0->1; choice; recover; chk offer_slot 0=0..2; pickc 1,2; settle_stack",
+            "pt 0=6/7; tap 1=y; tap 2=y; life 1=38",
+        ),
+        (
+            "only tapped Vampires get counters",
+            &[r7!(witness_only "c9f2f0ae-5869-43dc-a225-4dfe3d37c166")],
+            "any; 0H Urge to Feed; 0B Swamp*2; 0B Vampire Nighthawk*3; 1B Colossal Dreadmaw",
+            "cast 0; t 6; pay 1,2; choice; recover; pickc 3,5; settle_stack",
+            "pt 6=3/3; tap 3=y; tap 4=n; tap 5=y; ctr 3:+1=1; ctr 4:+1=0; ctr 5:+1=1",
+        ),
+        (
+            "Hellrider hits the attacked planeswalker",
+            &[HELLRIDER, crate::planeswalker::JACE],
+            "any; 0B Hellrider; 1B Jace Beleren; libs Island*4",
+            "to Attackers; pickc 1; settle_stack",
+            "ctr 1:loyalty=2; life 1=40",
+        ),
+        (
+            "Hellrider uses departure facts after a bounce",
+            &[HELLRIDER],
+            "any; 0B Hellrider; 0B Grizzly Bears; 0H Unsummon; 0B Island; libs Forest*4",
+            "atk 1->1; play 2 t=1 pay=3",
+            "zone 1=H0; life 1=39",
+        ),
+        (
+            "Hellrider sees no defender after a control change",
+            &[HELLRIDER, r7!("9d7624ea-ffff-470b-928b-bbac66ddbd1c")],
+            "any; 0B Hellrider; 0B Grizzly Bears; 1H Act of Aggression; 1B Mountain*5; libs Forest*4",
+            "atk 1->1; pass; cast 2; hyb R,R; t 1; pay 3..=7; settle_stack",
+            "ctrl 1=1; life 1=40",
+        ),
+    ]);
 }

@@ -117,6 +117,7 @@ fn rather_than_mana_cost(
         return Err(reject("spells"));
     }
     let (terms, hybrid, x) = costs::announced_terms(costs).map_err(|_| reject("cost"))?;
+    let terms = costs::printed_life(terms).map_err(|_| reject("cost"))?;
     if x > 0
         || !hybrid.is_empty()
         || terms.0.iter().any(|term| {

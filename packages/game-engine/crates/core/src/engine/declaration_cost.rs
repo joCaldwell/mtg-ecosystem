@@ -558,6 +558,7 @@ fn declaration_payment_request(
     txn.payment_decision(
         payment.player,
         payment.due(),
+        Some(payment.life()),
         None,
         payment.stage == DeclarationPaymentStage::Mana,
         DECLARATION_USE,

@@ -534,6 +534,10 @@ fn characteristic_amount(
             *characteristic,
             txn.characteristic_set(source, set)?.iter().map(|(_, c)| c),
         )?,
+        // CR 903.4f: read only as an activation's locked life cost.
+        Amount::CommanderIdentityColors { .. } => {
+            return Err("commander identity colors outside an activation's life cost".into());
+        }
         _ => return Err("characteristic-defining amount has no evaluation".into()),
     })
 }

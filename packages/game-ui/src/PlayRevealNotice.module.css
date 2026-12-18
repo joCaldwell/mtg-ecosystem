@@ -1,4 +1,11 @@
-.panel { gap: .5rem; }
+/* The heading beside the cards keeps the notice short, so it more often
+   finds clear board under its chip (notice-place). */
+.panel {
+  grid-template-columns: minmax(0, 9rem) auto;
+  align-items: start;
+  gap: .5rem .75rem;
+  max-inline-size: min(30rem, 100% - 16px);
+}
 .cards { display: flex; flex-wrap: wrap; gap: .375rem; }
 .card {
   box-sizing: border-box;

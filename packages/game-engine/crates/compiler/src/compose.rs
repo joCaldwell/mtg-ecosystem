@@ -23,6 +23,7 @@ mod anchor_words;
 mod antecedent_tests;
 pub(crate) mod attached_player;
 mod block_account;
+mod class;
 mod clauses;
 pub(crate) mod condition;
 mod conditional_mana;
@@ -665,23 +666,7 @@ fn quoted_costs<'a>(
 }
 
 fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
-    effects
-        .iter()
-        .enumerate()
-        .try_for_each(|(index, sentence)| {
-            // CR 608.2c: the "Otherwise" of the conditional put of a card the
-            // previous sentence revealed lowers with that pair
-            // ([`crate::rules::reveal::tests_revealed`]).
-            let paired = sentence.otherwise.is_some()
-                && index.checked_sub(1).is_some_and(|previous| {
-                    crate::rules::reveal::tests_revealed(&effects[previous], sentence)
-                });
-            if paired {
-                Ok(())
-            } else {
-                direct_sentence(sentence)
-            }
-        })
+    effects.iter().try_for_each(direct_sentence)
 }
 
 /// A direct sentence has no control positioning, fallback or unresolved scope.
@@ -729,9 +714,7 @@ fn core_sentence(
 
 /// Sentence conditions have no block table row; the shared step lowerer
 /// would reject them later, but reject here with a stable reason. X
-/// bindings ("where X is ...") lower in the shared step lowerer, as does
-/// the conditional put of a card the previous sentence revealed and its
-/// "Otherwise" ([`crate::rules::reveal::tests_revealed`]), and a vote's
+/// bindings ("where X is ...") lower in the shared step lowerer, as do a vote's
 /// result sentences after it, which the vote lowerer proves (CR 701.38a).
 fn plain_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
     let voted = |index: usize, s: &ast::Sentence| {
@@ -744,9 +727,6 @@ fn plain_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
     if effects.iter().enumerate().any(|(index, s)| {
         (s.condition.is_some() || s.condition_kind.is_some() || s.otherwise.is_some())
             && !voted(index, s)
-            && !index
-                .checked_sub(1)
-                .is_some_and(|previous| crate::rules::reveal::tests_revealed(&effects[previous], s))
     }) {
         return Err(unsupported(
             "compose.effects",
@@ -1490,7 +1470,15 @@ fn compose_face(
     let mut has_mode_cost = false;
     // CR 614.12c: each anchor-word choice block's static ability index.
     let mut anchor_choices = BTreeMap::new();
+    let mut class_level = None;
     for (block, ability) in canonical.into_iter().enumerate() {
+        let gated = match &ability {
+            ast::Ability::ClassLevelBar(bar) => {
+                class_level = Some(class::level(bar.level)?);
+                None
+            }
+            _ => class_level.map(|level| (level, definition.clone())),
+        };
         let refs = resolution.block_refs(block)?;
         // The block is one ability: one id space for its bound variables.
         let vars = VarIds::default();
@@ -1569,6 +1557,14 @@ fn compose_face(
                 attachment_words(&card, &ability)?;
             }
             match &ability {
+                ast::Ability::ClassLevelBar(bar) => {
+                    let printed =
+                        costs::PrintedCosts::outer(&result.lines[block], &typed_blocks[block])?;
+                    definition
+                        .activated
+                        .push(class::activation(bar, printed, label)?);
+                    labels.activated.push(label);
+                }
                 ast::Ability::Keywords(ability) => {
                     let ast::AbilityKeywords {
                         ability_word: word,
@@ -1581,7 +1577,8 @@ fn compose_face(
                         .collect();
                     let (wards, keywords): (Vec<_>, Vec<_>) =
                         listed.iter().cloned().partition(|k| k.keyword == "ward");
-                    let text = &result.lines[block].text;
+                    let line = &result.lines[block];
+                    let text = &line.text;
                     let rules_text = ability_word(word, text)?;
                     // CR 116.2f, 116.2h: this definition has one hand action.
                     if keywords
@@ -1682,11 +1679,10 @@ fn compose_face(
                             if !keywords.is_empty() {
                                 keywords::lower(&mut definition, &keywords, None)?;
                             }
-                            keywords::ward_printed(&names, &wards, text)?;
-                            for ward in &wards {
+                            for payment in keywords::ward_printed(&names, &wards, line)? {
                                 definition.triggered.push(keywords::ward(
                                     keywords::Holder::of(&card),
-                                    ward,
+                                    payment,
                                     label,
                                 )?);
                                 labels.triggered.push(label);
@@ -1758,7 +1754,7 @@ fn compose_face(
                         [one] if one.keyword == "equip" => {
                             definition
                                 .activated
-                                .push(keywords::equip(one, label, rules_text)?);
+                                .push(keywords::equip(one, label, rules_text, line)?);
                             labels.activated.push(label);
                         }
                         [one]
@@ -1809,7 +1805,7 @@ fn compose_face(
                                 "kicker" | "multikicker" | "squad"
                             ) =>
                         {
-                            let declaration = keywords::linked_cost(one, label, text)?;
+                            let declaration = keywords::linked_cost(one, label, line)?;
                             let squad = declaration.identity == mtg_contracts::SQUAD_COST;
                             let spell = definition
                                 .spell
@@ -1847,7 +1843,7 @@ fn compose_face(
                                 .ok_or_else(|| unsupported("keyword", "keyword:buyback:source"))?;
                             spell
                                 .optional_additional_costs
-                                .push(keywords::buyback(one, label, text)?);
+                                .push(keywords::buyback(one, label, line)?);
                         }
                         // CR 702.74a: evoke is an alternative cost of a
                         // permanent spell plus the entering sacrifice trigger.
@@ -1858,7 +1854,7 @@ fn compose_face(
                             {
                                 return Err(unsupported("keyword", "keyword:evoke:source"));
                             }
-                            definition.alternative_cost = Some(keywords::evoke(one, label, text)?);
+                            definition.alternative_cost = Some(keywords::evoke(one, label, line)?);
                             definition
                                 .triggered
                                 .push(TriggeredAbility::evoke_sacrifice(label));
@@ -1908,7 +1904,7 @@ fn compose_face(
                             }
                             definition
                                 .activated
-                                .push(keywords::unearth(one, label, text)?);
+                                .push(keywords::unearth(one, label, line)?);
                             labels.activated.push(label);
                         }
                         // CR 702.30a: echo is a triggered ability of a permanent.
@@ -2026,7 +2022,7 @@ fn compose_face(
                             if !spell_kind || definition.can_cast_from_graveyard() {
                                 return Err(unsupported("keyword", "keyword:flashback:source"));
                             }
-                            let (mana, payment) = keywords::flashback(one, text)?;
+                            let (mana, payment) = keywords::flashback(one, line)?;
                             definition.flashback = Some(mana);
                             definition.graveyard_costs.extend(payment);
                         }
@@ -2109,12 +2105,14 @@ fn compose_face(
                                     definition.static_abilities.push(ability);
                                     labels.statics.push(label);
                                 }
-                                // CR 702.25a: "a creature without flanking"
-                                // reads this marker.
-                                if keyword.keyword == "flanking"
-                                    && !definition.keywords.contains(&KeywordAbility::Flanking)
-                                {
-                                    definition.keywords.push(KeywordAbility::Flanking);
+                                // CR 702.25a, 702.147a: filters also read the marker.
+                                let marker = match keyword.keyword.as_str() {
+                                    "flanking" => KeywordAbility::Flanking,
+                                    "decayed" => KeywordAbility::Decayed,
+                                    _ => continue,
+                                };
+                                if !definition.keywords.contains(&marker) {
+                                    definition.keywords.push(marker);
                                 }
                             }
                         }
@@ -2840,6 +2838,16 @@ fn compose_face(
             }
             Ok(())
         })();
+        let lowered = lowered.and_then(|()| match gated {
+            Some((level, before)) => class::gate(
+                &mut definition,
+                &mut labels,
+                before,
+                level,
+                source_block(block)?,
+            ),
+            None => Ok(()),
+        });
         let lowered = lowered.and_then(|()| match (&anchors[block], before) {
             (Some(anchor_words::Anchor::Option { choice, word }), Some(before)) => {
                 let choice = anchor_choices

@@ -58,13 +58,15 @@ pub(super) fn look(
     }))
 }
 
-/// CR 701.23a, 608.2c: lower the search run starting at `steps[0]`.
-/// Returns its instructions and the number of printed steps it consumed.
+/// CR 701.23a, 608.2c: lower the search and its following steps.
+/// Returns its instructions and the number of following steps consumed.
 pub(super) fn search(
     cx: &mut StepCx<'_>,
+    first: &ast::Effect,
     steps: &[ast::Effect],
+    joined_x: bool,
 ) -> Result<(Vec<Instruction>, usize), Failure> {
-    let Some(first @ ast::Effect::Search(searched)) = steps.first() else {
+    let ast::Effect::Search(searched) = first else {
         return Err(search_error("shape"));
     };
     reads_only(first, &["who", "zones", "for"])?;
@@ -85,6 +87,9 @@ pub(super) fn search(
         up_to,
         group,
     } = found(&searched.r#for, cx.x.is_none())?;
+    if joined_x && (player.is_group() || !up_to || maximum.is_some()) {
+        return Err(search_error("found_cards"));
+    }
     // CR 107.3, 608.2h: "up to X ..., where X is ..." reads the sentence's
     // bound X (or the announced X) once, when the search begins.
     let maximum = match maximum {
@@ -97,12 +102,13 @@ pub(super) fn search(
         return Err(search_error("up_to_quantity"));
     }
     // The rest of the run: an optional reveal, one move, one shuffle.
-    let mut at = 1;
+    let names_found = |what: &ast::ObjectRef| pronoun(what, joined_x.then_some(&searched.r#for));
+    let mut at = 0;
     let mut reveal = false;
     if let Some(revealing @ ast::Effect::Reveal(revealed)) = steps.get(at) {
         if revealing.first_unread_field(&["who", "what"]).is_some()
             || revealed.who.as_ref() != who
-            || !pronoun(&revealed.what)
+            || !names_found(&revealed.what)
         {
             return Err(search_error("reveal"));
         }
@@ -119,7 +125,12 @@ pub(super) fn search(
         ..,
     ] = &steps[at..]
     {
-        if !you || fixed != Some(1) || group.is_some() || !top_after_shuffle(movement, who) {
+        if joined_x
+            || !you
+            || fixed != Some(1)
+            || group.is_some()
+            || !top_after_shuffle(movement, who)
+        {
             return Err(search_error("found_cards"));
         }
         validate_search_shuffle(shuffle, who)?;
@@ -141,13 +152,14 @@ pub(super) fn search(
     }
     // CR 608.2c, d, f: reveal both before choosing the one that enters
     // tapped. Put the remainder into hand in the same movement event.
-    if you
+    if !joined_x
+        && you
         && reveal
         && up_to
         && group.is_none()
         && fixed == Some(2)
         && matches!(cx.context, Context::Spell | Context::Activated)
-        && matches!(steps.get(1), Some(ast::Effect::Reveal(revealed))
+        && matches!(steps.first(), Some(ast::Effect::Reveal(revealed))
             if matches!(revealed.what.as_ref(), ast::ObjectRef::Them(_))
                 || that_card(&revealed.what, true))
         && let Some(group @ ast::Effect::Simultaneous(members)) = steps.get(at)
@@ -197,7 +209,7 @@ pub(super) fn search(
     else {
         return Err(search_error("found_cards"));
     };
-    if order.is_some() || !pronoun(what) || mover.is_some_and(|mover| mover != who) {
+    if order.is_some() || !names_found(what) || mover.is_some_and(|mover| mover != who) {
         return Err(search_error("found_cards"));
     }
     let to = destination(to, &player, &owner, tapped.unwrap_or(false))?;
@@ -322,7 +334,11 @@ pub(super) fn shuffle(
     library: &ast::ZoneRef,
     optional: bool,
 ) -> Result<Instruction, Failure> {
-    if !matches!(who, ast::PlayerRef::You(_)) || optional || !library_of(library, who, None) {
+    if !matches!(who, ast::PlayerRef::You(_))
+        || optional
+        || !(library_of(library, who, None)
+            || zone_is(library, ast::Zone::Library, Some(&Owner::Your), None))
+    {
         return Err(step("shuffle", "library"));
     }
     Ok(cx.act(Verb::Shuffle {
@@ -568,13 +584,21 @@ struct Found {
     group: Option<kir::SearchGroup>,
 }
 
-/// A pronoun naming the found cards; the archive binding proves it names
-/// this search's result (`resolution::step_producer`).
-fn pronoun(what: &ast::ObjectRef) -> bool {
-    matches!(
-        what,
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
-    )
+/// Across an X definition the antecedent may compete with an earlier
+/// step. Both plural mentions must name this search's selection.
+fn pronoun(what: &ast::ObjectRef, selection: Option<&ast::ObjectRef>) -> bool {
+    use crate::resolution::vocabulary::StepResultRole;
+    let Some(selection) = selection else {
+        return matches!(
+            what,
+            ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
+        );
+    };
+    (matches!(what, ast::ObjectRef::Them(_)) || that_card(what, true))
+        && card_result::account_step_result(what).is_some_and(|result| {
+            result.role == StepResultRole::Selection
+                && Some(result.step) == crate::references::path(selection)
+        })
 }
 
 /// CR 400.3, 110.2: the searcher's battlefield, or the hand or graveyard of

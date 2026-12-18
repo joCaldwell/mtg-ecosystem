@@ -280,6 +280,7 @@ impl RulesTxn {
                 commanders: Shared::new(CommanderLedger::new()),
                 commander_returns: BTreeSet::new(),
                 monarch: None,
+                citys_blessing: BTreeSet::new(),
                 pending_concessions: vec![],
                 priority: PlayerId(0),
                 passes: vec![],
@@ -336,6 +337,7 @@ impl RulesTxn {
         }
         game.initialize_commanders()
             .expect("admitted commander configuration");
+        game.grant_ascend().expect("admitted initial battlefield");
         game.refresh_visibility()
             .expect("admitted initial visibility");
         game
@@ -445,6 +447,7 @@ impl Game {
                     cost,
                     pool,
                     step: PayStep::Spend { .. },
+                    ..
                 },
             ..
         }) = self.advance(Budget::unlimited())

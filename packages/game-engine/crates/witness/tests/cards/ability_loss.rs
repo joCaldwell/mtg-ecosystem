@@ -128,6 +128,16 @@ fn ability_loss_layers_dependencies_and_land_types() {
             "has_kw 1=flying; no_kw 2=flying; has_kw 2=indestructible",
         ),
         (
+            "Stormtide’s Island survives in the sacrificed Throne’s last known appearance",
+            &[
+                record!(witness_only "131a7475-0b9e-46eb-9ade-fef1b9820184"),
+                record!("9684447a-5955-4bc7-8ad0-8bb8b316873b"),
+            ],
+            "any; 0B Throne of the High City; 1B Stormtide Leviathan; 0B Island*4",
+            "chk subtypes 0=Island; use 0 pay=2..=5 prio; recover; settle",
+            "zone 0=G0; monarch=0",
+        ),
+        (
             "Urborg adds Swamp and {B} to every land without animating them",
             &[BREEDING_POOL, URBORG, BLOOD_MOON],
             "any; 0B Forest; 0B Breeding Pool; 1B Forest; 0H Urborg, Tomb of Yawgmoth; libs Forest*6",

@@ -17,6 +17,7 @@ function savedStatus(game: GameRecord): string {
   if (game.pause === "owner_ended") return "You ended this game.";
   if (game.pause === "owner_paused") return "You paused games on this server.";
   if (game.pause === "consumer_failed") return "An automated opponent stopped running.";
+  if (game.pause === "rule_fault") return "The game hit a rules error and can’t continue.";
   if (game.pause === "identity_mismatch") return "The server’s game data didn’t match the saved table.";
   if (game.pause === "native_unavailable") {
     if (game.state === "interrupted") return "The server hosting this game is no longer available.";
@@ -28,7 +29,7 @@ function savedStatus(game: GameRecord): string {
 function stoppedLabel(game: GameRecord): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "Draw"
     : game.outcome?.kind === "win" ? game.outcome.winner === 0 ? "You win" : `Seat ${game.outcome.winner + 1} wins` : "Game over";
-  return game.state === "provisioning" ? "Starting" : game.state === "paused" ? "Paused" : "Ended";
+  return game.state === "provisioning" ? "Starting" : game.pause === "rule_fault" ? "Stopped" : game.state === "paused" ? "Paused" : "Ended";
 }
 /** Immediate fixed-layout table shell shown the moment Start is clicked, while
  * `POST /api/games` runs. Preserves `requestId` on uncertain transport errors
@@ -216,9 +217,9 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     {current?.file || showShell || final ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
     {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}
-    {inactive && <section className={!current?.file && !final ? styles.summary : game.state === "completed" ? styles.hidden : styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
+    {inactive && <section className={!current?.file && !final ? styles.summary : game.state === "completed" ? styles.hidden : styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
       {(game.state === "paused" || !current?.file && endable) && <div className={styles.actions}>
-        {game.state === "paused" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
+        {game.state === "paused" && game.pause !== "rule_fault" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
       </div>}
       {resuming?.error && <ErrorLine>{resuming.error}</ErrorLine>}</section>}

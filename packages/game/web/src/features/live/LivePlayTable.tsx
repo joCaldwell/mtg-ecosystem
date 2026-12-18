@@ -1,11 +1,11 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CenterStage, commanderShort, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayImg, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, spokenMana, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { CenterStage, commanderShort, CountPrompt, Gallery, GALLERY_DISPLAY, type GalleryDisplay, effectBoard, effectLine, HotkeySheet, type LibraryPlacement, panelNames, PlayEffects, PlayImg, PlayLog, PlayManaChooser, type PlayManaChoice, PlayManaSplit, PlayManaSymbol, PlayManaText, PlayTable, spokenMana, TableAction, TableActionFind, TableActionHeading, TableChoiceRow, TableDecisionBar, TableActionNote, TableActions, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayPile, type PlayPlace, type PlayMenuTarget, type PlayReveal, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
 import { bindingKey, completeDecision, draftValue, setDraftValue, xCost, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
-import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
+import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, optionCostText, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, pausedLabel, putRule, sameKey, stepName, toggleStop, yieldLabel, type AbilityMute, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { muteItems } from './ability-mutes.ts';
@@ -141,8 +141,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly winner?: number | undefined;
   /** Resolution beats; without them the stack snaps to each view. */
   readonly beats?: LiveBeats | undefined;
-  /** The last known card supplied with a departed option, also after a resume. */
-  readonly departed?: ((oracle: string, name: string) => PlayCard | undefined) | undefined;
+  /** A departed option's card, by its supplied last-known face or as this seat last saw it. */
+  readonly departed?: ((handle: string, oracle?: string | null, name?: string) => PlayCard | undefined) | undefined;
 }) {
   const own = seatHandle(view.viewer);
   // The hand's order is the player's own: a drag reorders it here, as in
@@ -814,7 +814,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const best = offeredAs(staging?.recommended.filter(r => r.source === chooser) ?? [])[0];
     const options = available.get(chooser) ?? [];
     for (const p of best ? [best, ...options.filter(o => o !== best)] : options) choices.push({ mana: p.mana,
-      label: [p.ability.cost && costText(p.ability.cost), p.effect, p.ability.restricted && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
+      label: [optionCostText(p.ability), p.effect, p.ability.restricted && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
         !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
       choose: () => commit(p) });
   } else if ((follow || orderAt) && pick && asked && !edited) {
@@ -1238,7 +1238,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const owner = option.handle ? pileOwner.get(option.handle) : undefined;
       const left = hasLeft(asked, option, view.objects);
       const name = explanation.candidates?.[option.index]?.text;
-      const gone = left && option.oracle && name ? departed?.(option.oracle, name) : undefined;
+      const gone = left ? departed?.(option.handle!, option.oracle, name) : undefined;
       return { id: String(option.index), label: option.label, title: option.detail && option.detail !== option.object ? option.detail : option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? picture(gone?.face.image) : media(option),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option]) };
@@ -1611,11 +1611,27 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   // Pairs are drawn only while their decision is current.
   const fronted = useMemo(() => withAttackers(ordered, view, cards), [ordered, view, cards]);
+  // The card a choice is about, such as a land entering, rings as what the
+  // viewer is answering; it is not a pick.
+  const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;
+  // Copies a pick numbered apart (Lethal Scheme's next creature to connive)
+  // stay apart through the viewer's later choices from the same source, so
+  // no pile regroups and reflows between the steps. Held as "source|handles".
+  const [apart, setApart] = useState('');
+  const asker = explanation?.source?.object ?? '';
+  const split = current && !about ? pick?.options.flatMap(({ ordinal, handle }) => {
+    const offer = ordinal && handle ? adapter.candidate?.(handle) : null;
+    return offer && !offer.quiet && !offer.grouped ? [handle!] : [];
+  }).join(' ') ?? '' : null;
+  const numbered = split == null ? null : split && asker ? `${asker}|${split}` : '';
+  const stays = current ? !!asker && apart.startsWith(`${asker}|`) : request?.player === view.viewer;
+  const nextApart = numbered ?? (stays ? apart : '');
+  if (nextApart !== apart) setApart(nextApart);
   // Creatures or artifacts picked to tap for a cost show tapped, pending, as staged lands do.
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && state.picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
   const shown = useMemo(() => withTapped(withMove(withSlotMarks(placed()), move), new Set([...staged.map(p => p.plan.source), ...costTaps, ...tapReserved.keys()]), payment?.tapped ?? null),
-    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing, tones, request]);
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move, payment, aliases, explanation, chipNames, view.choosing, tones, request, apart]);
   /** Keep the announced target visible when the draft changes. A hit marks
    * its damaging object, never the source of the replacement effect. */
   function withSlotMarks(table: PlayTableModel): PlayTableModel {
@@ -1658,10 +1674,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }
   function placed(): PlayTableModel {
     if (current && pairing && asked) return withPairs(fronted, pairing, asked, state.picks);
-    // The card a choice is about, such as a land entering, rings as what the
-    // viewer is answering; it is not a pick.
-    const about = current ? explanation?.about ?? pick?.subject?.handle : null;
-    if (about) return withCurrent(fronted, about);
+    if (about) return withCurrent(fronted, about, nextApart.slice(nextApart.indexOf('|') + 1));
     // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
     const bottom = current && bottoming && pick ? new Set(state.picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
     return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
@@ -1714,8 +1727,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // A right-click on empty table space opens the bar's Game menu there.
   const menuAt = useRef<((x: number, y: number) => void) | null>(null);
   const settings = useMemo(() => ({ ...SETTINGS, textCards, rows, cardMarks, ...(effectMarks ? { effectMarks } : {}) }), [textCards, cardMarks, effectMarks, rows]);
-  // The pointed-at row lights the table, as core now states that effect.
-  const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
+  // The pointed-at row lights the table, its alike effects joined, as core now states them.
+  const lit = useMemo(() => hot ? effectLine(effects, hot) : null, [effects, hot]);
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
   const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals}
@@ -1785,11 +1798,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const paused = why?.kind === 'valve' ? why.paused.at(-1) : undefined;
   const head = paused && pausedLabel(paused);
   const target = why?.kind === 'valve' && why.objects.length ? sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent' : null;
+  // Short of room the notice says less, never cut: a name to its first
+  // part ("Maja"), then none beside its image; its title keeps it whole.
+  const first = target?.split(',')[0];
+  const fewer = (lead: string, last: string) => [...first !== target ? [`${lead}${first}`] : [], last];
+  const stopWords = `${stepName(view.turn.step)} stop`;
   const notice = why?.kind === 'valve' ? target
-    ? head ? { head, text: `→ ${target}`, title: `${head}: targets your ${target}` }
-      : { text: `Targets your ${target}`, media: thumb(why.objects[0], null) }
+    ? head ? { head, text: `→ ${target}`, shorter: fewer('→ ', '→ yours'), title: `${head}: targets your ${target}` }
+      : { text: `Targets your ${target}`, shorter: fewer('Targets your ', 'Targets yours'), media: thumb(why.objects[0], null) }
     : why.player ? head ? { head, text: '→ you', title: `${head}: targets you` } : { text: 'Targets you' } : null
-    : why?.kind === 'stop' ? { text: `${stepName(view.turn.step)} stop${stopAfter ? ` · after ${stopAfter.name}` : ''}`, media: stopAfter && picture(stopAfter.image), quiet: true } : null;
+    : why?.kind === 'stop' ? stopAfter ? { text: `${stopWords} · after ${stopAfter.name}`, shorter: [stopWords], media: picture(stopAfter.image), quiet: true }
+      : { text: stopWords, quiet: true } : null;
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
   const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
@@ -1837,7 +1856,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackOrder} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : logOpen ? logLit : null}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
-        stage={browse && browsed ? { open: browse.open, onToggle: () => setBrowse({ ...browse, open: !browse.open }), origin: browsed.id,
+        stage={browse && browsed ? { open: browse.open, onToggle: () => setBrowse(null), origin: browsed.id,
           content: <><Gallery key={`browse ${browsed.id}`} title={pileTitle(browsed)} cards={pileCards.get(browsed.id) ?? NO_CARDS} zone={browsed.id.split(':').at(-1)!}
             display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setBrowse({ ...browse, open: false })} />{decisionGallery}</> }
           : onStage && shelved ? { open: !shelved.hidden, onToggle: toggleStage,
@@ -2094,9 +2113,11 @@ function withMove(model: PlayTableModel, move: Move | null): PlayTableModel {
 }
 
 /** The table with card `id`, in hand or on the battlefield, shown as what
- * the viewer is answering. Display only. */
-function withCurrent(model: PlayTableModel, id: string): PlayTableModel {
-  return mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : card);
+ * the viewer is answering, and the cards `apart` (handles, space-separated)
+ * out of their piles. Display only. */
+function withCurrent(model: PlayTableModel, id: string, apart: string): PlayTableModel {
+  const alone = new Set(apart.split(' '));
+  return mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : alone.has(card.id) ? { ...card, stackKey: null } : card);
 }
 
 /** The table with these permanents shown tapped. While a cost is paid

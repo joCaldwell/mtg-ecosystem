@@ -264,12 +264,17 @@ impl Checker<'_> {
                 CondSite::Resolution { scope } => scope.membership(player, players, negated),
                 _ => Err(unread("player_membership")),
             },
-            // CR 726.3: the holder set is read at every admitting site; it
-            // may be empty, a definite false (CR 726.1). Activation and
-            // entry have no consumer; a duration's (Garland, Royal
-            // Kidnapper's "as long as they're the monarch") reads an event
-            // player the effect does not bind yet (CAP-5 PR 3).
-            Cond::Designated { players, .. } => match self.site {
+            // CR 726.3, 702.131c, 602.5: at activation test only the activator.
+            Cond::Designated {
+                players,
+                designation,
+            } => match self.site {
+                CondSite::Activation { .. } => match designation {
+                    PlayerDesignation::Monarch | PlayerDesignation::CitysBlessing => require(
+                        *players == PlayerExpr::you(Context::Activated),
+                        "designation",
+                    ),
+                },
                 CondSite::Static | CondSite::Rule { .. } => {
                     require(super::statics::player_is_bound(players), "designation")
                 }
@@ -278,10 +283,9 @@ impl Checker<'_> {
                     players.is_you() || designation_domain(players),
                     "designation",
                 ),
-                CondSite::Activation { .. }
-                | CondSite::Entry
-                | CondSite::Duration { .. }
-                | CondSite::SpellAnnouncement => Err(unread("designation")),
+                CondSite::Entry | CondSite::Duration { .. } | CondSite::SpellAnnouncement => {
+                    Err(unread("designation"))
+                }
             },
             Cond::Satisfies { object, filter } => {
                 let absent = self.satisfies(object, filter)?;
@@ -622,6 +626,18 @@ impl Checker<'_> {
     fn satisfies(&self, object: &Ref, filter: &Pred) -> Result<bool, KirError> {
         require(!filter.0.is_empty(), "satisfies")?;
         match (self.site, object) {
+            // CR 717.2a: the bar and its grant read only the source's level.
+            (CondSite::Static | CondSite::Activation { source: true }, Ref::Source)
+                if matches!(
+                    filter.0.as_slice(),
+                    [Atom::ClassLevel {
+                        cmp: Cmp::Exactly | Cmp::AtLeast,
+                        level: 1..
+                    }]
+                ) =>
+            {
+                Ok(false)
+            }
             // CR 701.37b, 110.5: a persistent marker or the tap status,
             // independent of continuous layers.
             (CondSite::Static, Ref::Source)
@@ -1017,6 +1033,7 @@ fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
 fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
     filter.0.len() <= 16
         && filter.0.iter().all(|atom| match atom {
+            Atom::ClassLevel { .. } => false,
             Atom::Type { .. }
             | Atom::NotType { .. }
             | Atom::Legendary
@@ -1050,8 +1067,14 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             Atom::IsNot {
                 object: Ref::Source,
             } if matches!(subject, Subject::Departure | Subject::EventObject) => true,
-            // The event-object domain is limited to characteristics.
-            _ if matches!(subject, Subject::Departure | Subject::EventObject) => false,
+            // CR 603.10a, 608.2h: only a departure retains the last-known
+            // keywords in ObjectBefore for both intervening-if reads.
+            _ if subject == Subject::EventObject
+                || (subject == Subject::Departure
+                    && !matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })) =>
+            {
+                false
+            }
             atom if atom.unreadable_attack() => false,
             Atom::Designated { .. }
             | Atom::Tapped

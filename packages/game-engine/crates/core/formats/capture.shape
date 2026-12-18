@@ -76,7 +76,8 @@ $.context.observation.view.objects[].characteristics.subtypes[]: string
 $.context.observation.view.objects[].characteristics.toughness: null
 $.context.observation.view.objects[].characteristics.toughness: string
 $.context.observation.view.objects[].controller: number
-$.context.observation.view.objects[].designations {goaders,monstrous}
+$.context.observation.view.objects[].designations {class_level,goaders,monstrous}
+$.context.observation.view.objects[].designations.class_level: number
 $.context.observation.view.objects[].designations.goaders[]: number
 $.context.observation.view.objects[].designations.monstrous: bool
 $.context.observation.view.objects[].entered_this_turn: bool
@@ -136,9 +137,11 @@ $.context.permitted_history[] {active,combat,commanders,live_turn_order,objects,
 $.context.permitted_history[] {active,combat,commanders,live_turn_order,objects,players,priority,setup,stack,turn,turn_owner,viewer}
 $.context.permitted_history[] {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.context.permitted_history[].active: number
+$.context.permitted_history[].choosing {chooser,member,paying}
 $.context.permitted_history[].choosing {chooser,member}
 $.context.permitted_history[].choosing.chooser: number
 $.context.permitted_history[].choosing.member: number
+$.context.permitted_history[].choosing.paying: bool
 $.context.permitted_history[].combat: []
 $.context.permitted_history[].combat[] {attacker,blocked,blockers,defender}
 $.context.permitted_history[].combat[].attacker: string
@@ -295,7 +298,8 @@ $.projection.battlefield{}.copy.key.card: string
 $.projection.battlefield{}.copy.key.face: string
 $.projection.battlefield{}.copy.kind: string
 $.projection.battlefield{}.counters: []
-$.projection.battlefield{}.designations {goaders,monstrous}
+$.projection.battlefield{}.designations {class_level,goaders,monstrous}
+$.projection.battlefield{}.designations.class_level: number
 $.projection.battlefield{}.designations.goaders[]: number
 $.projection.battlefield{}.designations.monstrous: bool
 $.projection.battlefield{}.keyword_rank: number

@@ -21,6 +21,8 @@ pub struct SampledWorldProjection {
     pub(super) timestamp_count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) monarch: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) citys_blessing: BTreeSet<PlayerId>,
 }
 
 #[cfg(feature = "testkit")]
@@ -847,6 +849,12 @@ fn project_sampled_world(
         players,
         history,
         timestamp_count: ranks.len() as u64,
+        citys_blessing: view
+            .players
+            .iter()
+            .filter(|p| p.citys_blessing)
+            .map(|p| p.player)
+            .collect(),
         monarch: view
             .players
             .iter()

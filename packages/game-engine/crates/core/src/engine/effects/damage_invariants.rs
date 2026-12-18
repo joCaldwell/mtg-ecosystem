@@ -224,6 +224,20 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
         fact.completion_costs.as_deref(),
     )?;
     let seats = txn.state.rules.players.len();
+    if let Some(destination) = fact.attacked
+        && (fact.zone != Zone::Battlefield
+            || !fact.characteristics.has_type(CardKind::Creature)
+            || match destination {
+                DamageRecipient::Player { player } => {
+                    !txn.state.rules.original_seating.contains(&player)
+                }
+                DamageRecipient::Permanent { object } => {
+                    !txn.state.rules.cards.contains_key(&object.card)
+                }
+            })
+    {
+        return Err("invalid captured attack destination".into());
+    }
     if !fact.designations.valid(fact.zone, seats)
         || !fact.effective_designations.valid(fact.zone, seats)
         || fact.designations.monstrous != fact.effective_designations.monstrous
@@ -318,55 +332,40 @@ fn validate_characteristic_identity(
     {
         base.legendary = true;
     }
-    let creature_subtypes_set = || {
-        vocabulary().any(|change| {
+    // CR 205.1a: a subtype setter cannot replace card types. Check
+    // additions and losses against the admitted card-type changes before
+    // dropping subtypes whose corresponding card type was removed.
+    if (base.kind != c.kind || base.additional_types != c.additional_types)
+        && vocabulary().any(|change| {
             matches!(
                 change,
-                Change::Subtypes {
-                    op: ChangeOp::Set,
-                    family: SubtypeFamily::Creature,
-                    ..
-                }
+                Change::SetCardTypes { .. } | Change::RemoveCardTypes { .. }
             )
         })
-    };
-    // CR 205.1a, 305.7: admitted type replacement can change any card
-    // type or subtype to one its vocabulary names; replay proves which.
-    fn replaced(change: &Change) -> Option<(&[CardKind], &[String])> {
-        match change {
-            Change::SetCardTypes { kinds } => Some((kinds.as_slice(), &[])),
-            Change::Subtypes {
-                op: ChangeOp::Set,
-                subtypes,
-                ..
-            } => Some((&[], subtypes.as_slice())),
-            Change::RemoveCardTypes { .. } => Some((&[], &[])),
-            _ => None,
-        }
-    }
-    if vocabulary().any(|change| replaced(change).is_some()) {
+    {
         let kinds_ok = std::iter::once(c.kind)
             .chain(c.additional_types.iter().copied())
             .all(|kind| {
                 base.has_type(kind)
                     || vocabulary().any(|change| match change {
-                        Change::AddTypes { kinds } => kinds.contains(&kind),
-                        other => replaced(other).is_some_and(|(k, _)| k.contains(&kind)),
+                        Change::AddTypes { kinds } | Change::SetCardTypes { kinds } => {
+                            kinds.contains(&kind)
+                        }
+                        _ => false,
                     })
             });
-        let subtypes_ok = c.subtypes.iter().all(|s| {
-            base.subtypes.contains(s)
-                || vocabulary().any(|change| match change {
-                    Change::Subtypes {
-                        op: ChangeOp::Add,
-                        subtypes,
-                        ..
-                    } => subtypes.contains(s),
-                    other => replaced(other).is_some_and(|(_, names)| names.contains(s)),
-                })
-        });
+        let removals_ok = std::iter::once(base.kind)
+            .chain(base.additional_types.iter().copied())
+            .all(|kind| {
+                c.has_type(kind)
+                    || vocabulary().any(|change| match change {
+                        Change::RemoveCardTypes { kinds } => kinds.contains(&kind),
+                        Change::SetCardTypes { kinds } => !kinds.contains(&kind),
+                        _ => false,
+                    })
+            });
         if !kinds_ok
-            || !subtypes_ok
+            || !removals_ok
             || c.additional_types.contains(&c.kind)
             || c.additional_types
                 .windows(2)
@@ -376,8 +375,7 @@ fn validate_characteristic_identity(
         }
         base.kind = c.kind;
         base.additional_types.clone_from(&c.additional_types);
-        base.subtypes.clone_from(&c.subtypes);
-        base.all_creature_types = c.all_creature_types;
+        crate::engine::layers::types::retain_correlated_subtypes(&mut base);
     }
     if (base.additional_types != c.additional_types || base.colors != c.colors)
             && (base.additional_types.iter().any(|kind| !c.has_type(*kind))
@@ -403,22 +401,36 @@ fn validate_characteristic_identity(
         {
             return Err("historical type or color outside admitted static changes".into());
         }
+    // CR 205.1a-b, 205.3d, 305.7: replay proves the provider at
+    // capture. Bound each difference by the same family and recipient
+    // rules as layer 4, even when a card type was also replaced.
+    use crate::engine::layers::types::{change_takes_effect, family_contains};
+    let setters = || {
+        vocabulary().filter_map(|change| match change {
+            Change::Subtypes {
+                op: ChangeOp::Set,
+                family,
+                ..
+            } if change_takes_effect(change, c) => Some(*family),
+            _ => None,
+        })
+    };
     if base.subtypes != c.subtypes {
-        // CR 205.3d,m: creature types require a creature or kindred.
-        if !c.can_have_creature_types()
-                || c.subtypes.iter().any(|s| {
-                    !base.subtypes.contains(s)
-                        && !vocabulary().any(|change| {
-                            matches!(change, Change::Subtypes { family: SubtypeFamily::Creature, subtypes, .. } if subtypes.contains(s))
-                        })
+        let gains_ok = c.subtypes.iter().all(|s| {
+            base.subtypes.contains(s)
+                || vocabulary().any(|change| {
+                    matches!(change, Change::Subtypes { family, subtypes, .. }
+                    if subtypes.contains(s) && family_contains(*family, s)
+                        && change_takes_effect(change, c))
                 })
-                || base.subtypes.iter().any(|s| {
-                    !c.subtypes.contains(s)
-                        && (!mtg_contracts::kir::is_creature_subtype(s) || !creature_subtypes_set())
-                })
-            {
-                return Err("historical subtype outside admitted animation".into());
-            }
+        });
+        let losses_ok = base
+            .subtypes
+            .iter()
+            .all(|s| c.subtypes.contains(s) || setters().any(|family| family_contains(family, s)));
+        if !gains_ok || !losses_ok {
+            return Err("historical subtype outside admitted changes".into());
+        }
         base.subtypes.clone_from(&c.subtypes);
     }
     // CR 613.1d: a layer-4 static can make the object every creature
@@ -427,7 +439,8 @@ fn validate_characteristic_identity(
         let gained = c.all_creature_types
             && c.can_have_creature_types()
             && vocabulary().any(|change| matches!(change, Change::AllCreatureTypes));
-        let lost = !c.all_creature_types && creature_subtypes_set();
+        let lost =
+            !c.all_creature_types && setters().any(|family| family == SubtypeFamily::Creature);
         if !gained && !lost {
             return Err("historical creature types outside admitted changes".into());
         }

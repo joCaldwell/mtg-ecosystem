@@ -803,6 +803,10 @@ fn route_found_cards(
             EntryAnswers::default(),
             SearchGroup::default(),
         )
+    } else if maximum == 0 && found.is_empty() {
+        // CR 107.3c, 608.2h: a zero maximum leaves no move to suspend.
+        // Complete the search normally before the following shuffle.
+        txn.settle_found_cards(&task, chooser, search, &found, &EntryAnswers::default())
     } else {
         txn.suspend_search(
             task,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { usePlay } from './play-context.ts';
 import { dragQuiet, LONG_PRESS_MS, useDrop } from './play-drag.tsx';
-import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
+import { amountIsZero, attachmentTree, encodeHandles, type PlayAttack, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayColorIndicator, PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -122,10 +122,13 @@ function Named({ name, letters }: { name: string; letters: number }) {
   return <span className={styles.badgeNamed} style={{ '--game-mark-letters': letters } as CSSProperties}>{`\u00a0${name}`}</span>;
 }
 
-/** An attack's few words: the arrow with its seat, or with the planeswalker's name where it fits. */
-function Aim({ short }: { short: string }) {
-  const name = /^→ (\D.*)$/u.exec(short)?.[1];
-  return name ? <>→<Named name={name} letters={short.length} /></> : <>{short}</>;
+/** An attack's few words: the arrow with its seat, or with the planeswalker's
+ * name where it fits, else the planeswalker symbol (the title has its name). */
+function Aim({ attack }: { attack: PlayAttack }) {
+  const short = attack.short, name = /^→ (\D.*)$/u.exec(short)?.[1];
+  if (!name) return <>{short}</>;
+  return <>→<Named name={name} letters={short.length} />{attack.planeswalker && <span className={styles.badgeWalker}
+    style={{ '--game-mark-letters': short.length } as CSSProperties}>{'\u00a0'}<PlayIcon name="walker" /></span>}</>;
 }
 
 /** A counter or mark. `focusable` keeps its +/- steps visible and in the tab
@@ -329,7 +332,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         {a.short.replace(/\s+/g, '')} ×{count}
       </span>)}
     </span>
-    : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true"><Aim short={attack.short} /></span></span>
+    : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true"><Aim attack={attack} /></span></span>
       : enchanting ? <span className={styles.attack} data-aim="" data-attached="" title={enchanting.label}>
         <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
       </span> : null;

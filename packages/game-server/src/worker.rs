@@ -26,6 +26,8 @@ use std::{
     path::Path,
     time::Instant,
 };
+mod rule_fault;
+pub use rule_fault::{REFUSED as RULE_FAULT_REFUSED, RuleFaultDiagnostic};
 
 #[doc(hidden)]
 pub const VERSION: u32 = 3;
@@ -58,7 +60,6 @@ pub enum WorkerPhase {
     Running,
     Waiting,
     Paused { reason: PauseReason },
-    Faulted,
     Finished { result: RulesResult },
 }
 impl WorkerPhase {
@@ -68,7 +69,6 @@ impl WorkerPhase {
             Self::Running => ExecutionStatus::Running,
             Self::Waiting => ExecutionStatus::Waiting,
             Self::Paused { .. } => ExecutionStatus::ResourcePaused,
-            Self::Faulted => ExecutionStatus::Faulted,
             Self::Finished { .. } => ExecutionStatus::Finished,
         }
     }
@@ -82,6 +82,9 @@ pub enum PauseReason {
     PublicationLimit,
     /// An automated seat's policy and its scripted fallback both failed.
     AutomationFailed,
+    /// An advance faulted; the match stays at its last good boundary and
+    /// cannot continue.
+    RuleFault,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -100,6 +103,9 @@ pub struct HostState {
     pub decisions: [Option<String>; 4],
     pub viewer_cursors: [u64; 4],
     pub outstanding: Vec<PendingCommand>,
+    /// Set exactly while the phase is a `RuleFault` pause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_fault: Option<RuleFaultDiagnostic>,
 }
 impl Default for HostState {
     fn default() -> Self {
@@ -110,6 +116,7 @@ impl Default for HostState {
             decisions: std::array::from_fn(|_| None),
             viewer_cursors: [0; 4],
             outstanding: vec![],
+            rule_fault: None,
         }
     }
 }
@@ -121,12 +128,12 @@ pub enum AdvanceStop {
     Awaiting { player: PlayerId, decision_id: u64 },
     Win { player: PlayerId },
     Draw,
-    Fault { reason: String },
 }
 impl AdvanceStop {
+    /// The stop an advance committed at; a fault, never committed, is its reason.
     #[doc(hidden)]
-    pub fn from_advance(value: Advance) -> Self {
-        match value {
+    pub fn from_advance(value: Advance) -> Result<Self, String> {
+        Ok(match value {
             Advance::Suspended { .. } => Self::Suspended,
             Advance::AwaitingDecision(r) => Self::Awaiting {
                 player: r.player,
@@ -134,8 +141,8 @@ impl AdvanceStop {
             },
             Advance::Finished { winner } => Self::Win { player: winner },
             Advance::Draw => Self::Draw,
-            Advance::Fault(reason) => Self::Fault { reason },
-        }
+            Advance::Fault(reason) => return Err(reason),
+        })
     }
 }
 #[mtg_de::via_value]
@@ -219,6 +226,10 @@ enum Action {
     },
     Clock {
         control: ClockControl,
+    },
+    /// The advance from this state faulted and the match paused before it.
+    RuleFault {
+        budget: u64,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,6 +367,10 @@ pub struct Worker {
     /// AUTOMATED_STREAK; a test shortens it.
     #[doc(hidden)]
     pub streak_limit: u32,
+    /// Test-only: the advance from the game state with this digest faults
+    /// without running the engine. Never stored or read from any input.
+    #[doc(hidden)]
+    pub forced_fault: Option<String>,
     /// Answers each seat asked the host to give (autopilot.rs); volatile.
     autopilot: [crate::autopilot::Autopilot; 4],
     #[doc(hidden)]
@@ -451,18 +466,29 @@ fn debit(host: &mut HostState, elapsed: u64) {
         };
     }
 }
-/// Whether a committed worker record paused the game because `seat`'s own
-/// clock ran out while it held a decision. Resume cannot refill that clock.
+/// Why a committed worker record paused the game, as native status reports it.
 #[doc(hidden)]
-pub fn clock_expired(record: &serde_json::Value, seat: usize) -> Result<bool, String> {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeadPause {
+    /// `seat`'s own clock ran out while it held a decision. Resume cannot
+    /// refill that clock.
+    pub clock_expired: bool,
+    /// An advance faulted; the game cannot continue.
+    pub rule_fault: bool,
+}
+#[doc(hidden)]
+pub fn head_pause(record: &serde_json::Value, seat: usize) -> Result<HeadPause, String> {
     let record: WorkerRecord = strict_read(&canonical(record)?)?;
     let host = record.after_host;
-    Ok(host.phase
-        == (WorkerPhase::Paused {
-            reason: PauseReason::ClockExpired,
-        })
-        && host.ready.get(seat) == Some(&true)
-        && host.remaining_ns.get(seat) == Some(&0))
+    let WorkerPhase::Paused { reason } = host.phase else {
+        return Ok(HeadPause::default());
+    };
+    Ok(HeadPause {
+        clock_expired: reason == PauseReason::ClockExpired
+            && host.ready.get(seat) == Some(&true)
+            && host.remaining_ns.get(seat) == Some(&0),
+        rule_fault: reason == PauseReason::RuleFault,
+    })
 }
 fn write_canonical_host_state(host: &HostState, out: &mut Vec<u8>) -> Result<(), String> {
     #[cfg(debug_assertions)]
@@ -479,7 +505,6 @@ fn write_canonical_host_state(host: &HostState, out: &mut Vec<u8>) -> Result<(),
     match &host.phase {
         WorkerPhase::Running => out.extend_from_slice(br#"{"phase":"running"}"#),
         WorkerPhase::Waiting => out.extend_from_slice(br#"{"phase":"waiting"}"#),
-        WorkerPhase::Faulted => out.extend_from_slice(br#"{"phase":"faulted"}"#),
         WorkerPhase::Paused { .. } | WorkerPhase::Finished { .. } => {
             out.extend_from_slice(canonical(&host.phase)?.as_bytes());
         }
@@ -488,6 +513,10 @@ fn write_canonical_host_state(host: &HostState, out: &mut Vec<u8>) -> Result<(),
     serde_json::to_writer(&mut *out, &host.ready).map_err(|e| e.to_string())?;
     out.extend_from_slice(br#","remaining_ns":"#);
     serde_json::to_writer(&mut *out, &host.remaining_ns).map_err(|e| e.to_string())?;
+    if let Some(fault) = &host.rule_fault {
+        out.extend_from_slice(br#","rule_fault":"#);
+        mtg_contracts::canonical_into(fault, out)?;
+    }
     out.extend_from_slice(br#","viewer_cursors":"#);
     serde_json::to_writer(&mut *out, &host.viewer_cursors).map_err(|e| e.to_string())?;
     out.push(b'}');
@@ -693,10 +722,8 @@ fn publications(
     let shared = if let Some(result) = terminal {
         (!matches!(before.phase, WorkerPhase::Finished { .. }))
             .then(|| Encoded::of(&Publication::Outcome { result }))
-    } else if (matches!(
-        after.phase,
-        WorkerPhase::Paused { .. } | WorkerPhase::Faulted
-    ) || matches!(before.phase, WorkerPhase::Paused { .. }))
+    } else if (matches!(after.phase, WorkerPhase::Paused { .. })
+        || matches!(before.phase, WorkerPhase::Paused { .. }))
         && before.phase.execution_status() != after.phase.execution_status()
     {
         Some(Encoded::of(&Publication::Lifecycle {
@@ -741,11 +768,6 @@ fn finish_advance(host: &mut HostState, stop: &AdvanceStop) -> (bool, Option<Rul
             };
             host.ready = [false; 4];
             (true, Some(RulesResult::Draw))
-        }
-        AdvanceStop::Fault { .. } => {
-            host.phase = WorkerPhase::Faulted;
-            host.ready = [false; 4];
-            (false, None)
         }
     }
 }
@@ -865,6 +887,7 @@ impl Worker {
             step_budget: STEP_BUDGET,
             streak: None,
             streak_limit: AUTOMATED_STREAK,
+            forced_fault: None,
             pending_events: Some(Default::default()),
             autopilot: Default::default(),
             catalog: kept.clone(),
@@ -877,6 +900,17 @@ impl Worker {
         catalog: Catalog,
         match_id: &str,
         now: Instant,
+    ) -> Result<Self, String> {
+        Self::recover_forcing_fault(directory, catalog, match_id, now, None)
+    }
+    /// Test-only: `recover` with `forced_fault` set for the replay.
+    #[doc(hidden)]
+    pub fn recover_forcing_fault(
+        directory: &Path,
+        catalog: Catalog,
+        match_id: &str,
+        now: Instant,
+        forced_fault: Option<String>,
     ) -> Result<Self, String> {
         if !valid_match_id(match_id) {
             return Err("invalid worker match ID".into());
@@ -952,6 +986,7 @@ impl Worker {
                     host,
                     recent,
                     expected_head: record.head,
+                    forced_fault,
                 };
                 (cursor, snapshot.commands)
             }
@@ -978,6 +1013,7 @@ impl Worker {
                         boundary: 0,
                         state_sha256: Some(bootstrap.initial_state_sha256),
                     },
+                    forced_fault,
                 };
                 (cursor, [0; 4])
             }
@@ -1080,6 +1116,7 @@ impl Worker {
             step_budget: STEP_BUDGET,
             streak: None,
             streak_limit: AUTOMATED_STREAK,
+            forced_fault: cursor.forced_fault,
             pending_events: Some(Default::default()),
             autopilot: Default::default(),
             catalog: kept.clone(),
@@ -1354,10 +1391,7 @@ impl Worker {
         debit(&mut host, elapsed);
         let reason = if matches!(host.phase, WorkerPhase::Finished { .. }) {
             Some(RejectionReason::AlreadyFinished)
-        } else if matches!(
-            host.phase,
-            WorkerPhase::Paused { .. } | WorkerPhase::Faulted
-        ) {
+        } else if matches!(host.phase, WorkerPhase::Paused { .. }) {
             Some(RejectionReason::ResourcePaused)
         } else if request.expected_revision.get() != self.store.viewer_cursor(seat)? {
             Some(RejectionReason::StaleRevision)
@@ -1518,8 +1552,12 @@ impl Worker {
         let mut host = self.host.clone();
         debit(&mut host, elapsed);
         let mut candidate = self.game.fork();
-        let (report, events) = candidate.advance_with_table_events(Budget::new(QUANTUM));
-        let expected_return = AdvanceStop::from_advance(report.advance);
+        let (report, events) =
+            rule_fault::advance(&self.game, &mut candidate, self.forced_fault.as_deref())?;
+        let expected_return = match AdvanceStop::from_advance(report.advance) {
+            Ok(stop) => stop,
+            Err(reason) => return self.rule_fault_pause(candidate, reason, elapsed, now),
+        };
         let execution_updates = process_facts(
             &mut host,
             &report.processed,
@@ -1756,7 +1794,7 @@ impl Worker {
                     continue;
                 }
                 WorkerPhase::Waiting => {}
-                _ => break,
+                WorkerPhase::Paused { .. } | WorkerPhase::Finished { .. } => break,
             }
             // A seat's own autopilot answers first, past the soft bound, and
             // is never paced: the decisions it answers never reach a step
@@ -2283,12 +2321,10 @@ fn apply_input(game: &mut Game, operation: &CoreOperation) -> Result<(), String>
     }
 }
 fn apply_control(host: &mut HostState, control: ClockControl) -> Result<(), String> {
-    if matches!(
-        host.phase,
-        WorkerPhase::Faulted | WorkerPhase::Finished { .. }
-    ) {
-        return Err("terminal/faulted worker cannot change clock state".into());
+    if matches!(host.phase, WorkerPhase::Finished { .. }) {
+        return Err("finished worker cannot change clock state".into());
     }
+    rule_fault::refuse_control(host)?;
     match control {
         ClockControl::Tick => {}
         ClockControl::Pause => {
@@ -2341,6 +2377,9 @@ pub struct ReplayCursor {
     pub recent: Recent,
     #[doc(hidden)]
     pub expected_head: Head,
+    /// `Worker::forced_fault` for the replay.
+    #[doc(hidden)]
+    pub forced_fault: Option<String>,
 }
 impl ReplayCursor {
     #[doc(hidden)]
@@ -2384,9 +2423,7 @@ impl ReplayCursor {
             Action::Core { operation, command } => {
                 if matches!(
                     host.phase,
-                    WorkerPhase::Paused { .. }
-                        | WorkerPhase::Faulted
-                        | WorkerPhase::Finished { .. }
+                    WorkerPhase::Paused { .. } | WorkerPhase::Finished { .. }
                 ) {
                     return Err("record applies core work while stopped".into());
                 }
@@ -2402,8 +2439,14 @@ impl ReplayCursor {
                         {
                             return Err("invalid automatic operation contract".into());
                         }
-                        let report = candidate.advance_with_report(Budget::new(*budget));
-                        let actual = AdvanceStop::from_advance(report.advance);
+                        let report = rule_fault::replay_advance(
+                            &self.game,
+                            &mut candidate,
+                            *budget,
+                            self.forced_fault.as_deref(),
+                        )?;
+                        let actual = AdvanceStop::from_advance(report.advance)
+                            .map_err(|_| "recorded advance now faults")?;
                         if actual != *expected_return || report.processed != *processed {
                             return Err("recorded advance return/consumption facts differ".into());
                         }
@@ -2452,10 +2495,7 @@ impl ReplayCursor {
                 decoder.decode(&canonical(request)?)?;
                 let expected = if matches!(host.phase, WorkerPhase::Finished { .. }) {
                     RejectionReason::AlreadyFinished
-                } else if matches!(
-                    host.phase,
-                    WorkerPhase::Paused { .. } | WorkerPhase::Faulted
-                ) {
+                } else if matches!(host.phase, WorkerPhase::Paused { .. }) {
                     RejectionReason::ResourcePaused
                 } else if request.expected_revision.get()
                     != before.viewer_cursors[usize::from(*seat)]
@@ -2512,6 +2552,9 @@ impl ReplayCursor {
                 ));
             }
             Action::Clock { control } => apply_control(&mut host, *control)?,
+            Action::RuleFault { budget } => {
+                rule_fault::replay(&self.game, &mut host, *budget, self.forced_fault.as_deref())?
+            }
         }
         let pubs = publications(
             &candidate,

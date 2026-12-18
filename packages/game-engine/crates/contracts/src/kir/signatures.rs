@@ -148,7 +148,7 @@ impl OperandClass {
     /// One recipient part of a damage step (CR 120.2).
     pub fn recipient(to: &DamageTo) -> Option<Self> {
         match to {
-            DamageTo::Ref { who } => Self::reference(who),
+            DamageTo::Ref { who } | DamageTo::Attacked { attacker: who } => Self::reference(who),
             DamageTo::Players { players } => Self::player(players),
             DamageTo::Objects { set } => Self::set(set),
         }
@@ -534,11 +534,12 @@ const TAP_STATUS: VerbSignature = VerbSignature {
     slots: &[BATTLEFIELD_SUBJECTS],
     distribution: Distribution::EachSimultaneous,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[],
+    projections: &[StepRole::Amount, StepRole::Objects],
 };
 /// CR 702.26b, d, g, h: the selected permanents phase out together.
 const PHASE_OUT: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::PhaseOut,
+    projections: &[],
     ..TAP_STATUS
 };
 /// CR 701.8a, 608.2h: the permanents the destruction moved off the
@@ -562,6 +563,7 @@ const CONTINUOUS: VerbSignature = VerbSignature {
 };
 const CHANGE_FACE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ChangeFace,
+    projections: &[],
     slots: &[OperandSlot {
         accepts: &[OperandClass::Source],
         ..BATTLEFIELD_SUBJECTS
@@ -1375,6 +1377,7 @@ fn member_recipient(var: u32, to: &DamageTo) -> bool {
         who: Ref::BoundVar { id: var },
     };
     match to {
+        DamageTo::Attacked { .. } => false,
         DamageTo::Ref {
             who: Ref::BoundVar { id },
         } => *id == var,
@@ -1422,6 +1425,7 @@ pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
 pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
     match node {
         Node::Do(verb) => Some((verb, None)),
+        Node::Choose { body, .. } if node.tap_choice().is_some() => Some((body.verb()?, Some(0))),
         Node::Optional { node, .. }
         | Node::IfPays { node, .. }
         | Node::If {
@@ -1581,7 +1585,9 @@ pub fn object_result(verb: &Verb) -> Option<ObjectResult> {
             | Destination::OwnerLibraryShuffled => ObjectResult::Hidden,
             Destination::OneTappedRestOwnerHand => return None,
         },
-        Verb::Destroy { what, .. } => one(matches!(what, SetExpr::One { .. })),
+        Verb::Tap { what } | Verb::Untap { what } | Verb::Destroy { what, .. } => {
+            one(matches!(what, SetExpr::One { .. }))
+        }
         Verb::Sacrifice { player, count, .. } => {
             one(!player.is_group() && fixed_one(count.as_ref()))
         }
@@ -1816,6 +1822,7 @@ pub fn records_decision(node: &Node) -> bool {
     match node {
         // "Draw up to N" records a count, not a decision (CR 107.1c).
         Node::Optional { chooser, up_to, .. } => !chooser.is_group() && !*up_to,
+        Node::Choose { .. } => node.tap_choice().is_some(),
         Node::IfPays { .. } | Node::UnlessPays { .. } => true,
         _ => false,
     }

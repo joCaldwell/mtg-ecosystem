@@ -385,6 +385,11 @@ fn apply_chosen_replacement(
     let mut facts = EventFacts {
         object: Some(object),
         prevented: true,
+        undestroyed: Some(match by {
+            Replacement::Regenerate { .. } => Undestroyed::Regenerated,
+            Replacement::ShieldCounter => Undestroyed::ShieldCounter,
+            Replacement::DestroyAura { aura } => Undestroyed::AuraDestroyed { aura },
+        }),
         ..Default::default()
     };
     match by {
@@ -491,6 +496,7 @@ fn destroy_permanent(
             return Ok(EventFacts {
                 object: Some(object),
                 prevented: true,
+                undestroyed: Some(Undestroyed::Indestructible),
                 ..Default::default()
             });
         }

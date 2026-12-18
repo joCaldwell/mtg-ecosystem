@@ -15,6 +15,17 @@ pub struct Attacker {
     pub blockers: Vec<ObjectId>,
 }
 impl Attacker {
+    pub(super) fn destination(&self) -> Option<DamageRecipient> {
+        use crate::query::Attacked;
+        match self.attacked() {
+            Attacked::Nothing => None,
+            Attacked::Player(player) => Some(DamageRecipient::Player { player }),
+            Attacked::Planeswalker(_) => self
+                .planeswalker
+                .map(|object| DamageRecipient::Permanent { object }),
+        }
+    }
+
     /// CR 506.2, 506.4c, 508.4: whom this row attacks, declared or entered.
     pub(crate) fn attacked(&self) -> crate::query::Attacked {
         use crate::query::Attacked;
@@ -468,6 +479,12 @@ fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<Ob
             {
                 continue;
             }
+        } else if txn
+            .current_keywords(object.id)?
+            .contains(&KeywordAbility::Decayed)
+        {
+            // CR 702.147a: decayed forbids declaring this creature as a blocker.
+            continue;
         }
         creatures.push(object.id);
     }
@@ -1950,8 +1967,7 @@ fn stabilization_wave_with_legends(
         let is_enchantment = current.has_type(CardKind::Enchantment);
         let is_creature = current.has_type(CardKind::Creature);
         let is_artifact = current.has_type(CardKind::Artifact);
-        if is_enchantment
-            && current.subtypes.iter().any(|s| s == "Saga")
+        if current.is_saga()
             && let Some(sacrifice) = txn.saga_sacrifice(o, Some(sources))?
         {
             occurrences.push(sacrifice);

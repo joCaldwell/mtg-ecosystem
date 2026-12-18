@@ -170,6 +170,7 @@ pub use history::History;
 pub mod recovery;
 pub use recovery::SnapshotVerifier;
 pub mod actions;
+mod activation_life;
 mod activation_payment;
 pub mod division;
 

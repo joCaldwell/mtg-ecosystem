@@ -56,13 +56,15 @@ fn chosen_type_links_and_locked_sets() {
     for answer in ["opt y", "opt n"] {
         let mut g = setup(&[HERALDS_HORN], horn_miss);
         exec(&mut g, horn_script);
+        exec(&mut g, "recover");
         exec(&mut g, answer);
         let (_, events) = g.advance_with_table_events(Budget::unlimited());
-        assert!(
-            !events[1..]
+        assert_eq!(
+            events.map(|seat| seat
                 .iter()
-                .flatten()
-                .any(|e| matches!(e, VisibleTableEvent::OptionalAnswered { .. })),
+                .filter(|e| matches!(e, VisibleTableEvent::OptionalAnswered { .. }))
+                .count()),
+            [1, 0, 0, 0],
             "{answer}"
         );
         exec(&mut g, "settle; chk zone 4=L0; recover");
@@ -156,7 +158,7 @@ fn entered_this_turn_and_modified() {
     mtg_witness::run(
         &[NOVIJEN],
         "0B Novijen, Heart of Progress; 0B Forest*2; 0B Island; 0B Grizzly Bears; 0H Llanowar Elves",
-        "cast 5; pay 1; settle; chk can_act 0={G}{U}, {T}: Put counters=-; act 0; pay 2,3; settle",
+        "cast 5; pay 1; settle; chk can_act 0={G}{U}, {T}: Put a +1/+1 counter=-; act 0; pay 2,3; settle",
         "pt 5=2/2; pt 4=2/2",
     );
     mtg_witness::run(

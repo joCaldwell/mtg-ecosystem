@@ -4,6 +4,7 @@ use super::*;
 pub mod collect;
 mod invariants;
 mod order_reads;
+pub(in crate::engine) use order_reads::TriggerReads;
 mod placement;
 mod witness;
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
@@ -1829,6 +1830,9 @@ impl ObjectFacts for Frozen<'_> {
     }
     fn phased_out(&self) -> bool {
         false
+    }
+    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
+        self.facts.effective_designations.level_matches(cmp, level)
     }
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
         self.facts.effective_designations.has(designation).into()

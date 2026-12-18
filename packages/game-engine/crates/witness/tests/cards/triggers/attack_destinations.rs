@@ -321,8 +321,8 @@ fn attacking_targets() {
     exec(
         &mut g,
         "pass; act 7.2; chk offer_objs=0; t 0; pay 11,12,13; settle_stack; pass; \
-        act 8; chk offer_objs=0,1,4; t 1; pay 14; play 9 t=5 pay=10 prio; pass 4; req; \
-        chk zone 5=H1; chk stack=1; recover; settle",
+        act 8; chk offer_objs=0,1,4; req; chk prompt 1=Choose a target; t 1; pay 14; \
+        play 9 t=5 pay=10 prio; pass 4; req; chk zone 5=H1; chk stack=1; recover; settle",
     );
     check(&g, "dmg 0=1; zone 1=B; stack=0");
     assert!(g.state.rules.combat.iter().any(|a| a.attacker == g.obj(1)));
@@ -354,11 +354,26 @@ fn event_controller_decides() {
     const EDRIC: &str = record!(witness_only "9a1de7e4-9930-4db3-a8f3-d146d0abf38b");
     use mtg_witness::run;
     let attack = "0B Grizzly Bears; 1B Kazuul, Tyrant of the Cliffs; 0B Forest*3; 1B Jace Beleren";
+    let mut g = setup(&[KAZUUL, JACE], attack);
+    exec(
+        &mut g,
+        "atk 0->1; to_choice; chk reason=0:OptionalEffect; recover; chk prompt 0=Pay for Grizzly Bears?",
+    );
+    assert_eq!(
+        g.observe_seat(0).decision_context.unwrap().about,
+        Some(g.handle_for(PlayerId(0), g.obj(0)).unwrap())
+    );
+    let seats = g.capture_table_events(|g| exec(g, "flag n; settle_stack"));
+    assert!(seats.iter().all(|events| events.iter().any(|e| matches!(
+        e,
+        VisibleTableEvent::OptionalAnswered {
+            player: PlayerId(0),
+            accepted: false,
+            ..
+        }
+    ))));
+    check(&g, "tok 1:Ogre Token=1; pt T0=3/3");
     for (script, result) in [
-        (
-            "atk 0->1; to_choice; chk reason=0:OptionalEffect; flag n; settle_stack",
-            "tok 1:Ogre Token=1; pt T0=3/3",
-        ),
         (
             "to Attackers; pickc 5; to_choice; flag n; settle_stack",
             "tok 1:Ogre Token=1",
@@ -386,12 +401,22 @@ fn event_controller_decides() {
             3,
         ),
     ] {
-        run(
+        let mut g = setup(
             &[EDRIC, crate::token_controllers::ACT_OF_AGGRESSION],
             "any; 0B Grizzly Bears; 1B Edric, Spymaster of Trest; 0H Murder; 0B Swamp*3; 3H Act of Aggression; 3B Mountain*5; libs Island*5",
-            &format!(
-                "atk 0->2; {response} to_choice; chk reason={seat}:OptionalEffect; flag y; settle_stack"
-            ),
+        );
+        exec(
+            &mut g,
+            &format!("atk 0->2; {response} to_choice; chk reason={seat}:OptionalEffect; recover"),
+        );
+        let about = g.observe_seat(seat).decision_context.unwrap().about;
+        assert_eq!(
+            about,
+            (seat == 0).then(|| g.handle_for(PlayerId(seat), g.obj(0)).unwrap())
+        );
+        exec(&mut g, "flag y; settle_stack");
+        check(
+            &g,
             if seat == 0 {
                 "hand 0=2"
             } else {

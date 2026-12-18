@@ -21,13 +21,13 @@ fn enchanted_player() {
         (
             &[TRESPASS, DISENCHANT],
             "0H Trespasser's Curse; 0B Swamp*2; 0H Disenchant; 0B Plains*2; 1H Grizzly Bears; 1B Forest*2; 2H Grizzly Bears; 2B Forest*2",
-            "play 0 t=p1 pay=1,2; to_main 2; play 9 pay=10,11; chk life 2=40; chk life 0=40; to_main 1; play 6 pay=7,8 prio; pass 4; req; pass 3; play 3 t=0 pay=4,5 prio; pass 4; req; chk zone 0=G0; chk stack=1; recover; settle",
+            "play 0 t=p1 pay=1,2; to_main 2; play 9 pay=10,11; chk life 2=40; chk life 0=40; to_main 1; play 6 pay=7,8 prio; pass 4; req; pass 3; play 3 t=0 pay=4,5 prio; pass 4; req; chk zone 0=G0; chk stack=1; chk reads 2=controller_of_event_object:p1; recover; settle",
             "life 0=41; life 1=39",
         ),
         (
             &[PREY],
             "0H Curse of Stalked Prey; 0B Mountain*2; 0B Grizzly Bears*2",
-            "play 0 t=p1 pay=1,2; atk 3->1,4->2; to EndCombat",
+            "play 0 t=p1 pay=1,2; atk 3->1,4->2; to CombatDamage; req; chk reads 1=dealt_damage:3; to EndCombat",
             "ctr 3:+1=1; ctr 4:+1=0",
         ),
         (

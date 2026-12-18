@@ -1,5 +1,5 @@
 import type { Observation, SeatResume, VisiblePaidObject, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { counterName } from './counter-name.ts';
@@ -53,11 +53,16 @@ export function printedFaces(printed: Printings, images: CardImages, oracle: str
   }));
 }
 
-/** CR 701.50b, 712.6: the name supplied with the departed card identifies its last face. */
-export function departedCandidate(printed: Printings, images: CardImages, oracle: string, name: string): PlayCard | undefined {
+/** The supplied printing and last name identify the face (CR 701.50b,
+ * 708.9, 712.6). A token without a copied card supplies its creator instead. */
+export function departedCandidate(printed: Printings, images: CardImages, handle: string, oracle?: string | null, name?: string): PlayCard | undefined {
+  if (!oracle || !name) return;
+  const id = `left:${handle}`;
   const faces = printedFaces(printed, images, oracle);
   const shown = faces.findIndex((face) => face.name === name);
-  return shown < 0 ? undefined : { id: `left:${oracle}`, ...facePair(faces, shown) };
+  if (shown >= 0) return { id, ...facePair(faces, shown) };
+  const face = departedToken({ source_name: name, creator_oracle_id: oracle }, printed.tokens, images);
+  return face ? { id, face } : undefined;
 }
 
 const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowerCase().replaceAll('_', ' ')).sort().join(',');
@@ -207,9 +212,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   for (const attack of view.combat) for (const blocker of attack.blockers) blocking.set(blocker, [...blocking.get(blocker) ?? [], attack.attacker]);
   // A planeswalker attacked is named; once it has left, core drops it and
   // the creature attacks nothing (CR 506.4).
+  const walkerShort = (attack: View['combat'][number]) => attack.defender_removed || !attack.planeswalker ? undefined
+    : attackedShort(faceOf(byHandle.get(attack.planeswalker), printed, images).typeLine);
   const attackShort = (attack: View['combat'][number]) => attack.defender_removed ? 'none'
-    : (attack.planeswalker && attackedShort(faceOf(byHandle.get(attack.planeswalker), printed, images).typeLine))
-      || (attack.defender === view.viewer ? 'You' : attack.defender + 1);
+    : walkerShort(attack) ?? (attack.defender === view.viewer ? 'You' : attack.defender + 1);
   const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
     : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
       : `Attacking ${name(attack.defender)}`;
@@ -299,7 +305,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       seat: seatHandle(object.controller),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
       ...(attack ? { attack: { seat: seatHandle(attack.defender), short: `→ ${attackShort(attack)}`,
-        label: attackLabel(attack), tone } } : {}),
+        label: attackLabel(attack), tone, ...walkerShort(attack) ? { planeswalker: true } : {} } } : {}),
       ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),
         short: object.attached_player === view.viewer ? 'You' : String(object.attached_player + 1),
         label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0, ...attachedKind(object.characteristics?.subtypes ?? []) } } : {}),
@@ -331,7 +337,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     ...(player.temptations && player.temptations !== '0' ? [temptationsBadge(player.temptations)] : []),
     handBadge(player.hand_count),
   ];
-  const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
+  const designations = (player: View['players'][number]) => [
+    ...(player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : []),
+    ...(player.citys_blessing ? [citysBlessingBadge(true)] : []),
+  ];
   // A seat that left the game, the viewer's own included, shrinks to a pill.
   const out = (player: View['players'][number]) => player.status === 'left'
     ? { out: { label: `${name(player.player)} left the game`, short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
@@ -390,7 +399,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
     source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
   });
-  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry), name)) };
+  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry), name,
+    (handle) => byHandle.get(view.stack.find((e) => e.handle === handle)?.spell ?? ''))) };
   // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
   const pileCards = new Map<string, readonly PlayCard[]>();
   // A library card is shown only where core says this viewer knows it (a
@@ -754,9 +764,30 @@ const eventRole = {
   attacking_opponent: 'Attacking player', active_player: 'Active player', targeting_player: 'Targeting player',
   controller_of_event_object: 'Its controller',
 };
+type EventObjectRole = Extract<NonNullable<View['stack'][number]['event_reads']>[number], { kind: 'object' }>['role'];
+const eventObjectRole: Record<EventObjectRole, string> = {
+  entered: 'Entered', died: 'Died', dealt_damage: 'Dealt damage', damaged: 'Damaged', cast_spell: 'Cast',
+  attacked: 'Attacked', sacrificed: 'Sacrificed', left_battlefield: 'Left the battlefield', mana_producer: 'Tapped for mana',
+  ability_source: 'Ability source', combat_counterpart: 'Fought or blocked', chosen: 'Chosen', zone_change_successor: 'Became',
+};
+
+/** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat. */
+function eventLines(entry: View['stack'][number], objectName: (handle: string) => string | null,
+  spell: (stack: string) => string | null, name: (seat: number) => string): string[] {
+  return (entry.event_reads ?? []).map((read) => {
+    switch (read.kind) {
+      case 'object': return `${eventObjectRole[read.role]}: ${read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
+      case 'player': return `${eventRole[read.role]}: ${name(read.player)}`;
+      case 'amount': return `Amount: ${read.amount}`;
+      case 'stack': return `Spell: ${read.gone ? 'a spell that left the stack' : spell(read.stack) ?? 'a spell'}`;
+      default: return read satisfies never;
+    }
+  });
+}
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
-  printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>, name: (seat: number) => string): PlayCard {
+  printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>, name: (seat: number) => string,
+  spellOf: (stack: string) => VisibleObject | undefined): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // The earlier qualified client schema supplied only distinct-mode masks.
@@ -778,6 +809,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const bound = entry.bound?.objects.map(({ current }) =>
     current ? faceOf(byHandle.get(current), printed, images).name : entry.bound?.action ? 'a card' : 'a card that left its zone').join(', ');
   const amount = entry.bound?.amount;
+  const named = (object: VisibleObject | undefined) => object ? faceOf(object, printed, images).name : null;
+  const events = eventLines(entry, (handle) => named(byHandle.get(handle)), (stack) => named(spellOf(stack)), name);
   // Who an ability's Curse enchants, unless its event already names that player.
   const sourceHandle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const enchanted = sourceHandle ? byHandle.get(sourceHandle)?.attached_player : undefined;
@@ -793,8 +826,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     // Only a paid object binds here, a copy's being the original's (CR 707.10).
     bound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
       : amount != null ? `Amount: ${amount}` : null,
-    ...(entry.bound?.players ?? []).map(({ role, player }) => `${eventRole[role]}: ${name(player)}`),
-    enchanted != null && !entry.bound?.players?.some(({ player }) => player === enchanted) ? `Enchanted player: ${name(enchanted)}` : null,
+    ...events,
+    enchanted != null && !entry.event_reads?.some((read) => read.kind === 'player' && read.player === enchanted) ? `Enchanted player: ${name(enchanted)}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,

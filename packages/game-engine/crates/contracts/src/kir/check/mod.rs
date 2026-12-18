@@ -18,6 +18,7 @@ mod mana;
 mod modify;
 mod move_zone;
 mod movement;
+mod payment;
 mod play;
 mod player;
 mod reads;
@@ -1453,6 +1454,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn pred(&mut self, pred: &Pred) -> Result<(), KirError> {
         for atom in &pred.0 {
             match atom {
+                Atom::ClassLevel { .. } => return kind("level outside source condition"),
                 atom if atom.unreadable_attack() => {
                     return kind("unreadable attack defender test");
                 }
@@ -1850,6 +1852,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             // CR 601.2f: read only as a spell cost change's multiplier.
             Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
+            // CR 903.4f: read only as an activation's life cost.
+            Amount::CommanderIdentityColors { .. } => {
+                scope("commander identity colors outside an activation's life cost")
+            }
             // CR 107.1b: admitted only by `resolving_change`.
             Amount::SignedStatOf { .. } => scope("a signed stat outside a P/T change's own delta"),
             Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),
@@ -2044,23 +2050,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
         }
         Ok(())
-    }
-
-    /// CR 608.2d, 118.12: the one named player who decides an optional
-    /// action or a payment, already admitted by [`Self::control_player`].
-    /// CR 608.2b: a target player decides only as the program's one
-    /// required target, so an illegal one leaves nothing to resolve; core
-    /// records a departed decider as unable (CR 800.4a).
-    fn decider(&self, player: &PlayerExpr) -> Result<(), KirError> {
-        match player {
-            PlayerExpr::Is {
-                who: Ref::Target { .. },
-            } if !matches!(self.env.targets, [only] if !only.announcement.optional) => {
-                unaudited("target decider beside other targets")
-            }
-            PlayerExpr::Is { .. } => Ok(()),
-            _ => unaudited("optional choice on behalf of another player"),
-        }
     }
 
     fn control_player(&mut self, player: &PlayerExpr, single: bool) -> Result<(), KirError> {
@@ -3067,7 +3056,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 } else {
                     self.control_player(chooser, !own_draw)?;
                     if !self.scan && !own_draw && !own_copy {
-                        self.decider(chooser)?;
+                        self.decider(chooser, false)?;
                     }
                 }
                 // CR 118.3, 608.2d: the continuation decides before asking
@@ -3474,32 +3463,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     ResolutionCost::Mana { .. } => {
                         return unaudited("invalid hybrid resolution payment");
                     }
-                    ResolutionCost::Object {
-                        cost:
-                            ObjectCost::Chosen(
-                                cost @ ChosenObjectCost {
-                                    action,
-                                    filter,
-                                    minimum_power: None,
-                                    another,
-                                    ..
-                                },
-                            ),
-                    } if cost.fixed_count() == Some(1) => {
-                        // CR 118.12a: the payer pays with one object the
-                        // activation cost names. "Another" excludes the
-                        // source of a permanent action only.
-                        let permanents = action.takes_permanents();
-                        if !cost_characteristic_predicate(filter, permanents)
-                            || *another && !permanents
-                            || *action == ChosenCostAction::EXILE_FROM_BATTLEFIELD
-                        {
-                            return unaudited("unsupported resolution object payment");
-                        }
-                        // CR 400.2: a hand payment offers the payer's own
-                        // hand, privately, to them.
-                        self.decider(payer)?
-                    }
+                    ResolutionCost::Object { cost } => self.object_payment(payer, cost)?,
                     _ => return unaudited("unsupported resolution payment"),
                 }
                 match reflexive {
@@ -3782,6 +3746,28 @@ impl<'a, 'e> Walk<'a, 'e> {
                             &[child],
                             Captured::Nothing,
                             Some(&step),
+                        )?;
+                    }
+                    // CR 400.7e, 603.7c: the watched death supplies the
+                    // one successor card to the ordinary move checker.
+                    (
+                        None,
+                        Node::Do(Verb::Move {
+                            what:
+                                SetExpr::One {
+                                    object:
+                                        Ref::EventObject {
+                                            role: EventObjectRole::ZoneChangeSuccessor,
+                                        },
+                                },
+                            ..
+                        }),
+                    ) if event.watched_target().is_some() => {
+                        self.resolution_trigger_children(
+                            program,
+                            &[child],
+                            Captured::Nothing,
+                            condition.as_ref(),
                         )?;
                     }
                     (None, Node::Do(Verb::Damage { .. })) if condition.is_some() => {
@@ -4320,6 +4306,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     ) -> Result<(), KirError> {
         for atom in &filter.0 {
             match atom {
+                Atom::ClassLevel { .. } => return kind("level outside source condition"),
                 atom if atom.unreadable_attack() => {
                     return kind("unreadable attack defender test");
                 }

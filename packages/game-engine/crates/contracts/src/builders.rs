@@ -643,7 +643,7 @@ impl ActivatedAbility {
     /// beginning of the next end step. If it would leave the battlefield,
     /// exile it instead of putting it anywhere else. Activate only as a
     /// sorcery." The keyword line `block` prints it.
-    pub fn unearth(block: u32, cost: ManaCost) -> Self {
+    pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
         let mut delayed = kir::Node::delayed_permanent_move(
             block,
             kir::DelayedEvent::step(
@@ -683,14 +683,14 @@ impl ActivatedAbility {
             x_mana: 0,
             hybrid_mana: vec![],
             restriction: None,
-            cost: ActivationCost(vec![CostTerm::Mana { cost }]),
+            cost,
             program,
             modal: None,
             cost_changes: vec![],
         }
     }
 
-    /// CR 113.6m, 400.7: a graveyard or hand ability paying only mana whose
+    /// CR 113.6m, 400.7: a graveyard or hand ability whose
     /// effect moves this card out of that zone, optionally ("you may"), and
     /// reads nothing of it afterward but the delayed exile of the object it
     /// became (CR 702.84a's unearth). The card stays in its zone until the
@@ -699,7 +699,10 @@ impl ActivatedAbility {
         matches!(
             self.functioning_zone,
             FunctioningZone::Graveyard | FunctioningZone::Hand
-        ) && self.cost.mana_only().is_some()
+        ) && (self.cost.mana_only().is_some()
+            || self.functioning_zone == FunctioningZone::Graveyard
+                && self.cost.0.len() == 1
+                && self.cost.energy().is_some())
             && self.modal.is_none()
             && self.program.targets.is_empty()
             && match self.program.instructions.as_slice() {
@@ -805,12 +808,45 @@ impl TriggeredAbility {
         }
     }
 
-    /// CR 702.25a: this is exactly a flanking ability.
-    pub fn is_flanking(&self) -> bool {
-        let block = self.program.instructions.first().map(|i| match i {
-            Instruction::Kernel { source_block, .. } => *source_block,
-        });
-        block.is_some_and(|block| *self == Self::flanking(block))
+    /// CR 702.147a, 508.3a, 603.7a-c: resolving the attack trigger
+    /// schedules the sacrifice of that attacker at end of combat.
+    pub fn decayed(block: u32) -> Self {
+        let sacrifice = Instruction::act(
+            kir::Verb::Sacrifice {
+                player: kir::PlayerExpr::EachPlayer,
+                count: None,
+                what: kir::SetExpr::Captured {},
+            },
+            block,
+        );
+        let delayed = kir::Node::Delayed {
+            event: kir::DelayedEvent::step(
+                BeginningStep::EndOfCombat,
+                kir::PlayerExpr::EachPlayer,
+                false,
+            ),
+            capture_event_object: Some(kir::EventObjectRole::Attacked),
+            capture_from: None,
+            capture_target: None,
+            program: Box::new(
+                SpellProgram::instructions(SpellTiming::Instant).with_instructions([sacrifice]),
+            ),
+        };
+        Self {
+            chapter: None,
+            modal: None,
+            functioning_zone: FunctioningZone::Battlefield,
+            condition: TriggerCondition::on(kir::EventPattern::Attacks {
+                attacker: kir::Pred::source(),
+                defender: None,
+            }),
+            program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+                Instruction::Kernel {
+                    source_block: block,
+                    node: delayed,
+                },
+            ]),
+        }
     }
 }
 

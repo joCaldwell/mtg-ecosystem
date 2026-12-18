@@ -1618,7 +1618,13 @@ fn entry_amount(amount: &Amount, costs: &[crate::OptionalCostDeclaration]) -> bo
 }
 
 fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
+    layered_predicate(filter, layer, None)
+}
+
+// Only a scope linked to its source can read that source's entry choice.
+fn layered_predicate(filter: &Pred, layer: Layer, source: Option<&crate::Definition>) -> bool {
     filter.0.iter().all(|atom| match atom {
+        Atom::ClassLevel { .. } => false,
         // CR 613.8: do not consult another permanent's controller in layers.
         Atom::Attacking {
             defender: Some(test),
@@ -1650,7 +1656,13 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         Atom::Color { .. } | Atom::NotColor { .. } => layer > Layer::Color,
         // CR 613.1a, 613.2: a name changes only in layer 1.
         Atom::Named { .. } | Atom::NotNamed { .. } => layer > Layer::Copy,
-        Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => layer > Layer::Ability,
+        // CR 607.2d, 613.1d–f, 613.8. Each test needs its own layer to have settled.
+        Atom::SourceChosenCreatureType {} => {
+            layer > Layer::Type && source.is_some_and(|d| entry_choice(d, false))
+        }
+        Atom::SourceChosenColor {} => {
+            layer > Layer::Color && source.is_some_and(|d| entry_choice(d, true))
+        }
         // CR 903.3: commander designation belongs to the card; no layer
         // changes it.
         Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
@@ -1669,7 +1681,10 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         Atom::Equipped => false,
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(|p| predicate_in_layer(p, layer))
+            !alternatives.is_empty()
+                && alternatives
+                    .iter()
+                    .all(|p| layered_predicate(p, layer, source))
         }
         // CR 613.1f-g, 613.4c: a P/T effect reads keywords layer 6 has
         // settled. A layer-6 read would be a same-layer dependency.
@@ -1770,6 +1785,7 @@ pub(super) fn condition_amount(amount: &Amount) -> bool {
 /// make one CDA depend on another's layer-7 result, CR 613.8).
 fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
+        Atom::ClassLevel { .. } => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::Legendary
@@ -1911,6 +1927,7 @@ pub fn cda_amount(amount: &Amount) -> bool {
         | Amount::Greatest { .. }
         | Amount::Least { .. }
         | Amount::LifeOf { .. }
+        | Amount::CommanderIdentityColors { .. }
         | Amount::PlayerCounters { .. }
         | Amount::BlockersOf { .. }
         | Amount::Difference { .. }
@@ -2049,6 +2066,7 @@ pub(super) fn entry_pred(filter: &Pred) -> bool {
 /// the source.
 pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
+        Atom::ClassLevel { .. } => false,
         atom if atom.unreadable_attack() => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -2228,6 +2246,7 @@ fn removable_keywords(keywords: &[KeywordAbility]) -> bool {
                 k,
                 KeywordAbility::Flash
                     | KeywordAbility::ProtectionFromEverything
+                    | KeywordAbility::Decayed
                     | KeywordAbility::Flanking
             )
         })
@@ -3086,11 +3105,13 @@ impl crate::StaticAbility {
                                         _ if k.is_color_protection() => false,
                                         // CR 702.11, 702.12, 702.18: these work on
                                         // noncreature permanents as well.
-                                        KeywordAbility::Hexproof
+                                        KeywordAbility::Ascend
+                                        | KeywordAbility::Hexproof
                                         | KeywordAbility::Indestructible
                                         | KeywordAbility::Shroud => true,
                                         KeywordAbility::Flash
                                         | KeywordAbility::ProtectionFromEverything
+                                        | KeywordAbility::Decayed
                                         | KeywordAbility::Flanking => false,
                                         _ => creature_type_scope(affects, definition),
                                     }

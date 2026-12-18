@@ -92,7 +92,11 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     if (named?.length) setPassed(named);
     return result;
   }, [session]);
-  const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, passed, requestFetch);
+  const candidates = observation?.decision_context?.candidates;
+  const creators = useMemo(() => [...passed, ...(candidates ?? []).flatMap((label) =>
+    label.departed_creator_oracle_id ? [{ creator_oracle_id: label.departed_creator_oracle_id, source_name: label.text }] : [])],
+    [passed, candidates]);
+  const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, creators, requestFetch);
   const outcome = snapshot.read?.outcome;
   const winner = outcome?.outcome === 'win' ? outcome.player : undefined;
   const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens, winner) : null,
@@ -165,7 +169,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     [shownReveal, snapshot.metadata, tokens, images]);
   const departed = useMemo(() => {
     const prints = printedCards(snapshot.metadata, tokens);
-    return (oracle: string, name: string) => departedCandidate(prints, images, oracle, name);
+    return (handle: string, oracle?: string | null, name?: string) => departedCandidate(prints, images, handle, oracle, name);
   }, [snapshot.metadata, tokens, images]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);

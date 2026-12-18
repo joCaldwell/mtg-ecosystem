@@ -747,42 +747,50 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     if let Stage::Ask(AskKind::ObjectPayment { payer }) = task.stage {
         let input = txn.rules_mut().pending.take();
         let required = matches!(node, Node::IfPays { required: true, .. });
-        let (able, paid) = if txn.is_live(payer) && txn.still_offered(&task)? {
-            let candidates = txn.object_payment_candidates(payer, &node)?;
-            match input.ok_or("missing object payment decision")?.one()? {
-                // CR 118.3: declining a private offer with no eligible
-                // card is being unable to pay.
-                Candidate::Flag {
-                    flag: Flag::Decline,
-                } if !required => (!candidates.is_empty(), false),
-                Candidate::Object { object } => {
-                    if !candidates.contains(object) {
-                        return Err("ineligible kernel object payment".into());
-                    }
-                    let cost = RulesTxn::resolution_object_cost(&node)
-                        .ok_or("missing resolution object cost")?;
-                    // CR 118.11–12: a replacement of the chosen payment
-                    // action does not undo the payment.
-                    let frame = txn.kernel_root()?.clone();
-                    let batch = txn.settle_resolution_cost(
-                        &frame,
-                        block,
-                        activation_payment::object_cost_event(
-                            txn,
-                            payer,
-                            *object,
-                            cost.action,
-                            txn.entry(frame.stack_id)?.source,
-                        )?,
-                    )?;
-                    return paid(txn, task, &node, Some(&batch));
+        if !txn.is_live(payer) || !txn.still_offered(&task)? {
+            return txn.decide(task, &node, false, false);
+        }
+        // CR 402.3: inability and decline give the same public answer.
+        let input = input.ok_or("missing object payment decision")?;
+        let choice = input.one()?;
+        optional_answered(
+            txn,
+            &task,
+            &node,
+            payer,
+            matches!(choice, Candidate::Object { .. }),
+        )?;
+        let candidates = txn.object_payment_candidates(payer, &node)?;
+        return match choice {
+            // CR 118.3: declining a private offer with no eligible
+            // card is being unable to pay.
+            Candidate::Flag {
+                flag: Flag::Decline,
+            } if !required => txn.decide(task, &node, !candidates.is_empty(), false),
+            Candidate::Object { object } => {
+                if !candidates.contains(object) {
+                    return Err("ineligible kernel object payment".into());
                 }
-                _ => return Err("invalid object payment decision".into()),
+                let cost = RulesTxn::resolution_object_cost(&node)
+                    .ok_or("missing resolution object cost")?;
+                // CR 118.11–12: a replacement of the chosen payment
+                // action does not undo the payment.
+                let frame = txn.kernel_root()?.clone();
+                let batch = txn.settle_resolution_cost(
+                    &frame,
+                    block,
+                    activation_payment::object_cost_event(
+                        txn,
+                        payer,
+                        *object,
+                        cost.action,
+                        txn.entry(frame.stack_id)?.source,
+                    )?,
+                )?;
+                paid(txn, task, &node, Some(&batch))
             }
-        } else {
-            (false, false)
+            _ => Err("invalid object payment decision".into()),
         };
-        return txn.decide(task, &node, able, paid);
     }
     if matches!(task.stage, Stage::Ask(AskKind::Each { .. })) {
         return txn.answer_each_choice(task, &node);
@@ -999,15 +1007,18 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     }
     if let Stage::Ask(AskKind::ScalarPayment { payer, amount }) = &task.stage {
         let offered = txn.is_live(*payer) && txn.still_offered(&task)?;
-        if !offered
-            || !txn
+        let accepted = offered
+            && txn
                 .state
                 .rules
                 .pending
                 .as_ref()
                 .ok_or("missing kernel decision")?
-                .flag(Flag::Accept)?
-        {
+                .flag(Flag::Accept)?;
+        if offered {
+            optional_answered(txn, &task, &node, *payer, accepted)?;
+        }
+        if !accepted {
             txn.rules_mut().pending = None;
             return txn.decide(task, &node, offered, false);
         }
@@ -1056,10 +1067,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         };
         match std::mem::take(&mut task.stage) {
             Stage::Ask(AskKind::Optional { .. }) => {
-                if offered
-                    && let Node::Optional { node: child, .. } = &node
-                    && !offered_without_private_read(child)
-                {
+                if offered {
                     optional_answered(txn, &task, &node, player, perform)?;
                 }
                 return txn.decide(task, &node, offered, perform);
@@ -1597,7 +1605,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
-        Node::Do(Verb::DesignateObjects { .. }) => {
+        Node::Do(Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. }) => {
             if let Some((cause, group)) = txn.designation_batch()? {
                 txn.commit_batch(cause, group)?;
             }
@@ -1787,7 +1795,7 @@ fn inspected_pick(task: &Task, node: &Node, pool: u32) -> bool {
 /// CR 402.3, 701.20e: compose::inspection asks about a private match
 /// regardless of the cards. Publishing either answer could distinguish a
 /// miss from a decline. Follow the same nested offers as `performable`.
-fn offered_without_private_read(node: &Node) -> bool {
+pub(super) fn offered_without_private_read(node: &Node) -> bool {
     match node {
         Node::If {
             otherwise: None, ..
@@ -1986,6 +1994,10 @@ fn finish_kernel_payment(
         return Err("invalid kernel payment parent".into());
     };
     let node = txn.node_at(&task)?.0.clone();
+    if able {
+        let payer = txn.kernel_mana_requirement(resume)?.0;
+        optional_answered(txn, &task, &node, payer, payment.is_some())?;
+    }
     match (payment, &node) {
         (Some((batch, Some(x))), Node::IfPays { x: Some(var), .. }) => {
             paid(txn, task.with_number(*var, x)?, &node, Some(batch))
@@ -2071,6 +2083,14 @@ fn bind_pick(
     var: u32,
     selected: Vec<ObjectId>,
 ) -> Result<(), String> {
+    // CR 107.1c, 118.12: choosing zero declines without performing a step.
+    if txn.node_at(&task)?.0.tap_choice().is_some() {
+        if selected.is_empty() {
+            txn.record_decision(&task, StepDecision::Declined)?;
+            return txn.return_kernel(task.resume);
+        }
+        txn.record_decision(&task, StepDecision::Accepted)?;
+    }
     // CR 701.54d: save the selection even when the designation already holds.
     if choosing_for_action(txn, &task)?
         && let Frame::Kernel { task: parent } = txn.saved_frame_mut(task.resume)?

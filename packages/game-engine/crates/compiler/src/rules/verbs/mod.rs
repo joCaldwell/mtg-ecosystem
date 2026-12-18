@@ -19,6 +19,7 @@ mod copy_spell;
 mod counter;
 mod counters;
 mod damage;
+mod declaration;
 mod destroy;
 mod discard;
 mod draw;
@@ -54,6 +55,7 @@ mod regenerate;
 mod return_to_hand;
 pub(crate) mod reveal;
 mod sacrifice;
+mod search_run;
 mod selection;
 mod simultaneous;
 mod tap;
@@ -102,7 +104,38 @@ pub(crate) struct StepCx<'a> {
     choice: Option<(u32, PlayerExpr, kir::ChoiceDomain)>,
 }
 
-impl StepCx<'_> {
+impl<'a> StepCx<'a> {
+    fn new(
+        program: &'a mut SpellProgram,
+        slots: &'a mut BTreeMap<String, u32>,
+        scope: Scope,
+        context: Context,
+        source_block: u32,
+        vars: &'a VarIds,
+    ) -> Self {
+        Self {
+            program,
+            slots,
+            context,
+            event: scope.event,
+            event_is_source: scope.event_is_source,
+            spell_source: context == Context::Spell || scope.spell_source,
+            floor: scope.floor,
+            subject: None,
+            source_block,
+            x: None,
+            x_consumed: false,
+            result_from: None,
+            captured_result: scope.captured_result,
+            captured_event_object: scope.captured_event_object,
+            captured_target: scope.captured_target,
+            own_zone_source: scope.own_zone_source,
+            vars,
+            pick_player: None,
+            choice: None,
+        }
+    }
+
     fn bind_optional_target_group(
         &mut self,
         what: &ast::ObjectRef,
@@ -178,49 +211,14 @@ fn printed_set(
 ) -> Result<SetExpr, Failure> {
     match what {
         ast::ObjectRef::Filter(selection) => Ok(SetExpr::Pool {
-            pool: choose_permanents(cx, selection, PlayerExpr::you(cx.context))?,
+            pool: choose_permanents(cx, selection, PlayerExpr::you(cx.context), false)?,
         }),
         _ => printed_target(cx, what, requirement).map(SetExpr::target),
     }
 }
 
-/// CR 608.2c-d, 609.3: keep the binding in scope through this step.
-/// Only "up to" changes the minimum. The control peel owns "you may".
-fn choose_permanents(
-    cx: &mut StepCx<'_>,
-    selection: &ast::ObjectRefFilter,
-    chooser: PlayerExpr,
-) -> Result<Ref, Failure> {
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to,
-        group_constraints: None,
-        random: None,
-    } = selection
-    else {
-        return Err(operand("permanent_choice", "qualified"));
-    };
-    if cx.choice.is_some() {
-        return Err(operand("permanent_choice", "multiple"));
-    }
-    let n = crate::operands::fixed_count(count)
-        .filter(|n| *n > 0)
-        .map(i64::from)
-        .ok_or_else(|| operand("permanent_choice", "count"))?;
-    let domain = kir::ChoiceDomain::Objects {
-        set: SetExpr::battlefield(if chooser.is_you() {
-            board_filter(filter, cx.context, false)?
-        } else {
-            named_board_filter(cx, filter)?
-        }),
-        minimum: Amount::fixed(if *up_to == Some(true) { 0 } else { n }),
-        maximum: Amount::fixed(n),
-    };
-    let id = cx.vars.bind().hold();
-    cx.choice = Some((id, chooser, domain));
-    Ok(Ref::BoundVar { id })
-}
+use tap::choose_permanents;
+pub(crate) use tap::tap_x;
 
 /// CR 601.2c, 608.2b: a printed target, with the player its filter's
 /// "that player" or "defending player" resolved to.
@@ -1151,7 +1149,6 @@ pub(crate) fn append_spell_effects(
     vars: &VarIds,
 ) -> Result<(), Failure> {
     let scope = scope.into();
-    let event = scope.event;
     if effects.is_empty() {
         return Err(unsupported("abilities.effects", "empty spell effects"));
     }
@@ -1161,44 +1158,10 @@ pub(crate) fn append_spell_effects(
     let _inspections = vars.scope();
     let mut split = None;
     let mut sentences = effects.iter().peekable();
-    // CR 115.1d, 601.2c: a leading declaration of a counted group ("Choose
-    // two target creature cards in your graveyard") is announced by the one
-    // later instruction that acts on "the chosen cards".
-    let mut declared: Option<&ast::ObjectRef> = None;
-    // CR 601.2c: a leading standalone declaration announces a target.
-    // It contributes to the antecedent scope and emits no resolving instruction.
-    if let Some(sentence) = sentences.peek()
-        && let [action @ ast::Effect::DeclareTarget(declaration)] = sentence.steps.as_slice()
-    {
-        reads_only(action, &["what"])?;
-        let reject = || step("declare-target", "mandatory_permanent");
-        if context != Context::Spell
-            || !program.targets.is_empty()
-            || sentence.condition.is_some()
-            || sentence.condition_kind.is_some()
-            || !sentence.bindings.as_ref().is_none_or(Vec::is_empty)
-        {
-            return Err(reject());
-        }
-        let ast::AmountCounterCountOn::ObjectRef(object) = declaration.what.as_ref() else {
-            return Err(reject());
-        };
-        if target_group::counted(object) {
-            declared = Some(object);
-        } else {
-            bind_printed_target(
-                program,
-                slots,
-                object,
-                TargetRequirement::Permanent,
-                &TargetReads::new(context, true),
-            )?;
-        }
-        if program.has_optional_targets() {
-            return Err(reject());
-        }
-        sentences.next();
-    }
+    let mut declared = declaration::announce(
+        &mut StepCx::new(program, slots, scope, context, source_block, vars),
+        &mut sentences,
+    )?;
     while let Some(sentence) = sentences.next() {
         if sentence.condition.is_some() || sentence.condition_kind.is_some() {
             return Err(unsupported(
@@ -1206,40 +1169,6 @@ pub(crate) fn append_spell_effects(
                 "unconsumed conditional instruction",
             ));
         }
-        // CR 701.23a, 701.24a: a search whose reveal or move begins the next
-        // sentence ("Search your library for .... Reveal those cards, put
-        // them into your hand, then shuffle.") is one search run.
-        let joined;
-        let sentence = match (sentence.steps.as_slice(), sentences.peek()) {
-            ([ast::Effect::Search(_)], Some(next))
-                if sentence.bindings.as_ref().is_none_or(Vec::is_empty)
-                    && next.condition.is_none()
-                    && next.condition_kind.is_none()
-                    && next.bindings.as_ref().is_none_or(Vec::is_empty)
-                    && matches!(
-                        next.steps.first(),
-                        Some(ast::Effect::Reveal(_) | ast::Effect::MoveZone(_))
-                    ) =>
-            {
-                let next = sentences.next().expect("peeked");
-                let printed: Vec<&ast::Effect> = sentence.steps.iter().chain(&next.steps).collect();
-                let mut copy = crate::references::Copied::new(ast::Sentence {
-                    condition: None,
-                    condition_kind: None,
-                    condition_position: None,
-                    bindings: None,
-                    steps: printed.iter().map(|&step| step.clone()).collect(),
-                    otherwise: None,
-                    after_conditional: None,
-                });
-                for (index, step) in printed.into_iter().enumerate() {
-                    copy.register(step, |joined| &joined.steps[index]);
-                }
-                joined = copy;
-                &*joined
-            }
-            _ => sentence,
-        };
         let chosen;
         let sentence = match declared {
             Some(object) if target_group::names_chosen(sentence) => {
@@ -1254,27 +1183,7 @@ pub(crate) fn append_spell_effects(
         }
         let x_readers: Vec<bool> = sentence.steps.iter().map(reads_x).collect();
         let bound = pilot_x_binding(
-            &mut StepCx {
-                program,
-                slots,
-                context,
-                event,
-                event_is_source: scope.event_is_source,
-                spell_source: context == Context::Spell || scope.spell_source,
-                floor: scope.floor,
-                subject: None,
-                source_block,
-                x: None,
-                x_consumed: false,
-                result_from: None,
-                captured_result: scope.captured_result,
-                captured_event_object: scope.captured_event_object,
-                captured_target: scope.captured_target,
-                own_zone_source: scope.own_zone_source,
-                vars,
-                pick_player: None,
-                choice: None,
-            },
+            &mut StepCx::new(program, slots, scope, context, source_block, vars),
             sentence,
         );
         // CR 608.2c, 608.2h: an X that counts an earlier step's result
@@ -1332,27 +1241,7 @@ pub(crate) fn append_spell_effects(
         let mut members = None;
         let mut at = 0;
         while let Some(s) = sentence.steps.get(at) {
-            let mut cx = StepCx {
-                program: &mut *program,
-                slots: &mut *slots,
-                event,
-                event_is_source: scope.event_is_source,
-                spell_source: context == Context::Spell || scope.spell_source,
-                floor: scope.floor,
-                subject: None,
-                context,
-                source_block,
-                x: None,
-                x_consumed: false,
-                result_from: None,
-                captured_result: scope.captured_result,
-                captured_event_object: scope.captured_event_object,
-                captured_target: scope.captured_target,
-                own_zone_source: scope.own_zone_source,
-                vars,
-                pick_player: None,
-                choice: None,
-            };
+            let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
             if split.is_some() || matches!(s, ast::Effect::SeparatePiles(_)) {
                 piles::lower(&mut cx, &mut split, s)?;
                 at += 1;
@@ -1379,11 +1268,10 @@ pub(crate) fn append_spell_effects(
                     }
                     cx.x = bound.clone();
                 }
-                let (instructions, consumed) = library::search(&mut cx, &sentence.steps[at..])?;
+                let consumed = search_run::lower(&mut cx, sentence, at, &mut sentences)?;
                 if (cx.x.is_some() && !cx.x_consumed) || reads(at + 1..at + consumed) {
                     return Err(unsupported("bindings", "unconsumed count binding"));
                 }
-                program.instructions.extend(instructions);
                 at += consumed;
                 continue;
             }
@@ -1628,18 +1516,6 @@ pub(crate) fn append_spell_effects(
                 at = sentence.steps.len();
                 continue;
             }
-            // CR 701.20a, 608.2c: a one-card reveal ending the sentence and
-            // the next sentence's put of that card if it matches.
-            if at + 1 == sentence.steps.len()
-                && !reads(at..at + 1)
-                && let Some(next) = sentences.peek().copied()
-                && let Some(instruction) = reveal::top_card_put(&mut cx, s, next)
-            {
-                program.instructions.push(instruction?);
-                sentences.next();
-                at += 1;
-                continue;
-            }
             // CR 608.2c-d, 706.2: a resolution choice ("choose a <type>", a
             // roll without a table, a random pick, a kept set) and the one step that
             // reads what it binds. Every other chosen value rejects in the
@@ -1804,6 +1680,9 @@ pub(crate) fn append_spell_effects(
             // CR 614.15: an alternative lowers as though its original never
             // happened, since only one of them does; the original's own
             // instruction then precedes it again.
+            if cx.x.is_none() && reads_x(s) && !matches!(s, ast::Effect::Variant105(_)) {
+                cx.x = tap::result_x(&mut cx, s)?;
+            }
             let original = set_aside_original(&mut cx, s);
             let instruction = lower_step(&mut cx, s);
             cx.program.instructions.extend(original);

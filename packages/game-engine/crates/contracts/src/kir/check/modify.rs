@@ -233,9 +233,14 @@ impl VerbDesc for Modify {
                     } if slots.len() > 1 => {
                         unaudited("multiple continuous target slots need a direct instruction")
                     }
-                    // CR 608.2h: core's nested executor reads fixed amounts
-                    // only (`nested_continuous_kind`); a count or X is read
-                    // at top level.
+                    // CR 608.2h: a settled step amount is already fixed.
+                    Verb::Continuous { changes, .. }
+                        if matches!(changes.as_slice(), [Change::PowerToughness { power, toughness }]
+                            if [power, toughness].iter().all(|delta| delta.as_fixed().is_some()
+                                || matches!(delta, Amount::Var { of: Ref::StepResult { role: StepRole::Amount, .. } }))) =>
+                    {
+                        Ok(())
+                    }
                     Verb::Continuous { changes, .. }
                         if !changes.iter().all(Change::fixed_amounts) =>
                     {
@@ -372,6 +377,11 @@ impl Walk<'_, '_> {
             | Change::ForbidKeywords { keywords } => {
                 if keywords.is_empty() {
                     return kind("empty keyword change");
+                }
+                // CR 702.147a: changing the marker alone would leave
+                // the recipient's attack triggers unchanged.
+                if keywords.contains(&KeywordAbility::Decayed) {
+                    return unaudited("unpaired decayed keyword change");
                 }
                 if matches!(change, Change::AddKeywords { .. })
                     && keywords.iter().any(|k| k.is_color_protection())
@@ -1155,6 +1165,9 @@ impl Walk<'_, '_> {
         if *until != Until::EndOfTurn {
             return unaudited("prevention duration");
         }
+        if matches!(prevention.to, Some(DamageTo::Attacked { .. })) {
+            return unaudited("attacked prevention recipient");
+        }
         // CR 615.5: the follow-up may put counters on the shield's one
         // announced recipient permanent.
         if let Some(body) = &prevention.after {
@@ -1561,6 +1574,13 @@ impl Walk<'_, '_> {
                 ..
             } if self.target_has_facts(*slot) => {}
             Amount::Distinct { .. } if x.counts_graveyard_types() => {}
+            Amount::Var {
+                of:
+                    Ref::StepResult {
+                        role: StepRole::Amount,
+                        ..
+                    },
+            } => {}
             _ => self.audit_verb_amount(x)?,
         }
         self.counted_pump_recipient(what)

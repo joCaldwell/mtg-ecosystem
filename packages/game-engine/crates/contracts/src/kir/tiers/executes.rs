@@ -138,9 +138,16 @@ impl SpellProgram {
     }
 }
 
+/// CR 601.2h: one fixed cohort, with no source exclusion or power threshold.
+fn fixed_sacrifice<A>(terms: &[CostTerm<ManaCost, A>]) -> bool {
+    matches!(terms, [term] if term.chosen_object().is_some_and(|cost|
+        cost.action == ChosenCostAction::Sacrifice && !cost.another
+        && cost.minimum_power.is_none() && cost.valid()))
+}
+
 /// CR 601.2b, 601.2f-h: a spell's own additional costs: one chosen
 /// sacrifice of a reviewed quality or one positive or announced-X life
-/// payment (CR 107.3a, 119.4), and optional fixed mana costs with distinct identities
+/// payment (CR 107.3a, 119.4), and optional fixed costs with distinct identities
 /// (CR 702.33a). No ability declares either.
 fn spell_costs(p: &SpellProgram, context: Context) -> bool {
     let mana_ok = |m: &ManaCost| !m.generic.is_negative() && !m.colored.contains(&Color::C);
@@ -174,6 +181,12 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                             [CostTerm::Mana { cost }] => {
                                 mana_ok(cost)
                                     && (cost.generic > Quantity::zero() || !cost.colored.is_empty())
+                            }
+                            terms if fixed_sacrifice(terms) => {
+                                matches!(c.identity.as_str(), KICKER_COST | BUYBACK_COST)
+                                    && !c.repeatable
+                                    && p.additional_costs.is_empty()
+                                    && p.optional_additional_costs.len() == 1
                             }
                             [term] if term.chosen_counter_placement().is_some() => {
                                 !c.repeatable
@@ -634,6 +647,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         | Amount::UpkeepsInControl { .. }
         | Amount::Votes { .. }
         | Amount::Share { .. }
+        | Amount::CommanderIdentityColors { .. }
         | Amount::SignedStatOf { .. } => return false,
         Amount::Times { of, .. } | Amount::Half { of, .. } => return normalize_group_amount(of),
         Amount::Sum { terms } => return terms.iter_mut().all(normalize_group_amount),
@@ -1191,7 +1205,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         && !(a.functioning_zone == FunctioningZone::Battlefield
             && a.modal.is_none()
             && d.characteristics.subtypes == ["Equipment"]
-            && a.cost.mana_only().is_some()
+            && (a.cost.mana_only().is_some() || fixed_sacrifice(&a.cost.0))
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t]
                 if !t.announcement.optional && t.domain == TargetDomain::ControlledBattlefieldPermanent
@@ -1208,6 +1222,16 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             ))
     {
         return cell("activated", "equip");
+    }
+    // CR 601.2f, 602.2b: a computed life locks with a battlefield stack
+    // ability's total; a keyword or zone activation has no such lock.
+    if let Some(amount) = a.cost.computed_life() {
+        if let Err(reason) = computed_life_cost(amount) {
+            return cell("cost", format!("computed_life:{reason}"));
+        }
+        if a.keyword.is_some() || a.functioning_zone != FunctioningZone::Battlefield {
+            return cell("cost", "computed_life:keyword_or_zone");
+        }
     }
     if !a.cost.validate_terms(a.functioning_zone, false)
         || a.cost
@@ -1351,12 +1375,12 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             false,
         );
     }
-    // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana
+    // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana or energy
     // cost, or a hand ability moving its own card, moves that card; only a
     // permanent card enters the battlefield (CR 702.84a's unearth among them).
-    if (a.functioning_zone == FunctioningZone::Graveyard
-        || a.functioning_zone == FunctioningZone::Hand && a.moves_own_zone_card())
-        && let Some(cost) = a.cost.mana_only()
+    let moves_own_card = a.moves_own_zone_card();
+    if moves_own_card
+        || a.functioning_zone == FunctioningZone::Graveyard && a.cost.mana_only().is_some()
     {
         let to_battlefield =
             a.program
@@ -1373,7 +1397,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                         )
                     })
                 });
-        if !a.moves_own_zone_card()
+        if !moves_own_card
             || (to_battlefield
                 && !matches!(
                     d.characteristics.kind,
@@ -1383,9 +1407,11 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                         | CardKind::Enchantment
                         | CardKind::Planeswalker
                 ))
-            || cost.generic.is_negative()
-            || cost.colored.contains(&Color::C)
-            || (cost.generic == Quantity::zero() && cost.colored.is_empty())
+            || a.cost.mana_only().is_some_and(|cost| {
+                cost.generic.is_negative()
+                    || cost.colored.contains(&Color::C)
+                    || (cost.generic == Quantity::zero() && cost.colored.is_empty())
+            })
         {
             return cell("activated", "unearth");
         }
@@ -1607,7 +1633,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         return cell("trigger", "enchanted_player:aura_host");
     }
     if let Some(chapter) = a.chapter
-        && (d.characteristics.subtypes != ["Saga"]
+        && (!d.characteristics.is_saga()
             || !matches!(pattern, kir::EventPattern::CounterThreshold {
                 object, counter: kir::CounterKind::Lore, threshold, increasing: true,
             } if *object == kir::Pred::source() && *threshold == chapter && chapter > 0)
@@ -1754,6 +1780,17 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
 /// The keyword row (CR 702): evergreen keywords with no parameters.
 fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     use KeywordAbility as K;
+    // CR 702.131b. Spell ascend (702.131a) needs a resolving instruction.
+    if k == K::Ascend {
+        return matches!(
+            d.characteristics.kind,
+            CardKind::Artifact
+                | CardKind::Creature
+                | CardKind::Enchantment
+                | CardKind::Land
+                | CardKind::Planeswalker
+        );
+    }
     // CR 702.80c, 702.90e: either keyword works in any zone, including on
     // an instant or another noncreature object that can deal damage.
     if matches!(k, K::Wither | K::Infect) {
@@ -1812,8 +1849,9 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
                 | K::Horsemanship
                 | K::Fear
                 | K::Skulk
-                // CR 702.25a: with its trigger (`triggered`).
+                // CR 702.25a, 702.147a: with their triggers.
                 | K::Flanking
+                | K::Decayed
         ),
         CardKind::Artifact | CardKind::Enchantment => matches!(k, K::Flash | K::Indestructible),
         CardKind::Land => k == K::Indestructible,
@@ -1821,12 +1859,24 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     }
 }
 
-/// CR 702.25a: the flanking marker and the flanking trigger come together.
-fn flanking(d: &Definition) -> Result<(), String> {
-    if d.keywords.contains(&KeywordAbility::Flanking)
-        != d.triggered.iter().any(TriggeredAbility::is_flanking)
-    {
+/// CR 702.25a, 702.147a: on either a card face or a token recipe,
+/// the marker and the trigger defined by the keyword come together.
+fn paired_keywords(d: &Definition) -> Result<(), String> {
+    let paired = |marker, build: fn(u32) -> TriggeredAbility| {
+        let present = d.triggered.iter().any(|ability| {
+            ability
+                .program
+                .instructions
+                .first()
+                .is_some_and(|instruction| *ability == build(instruction.source_block()))
+        });
+        d.keywords.contains(&marker) == present
+    };
+    if !paired(KeywordAbility::Flanking, TriggeredAbility::flanking) {
         return cell("keyword", "flanking");
+    }
+    if !paired(KeywordAbility::Decayed, TriggeredAbility::decayed) {
+        return cell("keyword", "decayed");
     }
     Ok(())
 }
@@ -1838,7 +1888,6 @@ pub(crate) fn validate<T>(
     archive: Option<&AcceptedArchive>,
     inspect_source: impl FnOnce(&serde_json::Value) -> T,
 ) -> Result<T, String> {
-    flanking(d)?;
     let p = &d.provenance;
     let source: serde_json::Value = strict_read(&p.source_json)?;
     let abilities_json = match &d.back_face {
@@ -1867,7 +1916,6 @@ pub(crate) fn validate<T>(
 /// Every check but agreement with that printed source runs here; a sidecar
 /// reader attaches the text and runs [`validate`].
 pub(crate) fn validate_detached(d: &Definition) -> Result<(), String> {
-    flanking(d)?;
     let p = &d.provenance;
     let detached = |p: &SourceProvenance| p.source_json.is_empty() && p.abilities_json.is_empty();
     if !detached(p)
@@ -2260,12 +2308,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             return cell("trigger", "self-cast-announcement");
         }
     }
-    // CR 715.2, 715.3: admit printed single-faced Saga enchantments
-    // with chapter abilities. Other layouts and Saga creatures reject.
-    let saga = c.has_subtype("Saga");
-    if saga
-        && (c.kind != CardKind::Enchantment
-            || c.subtypes != ["Saga"]
+    // CR 715.1a–3: chapters are independent of other permanent abilities.
+    if c.has_subtype("Saga")
+        && (!c.is_saga()
             || d.layout != FaceLayout::Single
             || d.back_face.is_some()
             || !d.triggered.iter().any(|a| a.chapter.is_some()))
@@ -2316,6 +2361,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             // admits it only as an adventurer's back part.
             (unsupported_rules_subtype(s)
                 && s != "Saga"
+                && !(s == "Class"
+                    && c.kind == CardKind::Enchantment
+                    && c.subtypes == ["Class"]
+                    && d.layout == FaceLayout::Single
+                    && d.back_face.is_none())
                 && !(s == "Adventure"
                     && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
                     && c.subtypes == ["Adventure"]))
@@ -2537,6 +2587,15 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             .iter()
             .chain(d.play_permission_cost().into_iter().flat_map(|c| &c.terms))
             .any(|term| term.chosen_object().is_some());
+    if (chosen_graveyard_cost || d.modal_spell.is_some() || d.alternative_cost.is_some())
+        && d.spell.iter().chain(d.spell_programs()).any(|p| {
+            p.optional_additional_costs
+                .iter()
+                .any(|c| fixed_sacrifice(&c.terms))
+        })
+    {
+        return cell("keyword", "combined-object-cost");
+    }
     if chosen_graveyard_cost
         && d.spell_programs().any(|p| {
             p.printed_cost_object().is_some()
@@ -2919,6 +2978,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
 /// CR 602.2, 603.1, 605.3: the decision and resolution surfaces of a face's
 /// own mana, activated and triggered abilities.
 pub(super) fn ability_surfaces(d: &Definition) -> Result<(), String> {
+    paired_keywords(d)?;
     for a in &d.mana_abilities {
         kir::check_printed_mana(d, a)?;
     }

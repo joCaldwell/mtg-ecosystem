@@ -4,7 +4,7 @@
 mod activation_cost;
 pub use activation_cost::{
     ActivationCost, ChosenCostAction, ChosenObjectCost, CostCardZone, CostQuantity, CostTerm,
-    CounterPlacementSubject, ObjectCost, SpellCostTerm,
+    CounterPlacementSubject, LifeAmount, ObjectCost, SpellCostTerm, computed_life_cost,
 };
 
 mod basic_landwalk;
@@ -15,6 +15,7 @@ pub use canonical::{canonical_into, canonical_write};
 mod color_hybrid_cost;
 pub use color_hybrid_cost::{
     ColorHybridSymbol, HybridOutcome, HybridPayment, color_hybrid_cost, hybrid_outcomes,
+    mana_announcements,
 };
 mod cycling;
 
@@ -339,6 +340,11 @@ impl Characteristics {
         self.kind == kind || self.additional_types.contains(&kind)
     }
 
+    /// CR 715.1a: a Saga can have other types and subtypes, including creature types.
+    pub fn is_saga(&self) -> bool {
+        self.has_type(CardKind::Enchantment) && self.has_subtype("Saga")
+    }
+
     /// CR 205.3d,m, 308.2: creatures and kindreds share creature types.
     pub fn can_have_creature_types(&self) -> bool {
         self.has_type(CardKind::Creature) || self.has_type(CardKind::Kindred)
@@ -604,6 +610,8 @@ pub enum Capability {
     PopulateV1,
     /// CR 702.25a: the flanking marker and its block-pair trigger.
     FlankingV1,
+    /// CR 702.147a: decayed's block restriction and attack trigger.
+    DecayedV1,
     PlayerCountersV1,
     ProliferateV1,
     CreatureTokensV1,
@@ -1971,7 +1979,7 @@ pub struct ActivatedAbility {
     pub hybrid_mana: Vec<ColorHybridSymbol>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restriction: Option<ActivationRestriction>,
-    pub cost: ActivationCost,
+    pub cost: ActivationCost<kir::Amount>,
     pub program: SpellProgram,
     /// CR 602.2b, 700.2: a modal ability chooses its modes as it is
     /// activated; `program` then carries timing only.
@@ -2369,6 +2377,8 @@ impl SourceLabels {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum KeywordAbility {
+    // CR 702.131b: static ascend on a permanent.
+    Ascend,
     Flash,
     Hexproof,
     Shroud,
@@ -2414,6 +2424,9 @@ pub enum KeywordAbility {
     // creature without flanking" reads. Each printed instance is its own
     // trigger, and nothing grants or removes the marker alone.
     Flanking,
+    // CR 702.147a: filters and block legality read this marker. Its
+    // attack trigger is compiled alongside it.
+    Decayed,
     // CR 702.62a-b: suspend's hand action and two exile triggers are
     // compiled abilities; this marker is what "suspended" and "has suspend"
     // read. A grant of suspend carries the triggers with it.
@@ -2424,6 +2437,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
         // The executable schema publishes string keywords. Do not accept serde's
         // alternative externally-tagged unit-map spelling as an IR vocabulary.
         match String::deserialize(d)?.as_str() {
+            "ascend" => Ok(Self::Ascend),
             "flash" => Ok(Self::Flash),
             "defender" => Ok(Self::Defender),
             "flying" => Ok(Self::Flying),
@@ -2458,6 +2472,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
             "fear" => Ok(Self::Fear),
             "skulk" => Ok(Self::Skulk),
             "flanking" => Ok(Self::Flanking),
+            "decayed" => Ok(Self::Decayed),
             "suspend" => Ok(Self::Suspend),
 
             other => Err(de::Error::unknown_variant(
@@ -2497,6 +2512,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
                     "fear",
                     "skulk",
                     "flanking",
+                    "decayed",
                     "suspend",
                 ],
             )),
@@ -3691,6 +3707,7 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
         | KeywordAbility::ProtectionFromBlack
         | KeywordAbility::ProtectionFromRed
         | KeywordAbility::ProtectionFromGreen => Capability::FixedColorProtectionV1,
+        KeywordAbility::Ascend => Capability::PlayerDesignationV1,
         KeywordAbility::Flash => Capability::FlashV1,
         KeywordAbility::Defender => Capability::DefenderV1,
         KeywordAbility::Flying => Capability::FlyingV1,
@@ -3716,6 +3733,7 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
         | KeywordAbility::Fear
         | KeywordAbility::Skulk => Capability::EvasionKeywordsV1,
         KeywordAbility::Flanking => Capability::FlankingV1,
+        KeywordAbility::Decayed => Capability::DecayedV1,
         KeywordAbility::Suspend => Capability::SuspendV1,
         KeywordAbility::Hexproof | KeywordAbility::Shroud => Capability::AttachmentsV1,
     })

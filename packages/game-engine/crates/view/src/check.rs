@@ -112,6 +112,7 @@ impl Shape {
                     step: PayStep::Spend { .. },
                     cost,
                     pool,
+                    ..
                 },
                 Answer::Pay { pay },
             ) => {

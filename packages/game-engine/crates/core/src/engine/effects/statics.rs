@@ -844,6 +844,7 @@ fn static_atom(
             .is_some_and(|history| txn.static_player(player, holder.you, history.owner)),
         Atom::Token => txn.state.rules.tokens.contains_key(&target.id.card),
         Atom::NotToken => !txn.state.rules.tokens.contains_key(&target.id.card),
+        Atom::ClassLevel { cmp, level } => target.designations.level_matches(*cmp, *level),
         Atom::Designated {designation}=>match designation {
             mtg_contracts::kir::ObjectDesignation::Monstrous=>target.designations.monstrous,
             mtg_contracts::kir::ObjectDesignation::RingBearer=>target.ring_bearer(),
@@ -1520,6 +1521,10 @@ fn entry_amount(txn: &RulesTxn, entrant: &Object, amount: &Amount) -> Result<Qua
                 .filter(|p| *p != entrant.controller)
                 .count(),
         ),
+        // CR 903.4f: read only as an activation's locked life cost.
+        Amount::CommanderIdentityColors { .. } => {
+            Err("commander identity colors outside an activation's life cost".into())
+        }
         _ => Err("entry condition amount has no pre-entry reader".into()),
     }
 }

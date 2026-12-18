@@ -108,7 +108,12 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             let Action::Cast { card } = action else {
                 return None;
             };
-            if txn.current(*card).ok()?.zone != (Zone::Hand { owner: player }) {
+            // CR 903.8: a commander is offered from its owner's command
+            // zone, and its quote already holds the tax.
+            if !matches!(
+                txn.current(*card).ok()?.zone,
+                Zone::Hand { owner } | Zone::Command { owner } if owner == player
+            ) {
                 return None;
             }
             let def = txn.proposal_definition(*card, false).ok()?;

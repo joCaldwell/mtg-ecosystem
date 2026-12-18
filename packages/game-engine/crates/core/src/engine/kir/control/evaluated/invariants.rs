@@ -1236,6 +1236,15 @@ fn validate_result(
             | EvaluatedVerb::Search
             | EvaluatedVerb::Destroy
     );
+    if verb == EvaluatedVerb::TapStatus
+        && (result.amount != Some(Quantity::from(result.objects.len() as i64))
+            || !result
+                .objects
+                .windows(2)
+                .all(|pair| pair[0].prior < pair[1].prior))
+    {
+        return Err("invalid tap result".into());
+    }
     let rules = &txn.state.rules;
     if result
         .events

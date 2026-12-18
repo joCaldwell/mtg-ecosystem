@@ -785,6 +785,7 @@ fn permanent_mana_request(
         ManaStage::Payment | ManaStage::Spend => txn.payment_decision(
             a.player,
             a.payment_cost()?.ok_or("missing mana ability cost")?,
+            a.ability.costs.life().cloned(),
             Some(a.source),
             a.stage == ManaStage::Payment,
             txn.activation_mana_use(a.source, None)?,

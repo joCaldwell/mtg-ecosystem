@@ -1,4 +1,4 @@
-import { attachedKind, attackedShort, blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, RING_BEARER, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, RING_BEARER, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -154,12 +154,12 @@ export function playerState(view: PlaytestView, seat: number) {
   const f = view.session.frame;
   if (seat === 0) {
     const p = f.player ?? { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} };
-    return { name: "You", life: f.life, counters: p.counters, keywords: p.keywords ?? [], mana: p.mana ?? {}, monarch: p.monarch, initiative: p.initiative,
+    return { name: "You", life: f.life, counters: p.counters, keywords: p.keywords ?? [], mana: p.mana ?? {}, monarch: p.monarch, citys_blessing: !!p.citys_blessing, initiative: p.initiative,
       ring_bearer: p.ring_bearer, temptations: p.temptations ?? 0,
       top_revealed: p.top_revealed, commander_damage: p.commander_damage ?? {}, defeated_turn: null as number | null };
   }
   const o = opponentsOf(view)[seat - 1]!;
-  return { name: o.name, life: o.life, counters: o.counters, keywords: o.keywords ?? [], mana: o.mana ?? {}, monarch: o.monarch, initiative: o.initiative,
+  return { name: o.name, life: o.life, counters: o.counters, keywords: o.keywords ?? [], mana: o.mana ?? {}, monarch: o.monarch, citys_blessing: !!o.citys_blessing, initiative: o.initiative,
     ring_bearer: o.ring_bearer, temptations: o.temptations ?? 0,
     top_revealed: o.top_revealed, commander_damage: o.commander_damage, defeated_turn: o.defeated_turn };
 }
@@ -256,7 +256,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       ...(onField ? { seat: seatId(obj.controller) } : {}),
       // Each seat has its colour; an attacker wears its seat's number in it.
       attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: `→ ${walker ?? (obj.attacking || "You")}`,
-        label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking } : null,
+        label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking, ...(walker ? { planeswalker: true } : {}) } : null,
       ...(enchants !== undefined ? { enchanting: { seat: seatId(enchants), short: enchants ? String(enchants) : "You",
         label: `Attached to ${seatName(view, enchants)}`, tone: enchants, ...attachedKind(faces?.face.typeLine?.split(" — ")[1]?.split(" ") ?? []) } } : {}),
       counters,
@@ -414,6 +414,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     const p = playerState(view, seat);
     return [
       { key: "monarch", short: "Monarch", label: seat ? `${p.name} is the monarch` : "You are the monarch", icon: "monarch" as const, active: p.monarch },
+      citysBlessingBadge(p.citys_blessing),
       { key: "initiative", short: "Initiative", label: seat ? `${p.name} has the initiative` : "You have the initiative", icon: "initiative" as const, active: p.initiative },
     ];
   };

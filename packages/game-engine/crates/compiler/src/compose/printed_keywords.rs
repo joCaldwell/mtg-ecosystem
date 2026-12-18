@@ -12,13 +12,13 @@
 //! | protection from fixed qualities (CR 702.16a) | "protection from [quality]" | "Protection from black and from red" |
 //! | protection from each color (CR 702.16a, 105.1) | "protection from each color" | "Flying, protection from each color" |
 //! | a mana cost (CR 702.29a, 702.30a, 702.84a, 702.141a) | name and cost | "Cycling {2}", "Echo {1}{G}" |
-//! | ward with one life or discard cost (CR 702.21a, 118.1) | "Ward—[cost]." | "Ward—Pay 3 life.", "Ward—Discard a card." |
 //! | typecycling for one subtype or basic lands (CR 702.29e) | "[subtype]cycling" and cost | "Plainscycling {2}", "Basic landcycling {1}" |
 //! | affinity for one card type (CR 702.41a) | "affinity for [type]s" | "Affinity for artifacts" |
 //! | affinity for a basic land type (CR 702.41a, 205.3i) | "affinity for [type]s" | "Affinity for Islands" |
 //! | affinity for a supported compound quality (CR 702.41a) | "Affinity for [quality]" | "Affinity for tokens" |
 //! | escape for mana and exiling other cards (CR 702.138a) | exact compound cost | "Escape—{3}{B}{B}, Exile four other cards from your graveyard." |
 //! | suspend for a number and a mana cost (CR 702.62a) | "Suspend N—[cost]" | "Suspend 2—{G}" |
+//! | fixed keyword payment (CR 702.6a, 702.21a, 702.27a, 702.33a, 702.84a) | recorded terms | "Equip—Sacrifice a creature.", "Unearth—Pay eight {E}." |
 //! | flashback for fixed life or a sacrifice, optionally with mana (CR 702.34a) | exact cost | "Flashback—Sacrifice three creatures." |
 //! | equip a supported quality (CR 702.6c) | "equip [quality] [cost]" | "Equip legendary creature {3}" |
 //! | enchant a lowered permanent restriction (CR 702.5a), its one rendering | "enchant [quality]" | "Enchant creature you control" |
@@ -84,7 +84,7 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
     }
     let Some(phrases) = keywords.iter().map(phrase).collect::<Option<Vec<_>>>() else {
         return Ok(matches!(keywords.as_slice(), [keyword]
-            if keywords::proves_complex_keyword(keyword, text)));
+            if keywords::proves_complex_keyword(keyword, text, line)));
     };
     let spelled = if keywords.iter().any(|k| k.cost.is_some()) {
         let line = phrases.join(", ");
@@ -144,11 +144,6 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     else {
         return None;
     };
-    if let (Some(cost), None, None, None) = (cost, amount, from, filter)
-        && let Some(printed) = ward_cost(name, cost)
-    {
-        return Some(printed);
-    }
     let mana = match cost {
         None => None,
         Some(cost) => Some(mana_cost(cost)?),
@@ -231,32 +226,6 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     })
 }
 
-/// CR 702.21a, 118.1: ward with one non-mana cost is printed after a dash,
-/// as the sentence "Ward—Pay 3 life." or "Ward—Discard a card."
-fn ward_cost(name: &str, cost: &[ast::Cost]) -> Option<String> {
-    let printed = match cost {
-        [ast::Cost::PayLife(life)] => match (&*life.amount, &life.multiplier) {
-            (ast::Amount::Fixed(n), None) if n.value >= 0 => format!("Pay {} life", n.value),
-            _ => return None,
-        },
-        [ast::Cost::Discard(discard)] => {
-            let ast::CostDiscard { what, random: None } = &**discard else {
-                return None;
-            };
-            let ast::CostDiscardWhat::ObjectRef(what) = &**what else {
-                return None;
-            };
-            let (filter, 1) = costs::chosen_objects(what)? else {
-                return None;
-            };
-            (present_fields(filter) == ["cls"] && filter.cls == Some(ast::ObjectFilterCls::Card))
-                .then(|| "Discard a card".to_owned())?
-        }
-        _ => return None,
-    };
-    (name == "ward").then(|| format!("ward—{printed}."))
-}
-
 /// A cost of only mana symbols, printed as "{2}{W}".
 fn mana_cost(cost: &[ast::Cost]) -> Option<String> {
     let mut printed = String::new();
@@ -328,8 +297,6 @@ mod tests {
             r#"{"keyword":"enchant","filter":{"cls":"permanent"}}|enchant permanent"#,
             r#"{"keyword":"enchant","filter":{"cls":"permanent","types":["land"]}}|enchant land"#,
             r#"{"keyword":"enchant","filter":{"types":["creature"],"control":"you"}}|enchant creature you control"#,
-            r#"{"keyword":"ward","cost":[{"cost":"pay-life","amount":{"amount":"fixed","value":3}}]}|ward—Pay 3 life."#,
-            r#"{"keyword":"ward","cost":[{"cost":"discard","what":{"ref":"filter","count":{"amount":"fixed","value":1},"filter":{"cls":"card"}}}]}|ward—Discard a card."#,
             r#"{"keyword":"affinity","filter":{"subtypes":["Faerie"]}}|"#,
             r#"{"keyword":"affinity","filter":{"subtypes":["Island"],"supertypes":["snow"]}}|"#,
             r#"{"keyword":"cycling","cost":[{"cost":"pay-life","amount":{"amount":"fixed","value":2}}]}|"#,
@@ -338,8 +305,6 @@ mod tests {
             r#"{"keyword":"landwalk","filter":{"types":["land"],"supertypes":["legendary"]}}|"#,
             r#"{"keyword":"protection","from":[{"scope":"color","color":"white"},{"scope":"color","color":"blue"},{"scope":"color","color":"black"}]}|protection from white, from blue, and from black"#,
             r#"{"keyword":"protection","from":[{"scope":"everything"}]}|"#,
-            r#"{"keyword":"ward","cost":[{"cost":"mana","symbols":["1"]},{"cost":"pay-life","amount":{"amount":"fixed","value":1}}]}|"#,
-            r#"{"keyword":"ward","cost":[{"cost":"discard","what":{"ref":"filter","count":{"amount":"fixed","value":2},"filter":{"cls":"card"}}}]}|"#,
         ] {
             let (raw, exp) = row.split_once('|').unwrap();
             let got = phrase(&ast::decode_keyword_instance_str(raw).unwrap());

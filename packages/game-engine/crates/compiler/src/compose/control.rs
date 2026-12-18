@@ -48,6 +48,7 @@ use kir::{Cmp, Cond, Node, Ref, ResolutionCost};
 use resolution::vocabulary::{RefEntry, ResolvedRef};
 
 mod group_may;
+mod wrapping;
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -75,6 +76,7 @@ enum Kind<'e> {
         path: String,
         condition: &'e ast::Condition,
         unless: bool,
+        otherwise: Option<ast::SentenceOtherwiseOn>,
     },
     /// The exact preceding typed payment and its printed reference paths.
     Pays {
@@ -95,7 +97,7 @@ enum Kind<'e> {
         /// CR 608.2c-d: the controller may choose the alternative.
         choice: bool,
     },
-    /// One branch of an [`Kind::Instead`] that prints several steps.
+    /// Keep one printed branch together, including its own control.
     Branch,
 }
 
@@ -237,7 +239,10 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
 /// sentences are read where the static's account certified them.
 pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Peeled<'e>, Failure> {
     let (effects, repeat) = repeat_tail(effects, root)?;
-    if crate::rules::reveal::top_card_pair(effects) || crate::rules::reveal::until_asks(effects) {
+    if repeat.is_some() && effects.iter().any(|s| s.otherwise.is_some()) {
+        return reject("repeat:sentence_shape");
+    }
+    if crate::rules::reveal::until_asks(effects) {
         direct_sentences(effects)?;
         return Ok(Peeled {
             sentences: crate::references::copied_sentences(effects, effects.to_vec()),
@@ -299,12 +304,12 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
             condition_kind,
             condition_position,
             steps: sentence_steps,
-            otherwise: None,
+            otherwise,
             bindings,
             after_conditional: None,
         } = sentence
         else {
-            return reject("sentence_shape");
+            return reject("afterConditional");
         };
         let mut steps = Vec::with_capacity(sentence_steps.len());
         let peeled_wraps = wraps.len();
@@ -317,6 +322,42 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                 &mut wraps,
                 &prefixes,
             )?;
+        }
+        if let Some(other) = otherwise {
+            if other.on == ast::SentenceOtherwiseOn::ConditionTrue {
+                return reject("otherwise:condition-true");
+            }
+            if voted
+                || payment.is_some()
+                || condition.is_none()
+                || *condition_kind != Some(ast::SentenceConditionKind::If)
+                || steps.is_empty()
+                || other.steps.is_empty()
+            {
+                return reject("otherwise:sentence_shape");
+            }
+            let split = steps.len();
+            for (j, step) in other.steps.iter().enumerate() {
+                peel_step(
+                    step,
+                    &format!("{root}/effects/{index}/otherwise/steps/{j}"),
+                    core_index,
+                    &mut steps,
+                    &mut wraps,
+                    &prefixes,
+                )?;
+            }
+            // CR 608.2c: keep both printed lists intact even if one step
+            // produces several instructions. A may belongs inside its list.
+            for (start, end) in [(0, split), (split, steps.len())] {
+                wraps.push(Wrap {
+                    sentence: core_index,
+                    start,
+                    end,
+                    depth: 0,
+                    kind: Kind::Branch,
+                });
+            }
         }
         // CR 608.2c-d: "you may choose a <value>. If you do, [step]": the
         // reader is the choice's own body, so it joins the choice's core
@@ -428,6 +469,7 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                     path,
                     condition,
                     unless,
+                    otherwise: otherwise.as_deref().map(|other| other.on),
                 },
             };
             if steps.is_empty() {
@@ -801,6 +843,7 @@ fn peel_step<'e>(
                         path: format!("{path}/instruction/condition"),
                         condition,
                         unless: false,
+                        otherwise: None,
                     },
                 });
             }
@@ -1119,268 +1162,6 @@ impl Site<'_> {
             .ok_or_else(|| unsupported("compose.control", "unbound_player"))
     }
 
-    fn node(
-        &self,
-        kind: &Kind,
-        body: Node,
-        siblings: &[Node],
-        (moved_before, source_moved): (bool, bool),
-        uses_result: &mut bool,
-        targets: &[TargetSpec],
-    ) -> Result<Node, Failure> {
-        if let Kind::Instead {
-            path,
-            condition,
-            choice,
-        } = kind
-        {
-            let Node::Seq(nodes) = body else {
-                return reject("self_replacement_instructions");
-            };
-            let Ok([original, replacement]) = <[Node; 2]>::try_from(nodes) else {
-                return reject("self_replacement_instructions");
-            };
-            let actions = |node: &Node| match node {
-                Node::Seq(nodes) => nodes.iter().all(|node| matches!(node, Node::Do(_))),
-                node => matches!(node, Node::Do(_)),
-            };
-            if !actions(&original) || !actions(&replacement) {
-                return reject("self_replacement_instructions");
-            }
-            // CR 608.2c, 614.15: the alternative acts on what the original
-            // would have; the account answers what each of its references
-            // names.
-            let base = path
-                .strip_suffix("/condition")
-                .ok_or_else(|| invalid("compose.control", "self-replacement path"))?;
-            // Unknown reads are not proof of none.
-            let reads_no_step =
-                |half: &Node| kir::step_reads(half).is_some_and(|reads| reads.is_empty());
-            let refs = self.resolution.block_refs(self.index)?;
-            let first = format!("{base}/original/");
-            if !names_only_the_originals(refs, base, reads_no_step(&replacement))
-                || names_result_of(refs, &first, |at| at.starts_with(&first))
-                    && !reads_no_step(&original)
-            {
-                return reject("self_replacement_binding");
-            }
-            // Only one half happens, so nothing after it can name either's
-            // result.
-            let whole = format!("{base}/");
-            if names_result_of(refs, &whole, |at| !at.starts_with(&whole)) {
-                return reject("self_replacement_read");
-            }
-            let own = OwnRead {
-                moved_before,
-                read: std::cell::Cell::new(None),
-            };
-            let condition = self.condition(
-                path,
-                condition,
-                None,
-                Some(&own),
-                (true, !moved_before, false),
-            )?;
-            if let Some(slot) = own.read.get() {
-                // CR 608.2b: an illegal target "fails to determine any such
-                // information", which the read reports as false. Under a
-                // negation that false would choose a branch, so no negation
-                // may hold the read; and whichever branch then runs acts
-                // only on that illegal target, so it does nothing.
-                // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-                if negates_target(&condition, slot, false) {
-                    return reject("condition:negated_target_read");
-                }
-                let only = |node: &Node| match node {
-                    Node::Seq(nodes) => nodes.iter().all(|node| acts_only_on(node, slot)),
-                    node => acts_only_on(node, slot),
-                };
-                if !only(&original) || !only(&replacement) {
-                    return reject("condition:target_branch_scope");
-                }
-            }
-            if !*choice {
-                return Ok(Node::If {
-                    condition,
-                    then: Box::new(replacement),
-                    otherwise: Some(Box::new(original)),
-                });
-            }
-            // CR 608.2c-d: "X. If C, you may Y instead" offers Y in place of
-            // X when C holds: the controller chooses Y, or else X. Reading the later text into the
-            // earlier (608.2c), Y is not gated on first accepting X: 614.1a
-            // makes "instead" a replacement, but a self-replacement (614.15)
-            // is the resolving instruction's own text, and an impossible X
-            // can't be chosen (608.2d) while Y still can (Court of Bounty).
-            // "Doesn't" (CR 118.12) is Declined or Unable, so an impossible
-            // Y falls back to X. X is the same lowered node in both branches
-            // and binds the same announced targets; only one branch runs,
-            // and `self_replacement_read` keeps any later step from reading
-            // either.
-            // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-            return Ok(Node::If {
-                condition,
-                then: Box::new(optional_or(
-                    PlayerExpr::you(self.context),
-                    replacement,
-                    original.clone(),
-                )?),
-                otherwise: Some(Box::new(original)),
-            });
-        }
-        if let Kind::Branch = kind {
-            return Ok(body);
-        }
-        let node = Box::new(body);
-        Ok(match kind {
-            Kind::Instead { .. } | Kind::Branch => unreachable!("handled before wrapping"),
-            Kind::Optional { who } => {
-                if let Some(path) = who
-                    && let Some(group) = group_may::chooser(self, path)
-                {
-                    return group_may::lower(self.vars, group, *node);
-                }
-                let chooser = match who {
-                    Some(path) => self.player(path)?,
-                    None => PlayerExpr::you(self.context),
-                };
-                return optional(chooser, node);
-            }
-            Kind::Pays {
-                path,
-                step,
-                unless,
-                decider,
-            } => {
-                // CR 608.2d, 118.12: the payer decides; a separately printed
-                // chooser, and the reading sentence's decider, name the same
-                // player.
-                let payer = self.player(&format!("{path}/who"))?;
-                let decided_by = match step {
-                    PaymentStep::Pay(pay) => pay.decided_by.as_deref(),
-                    PaymentStep::Sacrifice(sacrifice) => sacrifice.decided_by.as_deref(),
-                };
-                if decided_by.is_some() && self.player(&format!("{path}/decidedBy"))? != payer {
-                    return reject("payment_shape");
-                }
-                let reader = match decider {
-                    Some(path) => self.player(path)?,
-                    None => PlayerExpr::you(self.context),
-                };
-                if reader != payer {
-                    return reject("decision_player");
-                }
-                let x = crate::references::payment_x_var(path);
-                let payment = match step {
-                    PaymentStep::Pay(pay) => {
-                        self.implicit_payer(
-                            &format!("{path}/who"),
-                            &format!("{path}/costs/0/payer"),
-                            &payer,
-                        )?;
-                        if x.is_none() && reads_x(&pay.costs) {
-                            return reject("payment:x_unread");
-                        }
-                        payment(
-                            &pay.costs,
-                            x.map(|id| kir::Amount::Var {
-                                of: kir::Ref::BoundVar { id },
-                            }),
-                        )?
-                    }
-                    PaymentStep::Sacrifice(sacrifice) => payment(
-                        &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice {
-                            what: sacrifice.what.clone(),
-                        }))],
-                        None,
-                    )?,
-                };
-                // CR 603.12: "when you do" reads the paid object's event; only
-                // a sacrifice's event has a frozen consumer yet.
-                if matches!(&*node, Node::Reflexive { .. })
-                    && payment.chosen_object().is_some_and(|cost| {
-                        cost.action != mtg_contracts::ChosenCostAction::Sacrifice
-                    })
-                {
-                    return reject("reflexive:object_payment");
-                }
-                if *unless {
-                    Node::UnlessPays {
-                        payer,
-                        payment,
-                        node,
-                    }
-                } else {
-                    // A player who can perform a mandatory sacrifice must.
-                    let required = matches!(step,
-                        PaymentStep::Sacrifice(sacrifice) if sacrifice.optional.is_none());
-                    Node::IfPays {
-                        payer,
-                        payment,
-                        required,
-                        x,
-                        node,
-                    }
-                }
-            }
-            // CR 118.12a: the named player's refusal applies the body.
-            Kind::UnlessPays { path, condition } => {
-                let payer = self.payer(path, &condition.who, &node, targets)?;
-                let payment = self.condition_payment(
-                    condition,
-                    path.strip_suffix("/condition")
-                        .and_then(crate::references::payment_x),
-                )?;
-                with_decider(self.vars, payer, |payer| Node::UnlessPays {
-                    payer,
-                    payment,
-                    node,
-                })
-            }
-            Kind::Condition {
-                path,
-                condition,
-                unless,
-            } => {
-                // CR 608.2b-c: "if it's ... attach ... to it" reads
-                // the same announced permanent the action would affect.
-                let action = match &*node {
-                    Node::Optional { node, .. } => &**node,
-                    action => action,
-                };
-                let own = action.attachment_operands().map(|_| OwnRead {
-                    moved_before: moved_before || source_moved,
-                    read: std::cell::Cell::new(None),
-                });
-                let condition = self.condition(
-                    path,
-                    condition,
-                    Some((siblings, uses_result)),
-                    own.as_ref(),
-                    (source_moved, !moved_before, *unless),
-                )?;
-                if let Some(slot) = own.and_then(|own| own.read.get())
-                    && (*unless
-                        || negates_target(&condition, slot, false)
-                        || !matches!(action.attachment_operands(), Some((_, Ref::Target { slot: host })) if host == slot))
-                {
-                    return reject("condition:target_branch_scope");
-                }
-                Node::If {
-                    condition: if *unless {
-                        Cond::Not {
-                            condition: Box::new(condition),
-                        }
-                    } else {
-                        condition
-                    },
-                    then: node,
-                    otherwise: None,
-                }
-            }
-        })
-    }
-
     /// CR 118.12a, 608.2h: a printed base and its per-member surcharge
     /// form one generic price. The board count is relative to this effect,
     /// even when the instruction asks another player to pay it.
@@ -1400,7 +1181,7 @@ impl Site<'_> {
             {
                 (Some(base), scaled, scaled.multiplier.as_deref())
             }
-            costs if condition.multiplier.is_none() => return payment(costs, x),
+            costs if condition.multiplier.is_none() => return sentence_payment(costs, x),
             _ => return reject("payment_shape"),
         };
         let Some(ast::Amount::Count(count)) = multiplier else {
@@ -2146,6 +1927,7 @@ fn decider_of(node: &Node) -> Option<&PlayerExpr> {
     let (node, _) = kir::decided_step(node)?;
     match node {
         Node::Optional { chooser, .. } => Some(chooser),
+        Node::Choose { .. } => node.tap_choice(),
         Node::IfPays { payer, .. } | Node::UnlessPays { payer, .. } => Some(payer),
         _ => None,
     }
@@ -2195,69 +1977,77 @@ fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
 
 /// CR 118.12a: the cost of one resolution payment. CR 107.3, 608.2h: an {X}
 /// is `x`, the sentence's bound X, read when the payment is offered.
-fn payment(costs: &[ast::Cost], x: Option<kir::Amount>) -> Result<ResolutionCost, Failure> {
+pub(super) fn sentence_payment(
+    costs: &[ast::Cost],
+    x: Option<kir::Amount>,
+) -> Result<ResolutionCost, Failure> {
     let [cost] = costs else {
         return reject("payment_shape");
     };
-    match cost {
+    let term = match cost {
         ast::Cost::Mana(mana) if mana.multiplier.is_none() => {
             if mana.symbols.is_empty() {
                 return reject("payment_shape");
             }
             let mana = crate::ingest::activation_mana(&mana.symbols, "compose.control")
                 .map_err(|_| unsupported("compose.control", "payment:mana_symbol"))?;
-            if !mana.hybrid.is_empty() {
+            if !mana.hybrid.is_empty() || mana.x != u8::from(x.is_some()) {
                 return reject("payment:mana_symbol");
             }
-            let x = match (mana.x, x) {
-                (0, None) => None,
-                (1, Some(x)) => Some(x),
-                _ => return reject("payment:mana_symbol"),
-            };
-            Ok(match x {
-                None => ResolutionCost::mana(mana.base),
-                Some(x) => {
-                    let base = mana.base.generic;
-                    ResolutionCost::mana(kir::ManaRequirement {
-                        generic: if base == Quantity::from(0) {
-                            x
-                        } else {
-                            kir::Amount::Sum {
-                                terms: vec![kir::Amount::Fixed { value: base }, x],
-                            }
+            CostTerm::Mana { cost: mana.base }
+        }
+        ast::Cost::Energy(pay) => super::costs::energy(pay)?,
+        ast::Cost::PayLife(life) if life.multiplier.is_none() => CostTerm::PayLife {
+            amount: fixed_positive_amount(&life.amount)?,
+        },
+        _ => CostTerm::Object {
+            cost: ObjectCost::Chosen(
+                super::costs::chosen::lower(cost)
+                    .map_err(|_| unsupported("compose.control", "payment_shape"))?,
+            ),
+        },
+    };
+    payment(term, x)
+}
+
+/// CR 118.12a: a sentence or keyword offers one term. Only a mana
+/// requirement can incorporate a bound X (CR 107.3).
+pub(super) fn payment(term: CostTerm, x: Option<kir::Amount>) -> Result<ResolutionCost, Failure> {
+    Ok(match (term, x) {
+        (CostTerm::Mana { cost }, None) => ResolutionCost::mana(cost),
+        (CostTerm::Mana { cost }, Some(x)) => ResolutionCost::mana(kir::ManaRequirement {
+            generic: if cost.generic == Quantity::zero() {
+                x
+            } else {
+                kir::Amount::Sum {
+                    terms: vec![
+                        kir::Amount::Fixed {
+                            value: cost.generic,
                         },
-                        colored: mana.base.colored,
-                        hybrid_mana: vec![],
-                        contains_x: true,
-                    })
+                        x,
+                    ],
                 }
-            })
-        }
-        ast::Cost::Energy(pay) if x.is_none() => super::costs::energy(pay),
-        ast::Cost::PayLife(life) if life.multiplier.is_none() => Ok(ResolutionCost::PayLife {
-            amount: kir::Amount::Fixed {
-                value: fixed_positive_amount(&life.amount)?,
             },
+            colored: cost.colored,
+            hybrid_mana: vec![],
+            contains_x: true,
         }),
-        // CR 118.12a: one chosen object, through the activation-cost
-        // lowerer for every action it knows.
-        ast::Cost::Sacrifice(_)
-        | ast::Cost::Discard(_)
-        | ast::Cost::Return(_)
-        | ast::Cost::TapObjects(_)
-        | ast::Cost::Exile(_)
-        | ast::Cost::Reveal(_)
-            if x.is_none() =>
-        {
-            match super::costs::chosen::lower(cost) {
-                Ok(cost) if cost.fixed_count() == Some(1) => Ok(ResolutionCost::Object {
-                    cost: mtg_contracts::ObjectCost::Chosen(cost),
-                }),
-                _ => reject("payment_shape"),
-            }
+        (CostTerm::PayLife { amount }, _) => ResolutionCost::PayLife {
+            amount: kir::Amount::Fixed { value: amount },
+        },
+        (CostTerm::RemovePlayerCounters { counter, amount }, None) => {
+            ResolutionCost::RemovePlayerCounters { counter, amount }
         }
-        _ => reject("payment_shape"),
-    }
+        (
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            },
+            None,
+        ) if cost.fixed_count() == Some(1) => ResolutionCost::Object {
+            cost: ObjectCost::Chosen(cost),
+        },
+        _ => return reject("payment_shape"),
+    })
 }
 
 /// A fixed comparison: `ge`, `le` and `eq` directly, `gt`/`lt` as their
@@ -2691,6 +2481,10 @@ fn wrap(
         // numbering, so a member in it reading any step would be readdressed.
         // An alternative's single members are each a control body instead.
         if end - start > 1
+            // A decision over tap readers distributes over them below:
+            // no new sequence or renumbering.
+            && !(matches!(wrap.kind, Kind::Condition { condition: ast::Condition::YouDo(_), unless: false, otherwise: None, .. })
+                && members[..start].last().is_some_and(|node| node.tap_choice().is_some()))
             && !matches!(wrap.kind, Kind::Instead { .. })
             && members[start..end]
                 .iter()
@@ -2776,7 +2570,26 @@ fn wrap(
             if let Some(child) = children.next_if(|c| c.start == at) {
                 let body = in_sequence(child, members, offset, site)?;
                 let node = wrap(child, body, &nodes, &mut uses_result, site)?;
-                nodes.push(node);
+                // CR 608.2c: keep the readers siblings of their tap. Each
+                // reads the same recorded decision, in printed order.
+                if let Node::If {
+                    condition: condition @ Cond::Decision { step, .. },
+                    then,
+                    otherwise: None,
+                } = &node
+                    && nodes
+                        .get(*step as usize)
+                        .is_some_and(|n: &Node| n.tap_choice().is_some())
+                    && let Node::Seq(readers) = &**then
+                {
+                    nodes.extend(readers.iter().cloned().map(|reader| Node::If {
+                        condition: condition.clone(),
+                        then: Box::new(reader),
+                        otherwise: None,
+                    }));
+                } else {
+                    nodes.push(node);
+                }
                 at = child.end;
             } else {
                 nodes.push(members[at - offset].clone());
@@ -2940,6 +2753,7 @@ fn may_move(node: &Node) -> bool {
             | V::GiveCounters { .. }
             | V::PutCounters { .. }
             | V::AddExistingCounters { .. }
+            | V::SetClassLevel { .. }
             | V::DesignateObjects { .. }
             | V::TransferCounters { .. }
             | V::RemoveCounters { .. }
@@ -3057,6 +2871,12 @@ pub(super) fn optional_or(
     if !kir::records_decision(&chosen) {
         return reject("instead_choice_selection");
     }
+    Ok(on_decline(chosen, fallback))
+}
+
+/// CR 118.12: read the actual choice in its own sequence, where the
+/// decision exists even when the action was impossible.
+fn on_decline(chosen: Node, fallback: Node) -> Node {
     let declined = Node::If {
         condition: Cond::Not {
             condition: Box::new(Cond::Decision {
@@ -3067,7 +2887,7 @@ pub(super) fn optional_or(
         then: Box::new(fallback),
         otherwise: None,
     };
-    Ok(Node::Seq(vec![chosen, declined]))
+    Node::Seq(vec![chosen, declined])
 }
 
 /// CR 608.2h, 605.3a: measure the event object's controller once,
@@ -3107,6 +2927,10 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
     // choice performs nothing.
     if !matches!(chooser, PlayerExpr::Is { .. }) && !own_library(&node, &chooser) {
         return reject("optional_chooser");
+    }
+    // CR 107.1c: the empty selection declines this one offer.
+    if node.tap_choice() == Some(&chooser) {
+        return Ok(*node);
     }
     // CR 608.2d, 402.3: "you may put/return [cards] from your
     // hand or graveyard" is the one choice of those cards, where
@@ -3334,7 +3158,7 @@ mod tests {
         let mut s = json!({"conditionKind":"unless","condition":{"condition":"pays","who":{"player":"you"},"cost":[{"cost":"mana","symbols":["1"]}]},"steps":[{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1}}]});
         let p = peel_printed(std::slice::from_ref(&s)).unwrap();
         assert!(
-            matches!(p.wraps.as_slice(), [w] if matches!(&w.kind, Kind::UnlessPays { path, condition } if path == "/effects/0/condition" && matches!(payment(&condition.cost, None), Ok(ResolutionCost::Mana { cost }) if cost.colored.is_empty() && cost.hybrid_mana.is_empty())))
+            matches!(p.wraps.as_slice(), [w] if matches!(&w.kind, Kind::UnlessPays { path, condition } if path == "/effects/0/condition" && matches!(sentence_payment(&condition.cost, None), Ok(ResolutionCost::Mana { cost }) if cost.colored.is_empty() && cost.hybrid_mana.is_empty())))
         );
         s["condition"]["multiplier"] = json!({"amount":"fixed","value":2});
         let f = peel_printed(&[s]).err().unwrap();

@@ -250,7 +250,7 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
         return Err(invalid("source", "missing or mismatched card identity"));
     }
     let layout = match source.layout.as_str() {
-        "normal" | "saga" => FaceLayout::Single,
+        "normal" | "saga" | "class" => FaceLayout::Single,
         "modal_dfc" => FaceLayout::ModalDoubleFaced,
         "transform" => FaceLayout::Transforming,
         "adventure" => FaceLayout::Adventurer,
@@ -322,17 +322,15 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             faces.into()
         }
     };
-    // CR 715.1a, 702.155: these variants require independent mechanics.
+    // CR 715.1a, 715.3b: additional types are independent of chapters.
+    // Read ahead needs a separate entry choice.
     for face in &printed {
-        let (types, subtypes) = face.type_line.split_once(" — ").unwrap_or(("", ""));
+        let (_, subtypes) = face.type_line.split_once(" — ").unwrap_or(("", ""));
         if !subtypes.split_whitespace().any(|s| s == "Saga") {
             continue;
         }
         if layout != FaceLayout::Single {
             return Err(unsupported("source.layout", "layout:multiface_saga"));
-        }
-        if types.split_whitespace().any(|t| t == "Creature") {
-            return Err(unsupported("source.type_line", "subtype:saga_creature"));
         }
         if face.oracle_text.lines().any(|line| {
             line.eq_ignore_ascii_case("Read ahead")

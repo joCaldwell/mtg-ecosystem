@@ -2761,6 +2761,7 @@ fn permission_cost(
         _ => return Err(gap("play-permission:qualifier")),
     };
     let (terms, hybrid, x) = crate::compose::costs::announced_terms(costs)?;
+    let terms = crate::compose::costs::printed_life(terms)?;
     if !hybrid.is_empty() || x > 0 {
         return Err(gap("play-permission:cost-announcement"));
     }

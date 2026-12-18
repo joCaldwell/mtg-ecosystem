@@ -1082,6 +1082,7 @@ pub(crate) fn lower_mana_ability(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (costs, hybrid_mana, x) = crate::compose::costs::announced_terms(costs)?;
+    let costs = crate::compose::costs::printed_life(costs)?;
     if x > 0 {
         return Err(unsupported("cost", "mana ability with X"));
     }

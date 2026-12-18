@@ -276,11 +276,22 @@ pub(super) fn affinity_atoms(
     })
 }
 
-pub(super) fn proves_complex_keyword(keyword: &ast::KeywordInstance, text: &str) -> bool {
+pub(super) fn proves_complex_keyword(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+    line: &SourceLine,
+) -> bool {
     match keyword.keyword.as_str() {
         "affinity" if parameters(keyword) == ["filter"] => affinity_atoms(keyword, text).is_ok(),
         "escape" if parameters(keyword) == ["cost"] => escape(keyword, text).is_ok(),
-        "flashback" if parameters(keyword) == ["cost"] => flashback(keyword, text).is_ok(),
+        "flashback" => flashback(keyword, line).is_ok(),
+        _ if keyword
+            .cost
+            .as_deref()
+            .is_some_and(|costs| costs.iter().any(|c| !matches!(c, ast::Cost::Mana(_)))) =>
+        {
+            costs::keyword(keyword, line).is_ok()
+        }
         "suspend" if parameters(keyword) == ["amount", "cost"] => suspend(keyword, 0, text).is_ok(),
         "enchant" if parameters(keyword) == ["filter"] => enchant(keyword, text).is_ok(),
         "equip" if parameters(keyword) == ["cost", "filter"] => equip_filter(keyword, text).is_ok(),
@@ -320,6 +331,7 @@ fn permanent_union(filter: &ast::ObjectFilter) -> Option<&[ast::ObjectFilter]> {
 }
 
 const TABLE: &[(&str, KeywordAbility)] = &[
+    ("ascend", KeywordAbility::Ascend),
     ("flash", KeywordAbility::Flash),
     ("defender", KeywordAbility::Defender),
     ("trample", KeywordAbility::Trample),
@@ -621,6 +633,9 @@ pub(super) fn lower(
     }
     let mut lowered = Vec::new();
     for keyword in keywords {
+        if keyword.keyword == "ascend" && matches!(kind, CardKind::Instant | CardKind::Sorcery) {
+            return Err(unsupported("keyword", "keyword:ascend:spell"));
+        }
         if keyword.keyword == "landwalk" {
             lowered.push(landwalk(kind, keyword)?);
             continue;
@@ -824,9 +839,28 @@ pub(super) fn equip(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
+    line: &SourceLine,
 ) -> Result<ActivatedAbility, Failure> {
-    let filter = equip_filter(keyword, text)?;
-    let cost = costs::lower(keyword.cost.as_deref().unwrap_or_default())?;
+    // Qualified, ability-word and granted equip retain their mana spelling.
+    let (filter, cost) = if !matches!(keyword.cost.as_deref(), Some([ast::Cost::Mana(_)])) {
+        (
+            PermanentFilter::any().with_types([CardKind::Creature]),
+            costs::keyword_activation(keyword, line)?,
+        )
+    } else {
+        (
+            equip_filter(keyword, text)?,
+            costs::lower(keyword.cost.as_deref().unwrap_or_default())?,
+        )
+    };
+    Ok(equip_ability(block, filter, cost))
+}
+
+fn equip_ability(
+    block: u32,
+    filter: PermanentFilter,
+    cost: ActivationCost<kir::Amount>,
+) -> ActivatedAbility {
     let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
     program.targets.push(target(
         TargetDomain::ControlledBattlefieldPermanent,
@@ -839,7 +873,7 @@ pub(super) fn equip(
             to: kir::Ref::Target { slot: 0 },
         }),
     });
-    Ok(ActivatedAbility {
+    ActivatedAbility {
         keyword: Some(ActivationKeyword::Equip),
         name: None,
         x_mana: 0,
@@ -850,7 +884,7 @@ pub(super) fn equip(
         restriction: None,
         cost,
         program,
-    })
+    }
 }
 
 /// CR 702.107a: pay mana and tap this permanent to put a +1/+1
@@ -1088,7 +1122,7 @@ fn printed_mana(symbols: &[String]) -> String {
 /// A keyword's single fixed mana cost, printed exactly as `"{Name} {cost}"`
 /// (CR 702.29a, 702.33a, 702.34a). Hybrid, X, Phyrexian and nonmana costs
 /// reject under `keyword:{name}:cost`.
-fn keyword_mana(
+pub(super) fn keyword_mana(
     keyword: &ast::KeywordInstance,
     name: &str,
     text: &str,
@@ -1376,14 +1410,12 @@ pub(super) fn typecycling(
 pub(super) fn evoke(
     keyword: &ast::KeywordInstance,
     block: u32,
-    text: &str,
+    line: &SourceLine,
 ) -> Result<OptionalCostDeclaration, Failure> {
     Ok(OptionalCostDeclaration {
         identity: mtg_contracts::EVOKE_COST.into(),
         source_block: block,
-        terms: vec![CostTerm::Mana {
-            cost: keyword_mana(keyword, "Evoke", text)?,
-        }],
+        terms: costs::keyword(keyword, line)?,
         repeatable: false,
         permanent_completion: None,
         condition: None,
@@ -1434,15 +1466,15 @@ pub(super) fn echo(
 }
 
 /// CR 702.84a: "Unearth [cost]" is the graveyard ability
-/// [`ActivatedAbility::unearth`] paying one fixed mana cost.
+/// [`ActivatedAbility::unearth`] paying its printed cost.
 pub(super) fn unearth(
     keyword: &ast::KeywordInstance,
     block: u32,
-    text: &str,
+    line: &SourceLine,
 ) -> Result<ActivatedAbility, Failure> {
     Ok(ActivatedAbility::unearth(
         block,
-        keyword_mana(keyword, "Unearth", text)?,
+        costs::keyword_activation(keyword, line)?,
     ))
 }
 
@@ -1503,7 +1535,7 @@ pub(super) fn escape(keyword: &ast::KeywordInstance, text: &str) -> Result<Escap
 /// CR 702.34a: flashback substitutes its exact printed alternative cost.
 pub(super) fn flashback(
     keyword: &ast::KeywordInstance,
-    text: &str,
+    line: &SourceLine,
 ) -> Result<(ManaCost, Option<CostTerm>), Failure> {
     let reject = || {
         unsupported(
@@ -1511,99 +1543,35 @@ pub(super) fn flashback(
             "keyword:flashback:compound-graveyard-cast-payment",
         )
     };
-    let costs = keyword.cost.as_deref().unwrap_or_default();
-    let (mana, printed, rest) = match costs {
-        [ast::Cost::Mana(_)] => return Ok((keyword_mana(keyword, "Flashback", text)?, None)),
-        [ast::Cost::Mana(mana), rest @ ..]
-            if mana.multiplier.is_none()
-                && !mana.symbols.is_empty()
-                && mana
-                    .symbols
-                    .iter()
-                    .all(|s| !s.is_empty() && !s.contains(['{', '}'])) =>
-        {
-            let printed = printed_mana(&mana.symbols);
-            let mana = mana_cost(&printed).map_err(|_| reject())?;
-            if mana.colored.contains(&Color::C) {
-                return Err(reject());
-            }
-            (mana, format!("{printed}, "), rest)
+    let terms = costs::keyword(keyword, line).map_err(|error| {
+        if matches!(keyword.cost.as_deref(), Some([ast::Cost::Mana(_)])) {
+            error
+        } else {
+            reject()
         }
+    })?;
+    let (mana, rest) = match terms.as_slice() {
+        [CostTerm::Mana { cost }, rest @ ..] => (cost.clone(), rest),
         rest => (
             ManaCost {
                 generic: Quantity::zero(),
                 colored: vec![],
             },
-            String::new(),
             rest,
         ),
     };
-    let (phrase, payment) = match rest {
-        [ast::Cost::PayLife(life)] if life.multiplier.is_none() => {
-            let ast::Amount::Fixed(fixed) = life.amount.as_ref() else {
-                return Err(reject());
-            };
-            if fixed.value <= 0 {
-                return Err(reject());
-            }
-            (
-                format!("Pay {} life", fixed.value),
-                CostTerm::PayLife {
-                    amount: fixed.value.into(),
-                },
-            )
-        }
-        [ast::Cost::Sacrifice(sacrifice)] => {
-            let (filter, count) = costs::chosen_objects(&sacrifice.what).ok_or_else(reject)?;
-            let (noun, kind, subtypes) = if only(filter, "types", &filter.types, &["creature"]) {
-                ("creature", CardKind::Creature, vec![])
-            } else if present_fields(filter) == ["subtypes"]
-                && let [land] = strings(&filter.subtypes)
-                && kir::is_basic_land_type(land)
-            {
-                (land.as_str(), CardKind::Land, vec![land.clone()])
-            } else {
-                return Err(reject());
-            };
-            let objects = match count {
-                1 if noun == "Island" => format!("an {noun}"),
-                1 => format!("a {noun}"),
-                2..=10 => {
-                    let words = [
-                        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-                    ];
-                    format!("{} {noun}s", words[count as usize - 2])
-                }
-                _ => return Err(reject()),
-            };
-            (
-                format!("Sacrifice {objects}"),
-                CostTerm::Object {
-                    cost: ObjectCost::Chosen(ChosenObjectCost {
-                        action: ChosenCostAction::Sacrifice,
-                        filter: Pred(
-                            [Atom::Type { kind }]
-                                .into_iter()
-                                .chain(
-                                    subtypes
-                                        .into_iter()
-                                        .map(|subtype| Atom::Subtype { subtype }),
-                                )
-                                .collect(),
-                        ),
-                        count: CostQuantity::fixed(count),
-                        minimum_power: None,
-                        another: false,
-                    }),
-                },
-            )
-        }
+    match rest {
+        [] | [CostTerm::PayLife { .. }] => {}
+        // Keep the existing graveyard route's fixed sacrifice domain.
+        [term] if term.chosen_object().is_some_and(|cost| {
+            cost.action == ChosenCostAction::Sacrifice && !cost.another
+                && cost.minimum_power.is_none() && matches!(cost.fixed_count(), Some(1..=10))
+                && (cost.filter == Pred::creatures()
+                    || matches!(cost.filter.0.as_slice(), [Atom::Subtype { subtype }] if kir::is_basic_land_type(subtype)))
+        }) => {}
         _ => return Err(reject()),
-    };
-    if text != format!("Flashback\u{2014}{printed}{phrase}.") {
-        return Err(reject());
     }
-    Ok((mana, Some(payment)))
+    Ok((mana, rest.first().cloned()))
 }
 
 pub(super) fn overload(
@@ -1710,68 +1678,45 @@ pub(super) fn mode_cost_instance(
     if parameters(keyword) != ["cost"] {
         return Err(unsupported(path, "keyword:mode-cost:printed"));
     }
-    let term = match printed {
-        ast::Cost::Mana(_) => CostTerm::Mana {
-            cost: keyword_mana(keyword, name, &line.text).map_err(|_| refuse("mana"))?,
-        },
+    let terms = costs::keyword(keyword, line).map_err(|error| match printed {
+        ast::Cost::Mana(_) => refuse("mana"),
         ast::Cost::Sacrifice(_) | ast::Cost::TapObjects(_) => {
-            let prefix = format!("{name}—");
-            let (action, what) = match printed {
-                ast::Cost::TapObjects(cost) => ("Tap ", cost.what.as_ref()),
-                ast::Cost::Sacrifice(cost) => ("Sacrifice ", cost.what.as_ref()),
+            if error.path == "keyword" {
+                return unsupported(path, "keyword:mode-cost:printed");
+            }
+            let what = match printed {
+                ast::Cost::TapObjects(cost) => cost.what.as_ref(),
+                ast::Cost::Sacrifice(cost) => cost.what.as_ref(),
                 _ => unreachable!(),
             };
-            let end = line.text.strip_suffix('.').map(str::len);
-            if !line
-                .text
-                .strip_prefix(&prefix)
-                .is_some_and(|text| text.starts_with(action))
-                || !line
-                    .recorded_costs
-                    .get("/keywords/0/cost/0")
-                    .is_some_and(|span| span.start == prefix.len() && Some(span.end) == end)
-            {
-                return Err(unsupported(path, "keyword:mode-cost:printed"));
-            }
             let ast::ObjectRef::Filter(cohort) = what else {
-                return Err(refuse(if matches!(what, ast::ObjectRef::SelfObject(_)) {
+                return refuse(if matches!(what, ast::ObjectRef::SelfObject(_)) {
                     "object_source"
                 } else {
                     "filter"
-                }));
+                });
             };
             if cohort.group_constraints.iter().flatten().any(|constraint| {
                 matches!(constraint, ast::GroupConstraint::AttributeSum(sum)
                     if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power)
             }) {
-                return Err(refuse("minimum_power"));
+                return refuse("minimum_power");
             }
             if cohort.filter.other == Some(true) {
-                return Err(refuse("another"));
+                return refuse("another");
             }
             if cohort.up_to.is_some() || fixed_count(&cohort.count).is_none_or(|count| count == 0) {
-                return Err(refuse("count"));
+                return refuse("count");
             }
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(
-                    costs::chosen::lower(printed).map_err(|_| refuse("filter"))?,
-                ),
-            }
+            refuse("filter")
         }
-        ast::Cost::TapSelf(_) => return Err(refuse("tap_source")),
-        ast::Cost::RemoveCounters(_) => return Err(refuse("remove_source_counters")),
-        ast::Cost::Exile(cost) => {
-            return Err(refuse(
-                if matches!(*cost.what, ast::ObjectRef::SelfObject(_)) {
-                    "object_source"
-                } else {
-                    "exile"
-                },
-            ));
+        ast::Cost::TapSelf(_) => refuse("tap_source"),
+        ast::Cost::RemoveCounters(_) => refuse("remove_source_counters"),
+        ast::Cost::Exile(cost) if matches!(*cost.what, ast::ObjectRef::SelfObject(_)) => {
+            refuse("object_source")
         }
-        other => return Err(refuse(&variant(other))),
-    };
-    let terms = vec![term];
+        other => refuse(&variant(other)),
+    })?;
     ModeCost::validate_terms(&terms).map_err(|reason| unsupported(path, reason))?;
     Ok(Some(match name {
         "Entwine" => ModeCost::All { terms },
@@ -1801,20 +1746,18 @@ pub(super) fn face_down(
 pub(super) fn linked_cost(
     keyword: &ast::KeywordInstance,
     block: u32,
-    text: &str,
+    line: &SourceLine,
 ) -> Result<OptionalCostDeclaration, Failure> {
-    let (identity, name, repeatable) = match keyword.keyword.as_str() {
-        "kicker" => (mtg_contracts::KICKER_COST, "Kicker", false),
-        "multikicker" => (mtg_contracts::KICKER_COST, "Multikicker", true),
-        "squad" => (mtg_contracts::SQUAD_COST, "Squad", true),
+    let (identity, repeatable) = match keyword.keyword.as_str() {
+        "kicker" => (mtg_contracts::KICKER_COST, false),
+        "multikicker" => (mtg_contracts::KICKER_COST, true),
+        "squad" => (mtg_contracts::SQUAD_COST, true),
         other => return Err(unsupported("keyword", format!("keyword:{other}"))),
     };
     Ok(OptionalCostDeclaration {
         identity: identity.into(),
         source_block: block,
-        terms: vec![CostTerm::Mana {
-            cost: keyword_mana(keyword, name, text)?,
-        }],
+        terms: costs::keyword(keyword, line)?,
         repeatable,
         permanent_completion: None,
         condition: None,
@@ -1849,14 +1792,12 @@ pub(super) fn squad(block: u32) -> TriggeredAbility {
 pub(super) fn buyback(
     keyword: &ast::KeywordInstance,
     block: u32,
-    text: &str,
+    line: &SourceLine,
 ) -> Result<OptionalCostDeclaration, Failure> {
     Ok(OptionalCostDeclaration {
         identity: mtg_contracts::BUYBACK_COST.into(),
         source_block: block,
-        terms: vec![CostTerm::Mana {
-            cost: keyword_mana(keyword, "Buyback", text)?,
-        }],
+        terms: costs::keyword(keyword, line)?,
         repeatable: false,
         permanent_completion: None,
         condition: None,
@@ -2101,6 +2042,7 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("myriad", false),
     ("battle cry", false),
     ("flanking", false),
+    ("decayed", false),
     ("annihilator", true),
     ("mentor", false),
     ("ravenous", false),
@@ -2441,6 +2383,36 @@ pub(super) fn triggered_instances_printed(
     }
     let mut parsed = Vec::new();
     for (block, ability) in abilities.iter().enumerate() {
+        // CR 111.4, 113.2c: a marker may be read by a filter and
+        // printed on a created token in the same block. Each mention
+        // accounts for one word, but only the token gains the trigger.
+        ability.visit_operands(|_, node| {
+            let mut mention = |name: &str| {
+                if TRIGGERED.contains(&(name, false)) {
+                    parsed.push((block, name.to_owned()));
+                }
+            };
+            match node {
+                ast::AbilityNode::Filter(filter) => {
+                    for name in filter
+                        .with_ability
+                        .iter()
+                        .chain(&filter.without_ability)
+                        .flatten()
+                    {
+                        mention(name);
+                    }
+                }
+                ast::AbilityNode::Step(ast::Effect::CreateToken(effect)) => {
+                    if let ast::TokenSpec::SpecifiedTokenSpec(token) = &*effect.token {
+                        for keyword in &token.keywords {
+                            mention(&keyword.keyword);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        });
         let keywords: Vec<&ast::KeywordInstance> = match ability {
             ast::Ability::Keywords(ability) => ability.keywords.iter().collect(),
             // CR 113.10: a keyword a static grants to permanents, or to
@@ -2512,11 +2484,10 @@ fn instruction_grant_keywords(
 
 /// CR 702.21a: "Ward [cost]" means "Whenever this permanent becomes the
 /// target of a spell or ability an opponent controls, counter that spell or
-/// ability unless that player pays [cost]." One fixed mana cost or "Pay N
-/// life" lowers; any other cost rejects under `keyword:ward:cost`.
+/// ability unless that player pays [cost]."
 pub(super) fn ward(
     holder: Holder,
-    keyword: &ast::KeywordInstance,
+    payment: kir::ResolutionCost,
     block: u32,
 ) -> Result<TriggeredAbility, Failure> {
     use kir::{Node, PlayerExpr, Pred, Ref, TargetingKind, Verb};
@@ -2529,7 +2500,7 @@ pub(super) fn ward(
             payer: PlayerExpr::ControllerOf {
                 object: Ref::EventStackObject,
             },
-            payment: ward_payment(keyword)?,
+            payment,
             node: Box::new(Node::Do(Verb::Counter {
                 what: Ref::EventStackObject,
             })),
@@ -2546,90 +2517,44 @@ pub(super) fn ward(
     ))
 }
 
-/// The single printed ward cost and its spelling after "ward".
-fn ward_cost(keyword: &ast::KeywordInstance) -> Result<(kir::ResolutionCost, String), Failure> {
+/// Braced costs can occur in a list or a granted ability (CR 702.21a).
+fn ward_mana(keyword: &ast::KeywordInstance) -> Result<(kir::ResolutionCost, String), Failure> {
     let reject = || unsupported("keyword", "keyword:ward:cost");
-    let ast::KeywordInstance {
-        keyword: _,
-        cost: Some(cost),
-        cost_modifications: None,
-        restriction: None,
-        amount: None,
-        bindings: None,
-        variable_constraints: None,
-        from: None,
-        filter: None,
-        materials: None,
-        companion: None,
-        paired_with: None,
-        enchant_player: None,
-        prototype: None,
-        additional_costs: None,
-        gift: None,
-    } = keyword
-    else {
+    if parameters(keyword) != ["cost"] {
         return Err(reject());
-    };
-    match cost.as_slice() {
-        [ast::Cost::Mana(mana)] if mana.multiplier.is_none() => {
-            let symbols = &mana.symbols;
-            if symbols.is_empty()
-                || symbols
-                    .iter()
-                    .any(|s| s.is_empty() || s.contains(['{', '}']))
-            {
-                return Err(reject());
-            }
-            let printed = printed_mana(symbols);
-            let cost = mana_cost(&printed).map_err(|_| reject())?;
-            if cost.colored.contains(&Color::C) || cost.generic.is_negative() {
-                return Err(reject());
-            }
-            Ok((kir::ResolutionCost::mana(cost), format!(" {printed}")))
-        }
-        [ast::Cost::PayLife(life)] if life.multiplier.is_none() => {
-            let ast::Amount::Fixed(n) = &*life.amount else {
-                return Err(reject());
-            };
-            if n.value <= 0 {
-                return Err(reject());
-            }
-            Ok((
-                kir::ResolutionCost::PayLife {
-                    amount: kir::Amount::fixed(n.value),
-                },
-                format!("\u{2014}pay {} life", n.value),
-            ))
-        }
-        _ => Err(reject()),
     }
+    let spelling = format!("Ward {}", single_mana(keyword).ok_or_else(reject)?);
+    let cost = keyword_mana(keyword, "Ward", &spelling)?;
+    Ok((control::payment(CostTerm::Mana { cost }, None)?, spelling))
 }
 
-fn ward_payment(keyword: &ast::KeywordInstance) -> Result<kir::ResolutionCost, Failure> {
-    ward_cost(keyword).map(|(payment, _)| payment)
-}
-
-/// The keyword line prints its keywords left to right, separated by
-/// commas, each ward instance as "ward {cost}" or "ward—Pay N life" (alone
-/// on its line), with at most one terminal period (CR 702.1, 702.21a).
-/// `names` lists every keyword of the block in order, `None` for ward.
+/// A dash cost occupies its own recorded line. In a comma-separated
+/// list each `None` in `names` is one braced ward instance (CR 702.1).
 pub(super) fn ward_printed(
     names: &[Option<String>],
     wards: &[ast::KeywordInstance],
-    text: &str,
-) -> Result<(), Failure> {
+    line: &SourceLine,
+) -> Result<Vec<kir::ResolutionCost>, Failure> {
     let reject = || unsupported("keyword", "keyword:ward:printed");
+    let text = line.text.as_str();
+    if let ([None], [keyword]) = (names, wards)
+        && single_mana(keyword).is_none()
+    {
+        let [term] = costs::keyword(keyword, line)?
+            .try_into()
+            .map_err(|_| reject())?;
+        return Ok(vec![control::payment(term, None)?]);
+    }
+    let mut payments = Vec::new();
     let mut wards = wards.iter();
     let mut expected = String::new();
     for (index, name) in names.iter().enumerate() {
         let item = match name {
             Some(name) => name.clone(),
             None => {
-                let (payment, spelling) = ward_cost(wards.next().ok_or_else(reject)?)?;
-                if matches!(payment, kir::ResolutionCost::PayLife { .. }) && names.len() != 1 {
-                    return Err(reject());
-                }
-                format!("ward{spelling}")
+                let (payment, spelling) = ward_mana(wards.next().ok_or_else(reject)?)?;
+                payments.push(payment);
+                spelling
             }
         };
         if index > 0 {
@@ -2651,7 +2576,7 @@ pub(super) fn ward_printed(
     {
         return Err(reject());
     }
-    Ok(())
+    Ok(payments)
 }
 
 /// What a keyword's lowering asks of the permanent that has the ability
@@ -2702,19 +2627,29 @@ pub(super) fn granted(
     use kir::GrantedAbility::{Activated, Triggered};
     let lowered = match keyword.keyword.as_str() {
         "ward" => {
-            let (_, spelling) = ward_cost(keyword)?;
-            (
-                Triggered(ward(holder, keyword, block)?),
-                format!("Ward{spelling}"),
-            )
+            // A grant has no standalone keyword line with recorded object spans.
+            let (payment, spelling) = match keyword.cost.as_deref() {
+                Some(costs @ [ast::Cost::PayLife(_)]) if parameters(keyword) == ["cost"] => {
+                    let payment = control::sentence_payment(costs, None)?;
+                    let amount = payment
+                        .life()
+                        .and_then(kir::Amount::as_fixed)
+                        .ok_or_else(|| unsupported("keyword", "keyword:ward:cost"))?;
+                    let spelling = format!("Ward—pay {amount} life");
+                    (payment, spelling)
+                }
+                _ => ward_mana(keyword)?,
+            };
+            (Triggered(ward(holder, payment, block)?), spelling)
         }
         "crew" => {
             let spelling = format!("Crew {}", amount(keyword).unwrap_or_default());
             (Activated(crew(keyword, block, &spelling)?), spelling)
         }
         "equip" => {
-            let (spelling, _) = equip_spelling(keyword)?;
-            (Activated(equip(keyword, block, &spelling)?), spelling)
+            let (spelling, filter) = equip_spelling(keyword)?;
+            let cost = costs::lower(keyword.cost.as_deref().unwrap_or_default())?;
+            (Activated(equip_ability(block, filter, cost)), spelling)
         }
         "outlast" => {
             let spelling = format!("Outlast {}", single_mana(keyword).unwrap_or_default());
@@ -3838,9 +3773,9 @@ pub(super) fn triggered(
                 defender: None,
             }
         }
-        // CR 702.25a: the reviewed whole ability; its keyword marker is
-        // added with it (`compose_face`).
+        // CR 702.25a, 702.147a: compose_face adds the marker alongside the trigger.
         "flanking" if creature => return Ok(TriggeredAbility::flanking(block)),
+        "decayed" if creature => return Ok(TriggeredAbility::decayed(block)),
         // CR 702.116a: the reviewed whole ability (tokens copy the card).
         _ => return Err(source()),
     };

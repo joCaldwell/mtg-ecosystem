@@ -305,6 +305,20 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   const style = fit && !probing ? { '--game-bar-w': `${fit.width}px` } as CSSProperties : undefined;
   const tray = !probing && !!fit?.tray;
   const trayOpen = tray && open === layoutKey;
+  // A tray of one line, such as X's amount, is the bar's second row: the
+  // table's prompt row keeps its room, so the board fits above it, not under
+  // it. A longer list lies over the table.
+  const trayRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const own = trayRef.current, row = bar.current?.closest<HTMLElement>('[data-play-prompt]');
+    if (!own || !row) return;
+    // Decided once as it opens, so a find filtering it never refits the board:
+    // its own height and its gap above the bar (.tray's inset).
+    const items = [...own.querySelectorAll<HTMLElement>(':scope > * > *')];
+    if (!items.every((item) => item.offsetTop === items[0]?.offsetTop)) return;
+    row.style.setProperty('--game-tray-room', `${Math.ceil(own.offsetHeight) + 8}px`);
+    return () => { row.style.removeProperty('--game-tray-room'); };
+  }, [trayOpen]);
   return <section ref={bar} className={`${styles.bar} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined}
     data-play-keep="" data-void={voided || undefined} data-probe={probing || undefined} data-stacked={stacked} style={style}>
     <div className={styles.flow} data-flow="">
@@ -326,7 +340,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     {probing && options && <span className={styles.toggleProbe} data-zone="toggle" aria-hidden="true">
       <TableAction tabIndex={-1}><svg viewBox="0 0 16 16" /> {trayLabel}</TableAction>
     </span>}
-    {trayOpen && <div className={styles.tray} role="group" aria-label={trayLabel}>
+    {trayOpen && <div ref={trayRef} className={styles.tray} role="group" aria-label={trayLabel}>
       <div className={styles.trayList}>{options}</div>
     </div>}
   </section>;

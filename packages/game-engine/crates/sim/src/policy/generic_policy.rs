@@ -23,6 +23,7 @@ fn set_shrink(i: &I) -> Option<(&SetExpr, &Quantity)> {
 struct SetDamage<'a> {
     sets: Vec<&'a SetExpr>,
     each_player: bool,
+    attacked: Option<&'a kir::Ref>,
     selective_players: Option<SelectivePlayers<'a>>,
     amount: &'a kir::Amount,
 }
@@ -58,6 +59,7 @@ fn set_damage_hit(hit: &kir::DamageHit) -> Option<SetDamage<'_>> {
     let mut damage = SetDamage {
         sets: vec![],
         each_player: false,
+        attacked: None,
         selective_players: None,
         amount: &hit.amount,
     };
@@ -73,10 +75,54 @@ fn set_damage_hit(hit: &kir::DamageHit) -> Option<SetDamage<'_>> {
             kir::DamageTo::Ref {
                 who: who @ (kir::Ref::Controller { .. } | kir::Ref::EventPlayer { .. }),
             } => damage.selective_players = Some(SelectivePlayers::One(who)),
-            _ => return None,
+            kir::DamageTo::Attacked { attacker } => damage.attacked = Some(attacker),
+            kir::DamageTo::Ref { .. } => return None,
         }
     }
     Some(damage)
+}
+/// CR 506.4c: estimate only the live destination visible to this seat.
+fn attacked_target(
+    v: &PermittedView,
+    entry: &VisibleStackEntry,
+    attacker: &kir::Ref,
+) -> Option<PlayerTargetEntity> {
+    let object = match attacker {
+        kir::Ref::Source => entry
+            .triggered
+            .as_ref()?
+            .source
+            .as_ref()?
+            .current
+            .as_ref()?,
+        kir::Ref::EventObject { role } => {
+            let mut objects = entry.event_reads.iter().filter_map(|read| match read {
+                mtg_core::TriggerEventRead::Object {
+                    role: read_role,
+                    object,
+                    gone: false,
+                } if read_role == role => Some(object),
+                _ => None,
+            });
+            let (Some(one), None) = (objects.next(), objects.next()) else {
+                return None;
+            };
+            one
+        }
+        _ => return None,
+    };
+    let row = v
+        .combat
+        .iter()
+        .find(|row| !row.defender_removed && row.attacker == *object)?;
+    Some(match &row.planeswalker {
+        Some(object) => PlayerTargetEntity::Object {
+            object: object.clone(),
+        },
+        None => PlayerTargetEntity::Player {
+            player: row.defender,
+        },
+    })
 }
 fn set_damage_hits_player(
     v: &PermittedView,
@@ -907,7 +953,7 @@ impl Strategy<'_> {
     }
     fn incoming_damage(&self, v: &PermittedView, target: &PlayerTargetEntity) -> Quantity {
         let mut damage = Quantity::zero();
-        // Public, announced targets only. Do not infer unannounced modes or LKI.
+        // Public targets and current combat only. Do not infer unannounced modes or LKI.
         for s in v.stack.iter().filter(|s| s.cast_complete) {
             let Some((d, p)) = self.entry_program(v, s, None) else {
                 continue;
@@ -944,25 +990,30 @@ impl Strategy<'_> {
                         }
                     }
                     _ if let Some(set_damage) = set_damage_hit(hit) => {
-                        let hit = match target {
-                            PlayerTargetEntity::Player { player } => set_damage_hits_player(
-                                v,
-                                &set_damage,
-                                s.controller,
-                                visible_event_player(v, s, d),
-                                *player,
-                            ),
-                            PlayerTargetEntity::Object { object } => v
-                                .objects
-                                .iter()
-                                .find(|o| &o.handle == object)
-                                .is_some_and(|o| {
-                                    set_damage
-                                        .sets
-                                        .iter()
-                                        .any(|set| self.in_kernel_set(v, o, set))
-                                }),
-                        };
+                        let hit = set_damage
+                            .attacked
+                            .and_then(|attacker| attacked_target(v, s, attacker))
+                            .as_ref()
+                            == Some(target)
+                            || match target {
+                                PlayerTargetEntity::Player { player } => set_damage_hits_player(
+                                    v,
+                                    &set_damage,
+                                    s.controller,
+                                    visible_event_player(v, s, d),
+                                    *player,
+                                ),
+                                PlayerTargetEntity::Object { object } => {
+                                    v.objects.iter().find(|o| &o.handle == object).is_some_and(
+                                        |o| {
+                                            set_damage
+                                                .sets
+                                                .iter()
+                                                .any(|set| self.in_kernel_set(v, o, set))
+                                        },
+                                    )
+                                }
+                            };
                         if hit
                             && let Some(amount) = self.wipe_amount(
                                 v,
@@ -1132,23 +1183,17 @@ impl Strategy<'_> {
         p.instructions
             .iter()
             .flat_map(damage_hits)
-            .find_map(|hit| match (hit.to.as_slice(), &hit.amount) {
-                (
-                    [
-                        kir::DamageTo::Ref {
-                            who: kir::Ref::Target { slot: _ },
-                        },
-                    ],
-                    fixed!(amount),
-                ) => Some(amount.clone()),
-                (
-                    [
-                        kir::DamageTo::Ref {
-                            who: kir::Ref::Target { slot: _ },
-                        },
-                    ],
-                    announced_x!(),
-                ) => v.stack.last()?.x.clone(),
+            .filter(|hit| {
+                matches!(
+                    hit.to.as_slice(),
+                    [kir::DamageTo::Ref {
+                        who: kir::Ref::Target { .. }
+                    }]
+                )
+            })
+            .find_map(|hit| match &hit.amount {
+                fixed!(amount) => Some(amount.clone()),
+                announced_x!() => v.stack.last()?.x.clone(),
                 _ => None,
             })
             .unwrap_or_default()
@@ -2312,12 +2357,22 @@ impl Strategy<'_> {
             || terms
                 .removed_counters()
                 .is_some_and(|cost| !o.can_remove_counters(cost))
-            || terms.life().is_some_and(|life| {
-                // CR 119.4: keep a margin above the printed payment.
+            || terms.life().is_some_and(|amount| {
+                // CR 119.4: keep a margin above the payment; a commander
+                // color count is at most 5.
                 v.players
                     .iter()
                     .find(|r| r.player == v.viewer)
-                    .is_none_or(|r| r.life <= *life)
+                    .is_none_or(|r| match amount {
+                        kir::Amount::Fixed { value } => r.life <= *value,
+                        kir::Amount::Half { round_up, .. } => r.life <= r.life.halved(*round_up),
+                        // CR 105.1: at most five colors.
+                        kir::Amount::CommanderIdentityColors { .. } => {
+                            r.life <= mtg_contracts::Quantity::from(5)
+                        }
+                        // Not an admitted activation life cost.
+                        _ => true,
+                    })
             })
             || (terms.has_source_object_cost(Discard)
                 && (self.library_count(v) < 2

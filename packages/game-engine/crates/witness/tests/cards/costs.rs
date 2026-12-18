@@ -161,8 +161,8 @@ fn core_cost_mechanics_table() {
             "toxic deluge pays announced X life; all creatures get -X/-X",
             &[TOXIC_DELUGE],
             "life 0=20; 0H Toxic Deluge; 0B Swamp*3; 1B Grizzly Bears; 1B Colossal Dreadmaw",
-            "play 0 x=2 pay=1..=3 check",
-            "life 0=18; zone 4=G1; pt 5=4/4",
+            "cast 0; x 3; req; recover; chk reason 3=Pay; pay 1..=3; settle",
+            "life 0=17; zone 4=G1; pt 5=3/3",
         ),
         (
             "fumarole pays its fixed additional life",
@@ -230,6 +230,33 @@ fn core_cost_mechanics_table() {
     );
     exec(&mut g, "cast 0; hyb life; pay 1; restore");
     check(&g, "life 0=0");
+
+    run_cases(&[
+        (
+            "Primal Growth sacrifices a creature for two basic lands",
+            &[record!(witness_only "3cbdf37b-7fe3-4791-b33c-8591158b0ce5")],
+            "0H Primal Growth; 0B Forest*3; 0B Grizzly Bears; 0L Island*2",
+            "cast 0; add_cost kicker; pay 1..=3; req; recover; pickc 4; choice; pickc 5,6; settle",
+            "zone 4=G0; zone 5=B; zone 6=B",
+        ),
+        (
+            "Dissection Tools sacrifices a creature after choosing its host",
+            &[record!(witness_only "50de5faa-d22e-4909-a1ff-3810cfcfcb1a")],
+            "0B Dissection Tools; 0B Grizzly Bears*2",
+            "act 0; t 1; req; recover; pickc 2; settle",
+            "zone 2=G0; attach 0=1",
+        ),
+        (
+            "Salvation Colossus pays eight energy before returning",
+            &[
+                record!(witness_only "8b5c6754-36bd-44ac-b0c0-5a3cd2d9f2c3"),
+                record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd"),
+            ],
+            "any; 0G Salvation Colossus; 0H Aethertide Whale*2; 0B Island*12",
+            "play 1 pay=3..=8; settle_stack; chk can_act 0=n; play 2 pay=9..=14; settle_stack; chk energy 0=12; act 0; req; recover; chk energy 0=4; settle",
+            "zone 0=B; energy 0=4",
+        ),
+    ]);
 
     // Tolarian Geyser: kicker adds {W} to locked colored cost and gains 3 life iff kicked.
     for (choice, expected, payment, life) in [
@@ -337,15 +364,15 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
         exec(g, "settle");
     });
     check(&g, "zone 2=G0; zone 3=G1");
-    // CR 601.2h, 608.2: every seat reads the sacrifice as the spell's cost and
-    // the destruction as its resolution.
+    // CR 601.2h, 608.2, 701.21a: every seat reads the sacrifice as the spell's
+    // cost, marked as one, and the destruction, unmarked, as its resolution.
     for (seat, old) in events.iter().zip(&old) {
         use {VisibleBatchCause::*, VisibleTableEvent::*};
         assert!(
             matches!(&seat[..], [
-                Batch { cause: Cost { stack: paid } }, Moved { previous: Some(bears), .. },
+                Batch { cause: Cost { stack: paid } }, Moved { previous: Some(bears), sacrificed: true, .. },
                 Resolving { handle, .. },
-                Batch { cause: Resolution { stack } }, Moved { previous: Some(dreadmaw), .. },
+                Batch { cause: Resolution { stack } }, Moved { previous: Some(dreadmaw), sacrificed: false, .. },
                 Departed { .. },
             ] if [paid, stack] == [handle; 2] && [bears, dreadmaw] == old.each_ref()),
             "{seat:?}"
@@ -390,7 +417,7 @@ fn cycling_flashback_and_concession_during_announcement() {
     );
     exec(
         &mut g,
-        "use 0 pay=1,2 check; act 5.0; t 14; pay 8..=10; settle; act 6.0; t p1; pay 11,12; settle",
+        "act 0; req; recover; chk reason -=Pay; pay 1,2; settle; act 5.0; t 14; pay 8..=10; settle; act 6.0; t p1; pay 11,12; settle",
     );
     check(
         &g,
@@ -554,6 +581,14 @@ fn delve_convoke_and_improvise_payments() {
     let unfunded = short.observe_seat(0).decision.unwrap();
     assert_eq!(unfunded.mana_hint, Some(ManaHint::Insufficient));
     assert!(unfunded.cancel);
+
+    // CR 122.1, 605.3a: Vivid Marsh's counter-removing ability still counts.
+    let vivid = record!("20b32052-f66f-4eb8-b56e-00d531907f19");
+    let board = "0H Grizzly Bears; 0H Colossal Dreadmaw; 0B Forest; 0B Vivid Marsh";
+    let g = setup(&[vivid], &format!("any; empty; {board}"));
+    let candidates = vec![2];
+    let hint = g.observe_seat(0).decision.unwrap().mana_hint;
+    assert_eq!(hint, Some(ManaHint::ShortCasts { candidates }));
 
     use super::payment_advice::{DRUDGE_SKELETONS, GLORIOUS_ANTHEM};
     let keep = record!("79638767-fbc7-451a-b29f-d93f2ac6f102");

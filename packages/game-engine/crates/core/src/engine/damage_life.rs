@@ -207,6 +207,13 @@ fn retain_damage_control_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
 fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
     let o = txn.current(object)?;
     Ok(ObjectBefore {
+        attacked: txn
+            .state
+            .rules
+            .combat
+            .iter()
+            .find(|row| row.attacker == object)
+            .and_then(Attacker::destination),
         entry_selection: o.entry_selection.clone(),
         completion_costs: o.completion_costs.clone(),
         transforms: o.transforms,
@@ -427,7 +434,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
     if entry.copy_of.is_none() {
         let activated = txn.entry_activated(entry)?;
         let targets = super::costs::entry_object_targets(entry);
-        let lock = txn
+        let mut lock = txn
             .activation_cost_lock(
                 entry.source_id()?,
                 entry.controller,
@@ -436,6 +443,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
             )?
             .0
             .unwrap_or_else(|| costs::CostLock::activation(vec![]));
+        lock.set_life(txn.locked_activation_life(entry)?);
         let total = costs::locked_activation_total(
             activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
             Some(&lock),

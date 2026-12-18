@@ -5,8 +5,8 @@ import type { FitLane } from './play-fit.ts';
  * whatever it is allowed to show; the table reads no card text for meaning and
  * decides nothing about legality. Ids are opaque handles. */
 
-export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'target' | 'more' | 'token'
-  | 'hand' | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift' | 'search';
+export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'citys_blessing' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'target' | 'more' | 'token'
+  | 'hand' | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift' | 'search' | 'walker';
 
 /** A count or total. A string is an exact value the host supplies, such as
  * an engine's arbitrary-precision decimal: shown as given, never stepped. */
@@ -201,6 +201,8 @@ export interface PlayAttack {
   readonly label: string;
   /** The seat's colour, 1–5, as PlaySeat.tone. */
   readonly tone: number;
+  /** `short` names a planeswalker it attacks: too narrow for the name, the mark shows the planeswalker symbol. */
+  readonly planeswalker?: boolean;
 }
 
 /** `kind` is the card's type as it is now (attachedKind); absent, it is

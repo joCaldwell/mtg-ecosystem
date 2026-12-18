@@ -123,7 +123,7 @@ fn modal_spells_triggers_activations_conditional_and_validation() {
         assert!(d.validate().is_err());
     }
 
-    let as_act = |cost: Vec<CostTerm>, zone| {
+    let as_act = |cost: Vec<CostTerm<mtg_contracts::ManaCost, kir::Amount>>, zone| {
         let mut d = beh.clone();
         let t = d.triggered.remove(0);
         d.activated.push(ActivatedAbility {
@@ -170,7 +170,9 @@ fn modal_spells_triggers_activations_conditional_and_validation() {
         as_act(
             vec![
                 CostTerm::TapSource,
-                CostTerm::PayLife { amount: 1.into() },
+                CostTerm::PayLife {
+                    amount: kir::Amount::fixed(1)
+                },
                 sac.clone()
             ],
             FunctioningZone::Battlefield

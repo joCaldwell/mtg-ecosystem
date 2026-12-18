@@ -2120,6 +2120,7 @@ fn publish_actuals(
     if reconcile || durations {
         txn.reconcile_controllers()?;
     }
+    txn.grant_ascend()?;
     if reserve_per_seat {
         publish::visibility::reserve_battlefield_arrivals(txn, &battlefield)?;
     }

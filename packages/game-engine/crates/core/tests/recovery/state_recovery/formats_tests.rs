@@ -614,7 +614,10 @@ fn registered_move_capture() -> Game {
         colored: vec![Color::G],
     };
     let cat = edit_def(B, "Grizzly Bears", |b| {
-        b.activated.push(ActivatedAbility::unearth(0, mc))
+        b.activated.push(ActivatedAbility::unearth(
+            0,
+            mtg_contracts::ActivationCost(vec![CostTerm::Mana { cost: mc }]),
+        ))
     });
     let gy = Zone::Graveyard { owner: PlayerId(0) };
     let b = Board::from_catalog(cat, "fmt")
@@ -1001,7 +1004,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     let act_ab_j = r#"{"cost":[{"term":"tap_source"},{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":{"fixed":"1"},"another":false}}],"functioning_zone":"battlefield","program":{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
     patch_def(&mut cat, "Sol Ring", |r| {
         let ab: ActivatedAbility = j(act_ab_j);
-        r.mana_abilities[0].costs = ab.cost.clone();
+        r.mana_abilities[0].costs = j(&serde_json::to_string(&ab.cost).unwrap());
         r.activated.push(ab);
     });
     let bf = "0:Sol Ring;0:Grizzly Bears;0:Darksteel Relic;0:Forest";
@@ -1478,6 +1481,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         .get_mut(&CardId(0))
         .unwrap()
         .designations;
+    marks.class_level = Some(2);
     marks.monstrous = true;
     marks.goaders.push(PlayerId(1));
     let d = pass_to(&mut g, Reason::Attackers);
@@ -1724,7 +1728,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "gain_life", "player": 0, "amount": "2"}, life],
         [{"proposal": "discard_card", "object": obj, "player": 0}, disc],
         [{"proposal": "untap", "object": obj}, {"object": obj, "tapped": false}],
-        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "replacement": 1, "prevented": true}],
+        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "replacement": 1, "prevented": true, "undestroyed": "regenerated"}],
+        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"aura_destroyed": {"aura": obj}}}],
         [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
         [{"proposal": "counter_stack_object", "target": 0, "countering": 1, "domain": {"stack": {"classes": ["spell", "activated_ability"], "predicate": [{"atom": "not_type", "kind": "creature"}]}}}, {}],
         [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"kind": "static", "source": obj, "key": {"card": obj.card}, "ability": 0}]}}}]
@@ -1827,6 +1832,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         json!(B.get().definitions[0].oracle_id);
     ex["state"]["stack"][0]["play_permission"]["static"]["selection"] =
         json!({"chosen": "creature_type", "kind": "Bear"});
+    ex["state"]["citys_blessing"] = json!([0, 1]);
     (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));
     let ce = |p, v: &str| json!({"passed": p, "observed": [{"read": "value", "value": v}]});
     ex["state"]["frames"][0]["frame"]["condition_check"] = ce(true, "2");

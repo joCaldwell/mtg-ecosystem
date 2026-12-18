@@ -132,6 +132,7 @@ fn mana_option(
                 restricted: false,
                 eligible: false,
                 cost: None,
+                hybrid: vec![],
                 effects: vec![],
                 reversible: true,
             });
@@ -157,14 +158,12 @@ fn mana_option(
         Some(_) => effects.push(ManaEffect::Other),
         None => {}
     }
-    // CR 107.4e: a hybrid announcement, or a cost beyond tapping,
-    // mana, life and sacrifice, is a further choice or resource.
-    if !ability.hybrid_mana.is_empty()
+    // A cost beyond tapping, mana, hybrid mana, life and sacrifice is a
+    // further choice or resource. `moves_no_counter` keeps `tap_stable`'s
+    // counter arm sound for Auto.
+    if !crate::query::production::moves_no_counter(costs)
         || costs.0.iter().any(|term| match term {
-            CostTerm::RemovePlayerCounters { .. }
-            | CostTerm::RemoveSourceCounters { .. }
-            | CostTerm::PlaceCounters { .. }
-            | CostTerm::Loyalty { .. } => true,
+            CostTerm::RemovePlayerCounters { .. } => true,
             CostTerm::Object {
                 cost: ObjectCost::Source { action },
             } => *action != ChosenCostAction::Sacrifice,
@@ -182,6 +181,7 @@ fn mana_option(
         restricted: ability.spend_restriction.is_some(),
         eligible: spend_eligible(txn, source, &ability, use_on)?,
         cost: txn.mana_ability_quote(player, source, &ability)?,
+        hybrid: ability.hybrid_mana.clone(),
         // CR 734.1: what `keeps_payment` keeps whole.
         reversible: costs.life().is_none()
             && ability.riders.is_empty()
@@ -262,7 +262,7 @@ fn mana_outputs(
 
 /// CR 605.1a: an admitted rider (`kir::mana_rider`) deals fixed damage to
 /// its controller or gains them life.
-fn rider_effect(node: &Node) -> ManaEffect {
+pub(in crate::engine) fn rider_effect(node: &Node) -> ManaEffect {
     match node {
         Node::Do(Verb::Damage { hits, .. }) => match hits.as_slice() {
             [DamageHit { to, amount }] if matches!(to.as_slice(), [DamageTo::Ref { .. }]) => {

@@ -126,6 +126,9 @@ impl ObjectFacts for DerivedObject<'_> {
     fn phased_out(&self) -> bool {
         self.object.phased_out.is_some()
     }
+    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
+        self.object.designations.level_matches(cmp, level)
+    }
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
         self.game
             .object_designations(self.object)

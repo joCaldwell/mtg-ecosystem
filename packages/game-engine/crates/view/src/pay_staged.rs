@@ -6,7 +6,7 @@
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
 use crate::{ManaSource, ObjectHandle, TapPick, TapSymbol};
 use mtg_contracts::mana_spend::{PAYMENT_ORDER, spend};
-use mtg_contracts::{Color, ManaCost, Quantity};
+use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, mana_announcements};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -20,6 +20,10 @@ pub struct PlannedMana {
     pub option: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<u32>,
+    /// CR 107.4e: the announced half of each of the option's `hybrid`
+    /// symbols; empty leaves the announcement to the seat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid: Vec<HybridPayment>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -79,6 +83,7 @@ pub fn staged_payment(
         step: PayStep::Produce {
             sources, tapped, ..
         },
+        ..
     } = &decision.shape
     else {
         return None;
@@ -180,6 +185,15 @@ pub fn only_spend(cost: &ManaCost, pool: &ManaPool) -> Option<PayAnswer> {
     })
 }
 
+/// CR 107.4e, 602.2b: `option`'s mana cost once `hybrid` announces each of
+/// its hybrid symbols; None when it announces them otherwise or not at all,
+/// so an unannounced filter is never free.
+fn announced(option: &ManaOption, hybrid: &[HybridPayment]) -> Option<Option<ManaCost>> {
+    mana_announcements(option.cost.as_ref(), &option.hybrid)
+        .into_iter()
+        .find_map(|(cost, chosen)| (chosen == hybrid).then_some(cost))
+}
+
 struct Payment<'a> {
     cost: &'a ManaCost,
     pool: &'a ManaPool,
@@ -191,6 +205,8 @@ struct Payment<'a> {
 struct Production<'a> {
     option: &'a ManaOption,
     mana: &'a [Color],
+    /// The option's own mana cost with the step's hybrid announcement.
+    cost: Option<ManaCost>,
 }
 
 impl Production<'_> {
@@ -211,7 +227,11 @@ impl<'a> Payment<'a> {
             Some(output) => option.outputs.get(output as usize)?.as_slice(),
             None => &[],
         };
-        Some(Production { option, mana })
+        Some(Production {
+            option,
+            mana,
+            cost: announced(option, &step.hybrid)?,
+        })
     }
 
     fn fill(
@@ -261,7 +281,7 @@ impl<'a> Payment<'a> {
         for step in plan {
             pending.push(self.production(step)?);
             while let Some(top) = pending.last() {
-                if let Some(cost) = &top.option.cost {
+                if let Some(cost) = &top.cost {
                     let Some(used) = spend(cost, &general) else {
                         break;
                     };
@@ -319,7 +339,7 @@ impl<'a> Payment<'a> {
                 generic: due,
                 colored: missing,
             },
-            funding: pending.last().and_then(|top| top.option.cost.clone()),
+            funding: pending.last().and_then(|top| top.cost.clone()),
         })
     }
 
@@ -340,7 +360,7 @@ impl<'a> Payment<'a> {
             let useful = spendable(p) && p.mana.iter().any(|color| need.contains(color));
             (if useful { 0 } else { 4 })
                 + (if p.harmful() { 2 } else { 0 })
-                + (if p.option.cost.is_some() || p.option.restricted {
+                + (if p.cost.is_some() || p.option.restricted {
                     1
                 } else {
                     0
@@ -358,19 +378,22 @@ impl<'a> Payment<'a> {
                         .zip(&ability.outputs)
                         .map(move |(output, mana)| (Some(output), mana.as_slice()));
                     let unlisted = ability.outputs.is_empty().then_some((None, &[][..]));
-                    outputs.chain(unlisted).map(move |(output, mana)| {
-                        let step = PlannedMana {
-                            source: (*object).clone(),
-                            option,
-                            output,
-                        };
-                        (
-                            step,
-                            Production {
+                    let announced = mana_announcements(ability.cost.as_ref(), &ability.hybrid);
+                    outputs.chain(unlisted).flat_map(move |(output, mana)| {
+                        announced.clone().into_iter().map(move |(cost, hybrid)| {
+                            let step = PlannedMana {
+                                source: (*object).clone(),
+                                option,
+                                output,
+                                hybrid,
+                            };
+                            let production = Production {
                                 option: ability,
                                 mana,
-                            },
-                        )
+                                cost,
+                            };
+                            (step, production)
+                        })
                     })
                 })
                 .map(|(step, production)| (rank(&production), step, production))

@@ -200,6 +200,38 @@ fn convoking_creatures_connive_in_turn() {
         ),
     ]);
 
+    // CR 708.9: the bounced manifest is public, the order choice is private.
+    let mut g = setup(
+        &[
+            LETHAL_SCHEME,
+            DIREGRAF_GHOUL,
+            record!("c0604afb-eae2-41c8-b390-dbc0f7e025ed"),
+        ],
+        "any; profile=face-down; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0L Diregraf Ghoul; 0L Forest; 0H Ethereal Ambush; 0B Forest*3; 0B Island*3; 0H Unsummon; 1B Grizzly Bears; libs Forest*8",
+    );
+    exec(
+        &mut g,
+        "play 5 pay=6..=10 prio; settle; chk face_down 3=y; cast 0; t 13; reserve 1,2,3,4; finish",
+    );
+    let moves = g.capture_moves(|g| exec(g, "cast 12; t 3; pay 11; pass 4; req"));
+    exec(&mut g, "choice; chk reason=0:ResolveObjectChoice; recover");
+    let ghoul_id = Some("6048fc70-0dcc-4b54-977d-16e240225f82");
+    assert!(moves.iter().all(|seat| {
+        seat.iter()
+            .any(|m| m.0 == Zone::Battlefield && m.4.as_deref() == ghoul_id)
+    }));
+    let ctx = g.observe_seat(0).decision_context.unwrap();
+    assert!(
+        ctx.candidates
+            .iter()
+            .any(|label| label.text == "Diregraf Ghoul"
+                && label.departed_oracle_id.as_deref() == ghoul_id)
+    );
+    for seat in 1..4 {
+        let other = g.observe_seat(seat);
+        assert!(other.decision.is_none() && other.decision_context.is_none());
+    }
+
     // CR 707.10: a copy names the creatures that convoked the original, and
     // shows no payment of its own.
     let mut g = setup(
@@ -233,10 +265,7 @@ fn convoking_creatures_connive_in_turn() {
         (left.text.as_str(), left.ordinal),
         ("Diregraf Ghoul", Some(2))
     );
-    assert_eq!(
-        left.departed_oracle_id.as_deref(),
-        Some("6048fc70-0dcc-4b54-977d-16e240225f82")
-    );
+    assert_eq!(left.departed_oracle_id.as_deref(), ghoul_id);
     reject_forged(
         &g,
         |state| drop(state.as_object_mut().unwrap().remove("departed_facts")),
@@ -583,4 +612,28 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
         &mut g,
         "act 2; pay 27..=30; choice; chk progress 0={\"chosen\":0,\"total\":2}; pickc 5; choice; pickp 1; choice; chk progress 0={\"chosen\":1,\"total\":2}",
     );
+}
+
+// CR 717.2a–d, 603.10: the level change can trigger the ability it just granted.
+#[test]
+fn class_levels() {
+    run_cases(&[
+        (
+            "Wizard Class draws on gaining level two and rewards only later level-three draws",
+            &[record!(witness_only "36f68aa3-9955-46f1-bc87-497f16ef5222")],
+            "any; 0B Wizard Class; 0B Grizzly Bears; 0B Island*8; libs Island*6",
+            "chk level 0=-; chk can_act 0.1=n; use 0 pay=2..=4 prio; pass 4; req; chk triggers=1; chk reads 1=-; recover; chk level 0=2; settle; chk hand 0=2; chk ctr 1:+1=0; use 0.1 pay=5..=9; to_choice; t 1; settle",
+            "level 0=3; ctr 1:+1=1",
+        ),
+        (
+            "Caretaker's Talent copies a token at level two and boosts creature tokens at three",
+            &[
+                record!(witness_only "c97957a2-8310-4cff-8aad-871b7901d124"),
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+            ],
+            "any; 0B Caretaker's Talent; 0H Raise the Alarm; 0B Plains*7; libs Plains*6",
+            "play 1 pay=2,3; chk pt T0=1/1; use 0 pay=4 prio; choice; t T0; settle; chk tok 0=3; chk pt T2=1/1; use 0.1 pay=5..=8; recover",
+            "level 0=3; pt T0=3/3; pt T2=3/3; hand 0=1",
+        ),
+    ]);
 }

@@ -72,6 +72,7 @@ fn bare_keyword<'a>(
     if from.as_deref() != read_from {
         return Err(step("gain-abilities", "parameterized_keyword"));
     }
+    crate::operands::check_keyword_grant(keyword)?;
     Ok(keyword)
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 use super::{HandleId, stored_history::StoredPermittedView};
-use mtg_contracts::kir::LookAudience;
+use mtg_contracts::kir::{LookAudience, Pred};
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }
@@ -1706,6 +1706,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     let sources = index.map(|index| index.static_sources.as_slice());
     Ok(VisiblePlayer {
         monarch: txn.state.rules.monarch == Some(player),
+        citys_blessing: txn.state.rules.citys_blessing.contains(&player),
         temptations: p.temptations.clone(),
         poison_counters: p.poison_counters.clone(),
         energy_counters: p.energy_counters.clone(),
@@ -2362,6 +2363,18 @@ fn keyword_difference(left: &[KeywordAbility], right: &[KeywordAbility]) -> Vec<
     difference
 }
 
+/// CR 702.16a, 613.1f, 707.2: `left`'s qualities absent from `right`, in
+/// `left`'s order.
+fn quality_difference(left: &[Pred], right: &[Pred]) -> Vec<Pred> {
+    let mut difference: Vec<Pred> = vec![];
+    for quality in left {
+        if !right.contains(quality) && !difference.contains(quality) {
+            difference.push(quality.clone());
+        }
+    }
+    difference
+}
+
 fn object_core(
     txn: &RulesTxn,
     object: &Object,
@@ -2436,19 +2449,27 @@ fn object_core(
         let held = attachments::current_abilities(txn, object.id, static_sources)?;
         let current = held.keywords;
         let copiable = txn.copiable_keywords(object.id)?;
-        let gained = keyword_difference(&current, &copiable);
-        let lost = keyword_difference(&copiable, &current);
-        let changes = (!gained.is_empty() || !lost.is_empty())
-            .then_some(mtg_view::VisibleKeywordChanges { gained, lost });
-        (
-            current,
-            if object.face_down.is_some() {
-                vec![]
-            } else {
-                held.qualities
-            },
-            changes,
-        )
+        // CR 702.16a, 708.2: a face-down permanent shows no quality.
+        let qualities = if object.face_down.is_some() {
+            vec![]
+        } else {
+            held.qualities
+        };
+        let printed: &[_] = match object.face_down {
+            Some(_) => &[],
+            None => &txn.copiable_definition(object.id)?.protection_qualities,
+        };
+        let changes = mtg_view::VisibleKeywordChanges {
+            gained: keyword_difference(&current, &copiable),
+            lost: keyword_difference(&copiable, &current),
+            gained_qualities: quality_difference(&qualities, printed),
+            lost_qualities: quality_difference(printed, &qualities),
+        };
+        let changed = !(changes.gained.is_empty()
+            && changes.lost.is_empty()
+            && changes.gained_qualities.is_empty()
+            && changes.lost_qualities.is_empty());
+        (current, qualities, changed.then_some(changes))
     } else {
         (vec![], vec![], None)
     };
@@ -2824,8 +2845,13 @@ fn project_stack_entry<
     Ok(VisibleStackEntry {
         bound: instance
             .bound
-            .as_ref()
+            .as_deref()
+            .and_then(publish::StackBound::payment)
             .and_then(|bound| bound.project(txn, viewer, instance)),
+        event_reads: match instance.bound.as_deref() {
+            Some(publish::StackBound::Trigger(reads)) => reads.project(txn, viewer),
+            _ => vec![],
+        },
         cost_changes,
         tax,
         paid_costs,
@@ -2879,12 +2905,15 @@ fn blank_view(txn: &RulesTxn, viewer: PlayerId) -> Result<PermittedView, String>
 /// while chooser and member are live and every announced pick is a current
 /// object the viewer can see; else the seat that owes a decision whose
 /// existence is public, choosing for themselves. An unseen pick drops the
-/// whole kernel answer, so `fate` is present only with picks.
+/// whole kernel answer, so `fate` is present only with picks. `paying` is
+/// read from the frame alone, the same in both answers.
 fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
     txn: &RulesTxn,
     viewer: PlayerId,
     decider: Option<&Decider>,
 ) -> Option<VisibleChoosing<O>> {
+    let rules = &txn.state.rules;
+    let paying = rules.frame.pays_cost(&rules.frames);
     let kernel = || {
         let Frame::Kernel { task } = &txn.state.rules.frame else {
             return None;
@@ -2908,6 +2937,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
             fate: (!picks.is_empty()).then_some(choice.fate),
             answers: choice.answers,
             picks,
+            paying,
         })
     };
     kernel().or_else(|| {
@@ -2918,6 +2948,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
             answers: vec![],
             picks: vec![],
             fate: None,
+            paying,
         })
     })
 }
@@ -3476,7 +3507,8 @@ fn publish_full(
     // finished state, player live status, linked exile, and for board-dependent
     // statics (conditions, dynamic amounts, layer-2 control, or P/T-filtered
     // statics paired with CDAs/self-dynamic P/T) also stack, turn, active,
-    // monarch, life, combat, and dirty cards.
+    // monarch, life, combat, and dirty cards. A blessing change also
+    // invalidates self-only bonuses on otherwise clean permanents.
     // Reusing a viewer row without re-checking handles also requires unchanged
     // viewer knowledge, the same issued handle, no cached foreign handles
     // (CR 400.7), no active attachment or exile link, and no face-down card
@@ -3569,6 +3601,7 @@ fn publish_full(
                 })
         };
         same_definitions
+            && rules.citys_blessing == old.rules.citys_blessing
             && rules.emblems == old.rules.emblems
             && !global_effects_changed
             && matches!(rules.frame, Frame::Finished { .. })
@@ -3705,6 +3738,7 @@ fn publish_full(
     let players_base_clean = previous.as_ref().is_some_and(|old| {
         let rules = &_txn.state.rules;
         rules.monarch == old.rules.monarch
+            && rules.citys_blessing == old.rules.citys_blessing
             && rules.turn.step == old.rules.turn.step
             && Shared::same(&rules.effects, &old.rules.effects)
             && !summary.unresolved

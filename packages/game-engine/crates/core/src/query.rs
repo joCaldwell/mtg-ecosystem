@@ -148,6 +148,7 @@ pub trait ObjectFacts {
     }
     fn controller(&self) -> PlayerId;
     fn phased_out(&self) -> bool;
+    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool;
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri;
     fn tapped(&self) -> bool;
     fn is_token(&self) -> bool;
@@ -391,6 +392,7 @@ pub fn matches_atom(object: &impl ObjectFacts, view: PlayerView, atom: &Atom) ->
             (Some(owner), player) if player.is_opponents_of_you() => (owner != you).into(),
             _ => Tri::Unknown,
         },
+        Atom::ClassLevel { cmp, level } => object.level_matches(*cmp, *level).into(),
         Atom::Designated { designation } => object.designated(*designation),
         Atom::Tapped => object.tapped().into(),
         Atom::Untapped => (!object.tapped()).into(),
@@ -699,6 +701,9 @@ impl ObjectFacts for VisibleObject {
     fn phased_out(&self) -> bool {
         self.phased_out
     }
+    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
+        self.designations.level_matches(cmp, level)
+    }
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
         self.designations.has(designation).into()
     }
@@ -780,6 +785,9 @@ impl InView<'_> {
 }
 
 impl ObjectFacts for InView<'_> {
+    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
+        self.object.level_matches(cmp, level)
+    }
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
         self.object.designated(designation)
     }

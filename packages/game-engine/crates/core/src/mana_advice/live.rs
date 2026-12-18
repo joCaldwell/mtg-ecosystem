@@ -2,8 +2,10 @@
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Planner, Source, Work, active_face, departure_stable, token_abilities};
-use crate::query::production::{mana_tap, static_interference, tap_stable};
-use mtg_contracts::kir::{GrantedAbility, PlayerAction};
+use crate::query::production::{
+    BoardReads, damage_moves_counters, mana_reads_pt, mana_tap, static_interference, tap_stable,
+};
+use mtg_contracts::kir::{Change, GrantedAbility, PlayerAction, StaticEffect};
 use mtg_contracts::{
     CardKind, Catalog, Color, CostTerm, Definition, FunctioningZone, ManaProduction, Quantity,
 };
@@ -38,6 +40,8 @@ pub struct ActivationAdvice {
     pub option: u32,
     pub output: Option<u32>,
     pub color: Option<Color>,
+    /// CR 107.4e: the announced half of each of the option's hybrid symbols.
+    pub hybrid: Vec<mtg_contracts::HybridPayment>,
 }
 
 /// A preview for the viewer's current mana payment: a spell or ability being
@@ -61,7 +65,10 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
     };
     let view = &observation.view;
     let decision = observation.decision.as_ref()?;
-    let Shape::Pay { cost, pool, step } = &decision.shape else {
+    let Shape::Pay {
+        cost, pool, step, ..
+    } = &decision.shape
+    else {
         return None;
     };
     if decision.player != view.viewer
@@ -267,6 +274,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
                 source: row.source,
                 option,
                 output: Some(output),
+                hybrid: row.hybrid,
             })
         })
         .collect::<Option<_>>()?;
@@ -433,14 +441,20 @@ fn source<'a>(
                 | ManaEffect::Other => continue 'options,
             }
         }
-        let cost = offered
-            .cost
-            .clone()
-            .filter(|cost| cost.generic != Quantity::zero() || !cost.colored.is_empty());
-        for (output, symbols) in (0u32..).zip(&offered.outputs) {
+        // CR 107.4e, 602.2b: each announcement fixes one cost; the object
+        // is still used at most once.
+        let announcements =
+            mtg_contracts::mana_announcements(offered.cost.as_ref(), &offered.hybrid);
+        work.charge(announcements.len() * offered.outputs.len())?;
+        for ((output, symbols), (cost, hybrid)) in ((0u32..).zip(&offered.outputs))
+            .flat_map(|output| announcements.iter().map(move |a| (output, a)))
+        {
             if symbols.is_empty() {
                 continue;
             }
+            let cost = cost
+                .clone()
+                .filter(|cost| cost.generic != Quantity::zero() || !cost.colored.is_empty());
             rows.push(Source {
                 energy: Quantity::zero(),
                 object_index,
@@ -466,8 +480,8 @@ fn source<'a>(
                     .into_iter()
                     .collect(),
                 flex,
-                cost: cost.clone(),
-                hybrid: vec![],
+                cost,
+                hybrid: hybrid.clone(),
                 harm,
             });
         }
@@ -485,6 +499,7 @@ fn stable_production(
     if !view.emblems.is_empty() {
         return None;
     }
+    let board = board_reads(catalog, view, work)?;
     for object in &view.objects {
         work.charge(1)?;
         if !relevant_zone(&object.zone)
@@ -512,6 +527,7 @@ fn stable_production(
                     && static_interference(
                         &ability.effect,
                         offered.contains(&object.handle.0),
+                        board,
                         |steps| work.charge(steps),
                     )?
                 {
@@ -560,7 +576,7 @@ fn stable_production(
                 ..
             } => {
                 work.charge(filter.0.len())?;
-                if !tap_stable(filter) {
+                if !tap_stable(filter, board.counters_move) {
                     return Some(false);
                 }
             }
@@ -588,6 +604,50 @@ fn stable_production(
         }
     }
     Some(true)
+}
+
+/// What the seat's view lets a payment change: whether any mana ability
+/// there reads power or toughness, and whether anything can put counters.
+fn board_reads(catalog: &Catalog, view: &PermittedView, work: &mut Work) -> Option<BoardReads> {
+    let mut board = BoardReads::default();
+    for object in view.objects.iter().filter(|o| relevant_zone(&o.zone)) {
+        work.charge(1)?;
+        // A quiet token has no static rows, and no predefined token's mana
+        // ability reads power or toughness.
+        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.quiet) {
+            let (mana, statics) = match object.token {
+                Some(_) => {
+                    let abilities = token_abilities(object)?;
+                    (&abilities.mana_abilities, &abilities.static_abilities)
+                }
+                None => {
+                    let definition = active_face(catalog, object)?;
+                    (&definition.mana_abilities, &definition.static_abilities)
+                }
+            };
+            board.reads_pt |= mana.iter().any(mana_reads_pt);
+            for ability in statics {
+                work.charge(1)?;
+                board.counters_move |= damage_moves_counters(&ability.effect);
+                if let StaticEffect::Continuous { changes, .. } = &ability.effect {
+                    board.reads_pt |= changes.iter().any(|change| {
+                        matches!(change, Change::GrantAbility { ability: GrantedAbility::Mana(mana) }
+                            if mana_reads_pt(mana))
+                    });
+                }
+            }
+        }
+        board.reads_pt |= object.granted_abilities.iter().any(
+            |grant| matches!(&grant.ability, GrantedAbility::Mana(mana) if mana_reads_pt(mana)),
+        );
+    }
+    // CR 615.5: the view doesn't say whether a shield's follow-up puts
+    // counters, so any shield may.
+    board.counters_move |= view
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, VisibleEffect::PreventDamage { .. }));
+    Some(board)
 }
 
 fn relevant_zone(zone: &Zone) -> bool {

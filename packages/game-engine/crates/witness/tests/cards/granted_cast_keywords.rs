@@ -28,6 +28,13 @@ const STATUARY: &str = r7!("78b2b68d-6e27-49f3-8373-6e19faf6f679");
 const WAND: &str = r7!("3d175a59-c1b4-43b8-8a1f-f7cbcefe130e");
 const HOUR: &str = r7!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
 const FLING: &str = r7!("24227761-b50e-4b9e-93a2-e82d053b3e3d");
+const BLOOM_TENDER: &str = r7!(witness_only "0c23fefe-9891-4dd8-9bb1-eebdb3274e31");
+const ARCANE_SIGNET: &str = r7!("0bc7f093-bef0-4f1a-852c-4b75ebf54838");
+const EZURI: &str = r7!("6734497c-16f0-4c4b-ba24-337333511fc6");
+const COURSER: &str = r7!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e");
+const ALPHA_MYR: &str = r7!("4caa8e68-e599-416f-b839-3d009569ff29");
+const WILD_CANTOR: &str = r7!("24472823-d33c-4d96-add1-233116f6f4f7");
+const CRYPTOLITH_RITE: &str = r7!("043f869d-b11c-4c0d-9591-2bf0df7bde55");
 
 const GRANTORS: &[&str] = &[
     FIRST_SLIVER,
@@ -545,6 +552,72 @@ fn short_casts(g: &mut Game) -> usize {
         Some(ManaHint::ShortCasts { candidates }) => candidates.len(),
         _ => 0,
     }
+}
+
+/// CR 106.1, 601.2h, 605.3a, 903.8: the bound counts a commander's-colour
+/// Signet, a priced Signet, a pain land, a permanent that taps and then
+/// sacrifices itself, and the tax. A spell one mana short is marked; its
+/// payable twin isn't.
+#[test]
+fn short_casts_count_every_source_that_could_pay() {
+    let cards = [
+        ARCANE_SIGNET,
+        BLOOM_TENDER,
+        EZURI,
+        COURSER,
+        ALPHA_MYR,
+        WILD_CANTOR,
+        CRYPTOLITH_RITE,
+    ];
+    let ezuri = "0C! Ezuri, Renegade Leader";
+    for (board, taxed, marked) in [
+        // Centaur Courser and Ezuri ({1}{G}{G}) are short; Bears isn't.
+        (
+            &*format!("{ezuri}; 0B Arcane Signet; 0B Forest; 0H Grizzly Bears; 0H Centaur Courser"),
+            false,
+            2,
+        ),
+        (
+            "0B Izzet Signet; 0B Forest; 0H Alpha Myr; 0H Centaur Courser",
+            false,
+            1,
+        ),
+        (
+            "0B Yavimaya Coast; 0B Forest; 0H Grizzly Bears; 0H Centaur Courser",
+            false,
+            1,
+        ),
+        (
+            "0B Cryptolith Rite; 0B Wild Cantor; 0H Grizzly Bears; 0H Centaur Courser",
+            false,
+            1,
+        ),
+        // Bloom Tender adds {W}{G}: Courser is payable.
+        (
+            "0B Bloom Tender; 0B Leonin Snarecaster; 0B Forest; 0H Centaur Courser",
+            false,
+            0,
+        ),
+        (&*format!("{ezuri}; 0B Forest*4"), true, 1),
+        (&*format!("{ezuri}; 0B Forest*5"), true, 0),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}"));
+        if taxed {
+            let owner = PlayerId(0);
+            let ledger = &mut g.state.rules.commanders;
+            ledger
+                .record_cast(CardId(0), owner, Zone::Command { owner })
+                .unwrap();
+        }
+        assert_eq!(short_casts(&mut g), marked, "{board}");
+    }
+    // Wild Cantor taps for the Rite's mana, then sacrifices itself.
+    let mut g = setup(
+        &cards,
+        "any; 0B Cryptolith Rite; 0B Wild Cantor; 0H Grizzly Bears",
+    );
+    exec(&mut g, "cast 2; mana 1.1=4; mana 1.0=3; finish; settle");
+    check(&g, "zone 2=B; zone 1=G0");
 }
 
 #[test]

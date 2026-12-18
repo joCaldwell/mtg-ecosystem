@@ -65,11 +65,18 @@ fn program(verb: Verb) -> SpellProgram {
 }
 
 impl RulesTxn {
-    /// CR 726.1, 726.4: the player holding `designation`, if any. A player
-    /// who leaves the game passes it on first, so a holder is always live.
     #[inline]
-    pub(super) fn designation_holder(&self, designation: PlayerDesignation) -> Option<PlayerId> {
-        designation_holder(self, designation)
+    pub(super) fn holds_designation(
+        &self,
+        player: PlayerId,
+        designation: PlayerDesignation,
+    ) -> bool {
+        holds_designation(self, player, designation)
+    }
+
+    #[inline]
+    pub(super) fn grant_ascend(&mut self) -> Result<(), String> {
+        grant_ascend(self)
     }
 
     #[inline]
@@ -127,9 +134,56 @@ impl RulesTxn {
     }
 }
 
-fn designation_holder(txn: &RulesTxn, designation: PlayerDesignation) -> Option<PlayerId> {
-    match designation {
-        PlayerDesignation::Monarch => txn.state.rules.monarch,
+fn holds_designation(txn: &RulesTxn, player: PlayerId, designation: PlayerDesignation) -> bool {
+    txn.is_live(player)
+        && match designation {
+            PlayerDesignation::Monarch => txn.state.rules.monarch == Some(player),
+            PlayerDesignation::CitysBlessing => txn.state.rules.citys_blessing.contains(&player),
+        }
+}
+
+// CR 702.131b–d, 702.26b. Read all recipients from the same layered board.
+// Each nonempty wave adds at least one player and nobody loses the designation.
+fn grant_ascend(txn: &mut RulesTxn) -> Result<(), String> {
+    loop {
+        let battlefield = txn
+            .state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.present_on_battlefield());
+        let mut counts = [0usize; 4];
+        for permanent in battlefield.clone() {
+            counts[usize::from(permanent.controller.0)] += 1;
+        }
+        let mut recipients = Vec::new();
+        for &player in txn.state.rules.original_seating.iter() {
+            if counts[usize::from(player.0)] < 10
+                || !txn.is_live(player)
+                || txn.state.rules.citys_blessing.contains(&player)
+            {
+                continue;
+            }
+            for permanent in battlefield.clone().filter(|o| o.controller == player) {
+                if txn.has_keyword(permanent.id, KeywordAbility::Ascend)? {
+                    recipients.push(player);
+                    break;
+                }
+            }
+        }
+        if recipients.is_empty() {
+            return Ok(());
+        }
+        txn.rules_mut().citys_blessing.extend(&recipients);
+        for player in recipients {
+            // Each acquisition has no predecessor, even if another seat holds it.
+            txn.record_event(Event::DesignationChanged {
+                designation: PlayerDesignation::CitysBlessing,
+                previous: None,
+                next: Some(player),
+            })?;
+        }
+        txn.reconcile_controllers()?;
     }
 }
 fn set_designated_player(
@@ -137,13 +191,16 @@ fn set_designated_player(
     designation: PlayerDesignation,
     next: Option<PlayerId>,
 ) -> Result<(), String> {
-    let previous = txn.designation_holder(designation);
+    let previous = match designation {
+        PlayerDesignation::Monarch => txn.state.rules.monarch,
+        PlayerDesignation::CitysBlessing => {
+            return Err("only ascend grants the city's blessing".into());
+        }
+    };
     if previous == next {
         return Ok(());
     }
-    match designation {
-        PlayerDesignation::Monarch => txn.rules_mut().monarch = next,
-    }
+    txn.rules_mut().monarch = next;
     txn.record_event(Event::DesignationChanged {
         designation,
         previous,
@@ -342,9 +399,29 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return Err("designation outside kernel".into());
     };
-    let (frame, Node::Do(Verb::DesignateObjects { on, designation }), block) =
-        txn.active_kernel_node()?
-    else {
+    let (frame, node, block) = txn.active_kernel_node()?;
+    if let Node::Do(Verb::SetClassLevel { level }) = node {
+        let object = txn
+            .entry(frame.stack_id)?
+            .source
+            .ok_or("level activation without source")?;
+        // CR 400.7, 702.26b, 603.2e: no change to an absent or already matching source.
+        if !txn
+            .current(object)
+            .is_ok_and(|o| o.present_on_battlefield() && o.designations.class_level != Some(*level))
+        {
+            return Ok(None);
+        }
+        let proposed = ProposedEvent::SetClassLevel {
+            object,
+            level: *level,
+        };
+        return Ok(Some((
+            txn.instruction_cause(frame, block)?,
+            EventGroup::Occurrence { proposed },
+        )));
+    }
+    let Node::Do(Verb::DesignateObjects { on, designation }) = node else {
         return Err("missing designation instruction".into());
     };
     let controller = txn.entry(frame.stack_id)?.controller;
@@ -376,4 +453,71 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
         _ => EventGroup::Simultaneous { occurrences },
     };
     Ok(Some((txn.instruction_cause(frame, block)?, group)))
+}
+
+pub(super) fn apply_designation(
+    txn: &mut RulesTxn,
+    proposed: &ProposedEvent,
+    authority: BatchAuthority<'_>,
+) -> Result<EventFacts, String> {
+    use mtg_contracts::kir::ObjectDesignation;
+    let (ProposedEvent::DesignateObject { object, .. }
+    | ProposedEvent::SetClassLevel { object, .. }) = proposed
+    else {
+        return Err("not a designation".into());
+    };
+    if !matches!(authority, BatchAuthority::DesignateObjects)
+        || !txn.current(*object)?.present_on_battlefield()
+    {
+        return Err("designation without a bound permanent".into());
+    }
+    if let ProposedEvent::DesignateObject {
+        designation: ObjectDesignation::RingBearer,
+        controller,
+        ..
+    } = proposed
+    {
+        if txn.current(*object)?.controller != *controller {
+            return Err("selection no longer controlled".into());
+        }
+        // CR 701.54a: even a phased-out former bearer is superseded.
+        for permanent in txn.rules_mut().objects.values_mut() {
+            if permanent.controller == *controller {
+                permanent.designations.ring_bearer = false;
+            }
+        }
+    }
+    let marks = &mut txn
+        .rules_mut()
+        .objects
+        .get_mut(&object.card)
+        .ok_or("missing designation object")?
+        .designations;
+    match proposed {
+        ProposedEvent::SetClassLevel { level, .. }
+            if *level >= 2 && marks.class_level != Some(*level) =>
+        {
+            marks.class_level = Some(*level)
+        }
+        ProposedEvent::DesignateObject {
+            designation: ObjectDesignation::RingBearer,
+            ..
+        } => marks.ring_bearer = true,
+        ProposedEvent::DesignateObject {
+            designation: ObjectDesignation::Monstrous,
+            ..
+        } if !marks.monstrous => marks.monstrous = true,
+        ProposedEvent::DesignateObject {
+            designation: ObjectDesignation::Goaded,
+            controller,
+            ..
+        } if let Err(i) = marks.goaders.binary_search(controller) => {
+            marks.goaders.insert(i, *controller)
+        }
+        _ => return Err("repeated designation transition".into()),
+    }
+    Ok(EventFacts {
+        object: Some(*object),
+        ..Default::default()
+    })
 }

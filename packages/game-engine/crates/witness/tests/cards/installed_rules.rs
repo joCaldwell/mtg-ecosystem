@@ -172,4 +172,12 @@ fn installed_player_qualities() {
             Quantity::from(2)
         );
     }
+    // CR 616.1, 702.16e: under both grants a hit is prevented without asking
+    // which (the run fails on any question it is not told to answer).
+    mtg_witness::run(
+        &[RING, TEFERI],
+        "any; 0H The One Ring; 0H Teferi's Protection; 0B Plains*7; 1B! Isamaru, Hound of Konda; libs Forest*4",
+        "play 0 pay=2..=5; play 1 pay=6,7,8; to_main 1; recover; atk 9->0; to EndCombat",
+        "life 0=40",
+    );
 }

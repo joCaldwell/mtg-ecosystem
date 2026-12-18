@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 use super::{FunctioningZone, ManaCost, Quantity, RemoveCounterCost};
-use crate::kir::{CounterKind, PlayerCounterKind, Pred, cost_characteristic_predicate};
+use crate::kir::{Amount, CounterKind, PlayerCounterKind, Pred, cost_characteristic_predicate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -268,12 +268,61 @@ impl<M, A> CostTerm<M, A> {
     }
 }
 
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// CR 118.3, 602.2b: an activation's printed terms. A stack ability's life
+/// amount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a
+/// mana ability and every cost being paid hold a [`Quantity`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
-pub struct ActivationCost(pub Vec<CostTerm>);
+pub struct ActivationCost<A = Quantity>(pub Vec<CostTerm<ManaCost, A>>);
 
-impl ActivationCost {
+impl<A> Default for ActivationCost<A> {
+    fn default() -> Self {
+        Self(vec![])
+    }
+}
+
+/// CR 119.4: a printed life amount. A fixed one must be positive; a
+/// computed [`Amount`] is admitted only by [`computed_life_cost`].
+pub trait LifeAmount: Clone + PartialEq {
+    fn admitted(&self) -> bool;
+}
+
+impl LifeAmount for Quantity {
+    fn admitted(&self) -> bool {
+        *self > Quantity::zero()
+    }
+}
+
+impl LifeAmount for Amount {
+    fn admitted(&self) -> bool {
+        match self {
+            Amount::Fixed { value } => *value > Quantity::zero(),
+            amount => computed_life_cost(amount).is_ok(),
+        }
+    }
+}
+
+/// CR 119.4, 601.2f, 602.2b: the computed life an activation's cost admits,
+/// fixed as its total locks: half your own life with its printed rounding
+/// (CR 107.1a), or the number of colors in your commanders' color identity
+/// (CR 903.4f). The error names the refused amount.
+pub fn computed_life_cost(amount: &Amount) -> Result<(), &'static str> {
+    match amount {
+        Amount::Half { of, .. } => match &**of {
+            Amount::LifeOf { player } if player.is_you() => Ok(()),
+            Amount::LifeOf { .. } => Err("half_other_life"),
+            _ => Err("half_of"),
+        },
+        Amount::CommanderIdentityColors { player } if player.is_you() => Ok(()),
+        Amount::CommanderIdentityColors { .. } => Err("other_commander_identity"),
+        Amount::Var { .. } => Err("x"),
+        Amount::LifeOf { .. } => Err("life_total"),
+        Amount::Sum { .. } => Err("sum"),
+        _ => Err("amount"),
+    }
+}
+
+impl<A: LifeAmount> ActivationCost<A> {
     pub fn mana_only(&self) -> Option<&ManaCost> {
         match self.0.as_slice() {
             [CostTerm::Mana { cost }] => Some(cost),
@@ -362,7 +411,8 @@ impl ActivationCost {
                 ),
                 CostTerm::RemovePlayerCounters { counter, amount } => (
                     8,
-                    battlefield
+                    (battlefield
+                        || zone == FunctioningZone::Graveyard && !immediate && self.0.len() == 1)
                         && *counter == PlayerCounterKind::Energy
                         && *amount > Quantity::zero()
                         && (!immediate || self.taps_source())
@@ -375,7 +425,7 @@ impl ActivationCost {
                             )
                         }),
                 ),
-                CostTerm::PayLife { amount } => (4, *amount > Quantity::zero()),
+                CostTerm::PayLife { amount } => (4, amount.admitted()),
                 CostTerm::RemoveSourceCounters { cost } => (
                     5,
                     battlefield
@@ -494,7 +544,7 @@ impl ActivationCost {
 
     /// CR 601.2f, 602.2b: the terms with an object X locked to the announced
     /// X; a term locked to 0 is no action.
-    pub fn locked(&self, x: Option<&Quantity>) -> Result<Cow<'_, ActivationCost>, String> {
+    pub fn locked(&self, x: Option<&Quantity>) -> Result<Cow<'_, Self>, String> {
         if !self.announces_x() {
             return Ok(Cow::Borrowed(self));
         }
@@ -509,10 +559,10 @@ impl ActivationCost {
                 term => terms.push(term.clone()),
             }
         }
-        Ok(Cow::Owned(ActivationCost(terms)))
+        Ok(Cow::Owned(Self(terms)))
     }
 
-    pub fn life(&self) -> Option<&Quantity> {
+    pub fn life(&self) -> Option<&A> {
         self.0.iter().find_map(CostTerm::life)
     }
 
@@ -554,6 +604,36 @@ impl ActivationCost {
             CostTerm::Loyalty { change } => Some(change),
             _ => None,
         })
+    }
+}
+
+impl ActivationCost<Amount> {
+    /// CR 601.2f: the computed life amount, fixed as the total cost locks.
+    pub fn computed_life(&self) -> Option<&Amount> {
+        self.life().filter(|amount| amount.as_fixed().is_none())
+    }
+
+    /// CR 601.2f, 602.2b: the terms being paid. A printed life number pays
+    /// itself; a computed one pays `life`, the number locked with the total
+    /// cost, and is no action at 0 (CR 119.4b). An unlocked one is an error.
+    pub fn resolved(
+        &self,
+        life: Option<&Quantity>,
+        x: Option<&Quantity>,
+    ) -> Result<ActivationCost, String> {
+        let mut terms = Vec::with_capacity(self.0.len());
+        for term in &self.0 {
+            let paid = match term.life() {
+                Some(Amount::Fixed { value }) => Some(value.clone()),
+                Some(_) => Some(life.ok_or("computed life cost not locked")?.clone()),
+                None => None,
+            };
+            if paid.as_ref().is_some_and(|n| *n == Quantity::zero()) {
+                continue;
+            }
+            terms.push(term.map_life(|_| paid.unwrap_or_else(Quantity::zero)));
+        }
+        ActivationCost(terms).locked(x).map(Cow::into_owned)
     }
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{Cond as KirCond, CondSite, check_cond};
+use mtg_contracts::kir::{Amount, Cond as KirCond, CondSite, check_cond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1026,7 +1026,7 @@ fn validate_source_exile(
     txn: &RulesTxn,
     entry: &StackInstance,
     activator: PlayerId,
-    terms: &ActivationCost,
+    terms: &ActivationCost<Amount>,
 ) -> Result<(), String> {
     let source = entry.source_id()?;
     let fact = entry
@@ -1048,7 +1048,7 @@ fn validate_source_exile(
         return Err("snapshot battlefield exile source invariant".into());
     }
     if entry.paid.is_none() {
-        return txn.check_activation_source_terms(activator, source, terms);
+        return txn.stack_source_terms_check(entry, activator, source)?;
     }
 
     let before = history_query::HistoryAppearance::from(fact);

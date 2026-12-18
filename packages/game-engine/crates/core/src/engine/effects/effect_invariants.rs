@@ -372,6 +372,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && *saved_kind == prevention.kind
                             && *after == prevention.after
                             && match (&prevention.to, to.as_deref()) {
+                                (Some(DamageTo::Attacked { .. }), _) => false,
                                 (None, None) => true,
                                 (Some(DamageTo::Ref { who: Ref::Target { .. } }), Some([entity])) => {
                                     match entity {

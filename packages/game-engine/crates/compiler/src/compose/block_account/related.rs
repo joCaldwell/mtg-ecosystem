@@ -123,6 +123,9 @@ impl Walker<'_> {
             _ if resolution::exile_event_result(related) => {
                 let exile = self.earlier_step(path, "ref:related", |effect| match effect {
                     ast::Effect::Exile(_) => true,
+                    ast::Effect::ScanLibrary(scan) => {
+                        scan.operation == ast::EffectScanLibraryOperation::Exile
+                    }
                     ast::Effect::MoveZone(effect) => effect.to.zone == ast::Zone::Exile,
                     _ => false,
                 })?;

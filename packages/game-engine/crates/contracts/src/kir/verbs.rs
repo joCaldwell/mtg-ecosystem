@@ -11,6 +11,10 @@ use crate::{ManaProduction, ManaUnitRule};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DamageTo {
+    /// CR 506.4c, 608.2h: the player or planeswalker this object is attacking.
+    Attacked {
+        attacker: Ref,
+    },
     /// One object, player or any-target occurrence.
     Ref {
         who: Ref,
@@ -1730,6 +1734,10 @@ pub enum Verb {
         players: Option<PlayerExpr>,
         amount: Amount,
     },
+    /// CR 717.2a: the source permanent's level becomes N.
+    SetClassLevel {
+        level: u8,
+    },
     /// CR 701.15, 701.37: set an object designation.
     DesignateObjects {
         on: SetExpr,
@@ -1959,6 +1967,7 @@ impl Verb {
             Self::GiveCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
+            | Self::SetClassLevel { .. }
             | Self::DesignateObjects { .. }
             | Self::TransferCounters { .. }
             | Self::RemoveCounters { .. } => F::Counters,
@@ -1984,6 +1993,7 @@ impl Verb {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerDesignation {
+    CitysBlessing,
     Monarch,
 }
 

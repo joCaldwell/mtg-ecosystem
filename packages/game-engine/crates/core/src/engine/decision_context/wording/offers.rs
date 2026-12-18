@@ -1,9 +1,10 @@
 //! Decisions whose outcome depends on the offered terms or the current instruction.
+use super::nouns::{Noun, article, object_noun};
 use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
     kir::{
-        ChoiceBy, EntryChoiceSpec, KeywordAction, PlayCost, PlayerExpr, Ref, SelectionZone,
+        Amount, ChoiceBy, EntryChoiceSpec, KeywordAction, PlayCost, PlayerExpr, Ref, SelectionZone,
         ZoneExpr,
     },
 };
@@ -113,6 +114,25 @@ fn from_battlefield(node: Option<&Node>) -> bool {
     )
 }
 
+/// The instruction takes its cards only from graveyards.
+fn from_graveyard(node: Option<&Node>) -> bool {
+    match node {
+        Some(Node::Choose {
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::Matching { zone, .. },
+                    ..
+                },
+            ..
+        }) => matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }),
+        Some(node) => matches!(
+            node.verb(),
+            Some(Verb::Search { search, .. }) if search.from == SelectionZone::Graveyard
+        ),
+        None => false,
+    }
+}
+
 type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
@@ -192,6 +212,16 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 "Return a permanent to hand"
             } else {
                 "Return permanents to hand"
+            },
+            "Return",
+            "Return none",
+        ),
+        // CR 400.7: every card the instruction offers comes from a graveyard.
+        Some(OwnerHand) if from_graveyard(effect) => (
+            if max == 1 {
+                "Return a card from graveyard to hand"
+            } else {
+                "Return cards from graveyard to hand"
             },
             "Return",
             "Return none",
@@ -328,8 +358,8 @@ pub(super) fn chosen(
         } else {
             1
         };
-        let (verb, _, item) = object_terms(&cost, count == 1);
-        let mut prompt = object_prompt(verb, count, &item, cost.another);
+        let (verb, _, _) = object_terms(&cost, count == 1);
+        let mut prompt = object_cost_words(&cost, Some(count));
         prompt.push_str(match action {
             ReturnToHand => " to hand",
             Exile {
@@ -569,7 +599,13 @@ pub(in crate::engine::decision_context) fn payment_order(
                 };
                 format!("Put {} on {object}", counters(amount, counter))
             }
-            CostTerm::Loyalty { change } => format!("Change loyalty on {} by {change}", source()),
+            CostTerm::Loyalty { change } => {
+                format!(
+                    "Change loyalty on {} by {}",
+                    source(),
+                    super::menu::loyalty(change)
+                )
+            }
         };
         if !labels.is_empty() {
             label.get_mut(..1)?.make_ascii_lowercase();
@@ -577,15 +613,6 @@ pub(in crate::engine::decision_context) fn payment_order(
         labels.push(label);
     }
     Some(labels.join(", then "))
-}
-
-fn article(item: &str) -> &'static str {
-    let item = item.to_ascii_lowercase();
-    if !item.starts_with("unicorn") && item.starts_with(['a', 'e', 'i', 'o', 'u']) {
-        "an"
-    } else {
-        "a"
-    }
 }
 
 /// Qualify counted costs without guessing a subtype's plural (e.g. "Elf permanents").
@@ -596,22 +623,39 @@ fn cost_noun(filter: &Pred, fallback: &str, single: bool) -> String {
     }
 }
 
+/// CR 701.21a: "Sacrifice another permanent", "Sacrifice 2 other creatures".
+/// "Another" is the caller's, or the filter's own exclusion of its source.
 pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String {
-    let item = filter.map_or_else(|| "permanent".into(), |p| cost_noun(p, "permanent", n == 1));
-    object_prompt("Sacrifice", n, &item, another)
+    let noun = filter.map_or_else(
+        || Noun::plain("permanent"),
+        |p| {
+            object_noun(p, "permanent")
+                .unwrap_or_else(|| Noun::plain(&cost_noun(p, "permanent", n == 1)))
+        },
+    );
+    format!("Sacrifice {}", noun.counted(Some(n), another))
 }
 
 fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> String {
     if n == 1 {
-        return single_object(verb, item, another);
+        return format!("{verb} {}", Noun::plain(item).one(another));
     }
     let other = if another { "other " } else { "" };
     counted(verb, n, &format!("{other}{item}"))
 }
 
-fn single_object(verb: &str, item: &str, another: bool) -> String {
-    let which = if another { "another" } else { article(item) };
-    format!("{verb} {which} {item}")
+/// CR 601.2h: a chosen cost's verb and objects with every condition
+/// ("Exile a blue card"), or its plain noun when a condition has no words.
+/// A count is `None` until X is announced (CR 107.3a).
+fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
+    let (verb, _, item) = object_terms(cost, count == Some(1));
+    let base = if cost.action.takes_permanents() {
+        "permanent"
+    } else {
+        "card"
+    };
+    let noun = object_noun(&cost.filter, base).unwrap_or_else(|| Noun::plain(&item));
+    format!("{verb} {}", noun.counted(count, cost.another))
 }
 
 fn object_cost_name(cost: &ChosenObjectCost) -> String {
@@ -619,62 +663,7 @@ fn object_cost_name(cost: &ChosenObjectCost) -> String {
         let other = if cost.another { "other " } else { "" };
         return format!("Tap {other}creatures with total power {power} or greater");
     }
-    let single = cost.fixed_count() == Some(1);
-    let (verb, _, item) = object_terms(cost, single);
-    let mut names = Vec::new();
-    let mut qualifiers = Vec::new();
-    for atom in &cost.filter.0 {
-        match atom {
-            Atom::AnyType { kinds } => {
-                names.extend(kinds.iter().map(|kind| kind_name(kind).to_owned()))
-            }
-            Atom::Color { color } => qualifiers.push(colour(color).to_lowercase()),
-            Atom::NotToken => qualifiers.push("nontoken".into()),
-            Atom::NotType { kind } => qualifiers.push(format!("non{}", kind_name(kind))),
-            Atom::Legendary => qualifiers.push("legendary".into()),
-            Atom::NotLegendary => qualifiers.push("nonlegendary".into()),
-            _ => {}
-        }
-    }
-    if names.is_empty() {
-        names.push(match cost.filter.0.as_slice() {
-            [Atom::Token] => "token".into(),
-            _ => item,
-        });
-    }
-    if !qualifiers.is_empty() {
-        let prefix = qualifiers.join(" ");
-        for name in &mut names {
-            *name = format!("{prefix} {name}");
-        }
-    }
-    if single {
-        single_object(verb, &names.join(" or "), cost.another)
-    } else {
-        object_count(verb, cost, &names)
-    }
-}
-
-/// CR 107.3a: an X count reads "X" until it is announced. Each alternative
-/// carries the same number ("2 artifacts or creatures").
-fn object_count(verb: &str, cost: &ChosenObjectCost, names: &[String]) -> String {
-    let count = cost.fixed_count();
-    let number = count.map_or_else(|| "X".into(), |n| n.to_string());
-    let other = if cost.another && count != Some(1) {
-        "other "
-    } else {
-        ""
-    };
-    let nouns = names
-        .iter()
-        .map(|name| match (count, name.as_str()) {
-            (Some(1), _) => name.clone(),
-            (_, "sorcery") => "sorceries".into(),
-            _ => format!("{name}s"),
-        })
-        .collect::<Vec<_>>()
-        .join(" or ");
-    format!("{verb} {number} {other}{nouns}")
+    object_cost_words(cost, cost.fixed_count())
 }
 
 pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) -> CandidateLabel {
@@ -698,8 +687,7 @@ pub(in crate::engine::decision_context) fn mode(txn: &RulesTxn, indices: &[u8]) 
         match terms.as_slice() {
             [CostTerm::Mana { cost }] => row.mana = Some(cost.clone()),
             [term] if let Some(cost) = term.chosen_object() => {
-                let (verb, _, item) = object_terms(cost, cost.fixed_count() == Some(1));
-                row.text = format!("Entwine — {}", object_count(verb, cost, &[item]));
+                row.text = format!("Entwine — {}", object_cost_name(cost));
             }
             _ => {}
         }
@@ -730,11 +718,7 @@ pub(super) fn escalate(txn: &RulesTxn) -> Option<String> {
             }
             format!("Pay {symbols}")
         }
-        [term] => {
-            let cost = term.chosen_object()?;
-            let (verb, _, item) = object_terms(cost, cost.fixed_count() == Some(1));
-            object_count(verb, cost, &[item])
-        }
+        [term] => object_cost_name(term.chosen_object()?),
         _ => return None,
     };
     Some(format!("Escalate — {fee} for each mode beyond the first."))
@@ -941,7 +925,23 @@ fn play_offer(
     if prompt.chars().count() > 36 {
         // Keep the named question in preference to the printed instruction.
         ctx.detail = Some(prompt);
-        return offer(&format!("{verb} this card?"), verb, decline);
+        let short = match actions.as_slice() {
+            [
+                (
+                    Action::Cast { card }
+                    | Action::CastBackFace { card }
+                    | Action::PlayLand { object: card }
+                    | Action::PlayLandBackFace { object: card },
+                    text,
+                ),
+            ] if offered_owner(txn, d.player, card).is_some() => {
+                // The verb and possessive (Seat N, a u8) fit whole in the
+                // first 34 characters. Only the card name loses its tail.
+                format!("{text:.34}…?")
+            }
+            _ => format!("{verb} this card?"),
+        };
+        return offer(&short, verb, decline);
     }
     offer(&prompt, verb, decline)
 }
@@ -996,6 +996,7 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
         Verb::Damage { hits, .. }
             if let [hit] = hits.as_slice()
                 && match (hit.to.as_slice(), payer) {
+                    ([DamageTo::Attacked { .. }], _) => false,
                     ([DamageTo::Players { players }], _) => players == payer,
                     ([DamageTo::Ref { who }], PlayerExpr::Is { who: player }) => who == player,
                     _ => false,
@@ -1054,8 +1055,26 @@ fn decline_action(choice: &Node, step: &Node) -> Option<String> {
 /// CR 608.2d: only printed instructions supply public answer words.
 /// A decline can have its own action even without a named acceptance.
 pub(in crate::engine) fn answer_words(
+    task: &kir::Task,
     node: &Node,
-    decline: Option<&Node>,
+    txn: &RulesTxn,
+    accepted: bool,
+) -> Option<String> {
+    if let Some((_, yes, no)) = payment_offer(task, node) {
+        return Some(if accepted { yes } else { no });
+    }
+    let (words, no) = optional_words(txn, task, node);
+    if accepted {
+        words.map(|(_, yes)| yes.into())
+    } else {
+        no
+    }
+}
+
+fn optional_words(
+    txn: &RulesTxn,
+    task: &kir::Task,
+    node: &Node,
 ) -> (Option<(&'static str, &'static str)>, Option<String>) {
     let words = match node {
         Node::Optional { chooser, up_to, .. } if chooser.is_group() || *up_to => Some((
@@ -1069,9 +1088,19 @@ pub(in crate::engine) fn answer_words(
         )),
         _ => optional_step(node).and_then(action_words),
     };
-    let no = decline
-        .and_then(|step| decline_action(node, step))
-        .or_else(|| words.map(|(_, _, no)| no.to_owned()));
+    let decline = task.on_decline(txn);
+    let no = match (optional_step(node).and_then(Node::verb), decline) {
+        (Some(Verb::Move { what, .. }), None) => {
+            super::decline::unmoved(txn, task, what).map(str::to_owned)
+        }
+        (Some(Verb::Move { what, .. }), Some(Node::Do(Verb::Move { what: other, .. })))
+            if what != other =>
+        {
+            None
+        }
+        _ => decline.and_then(|step| decline_action(node, step)),
+    }
+    .or_else(|| words.map(|(_, _, no)| no.to_owned()));
     (words.map(|(prompt, yes, _)| (prompt, yes)), no)
 }
 
@@ -1128,26 +1157,50 @@ fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> 
         return None;
     }
     let handle = txn.handle_for(viewer, id).ok()?;
-    let name = object_candidate_text(txn, viewer, &handle, false);
+    prompt_with_name(stem, object_candidate_text(txn, viewer, &handle, false))
+}
+
+fn prompt_with_name(stem: &str, name: String) -> Option<String> {
     let named = format!("{stem} {name}?");
     (named.chars().count() <= 36).then_some(named)
+}
+
+fn question_subject(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    task: &kir::Task,
+    node: &Node,
+) -> Option<ObjectHandle> {
+    let player = match node {
+        Node::Optional { chooser, .. } => chooser,
+        Node::UnlessPays { payer, .. } | Node::IfPays { payer, .. } => payer,
+        _ => return None,
+    };
+    let id = task.decision_object(txn, player)?;
+    let current = txn.current(id).ok()?;
+    if current.zone != Zone::Battlefield || !txn.visible_to(viewer, current) {
+        return None;
+    }
+    txn.handle_for(viewer, id).ok()
 }
 
 fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
     Some(match node {
         Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => {
-            let decline = match node {
-                Node::UnlessPays { payer, node, .. } => {
-                    unless_decline(payer, node).map(|(_, words)| words)
+            let alternative = match node {
+                Node::UnlessPays { payer, node, .. } => unless_decline(payer, node),
+                Node::IfPays { x: Some(_), .. } => {
+                    return Some(offer("Pay X?", "Choose X", "Don't pay"));
                 }
                 _ => None,
             };
+            let decline = alternative.as_ref().map(|(_, words)| words.as_str());
             if let Some(cost) = payment.chosen_object() {
                 let (verb, skip) = object_action(cost.action);
                 return Some(offer(
                     &format!("{}?", object_cost_name(cost)),
                     verb,
-                    decline.as_deref().unwrap_or(skip),
+                    decline.unwrap_or(skip),
                 ));
             }
             if let Some(n) = task.scalar_payment() {
@@ -1160,13 +1213,15 @@ fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
                 return Some(offer(
                     &format!("{action}?"),
                     &action,
-                    decline.as_deref().unwrap_or("Pay nothing"),
+                    decline.unwrap_or("Pay nothing"),
                 ));
             }
             offer(
-                "Pay this cost?",
+                alternative
+                    .as_ref()
+                    .map_or("Pay this cost?", |(prompt, _)| prompt),
                 "Pay",
-                decline.as_deref().unwrap_or("Don't pay"),
+                decline.unwrap_or("Don't pay"),
             )
         }
         _ => return None,
@@ -1206,25 +1261,22 @@ pub(super) fn optional(
             Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
             Frame::ResolutionPayment { payment, .. } => {
                 show_instruction = true;
-                let saved = match txn.saved_frame(payment.resume) {
-                    Ok(Frame::Kernel { task }) => txn.node_at(task).ok().map(|(n, _)| n),
-                    _ => None,
-                };
                 mana = Some(payment.cost.clone());
-                match saved {
-                    Some(Node::IfPays { x: Some(_), .. }) => {
+                if let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume)
+                    && let Ok((node, _)) = txn.node_at(task)
+                    && let Some(offer) = payment_offer(task, node)
+                {
+                    if matches!(node, Node::IfPays { x: Some(_), .. }) {
                         mana = None;
-                        offer("Pay X?", "Choose X", "Don't pay")
                     }
-                    Some(Node::UnlessPays { payer, node, .. })
-                        if let Some((prompt, no)) = unless_decline(payer, node) =>
-                    {
-                        offer(prompt, "Pay", &no)
-                    }
-                    _ => offer("Pay this cost?", "Pay", "Don't pay"),
+                    ctx.about = question_subject(txn, d.player, task, node);
+                    offer
+                } else {
+                    offer("Pay this cost?", "Pay", "Don't pay")
                 }
             }
             Frame::Kernel { task } if let Some(node) = node => {
+                ctx.about = question_subject(txn, d.player, task, node);
                 show_instruction = task.candidate(node).is_none();
                 if let Some(Verb::Play {
                     cost, any_number, ..
@@ -1235,7 +1287,7 @@ pub(super) fn optional(
                     }
                     play_offer(txn, task, d, ctx, *any_number)
                 } else {
-                    let (words, decline) = answer_words(node, task.on_decline(txn));
+                    let (words, decline) = optional_words(txn, task, node);
                     if let (Some((prompt, yes)), Some(no)) = (words, &decline) {
                         let prompt = named_prompt(txn, d.player, node, prompt)
                             .unwrap_or_else(|| prompt.into());
@@ -1254,6 +1306,23 @@ pub(super) fn optional(
                 _ => offer("Reveal a qualifying card?", "Reveal", "Keep private"),
             },
         }
+    };
+    let prompt = if prompt == "Pay this cost?"
+        && let Some(handle) = &ctx.about
+    {
+        // CR 708.2: the attacker is face down even to a payer who
+        // may look at its card (CR 708.5).
+        let name = if txn
+            .resolve_handle(d.player, handle)
+            .is_ok_and(|id| txn.is_face_down(id))
+        {
+            "Face-down permanent".into()
+        } else {
+            object_candidate_text(txn, d.player, handle, false)
+        };
+        prompt_with_name("Pay for", name).unwrap_or(prompt)
+    } else {
+        prompt
     };
     if show_instruction && ctx.detail.is_none() {
         ctx.detail = ctx.instruction.as_ref().map(|i| i.text.clone());
@@ -1295,7 +1364,34 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
     if choices.len() != d.candidates.len() {
         return;
     }
-    for ((candidate, label), option) in d.candidates.iter().zip(&mut ctx.candidates).zip(choices) {
+    let identities = txn
+        .mana_option_identities(d.player, source)
+        .unwrap_or_default();
+    for (((candidate, label), option), identity) in d
+        .candidates
+        .iter()
+        .zip(&mut ctx.candidates)
+        .zip(choices)
+        .zip(
+            identities
+                .into_iter()
+                .map(Some)
+                .chain(std::iter::repeat(None)),
+        )
+    {
+        let slot = match identity {
+            Some(ManaAbilityIdentity::Printed { index }) => {
+                Some(crate::engine::mana_permanents::ManaSlot::Printed(index))
+            }
+            Some(ManaAbilityIdentity::Granted { grant }) => {
+                Some(crate::engine::mana_permanents::ManaSlot::Granted(grant))
+            }
+            Some(ManaAbilityIdentity::Intrinsic { .. }) | None => None,
+        };
+        let extras = slot
+            .and_then(|slot| txn.mana_ability_at(source, slot).ok())
+            .map(|ability| mana_ability_extras(&ability))
+            .unwrap_or_default();
         let symbols = option
             .outputs
             .iter()
@@ -1306,16 +1402,27 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
                     .collect::<String>()
             })
             .collect::<Vec<_>>();
-        let mut parts = vec![if symbols.is_empty() {
-            "Choose mana".into()
-        } else {
-            format!("Add {}", symbols.join(" or "))
+        // CR 605.2: a quoted empty bundle produces nothing. No quote
+        // at all can instead mean a choice still has to be made.
+        let mut parts = vec![match symbols.as_slice() {
+            [] => "Choose mana".into(),
+            bundles if bundles.iter().all(String::is_empty) => "Adds no mana".into(),
+            bundles => format!("Add {}", bundles.join(" or ")),
         }];
         if let Some(cost) = option.cost {
             label.mana = Some(cost);
             parts.push("Pay".into());
         }
+        if !option.hybrid.is_empty() {
+            parts.push(format!("Pay {}", hybrid_symbols(&option.hybrid)));
+        }
+        let mut extras = Some(extras);
         for effect in option.effects {
+            if effect == ManaEffect::Other {
+                // Every other cost and rider, said once.
+                parts.extend(extras.take().into_iter().flatten());
+                continue;
+            }
             parts.push(match effect {
                 ManaEffect::Damage { amount: Some(n) } => format!("Take {n} damage"),
                 ManaEffect::Damage { .. } => "Take damage".into(),
@@ -1324,7 +1431,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
                 ManaEffect::Sacrifice { source: true } => "Sacrifice this".into(),
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
-                ManaEffect::Other => "See details".into(),
+                ManaEffect::Other => unreachable!("said above"),
             });
         }
         if option.restricted {
@@ -1344,100 +1451,33 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
 
 /// CR 602.1a: the full printed cost, before choices, modifiers or payment subjects.
 fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
-    use mtg_contracts::{CounterCostAmount, HybridPayment, kir::PlayerCounterKind};
     let mut mana = "{X}".repeat(usize::from(ability.x_mana));
     let mut words = Vec::new();
-    let counters = |amount: &Quantity, counter: Option<&CounterKind>| {
-        let kind = counter.map_or(String::new(), |c| format!("{} ", counter_name(c)));
-        if *amount == Quantity::from(1) {
-            format!("{} {kind}counter", article(&kind))
-        } else {
-            format!("{amount} {kind}counters")
-        }
-    };
-    let permanent = |filter| {
-        let name = noun(filter, "permanent", true);
-        format!("{} {name}", article(&name))
-    };
     for term in &ability.cost.0 {
-        words.push(match term {
+        match term {
             CostTerm::Mana { cost } => {
                 mana.push_str(&mana_symbols(cost));
                 if mana.is_empty() && ability.hybrid_mana.is_empty() {
                     mana.push_str("{0}");
                 }
-                continue;
             }
-            CostTerm::TapSource => "{T}".into(),
-            CostTerm::Object {
-                cost: ObjectCost::Source { action },
-            } => {
-                format!("{} this", object_action(*action).0)
-            }
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => {
-                let mut name = object_cost_name(cost);
-                match cost.action {
-                    ChosenCostAction::EXILE_FROM_GRAVEYARD => name.push_str(" from your graveyard"),
-                    ChosenCostAction::Exile {
-                        from: CostCardZone::Hand,
-                    } => name.push_str(" from your hand"),
-                    _ => {}
+            CostTerm::PayLife { amount } => words.push(match amount {
+                Amount::Fixed { value } => format!("Pay {value} life"),
+                Amount::Half { round_up, .. } => format!(
+                    "Pay half your life, rounded {}",
+                    if *round_up { "up" } else { "down" }
+                ),
+                Amount::CommanderIdentityColors { .. } => {
+                    "Pay life equal to the number of colors in your commanders' color identity"
+                        .into()
                 }
-                name
-            }
-            CostTerm::PayLife { amount } => format!("Pay {amount} life"),
-            CostTerm::RemovePlayerCounters { counter, amount } => match counter {
-                PlayerCounterKind::Energy => format!("Pay {amount} energy"),
-                PlayerCounterKind::Poison => format!("Remove {amount} poison"),
-            },
-            CostTerm::RemoveSourceCounters { cost } => match &cost.amount {
-                CounterCostAmount::Fixed(n) => format!("Remove {}", counters(n, Some(&cost.kind))),
-                CounterCostAmount::Chosen { minimum } => {
-                    let count = if *minimum == Quantity::zero() {
-                        "any number of".into()
-                    } else if *minimum == Quantity::from(1) {
-                        "one or more".into()
-                    } else {
-                        format!("{minimum} or more")
-                    };
-                    format!("Remove {count} {} counters", counter_name(&cost.kind))
-                }
-            },
-            CostTerm::RemoveChosenCounters {
-                filter,
-                counter,
-                amount,
-            } => {
-                format!(
-                    "Remove {} from {}",
-                    counters(amount, counter.as_ref()),
-                    permanent(filter)
-                )
-            }
-            CostTerm::PlaceCounters {
-                subject,
-                counter,
-                amount,
-            } => {
-                let on = match subject {
-                    CounterPlacementSubject::Source => "this".into(),
-                    CounterPlacementSubject::Chosen { filter } => permanent(filter),
-                };
-                format!("Put {} on {on}", counters(amount, Some(counter)))
-            }
-            CostTerm::Loyalty { change } => change.to_string(),
-        });
+                // Not an admitted activation life cost.
+                _ => "Pay life".into(),
+            }),
+            term => words.extend(cost_term_words(term)),
+        }
     }
-    for symbol in &ability.hybrid_mana {
-        let [left, right] = symbol.colors.map(|payment| match payment {
-            HybridPayment::Mana(color) => format!("{color:?}"),
-            HybridPayment::PayTwoGeneric => "2".into(),
-            HybridPayment::PayTwoLife => "P".into(),
-        });
-        mana.push_str(&format!("{{{left}/{right}}}"));
-    }
+    mana.push_str(&hybrid_symbols(&ability.hybrid_mana));
     if !mana.is_empty() {
         words.insert(0, mana);
     }
@@ -1447,6 +1487,136 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
         }
     }
     words.join(", ")
+}
+
+/// CR 107.4e: hybrid symbols as printed, "{W/B}".
+fn hybrid_symbols(symbols: &[mtg_contracts::ColorHybridSymbol]) -> String {
+    use mtg_contracts::HybridPayment;
+    symbols
+        .iter()
+        .map(|symbol| {
+            let [left, right] = symbol.colors.map(|payment| match payment {
+                HybridPayment::Mana(color) => format!("{color:?}"),
+                HybridPayment::PayTwoGeneric => "2".into(),
+                HybridPayment::PayTwoLife => "P".into(),
+            });
+            format!("{{{left}/{right}}}")
+        })
+        .collect()
+}
+
+/// CR 602.1a: one cost term's words; `None` for mana and life, which each
+/// caller says its own way.
+fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) -> Option<String> {
+    use mtg_contracts::{CounterCostAmount, kir::PlayerCounterKind};
+    let counters = |amount: &Quantity, counter: Option<&CounterKind>| {
+        let kind = counter.map_or(String::new(), |c| format!("{} ", counter_name(c)));
+        if *amount == Quantity::from(1) {
+            format!("{} {kind}counter", article(&kind))
+        } else {
+            format!("{amount} {kind}counters")
+        }
+    };
+    let permanent = |filter| {
+        object_noun(filter, "permanent")
+            .unwrap_or_else(|| Noun::plain(&noun(filter, "permanent", true)))
+            .one(false)
+    };
+    Some(match term {
+        CostTerm::Mana { .. } | CostTerm::PayLife { .. } => return None,
+        CostTerm::TapSource => "{T}".into(),
+        CostTerm::Object {
+            cost: ObjectCost::Source { action },
+        } => format!("{} this", object_action(*action).0),
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        } => {
+            let mut name = object_cost_name(cost);
+            match cost.action {
+                ChosenCostAction::EXILE_FROM_GRAVEYARD => name.push_str(" from your graveyard"),
+                ChosenCostAction::Exile {
+                    from: CostCardZone::Hand,
+                } => name.push_str(" from your hand"),
+                _ => {}
+            }
+            name
+        }
+        CostTerm::RemovePlayerCounters { counter, amount } => match counter {
+            PlayerCounterKind::Energy => format!("Pay {amount} energy"),
+            PlayerCounterKind::Poison => format!("Remove {amount} poison"),
+        },
+        CostTerm::RemoveSourceCounters { cost } => match &cost.amount {
+            CounterCostAmount::Fixed(n) => format!("Remove {}", counters(n, Some(&cost.kind))),
+            CounterCostAmount::Chosen { minimum } => {
+                let count = if *minimum == Quantity::zero() {
+                    "any number of".into()
+                } else if *minimum == Quantity::from(1) {
+                    "one or more".into()
+                } else {
+                    format!("{minimum} or more")
+                };
+                format!("Remove {count} {} counters", counter_name(&cost.kind))
+            }
+        },
+        CostTerm::RemoveChosenCounters {
+            filter,
+            counter,
+            amount,
+        } => format!(
+            "Remove {} from {}",
+            counters(amount, counter.as_ref()),
+            permanent(filter)
+        ),
+        CostTerm::PlaceCounters {
+            subject,
+            counter,
+            amount,
+        } => {
+            let on = match subject {
+                CounterPlacementSubject::Source => "this".into(),
+                CounterPlacementSubject::Chosen { filter } => permanent(filter),
+            };
+            format!("Put {} on {on}", counters(amount, Some(counter)))
+        }
+        CostTerm::Loyalty { change } => super::menu::loyalty(change),
+    })
+}
+
+/// CR 605.3a: what a mana ability costs and does beyond its mana, hybrid
+/// mana, life, tap and sacrifice, which the menu says apart.
+fn mana_ability_extras(ability: &mtg_contracts::ManaAbility) -> Vec<String> {
+    let mut words = Vec::new();
+    for term in &ability.costs.0 {
+        match term {
+            CostTerm::TapSource
+            | CostTerm::Object {
+                cost:
+                    ObjectCost::Source {
+                        action: ChosenCostAction::Sacrifice,
+                    },
+            } => {}
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            } if matches!(
+                cost.action,
+                ChosenCostAction::Sacrifice | ChosenCostAction::Tap
+            ) => {}
+            term => words.extend(cost_term_words(term)),
+        }
+    }
+    for rider in &ability.riders {
+        // Damage reads "Take N damage" already.
+        if crate::engine::mana_permanents::rider_effect(rider) != ManaEffect::Other {
+            continue;
+        }
+        words.push(
+            first_step(rider)
+                .verb()
+                .and_then(|verb| super::menu::verb_words(verb, &[]))
+                .unwrap_or_else(|| "Use effect".into()),
+        );
+    }
+    words
 }
 
 /// Keep short printed activations intact. For longer lines shorten only the effect.
@@ -1460,59 +1630,21 @@ pub(in crate::engine::decision_context) fn activation(
     {
         return text.into();
     }
-    let pump;
     let effect = if ability.modal.is_some() {
-        "Choose modes"
+        "Choose modes".into()
     } else if let Some(Instruction::Kernel { node, .. }) = ability.program.instructions.first() {
         let step = first_step(node);
         match step.verb() {
-            Some(Verb::Draw { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1i64)) => {
-                "Draw a card"
-            }
-            Some(Verb::AddMana { .. }) => "Add mana",
-            Some(Verb::Fight { .. }) => "Fight",
-            Some(Verb::RemoveCounters { .. }) => "Remove counters",
-            Some(Verb::CreateEmblem { .. }) => "Create emblem",
-            Some(Verb::ExileLibraryTop { .. }) => "Exile from library",
-            Some(Verb::PhaseOut { .. }) => "Phase out",
-            Some(Verb::Continuous { changes, .. }) => {
-                use mtg_contracts::kir::Change;
-                match changes.first() {
-                    Some(Change::PowerToughness { power, toughness }) => {
-                        if let (Some(p), Some(t)) = (power.as_fixed(), toughness.as_fixed()) {
-                            pump = format!("Give {p:+}/{t:+}");
-                            &pump
-                        } else {
-                            "Change power and toughness"
-                        }
-                    }
-                    Some(Change::SetPowerToughness { .. }) => "Set power and toughness",
-                    Some(Change::SwitchPowerToughness) => "Switch power and toughness",
-                    Some(Change::Controller { .. }) => "Change control",
-                    Some(change)
-                        if change.grants_unquoted()
-                            || matches!(change, Change::GrantAbility { .. }) =>
-                    {
-                        "Grant ability"
-                    }
-                    Some(
-                        Change::RemoveAllAbilities { .. }
-                        | Change::RemoveKeywords { .. }
-                        | Change::ForbidKeywords { .. },
-                    ) => "Remove abilities",
-                    Some(Change::Copy { .. }) => "Copy",
-                    Some(Change::Colors { .. }) => "Change color",
-                    _ => "Change types",
-                }
-            }
-            _ => action_words(step).map_or("Use effect", |words| words.1),
+            Some(verb) => super::menu::verb_words(verb, &ability.program.targets),
+            None => action_words(step).map(|words| words.1.into()),
         }
+        .unwrap_or_else(|| "Use effect".into())
     } else {
-        "Activate ability"
+        "Activate ability".into()
     };
     let cost = activation_cost(ability);
     if cost.is_empty() {
-        effect.into()
+        effect
     } else {
         format!("{cost}: {effect}")
     }

@@ -629,6 +629,7 @@ fn facts(
                 objects.insert(*object);
             }
             ProposedEvent::Untap { object }
+            | ProposedEvent::SetClassLevel { object, .. }
             | ProposedEvent::DesignateObject { object, .. }
             | ProposedEvent::ChangeFace { object, .. }
             | ProposedEvent::Tap { object }
@@ -1108,7 +1109,7 @@ fn commit_batch_inner(
                 resolving_spell,
                 entry_effects,
             }
-        } else if events.iter().any(|e|matches!(e,ProposedEvent::DesignateObject{..})){
+        } else if events.iter().any(|e|matches!(e,ProposedEvent::DesignateObject{..} | ProposedEvent::SetClassLevel{..})){
             if !txn.designation_batch()?.is_some_and(|(bound,expected)|bound==cause && expected==group){
                 return Err("unbound designation batch".into());
             }
@@ -1259,16 +1260,23 @@ fn apply_batch(
     authority: BatchAuthority<'_>,
 ) -> Result<CommittedBatch, String> {
     txn.rules_mut().next_batch_id = next_batch;
+    if let Some(events) = &mut txn.table_events {
+        events.open_batch();
+    }
     let event_start = txn.table_events.as_ref().map(|events| events.pending.len());
     let mut occurrences = vec![];
-    txn.apply_group(
+    let applied = txn.apply_group(
         &group,
         (batch_id, &cause),
         &mut vec![],
         &mut occurrences,
         Some(&before),
         authority,
-    )?;
+    );
+    if let Some(events) = &mut txn.table_events {
+        events.close_batch();
+    }
+    applied?;
     if let (Some(events), Some(start)) = (&mut txn.table_events, event_start) {
         events.finish_batch(start, &group);
     }

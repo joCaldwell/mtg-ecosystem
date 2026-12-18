@@ -1060,6 +1060,38 @@ fn collect_recipients(
         Ok::<(), String>(())
     };
     match to {
+        DamageTo::Attacked { attacker } => {
+            // CR 506.4, 506.4c, 608.2h. Even a phased-out attacker still
+            // has its incarnation. Only departure permits a saved destination.
+            let Some(facts) = super::operands::measured_object(txn, frame, Some(task), attacker)?
+            else {
+                return Ok(());
+            };
+            let destination = if txn.current(facts.object).is_ok() {
+                txn.state
+                    .rules
+                    .combat
+                    .iter()
+                    .find(|row| row.attacker == facts.object)
+                    .and_then(Attacker::destination)
+            } else {
+                facts.attacked
+            };
+            match destination {
+                Some(DamageRecipient::Player { player }) => {
+                    push(TargetEntity::Player { player }, out)?
+                }
+                Some(DamageRecipient::Permanent { object })
+                    if txn.is_battlefield_object(object)
+                        && txn
+                            .characteristics(object)?
+                            .has_type(CardKind::Planeswalker) =>
+                {
+                    push(TargetEntity::Object { object }, out)?
+                }
+                Some(DamageRecipient::Permanent { .. }) | None => {}
+            }
+        }
         DamageTo::Ref {
             who: Ref::Target { slot },
         } => {

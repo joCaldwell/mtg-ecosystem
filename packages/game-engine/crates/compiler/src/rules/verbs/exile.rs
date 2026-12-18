@@ -207,7 +207,7 @@ fn exile_object(
                 if choice.filter.zone.is_none() && choice.up_to.is_none() =>
             {
                 SetExpr::Pool {
-                    pool: choose_permanents(cx, choice, player)?,
+                    pool: choose_permanents(cx, choice, player, false)?,
                 }
             }
             _ => return Err(step("exile", "mover_selection")),
@@ -401,6 +401,141 @@ fn library_owner(
     }
 }
 
+/// CR 406.2: "the exiled cards that weren't cast this way" are the
+/// successors of this exile still there after the cast, including a declined hit.
+fn uncast_cards(what: &ast::ObjectRef) -> bool {
+    let ast::ObjectRef::Related(related) = what else {
+        return false;
+    };
+    crate::resolution::exile_event_result(related)
+        && matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
+            if event.scope == ast::ObjectRelationEventResultScope::Contextual)
+        && related.number == ast::ObjectRefCopyResultNumber::Plural
+        && related.filter.cls == Some(ast::ObjectFilterCls::Card)
+        && crate::operands::present_fields(&related.filter) == ["cls", "not_cast_this_way"]
+}
+
+/// CR 608.2g: the next sentence offers just the card found or exiled.
+pub(super) fn casts_hit(sentence: &ast::Sentence) -> bool {
+    let [ast::Effect::PlayCard(play)] = sentence.steps.as_slice() else {
+        return false;
+    };
+    let Ok(play) = play_card::free(play) else {
+        return false;
+    };
+    reveal::plain(sentence)
+        && play.action == ast::CardPlayInstructionAction::Cast
+        && play.from.is_none()
+        && play.from_among.is_none()
+        && card_result::movement_mention(&play.what, kir::ResultZone::Exile) == Some(false)
+}
+
+/// CR 401.1, 406.2, 608.2c: one library, one free cast and a random
+/// bottom of the same exile's remaining cards, in that order.
+pub(super) fn printed_until(
+    cx: &mut StepCx<'_>,
+    source: &ast::Effect,
+    next: &[&ast::Sentence],
+) -> Result<Instruction, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Bottom;
+    let reject = |why| step("scan-library", why);
+    let ast::Effect::ScanLibrary(scan) = source else {
+        return Err(reject("operation"));
+    };
+    reads_only(source, &["who", "operation", "library", "until"])?;
+    let [cast, bottom] = next else {
+        return Err(reject("followup"));
+    };
+    if !casts_hit(cast) {
+        return Err(reject("cast"));
+    }
+    let [move_step] = bottom.steps.as_slice() else {
+        return Err(reject("followup"));
+    };
+    let Some(PlainMove {
+        what,
+        to,
+        order: Some(ast::EffectMoveZoneOrder::Random),
+        tapped: None,
+        controller: None,
+        who,
+    }) = plain_move(move_step)
+    else {
+        return Err(reject("followup"));
+    };
+    if !reveal::plain(bottom)
+        || !uncast_cards(what)
+        || !crate::references::objects_step(what)
+            .is_some_and(|path| crate::references::step_path(source).as_ref() == Some(&path))
+    {
+        return Err(reject("followup"));
+    }
+    if !matches!(
+        *scan.who,
+        ast::PlayerRef::You(_) | ast::PlayerRef::TargetOpponent(_) | ast::PlayerRef::ThatPlayer(_)
+    ) {
+        return Err(reject("player"));
+    }
+    let player = pilot_player(cx, &scan.who)?;
+    if matches!(*scan.who, ast::PlayerRef::ThatPlayer(_))
+        && player != PlayerExpr::event(kir::EventPlayerRole::DamagedPlayer)
+    {
+        return Err(reject("player"));
+    }
+    let putter = match who {
+        None => true,
+        Some(who @ (ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::You(_))) => {
+            pilot_player(cx, who)? == player
+        }
+        _ => false,
+    };
+    // CR 608.2c: check both possessives against the accounted player,
+    // including "that library" on a move whose subject is implicit.
+    let same = |zone: &ast::ZoneRef, position| {
+        let Some(word) = zone.owner.as_deref() else {
+            return false;
+        };
+        library::zone_is(zone, ast::Zone::Library, Some(word), position)
+            && match word {
+                Owner::Your => player.is_you(),
+                Owner::Their | Owner::ThatPlayer => crate::references::possessive(zone)
+                    .is_some_and(|r| referent::answer(cx, &r).is_ok_and(|p| p == player)),
+                _ => false,
+            }
+    };
+    if !putter || !same(&scan.library, None) || !same(to, Some(Bottom)) {
+        return Err(reject("library"));
+    }
+    if !matches!(scan.until.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) {
+        return Err(reject("count"));
+    }
+    let found = lower_card_filter(&scan.until.matching)?;
+    if found.is_empty() || !found.characteristics_only() {
+        return Err(reject("filter"));
+    }
+    Ok(Instruction::Kernel {
+        node: exile_until_cast(player, found, false),
+        source_block: cx.source_block,
+    })
+}
+
+/// CR 608.2g, 118.9: offer only live successors of the first step.
+/// A reveal exiles just the hit. An exile scan also needs its stop filter.
+pub(super) fn cast_exiled(filter: kir::Pred) -> kir::Node {
+    kir::Node::Do(Verb::Play {
+        what: SetExpr::LiveResult {
+            step: 0,
+            zone: kir::ResultZone::Exile,
+            filter,
+        },
+        action: kir::PlayAction::Cast,
+        cost: kir::PlayCost::Free,
+        any_number: false,
+        graveyard_exile: false,
+    })
+}
+
 /// CR 701.57a, 702.85a: exile cards from the top of `player`'s library one
 /// at a time until a `found` card is exiled; its controller may cast that
 /// card without paying its mana cost (CR 608.2g, 118.9). Discover then puts
@@ -424,13 +559,7 @@ pub(crate) fn exile_until_cast(
             amount: kir::Amount::fixed(1),
             until: Some(found.clone()),
         }),
-        kir::Node::Do(Verb::Play {
-            what: exiled(found.clone()),
-            action: kir::PlayAction::Cast,
-            cost: kir::PlayCost::Free,
-            any_number: false,
-            graveyard_exile: false,
-        }),
+        cast_exiled(found.clone()),
     ];
     if uncast_to_hand {
         nodes.push(kir::Node::Do(Verb::Move {

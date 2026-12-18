@@ -981,6 +981,24 @@
         "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|1844674407370955[0-0][0-9]{3}|18446744073709551[0-5][0-9]{2}|184467440737095516[0-0][0-9]{1}|1844674407370955161[0-4][0-9]{0}|18446744073709551615)$",
         "type": "string"
       },
+      "HybridPayment": {
+        "anyOf": [
+          {
+            "enum": [
+              "pay_two_life"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "pay_two_generic",
+            "description": "CR 107.4e: the `{2}` half of a monocolored hybrid symbol `{2/C}`.",
+            "type": "string"
+          },
+          {
+            "$ref": "#/definitions/Color"
+          }
+        ]
+      },
       "PassRule": {
         "additionalProperties": false,
         "description": "Always pass a trigger with `key` on top of the stack.",
@@ -1082,6 +1100,13 @@
         "additionalProperties": false,
         "description": "One planned activation: `option` and `output` index the source's\n`ManaSource.options` and that option's `outputs` as last offered.",
         "properties": {
+          "hybrid": {
+            "description": "CR 107.4e: the announced half of each of the option's `hybrid`\nsymbols; empty leaves the announcement to the seat.",
+            "items": {
+              "$ref": "#/definitions/HybridPayment"
+            },
+            "type": "array"
+          },
           "option": {
             "format": "uint32",
             "minimum": 0,
@@ -1816,6 +1841,24 @@
             "properties": {
               "amount": {
                 "const": "life_of",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "amount",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: the number of colors in the color identity of\n`player`'s commanders, partners counted together. Undefined, and a\ncost that reads it unpayable, if that player has no commander.",
+            "properties": {
+              "amount": {
+                "const": "commander_identity_colors",
                 "type": "string"
               },
               "player": {
@@ -2568,6 +2611,31 @@
               "atom",
               "characteristic",
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a,d: the permanent’s current level.",
+            "properties": {
+              "atom": {
+                "const": "class_level",
+                "type": "string"
+              },
+              "cmp": {
+                "$ref": "#/definitions/Cmp"
+              },
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "atom",
+              "cmp",
+              "level"
             ],
             "type": "object"
           },
@@ -4214,6 +4282,7 @@
       },
       "KeywordAbility": {
         "enum": [
+          "ascend",
           "flash",
           "hexproof",
           "shroud",
@@ -4248,6 +4317,7 @@
           "fear",
           "skulk",
           "flanking",
+          "decayed",
           "suspend"
         ],
         "type": "string"
@@ -4717,6 +4787,7 @@
       "PlayerDesignation": {
         "description": "CR 726.1: a designation belongs to a player, independently of any card.",
         "enum": [
+          "citys_blessing",
           "monarch"
         ],
         "type": "string"
@@ -6082,10 +6153,7 @@
         "additionalProperties": false,
         "properties": {
           "cost": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost2"
           },
           "cost_changes": {
             "description": "CR 601.2f, 602.2b: \"This ability costs [mana] more/less to activate\",\nin printed order, locked into the total as the activation begins.",
@@ -6175,6 +6243,20 @@
             "type": "string"
           }
         ]
+      },
+      "ActivationCost": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm"
+        },
+        "type": "array"
+      },
+      "ActivationCost2": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm3"
+        },
+        "type": "array"
       },
       "ActivationCostChange": {
         "additionalProperties": false,
@@ -6659,6 +6741,24 @@
             "properties": {
               "amount": {
                 "const": "life_of",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "amount",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: the number of colors in the color identity of\n`player`'s commanders, partners counted together. Undefined, and a\ncost that reads it unpayable, if that player has no commander.",
+            "properties": {
+              "amount": {
+                "const": "commander_identity_colors",
                 "type": "string"
               },
               "player": {
@@ -7302,6 +7402,31 @@
               "atom",
               "characteristic",
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a,d: the permanent’s current level.",
+            "properties": {
+              "atom": {
+                "const": "class_level",
+                "type": "string"
+              },
+              "cmp": {
+                "$ref": "#/definitions/Cmp"
+              },
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "atom",
+              "cmp",
+              "level"
             ],
             "type": "object"
           },
@@ -8215,6 +8340,11 @@
           {
             "const": "flanking_v1",
             "description": "CR 702.25a: the flanking marker and its block-pair trigger.",
+            "type": "string"
+          },
+          {
+            "const": "decayed_v1",
+            "description": "CR 702.147a: decayed's block restriction and attack trigger.",
             "type": "string"
           },
           {
@@ -10421,6 +10551,193 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "term": {
+                "const": "mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.",
+            "properties": {
+              "term": {
+                "const": "tap_source",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ObjectCost"
+              },
+              "term": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 119.4: a life payment, settled as loss of life.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "term": {
+                "const": "pay_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/RemoveCounterCost"
+              },
+              "term": {
+                "const": "remove_source_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.11, 122.6: propose a positive placement, subject to replacement.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "subject": {
+                "$ref": "#/definitions/CounterPlacementSubject"
+              },
+              "term": {
+                "const": "place_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "subject",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 606.4: add or remove the printed loyalty from the source.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "term": {
+                "const": "loyalty",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CostTerm4": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
+            "properties": {
+              "cost": {
                 "$ref": "#/definitions/ManaRequirement"
               },
               "term": {
@@ -11054,6 +11371,24 @@
       "DamageTo": {
         "description": "Who or what damage is dealt to (CR 120.1-120.3).",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 506.4c, 608.2h: the player or planeswalker this object is attacking.",
+            "properties": {
+              "attacker": {
+                "$ref": "#/definitions/Ref"
+              },
+              "to": {
+                "const": "attacked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "attacker"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "description": "One object, player or any-target occurrence.",
@@ -14146,6 +14481,7 @@
       },
       "KeywordAbility": {
         "enum": [
+          "ascend",
           "flash",
           "hexproof",
           "shroud",
@@ -14180,6 +14516,7 @@
           "fear",
           "skulk",
           "flanking",
+          "decayed",
           "suspend"
         ],
         "type": "string"
@@ -14241,10 +14578,7 @@
             "description": "CR 602.5, 605.3a: \"Activate only if\"; one\n[`kir::Cond`] read as the activation begins, admitted by\n[`kir::check_cond`] at the activation site."
           },
           "costs": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost"
           },
           "hybrid_mana": {
             "description": "CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana\ncost, in printed order, each announced as one of its colors before\nthe nested payment.",
@@ -15330,7 +15664,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   }
                 },
                 "required": [
@@ -15360,7 +15694,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
@@ -15608,6 +15942,22 @@
             },
             "required": [
               "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a: the source became this level.",
+            "properties": {
+              "class_level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "class_level"
             ],
             "type": "object"
           }
@@ -15990,6 +16340,7 @@
       "PlayerDesignation": {
         "description": "CR 726.1: a designation belongs to a player, independently of any card.",
         "enum": [
+          "citys_blessing",
           "monarch"
         ],
         "type": "string"
@@ -20535,6 +20886,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 717.2a: the source permanent's level becomes N.",
+            "properties": {
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "verb": {
+                "const": "set_class_level",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "level"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.15, 701.37: set an object designation.",
             "properties": {
               "designation": {
@@ -21682,6 +22054,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: the number of colors in the color identity of\n`player`'s commanders, partners counted together. Undefined, and a\ncost that reads it unpayable, if that player has no commander.",
+            "properties": {
+              "amount": {
+                "const": "commander_identity_colors",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "amount",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.\nCR 701.10e: only in AddExistingCounters, Recipient with no named\nkind reads the balance of the current kind instead of the total.",
             "properties": {
               "amount": {
@@ -22427,6 +22817,31 @@
               "atom",
               "characteristic",
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a,d: the permanent’s current level.",
+            "properties": {
+              "atom": {
+                "const": "class_level",
+                "type": "string"
+              },
+              "cmp": {
+                "$ref": "#/definitions/Cmp"
+              },
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "atom",
+              "cmp",
+              "level"
             ],
             "type": "object"
           },
@@ -24038,8 +24453,27 @@
           }
         ]
       },
+      "HybridPayment": {
+        "anyOf": [
+          {
+            "enum": [
+              "pay_two_life"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "pay_two_generic",
+            "description": "CR 107.4e: the `{2}` half of a monocolored hybrid symbol `{2/C}`.",
+            "type": "string"
+          },
+          {
+            "$ref": "#/definitions/Color"
+          }
+        ]
+      },
       "KeywordAbility": {
         "enum": [
+          "ascend",
           "flash",
           "hexproof",
           "shroud",
@@ -24074,6 +24508,7 @@
           "fear",
           "skulk",
           "flanking",
+          "decayed",
           "suspend"
         ],
         "type": "string"
@@ -24586,6 +25021,13 @@
               }
             ]
           },
+          "hybrid": {
+            "description": "`PlannedMana.hybrid`: the announced half of each hybrid symbol.",
+            "items": {
+              "$ref": "#/definitions/HybridPayment"
+            },
+            "type": "array"
+          },
           "option": {
             "description": "`PlannedMana.option` and `.output` for this activation.",
             "format": "uint32",
@@ -24733,6 +25175,13 @@
         "additionalProperties": false,
         "description": "One planned activation: `option` and `output` index the source's\n`ManaSource.options` and that option's `outputs` as last offered.",
         "properties": {
+          "hybrid": {
+            "description": "CR 107.4e: the announced half of each of the option's `hybrid`\nsymbols; empty leaves the announcement to the seat.",
+            "items": {
+              "$ref": "#/definitions/HybridPayment"
+            },
+            "type": "array"
+          },
           "option": {
             "format": "uint32",
             "maximum": 9007199254740991,
@@ -24769,6 +25218,7 @@
       "PlayerDesignation": {
         "description": "CR 726.1: a designation belongs to a player, independently of any card.",
         "enum": [
+          "citys_blessing",
           "monarch"
         ],
         "type": "string"
@@ -25931,15 +26381,51 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false,
     "definitions": {
+      "Color": {
+        "enum": [
+          "W",
+          "U",
+          "B",
+          "R",
+          "G",
+          "C"
+        ],
+        "type": "string"
+      },
       "DecimalU64Counter": {
         "maxLength": 20,
         "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|1844674407370955[0-0][0-9]{3}|18446744073709551[0-5][0-9]{2}|184467440737095516[0-0][0-9]{1}|1844674407370955161[0-4][0-9]{0}|18446744073709551615)$",
         "type": "string"
       },
+      "HybridPayment": {
+        "anyOf": [
+          {
+            "enum": [
+              "pay_two_life"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "pay_two_generic",
+            "description": "CR 107.4e: the `{2}` half of a monocolored hybrid symbol `{2/C}`.",
+            "type": "string"
+          },
+          {
+            "$ref": "#/definitions/Color"
+          }
+        ]
+      },
       "PlannedMana": {
         "additionalProperties": false,
         "description": "One planned activation: `option` and `output` index the source's\n`ManaSource.options` and that option's `outputs` as last offered.",
         "properties": {
+          "hybrid": {
+            "description": "CR 107.4e: the announced half of each of the option's `hybrid`\nsymbols; empty leaves the announcement to the seat.",
+            "items": {
+              "$ref": "#/definitions/HybridPayment"
+            },
+            "type": "array"
+          },
           "option": {
             "format": "uint32",
             "minimum": 0,
@@ -26290,10 +26776,7 @@
         "additionalProperties": false,
         "properties": {
           "cost": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost2"
           },
           "cost_changes": {
             "description": "CR 601.2f, 602.2b: \"This ability costs [mana] more/less to activate\",\nin printed order, locked into the total as the activation begins.",
@@ -26445,6 +26928,20 @@
             "type": "string"
           }
         ]
+      },
+      "ActivationCost": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm"
+        },
+        "type": "array"
+      },
+      "ActivationCost2": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm3"
+        },
+        "type": "array"
       },
       "ActivationCostChange": {
         "additionalProperties": false,
@@ -26935,6 +27432,24 @@
             "properties": {
               "amount": {
                 "const": "life_of",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "amount",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: the number of colors in the color identity of\n`player`'s commanders, partners counted together. Undefined, and a\ncost that reads it unpayable, if that player has no commander.",
+            "properties": {
+              "amount": {
+                "const": "commander_identity_colors",
                 "type": "string"
               },
               "player": {
@@ -27582,6 +28097,31 @@
               "atom",
               "characteristic",
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a,d: the permanent’s current level.",
+            "properties": {
+              "atom": {
+                "const": "class_level",
+                "type": "string"
+              },
+              "cmp": {
+                "$ref": "#/definitions/Cmp"
+              },
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "atom",
+              "cmp",
+              "level"
             ],
             "type": "object"
           },
@@ -28571,8 +29111,15 @@
       "CandidateLabel": {
         "additionalProperties": false,
         "properties": {
+          "departed_creator_oracle_id": {
+            "description": "Creator of a departed token, as shown on the live token. Prefer departed_oracle_id for copies.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "departed_oracle_id": {
-            "description": "Printed card of a departed candidate as it last existed (CR 701.50b).",
+            "description": "Printed card as last known, or its revealed front face if it left the battlefield face down (CR 701.50b, 708.9).",
             "type": [
               "string",
               "null"
@@ -31151,6 +31698,193 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "term": {
+                "const": "mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.",
+            "properties": {
+              "term": {
+                "const": "tap_source",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ObjectCost"
+              },
+              "term": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 119.4: a life payment, settled as loss of life.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "term": {
+                "const": "pay_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/RemoveCounterCost"
+              },
+              "term": {
+                "const": "remove_source_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.11, 122.6: propose a positive placement, subject to replacement.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "subject": {
+                "$ref": "#/definitions/CounterPlacementSubject"
+              },
+              "term": {
+                "const": "place_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "subject",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 606.4: add or remove the printed loyalty from the source.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "term": {
+                "const": "loyalty",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CostTerm4": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
+            "properties": {
+              "cost": {
                 "$ref": "#/definitions/ManaRequirement"
               },
               "term": {
@@ -31818,6 +32552,24 @@
       "DamageTo": {
         "description": "Who or what damage is dealt to (CR 120.1-120.3).",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 506.4c, 608.2h: the player or planeswalker this object is attacking.",
+            "properties": {
+              "attacker": {
+                "$ref": "#/definitions/Ref"
+              },
+              "to": {
+                "const": "attacked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "attacker"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "description": "One object, player or any-target occurrence.",
@@ -33872,19 +34624,6 @@
             "additionalProperties": false,
             "properties": {
               "status": {
-                "const": "faulted",
-                "type": "string"
-              }
-            },
-            "required": [
-              "status"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "status": {
                 "const": "finished",
                 "type": "string"
               }
@@ -35363,6 +36102,7 @@
       },
       "KeywordAbility": {
         "enum": [
+          "ascend",
           "flash",
           "hexproof",
           "shroud",
@@ -35397,6 +36137,7 @@
           "fear",
           "skulk",
           "flanking",
+          "decayed",
           "suspend"
         ],
         "type": "string"
@@ -35485,10 +36226,7 @@
             "description": "CR 602.5, 605.3a: \"Activate only if\"; one\n[`kir::Cond`] read as the activation begins, admitted by\n[`kir::check_cond`] at the activation site."
           },
           "costs": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost"
           },
           "hybrid_mana": {
             "description": "CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana\ncost, in printed order, each announced as one of its colors before\nthe nested payment.",
@@ -35843,6 +36581,13 @@
           "eligible": {
             "description": "With `restricted`: this payment may spend the mana (CR 106.6).",
             "type": "boolean"
+          },
+          "hybrid": {
+            "description": "CR 107.4e, 602.2b: the cost's printed hybrid symbols, announced as\nthe ability is activated and paid with `cost`.",
+            "items": {
+              "$ref": "#/definitions/ColorHybridSymbol"
+            },
+            "type": "array"
           },
           "outputs": {
             "description": "The mana each choosable production adds, one entry per choice;\n`PayAnswer::Activate.output` names one. Empty when the choices are\ntoo many to list (the color is then asked as the ability resolves).",
@@ -37007,7 +37752,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   }
                 },
                 "required": [
@@ -37037,7 +37782,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
@@ -37276,6 +38021,16 @@
         "additionalProperties": false,
         "description": "Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).",
         "properties": {
+          "class_level": {
+            "description": "CR 717.2b,d: absent is level one, never a copiable value.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "goaders": {
             "items": {
               "format": "uint8",
@@ -37315,6 +38070,22 @@
             },
             "required": [
               "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a: the source became this level.",
+            "properties": {
+              "class_level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "class_level"
             ],
             "type": "object"
           }
@@ -38230,6 +39001,7 @@
       "PlayerDesignation": {
         "description": "CR 726.1: a designation belongs to a player, independently of any card.",
         "enum": [
+          "citys_blessing",
           "monarch"
         ],
         "type": "string"
@@ -41175,6 +41947,17 @@
             "properties": {
               "cost": {
                 "$ref": "#/definitions/ManaCost"
+              },
+              "life": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Life still due when this payment completes (CR 119.4, 601.2h)."
               },
               "pool": {
                 "$ref": "#/definitions/ManaPool"
@@ -44614,6 +45397,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 717.2a: the source permanent's level becomes N.",
+            "properties": {
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "verb": {
+                "const": "set_class_level",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "level"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.15, 701.37: set an object designation.",
             "properties": {
               "designation": {
@@ -45334,7 +46138,7 @@
                 "type": "null"
               }
             ],
-            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent for objects an event or a target bound, and\nwhen this viewer sees none of them."
+            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent when this viewer sees none of them."
           },
           "amount": {
             "anyOf": [
@@ -45351,37 +46155,11 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
-          },
-          "players": {
-            "items": {
-              "$ref": "#/definitions/VisibleBoundPlayer"
-            },
-            "type": "array"
           }
         },
         "required": [
           "objects",
           "amount"
-        ],
-        "type": "object"
-      },
-      "VisibleBoundPlayer": {
-        "additionalProperties": false,
-        "description": "A public player read by a triggered ability (CR 603.3).",
-        "properties": {
-          "player": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "role": {
-            "$ref": "#/definitions/EventPlayerRole"
-          }
-        },
-        "required": [
-          "role",
-          "player"
         ],
         "type": "object"
       },
@@ -45751,6 +46529,10 @@
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
+          },
+          "paying": {
+            "description": "CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.\nPublic and the same for every seat; it names no pick or payment.",
+            "type": "boolean"
           },
           "picks": {
             "items": {
@@ -47059,10 +47841,24 @@
             },
             "type": "array"
           },
+          "gained_qualities": {
+            "description": "CR 702.16a, 613.1f, 707.2: current protection qualities absent from\ncopiable values. Face-down permanents have none.",
+            "items": {
+              "$ref": "#/definitions/Pred"
+            },
+            "type": "array"
+          },
           "lost": {
             "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
             "items": {
               "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "lost_qualities": {
+            "description": "CR 702.16a, 613.1f, 707.2: copiable protection qualities absent from\ncurrent values.",
+            "items": {
+              "$ref": "#/definitions/Pred"
             },
             "type": "array"
           }
@@ -47365,6 +48161,9 @@
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
+          "citys_blessing": {
+            "type": "boolean"
+          },
           "emptying_mana": {
             "additionalProperties": false,
             "description": "CR 106.4, 500.5, 514.2: the mana by color, restricted units included,\nthe engine empties from this pool as the current step ends; mana kept\nuntil end of turn stays out of it until a cleanup step ends. Absent\nwhen nothing would empty.",
@@ -47617,7 +48416,7 @@
                 "type": "null"
               }
             ],
-            "description": "CR 601.2h, 603.2, 608.2h: what this item bound before it resolves."
+            "description": "CR 601.2h, 608.2h: what a spell or activation's payment bound."
           },
           "cant_be_countered": {
             "description": "CR 101.2: a counter effect would leave this spell on the stack.",
@@ -47672,6 +48471,13 @@
           "entity_targets": {
             "items": {
               "$ref": "#/definitions/VisibleEntityTarget"
+            },
+            "type": "array"
+          },
+          "event_reads": {
+            "description": "CR 603.2, 603.3b: a trigger's event operands, as its order choice\npermitted this viewer when it was put on the stack.",
+            "items": {
+              "$ref": "#/definitions/TriggerEventRead"
             },
             "type": "array"
           },
@@ -48785,10 +49591,7 @@
         "additionalProperties": false,
         "properties": {
           "cost": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost2"
           },
           "cost_changes": {
             "description": "CR 601.2f, 602.2b: \"This ability costs [mana] more/less to activate\",\nin printed order, locked into the total as the activation begins.",
@@ -48940,6 +49743,20 @@
             "type": "string"
           }
         ]
+      },
+      "ActivationCost": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm"
+        },
+        "type": "array"
+      },
+      "ActivationCost2": {
+        "description": "CR 118.3, 602.2b: an activation's printed terms. A stack ability's life\namount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a\nmana ability and every cost being paid hold a [`Quantity`].",
+        "items": {
+          "$ref": "#/definitions/CostTerm3"
+        },
+        "type": "array"
       },
       "ActivationCostChange": {
         "additionalProperties": false,
@@ -49430,6 +50247,24 @@
             "properties": {
               "amount": {
                 "const": "life_of",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "amount",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 903.4f, 702.124c: the number of colors in the color identity of\n`player`'s commanders, partners counted together. Undefined, and a\ncost that reads it unpayable, if that player has no commander.",
+            "properties": {
+              "amount": {
+                "const": "commander_identity_colors",
                 "type": "string"
               },
               "player": {
@@ -50077,6 +50912,31 @@
               "atom",
               "characteristic",
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a,d: the permanent’s current level.",
+            "properties": {
+              "atom": {
+                "const": "class_level",
+                "type": "string"
+              },
+              "cmp": {
+                "$ref": "#/definitions/Cmp"
+              },
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "atom",
+              "cmp",
+              "level"
             ],
             "type": "object"
           },
@@ -51066,8 +51926,15 @@
       "CandidateLabel": {
         "additionalProperties": false,
         "properties": {
+          "departed_creator_oracle_id": {
+            "description": "Creator of a departed token, as shown on the live token. Prefer departed_oracle_id for copies.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "departed_oracle_id": {
-            "description": "Printed card of a departed candidate as it last existed (CR 701.50b).",
+            "description": "Printed card as last known, or its revealed front face if it left the battlefield face down (CR 701.50b, 708.9).",
             "type": [
               "string",
               "null"
@@ -53646,6 +54513,193 @@
             "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
             "properties": {
               "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "term": {
+                "const": "mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.",
+            "properties": {
+              "term": {
+                "const": "tap_source",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ObjectCost"
+              },
+              "term": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 119.4: a life payment, settled as loss of life.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/Amount"
+              },
+              "term": {
+                "const": "pay_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.14, 118.3. A fixed debit from the payer.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/PlayerCounterKind"
+              },
+              "term": {
+                "const": "remove_player_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/RemoveCounterCost"
+              },
+              "term": {
+                "const": "remove_source_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.11, 122.6: propose a positive placement, subject to replacement.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "subject": {
+                "$ref": "#/definitions/CounterPlacementSubject"
+              },
+              "term": {
+                "const": "place_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "subject",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.3, 601.2h, 602.2b: remove counters from one permanent you\ncontrol, chosen as the cost is paid. No kind: one counter of any\nkind on it, which the payer chooses.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "term": {
+                "const": "remove_chosen_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "filter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 606.4: add or remove the printed loyalty from the source.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "term": {
+                "const": "loyalty",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CostTerm4": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
+            "properties": {
+              "cost": {
                 "$ref": "#/definitions/ManaRequirement"
               },
               "term": {
@@ -54313,6 +55367,24 @@
       "DamageTo": {
         "description": "Who or what damage is dealt to (CR 120.1-120.3).",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 506.4c, 608.2h: the player or planeswalker this object is attacking.",
+            "properties": {
+              "attacker": {
+                "$ref": "#/definitions/Ref"
+              },
+              "to": {
+                "const": "attacked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "attacker"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "description": "One object, player or any-target occurrence.",
@@ -56367,19 +57439,6 @@
             "additionalProperties": false,
             "properties": {
               "status": {
-                "const": "faulted",
-                "type": "string"
-              }
-            },
-            "required": [
-              "status"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "status": {
                 "const": "finished",
                 "type": "string"
               }
@@ -57858,6 +58917,7 @@
       },
       "KeywordAbility": {
         "enum": [
+          "ascend",
           "flash",
           "hexproof",
           "shroud",
@@ -57892,6 +58952,7 @@
           "fear",
           "skulk",
           "flanking",
+          "decayed",
           "suspend"
         ],
         "type": "string"
@@ -57950,6 +59011,14 @@
         ],
         "type": "object"
       },
+      "LibraryEnd": {
+        "description": "CR 401.4: an end of a library.",
+        "enum": [
+          "top",
+          "bottom"
+        ],
+        "type": "string"
+      },
       "LibraryPartitionDestination": {
         "enum": [
           "bottom",
@@ -57980,10 +59049,7 @@
             "description": "CR 602.5, 605.3a: \"Activate only if\"; one\n[`kir::Cond`] read as the activation begins, admitted by\n[`kir::check_cond`] at the activation site."
           },
           "costs": {
-            "items": {
-              "$ref": "#/definitions/CostTerm"
-            },
-            "type": "array"
+            "$ref": "#/definitions/ActivationCost"
           },
           "hybrid_mana": {
             "description": "CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana\ncost, in printed order, each announced as one of its colors before\nthe nested payment.",
@@ -58338,6 +59404,13 @@
           "eligible": {
             "description": "With `restricted`: this payment may spend the mana (CR 106.6).",
             "type": "boolean"
+          },
+          "hybrid": {
+            "description": "CR 107.4e, 602.2b: the cost's printed hybrid symbols, announced as\nthe ability is activated and paid with `cost`.",
+            "items": {
+              "$ref": "#/definitions/ColorHybridSymbol"
+            },
+            "type": "array"
           },
           "outputs": {
             "description": "The mana each choosable production adds, one entry per choice;\n`PayAnswer::Activate.output` names one. Empty when the choices are\ntoo many to list (the color is then asked as the ability resolves).",
@@ -59502,7 +60575,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   }
                 },
                 "required": [
@@ -59532,7 +60605,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm3"
+                    "$ref": "#/definitions/CostTerm4"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
@@ -59771,6 +60844,16 @@
         "additionalProperties": false,
         "description": "Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).",
         "properties": {
+          "class_level": {
+            "description": "CR 717.2b,d: absent is level one, never a copiable value.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "goaders": {
             "items": {
               "format": "uint8",
@@ -59810,6 +60893,22 @@
             },
             "required": [
               "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a: the source became this level.",
+            "properties": {
+              "class_level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "class_level"
             ],
             "type": "object"
           }
@@ -60725,6 +61824,7 @@
       "PlayerDesignation": {
         "description": "CR 726.1: a designation belongs to a player, independently of any card.",
         "enum": [
+          "citys_blessing",
           "monarch"
         ],
         "type": "string"
@@ -63732,6 +64832,17 @@
               "cost": {
                 "$ref": "#/definitions/ManaCost"
               },
+              "life": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Life still due when this payment completes (CR 119.4, 601.2h)."
+              },
               "pool": {
                 "$ref": "#/definitions/ManaPool"
               },
@@ -65442,6 +66553,27 @@
             },
             "required": [
               "keyword"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.22a, 701.22d: the public count of cards the scry looked at,\nfewer than instructed when the library ran out. Never the cards.",
+            "properties": {
+              "keyword": {
+                "const": "scry",
+                "type": "string"
+              },
+              "looked": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "keyword",
+              "looked"
             ],
             "type": "object"
           },
@@ -67277,6 +68409,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 717.2a: the source permanent's level becomes N.",
+            "properties": {
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "verb": {
+                "const": "set_class_level",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "level"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.15, 701.37: set an object designation.",
             "properties": {
               "designation": {
@@ -68278,7 +69431,7 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "CR 608.2: an instruction or the completion of the resolving `stack`\nobject, costs paid as it resolves included.",
+            "description": "CR 608.2: an instruction or the completion of the resolving `stack`\nobject, costs paid as it resolves included, mana abilities used to\npay them too (CR 605.3a).",
             "properties": {
               "kind": {
                 "const": "resolution",
@@ -68356,7 +69509,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "No cause given; never \"caused by what came before\". Land plays, mana\nabilities and casting reversals read so.",
+            "description": "No cause given; never \"caused by what came before\". Land plays,\ncasting reversals and mana abilities read so, unless they pay for a\nresolving object's cost (then `resolution`).",
             "properties": {
               "kind": {
                 "const": "other",
@@ -68399,7 +69552,7 @@
                 "type": "null"
               }
             ],
-            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent for objects an event or a target bound, and\nwhen this viewer sees none of them."
+            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent when this viewer sees none of them."
           },
           "amount": {
             "anyOf": [
@@ -68416,37 +69569,11 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
-          },
-          "players": {
-            "items": {
-              "$ref": "#/definitions/VisibleBoundPlayer"
-            },
-            "type": "array"
           }
         },
         "required": [
           "objects",
           "amount"
-        ],
-        "type": "object"
-      },
-      "VisibleBoundPlayer": {
-        "additionalProperties": false,
-        "description": "A public player read by a triggered ability (CR 603.3).",
-        "properties": {
-          "player": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "role": {
-            "$ref": "#/definitions/EventPlayerRole"
-          }
-        },
-        "required": [
-          "role",
-          "player"
         ],
         "type": "object"
       },
@@ -68817,6 +69944,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "paying": {
+            "description": "CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.\nPublic and the same for every seat; it names no pick or payment.",
+            "type": "boolean"
+          },
           "picks": {
             "items": {
               "items": [
@@ -69044,6 +70175,69 @@
           "amount_after"
         ],
         "type": "object"
+      },
+      "VisibleDestructionBy": {
+        "description": "What kept a permanent on the battlefield when it would have been\ndestroyed: regeneration (CR 701.19a-b), a shield counter (122.1c),\nindestructible (702.12b), or its Aura destroyed instead (702.89a), named\nwhen this seat has a handle for it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "regenerated",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "shield_counter",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "indestructible",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "aura": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "aura_destroyed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "VisibleDuration": {
         "description": "How long a resolved effect lasts (CR 611.2a-b, 514.2). In every member\nthat carries it, `turn` is the turn the effect was made in; each member\nstates its own end from it.",
@@ -70124,10 +71318,24 @@
             },
             "type": "array"
           },
+          "gained_qualities": {
+            "description": "CR 702.16a, 613.1f, 707.2: current protection qualities absent from\ncopiable values. Face-down permanents have none.",
+            "items": {
+              "$ref": "#/definitions/Pred"
+            },
+            "type": "array"
+          },
           "lost": {
             "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
             "items": {
               "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "lost_qualities": {
+            "description": "CR 702.16a, 613.1f, 707.2: copiable protection qualities absent from\ncurrent values.",
+            "items": {
+              "$ref": "#/definitions/Pred"
             },
             "type": "array"
           }
@@ -70536,6 +71744,9 @@
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
+          "citys_blessing": {
+            "type": "boolean"
+          },
           "emptying_mana": {
             "additionalProperties": false,
             "description": "CR 106.4, 500.5, 514.2: the mana by color, restricted units included,\nthe engine empties from this pool as the current step ends; mana kept\nuntil end of turn stays out of it until a cleanup step ends. Absent\nwhen nothing would empty.",
@@ -70788,7 +71999,7 @@
                 "type": "null"
               }
             ],
-            "description": "CR 601.2h, 603.2, 608.2h: what this item bound before it resolves."
+            "description": "CR 601.2h, 608.2h: what a spell or activation's payment bound."
           },
           "cant_be_countered": {
             "description": "CR 101.2: a counter effect would leave this spell on the stack.",
@@ -70843,6 +72054,13 @@
           "entity_targets": {
             "items": {
               "$ref": "#/definitions/VisibleEntityTarget"
+            },
+            "type": "array"
+          },
+          "event_reads": {
+            "description": "CR 603.2, 603.3b: a trigger's event operands, as its order choice\npermitted this viewer when it was put on the stack.",
+            "items": {
+              "$ref": "#/definitions/TriggerEventRead"
             },
             "type": "array"
           },
@@ -71197,7 +72415,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2d: a player answered an optional effect during resolution.\nA draw count above zero is a yes. Skipped players raise no event.\nNeither answer to a question conditional on privately looked-at\ncards is published (CR 402.3, 701.20e).",
+            "description": "CR 608.2d: a player answered an optional effect or payment during resolution.\nA draw count above zero is a yes. Skipped players raise no event.\nOnly the chooser receives an answer under a private look (CR 402.3, 701.20e).",
             "properties": {
               "accepted": {
                 "type": "boolean"
@@ -71273,7 +72491,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "`oracle_id` names the card only when it was shown to this viewer as it\nmoved (CR 701.20a, 701.20e, 708.9). Into a library it names only a\npermanent that was face down, to every seat (CR 708.9), and several at\nonce come in no library order (CR 401.4). The move may then have\nneither handle.",
+            "description": "`oracle_id` names the card only when it was shown to this viewer as it\nmoved (CR 701.20a, 701.20e, 708.9). Into a library it names only a\npermanent that was face down, to every seat (CR 708.9), and several at\nonce come in no library order (CR 401.4). The move may then have\nneither handle. `position` is the end a card put into a library went\nto, absent unless proven: never after a shuffle of that library in\nthe same batch, nor when a replacement sent it there.",
             "properties": {
               "from": {
                 "$ref": "#/definitions/Zone"
@@ -71286,6 +72504,16 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "position": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/LibraryEnd"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "previous": {
@@ -71304,6 +72532,10 @@
                   }
                 ]
               },
+              "sacrificed": {
+                "description": "CR 701.21a: the permanent was sacrificed, also when a\nreplacement sent it somewhere other than its owner's graveyard.",
+                "type": "boolean"
+              },
               "successor": {
                 "type": [
                   "string",
@@ -71318,6 +72550,91 @@
               "kind",
               "from",
               "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 401.4: `count` cards already in `owner`'s library were put on its\n`end`. `cards` names, by oracle id and sorted, only those this seat\nwas already shown; never the order they went in.",
+            "properties": {
+              "cards": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "count": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "end": {
+                "$ref": "#/definitions/LibraryEnd"
+              },
+              "kind": {
+                "const": "library_placed",
+                "type": "string"
+              },
+              "owner": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "owner",
+              "end",
+              "count",
+              "cards"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.24a: `player` shuffled their library during play.",
+            "properties": {
+              "kind": {
+                "const": "shuffled",
+                "type": "string"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.26a-b: permanents one event tapped or untapped, in this seat's\nhandle order. The untap step, an attack's own taps (508.1f) and a\nmana ability's own {T} send none.",
+            "properties": {
+              "kind": {
+                "const": "tap_changed",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "tapped": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "objects",
+              "tapped"
             ],
             "type": "object"
           },
@@ -71416,6 +72733,105 @@
               "recipient",
               "amount",
               "combat"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 615.1a, 120.8: one hit a prevention applied to, partly or fully,\nwith the summed amount prevented and the recipient it applied to.\nThe source and recipient are named as in `damage_dealt`.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "combat": {
+                "type": "boolean"
+              },
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "damage_prevented",
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recipient": {
+                "$ref": "#/definitions/PlayerTargetEntity"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "controller",
+              "recipient",
+              "amount",
+              "combat"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.8, 614.8: a permanent that would have been destroyed stayed\non the battlefield. Handle only: a face-down one stays unnamed.",
+            "properties": {
+              "by": {
+                "$ref": "#/definitions/VisibleDestructionBy"
+              },
+              "kind": {
+                "const": "destruction_replaced",
+                "type": "string"
+              },
+              "object": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "object",
+              "by"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 110.2, 613.1b: one change of a permanent's controller, in the\nbatch that caused it. Handle only: a face-down one stays unnamed.",
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "control_changed",
+                "type": "string"
+              },
+              "object": {
+                "type": "string"
+              },
+              "previous": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "object",
+              "previous",
+              "controller"
             ],
             "type": "object"
           },

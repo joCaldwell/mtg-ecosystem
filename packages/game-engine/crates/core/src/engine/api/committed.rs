@@ -44,6 +44,10 @@ pub struct EventFacts {
     pub prevented: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replacement: Option<EffectId>,
+    /// What kept `object` on the battlefield when it would have been
+    /// destroyed; set with `prevented`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undestroyed: Option<Undestroyed>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub defender: Option<AttackDefender>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,6 +95,18 @@ impl EventFacts {
     }
 }
 
+/// CR 701.19a-b, 122.1c, 702.12b, 702.89a: what replaced or forbade a
+/// permanent's destruction. A regeneration shield's id stays in
+/// `EventFacts::replacement`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Undestroyed {
+    Regenerated,
+    ShieldCounter,
+    Indestructible,
+    AuraDestroyed { aura: ObjectId },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenCreation {
@@ -130,13 +146,6 @@ pub struct LibraryPlacement {
     pub cards: Vec<ObjectId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LibraryEnd {
-    Top,
-    Bottom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

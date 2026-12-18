@@ -7,6 +7,7 @@ const TOMB_BLADE: &str = record!("c857de66-f4e0-4e97-ad01-fac623af8225");
 const QUICKLING: &str = record!("109899e1-abd7-4582-8b67-b0852755bf75");
 const COMPULSIVE_RESEARCH: &str = record!("f947808c-a1cc-41ea-9d06-e1279a0da527");
 const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
+const ASHNODS_ALTAR: &str = record!("4d18bcba-a346-445e-a182-6cc30b7e066d");
 
 #[test]
 fn optional_triggers_unless_pays_and_conditional_replacements() {
@@ -42,6 +43,52 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
                 ),
             );
         }
+    }
+
+    // CR 605.3a, 608.2g: Ashnod's Altar's mana paying the trigger reads under it,
+    // its sacrifice marked (CR 701.21a); made to cast a spell, it reads `other`.
+    let mut g = setup(
+        &[ASHNODS_ALTAR],
+        "life 0=20; life 1=20; 0H Grizzly Bears; 0B Forest*2; 1B Rhystic Study; 0B Ashnod's Altar; 0B Grizzly Bears; libs Forest*4",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=2 prio; to_choice; restore; recover; flag y",
+    );
+    let paid = g.capture_table_events(|g| exec(g, "mana 4; pickc 5; recover; pay; settle_stack"));
+    let mut g = setup(
+        &[ASHNODS_ALTAR],
+        "0H Grizzly Bears; 0B Forest; 0B Ashnod's Altar; 0B Grizzly Bears",
+    );
+    let cast = g.capture_table_events(|g| exec(g, "cast 0; mana 2; pickc 3; pay 1"));
+    for (paid, cast) in paid.iter().zip(&cast) {
+        use {VisibleBatchCause::*, VisibleTableEvent::*};
+        assert!(
+            matches!(
+                &paid[..],
+                [
+                    Batch { cause: Resolution { stack } },
+                    Moved { sacrificed: true, .. },
+                    OptionalAnswered { accepted: true, player: PlayerId(0), source: Some(s), .. },
+                    Departed { handle, .. },
+                    ..
+                ] if s == stack && stack == handle
+            ),
+            "{paid:?}"
+        );
+        assert!(
+            matches!(
+                &cast[1..],
+                [
+                    Batch { cause: Other },
+                    Moved {
+                        sacrificed: true,
+                        ..
+                    }
+                ]
+            ),
+            "{cast:?}"
+        );
     }
 
     // Soul's Attendant: gains 1 life only when accepted.
@@ -178,5 +225,66 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
             ),
         );
         check(&g, "step=Upkeep");
+    }
+}
+
+/// CR 608.2c-d, 701.20a-b: the condition reads the public card before it moves.
+/// A guarded may can fall back on a decline as well as a failed condition.
+#[test]
+fn conditional_moves_after_reveal() {
+    const PREDATORS: &[&str] = &[record!(witness_only "15fbb7b1-c62d-4f82-9f35-2c10299779f4")];
+    const RESHAPER: &[&str] = &[record!(witness_only "38538aff-b6f9-4c30-992e-7fd78da3c44a")];
+    let land = "any; 0H Grizzly Bears; 0B Forest*2; 1B Lurking Predators; 1L Plains; 1L Island";
+    let artifact = "any; 0H Lightning Bolt; 0B Mountain; 0B Matter Reshaper; 0L Sol Ring";
+    run_cases(&[
+        (
+            "creature enters without a choice",
+            PREDATORS,
+            "any; 0H Grizzly Bears; 0B Forest*2; 1B Lurking Predators; 1L Grizzly Bears",
+            "play 0 pay=1,2 prio; settle_stack",
+            "zone 4=B; ctrl 4=1",
+        ),
+        (
+            "leave the land on top",
+            PREDATORS,
+            land,
+            "play 0 pay=1,2 prio; to_choice; recover; flag n; settle_stack",
+            "lib_order 1=4,5",
+        ),
+        (
+            "accept entry",
+            RESHAPER,
+            artifact,
+            "play 0 t=2 pay=1 prio; to_choice; chk reason=0:OptionalEffect; recover; flag y; settle_stack",
+            "zone 3=B",
+        ),
+        (
+            "decline entry",
+            RESHAPER,
+            artifact,
+            "play 0 t=2 pay=1 prio; to_choice; recover; flag n; settle_stack",
+            "zone 3=H0",
+        ),
+        (
+            "mana value four skips the offer",
+            RESHAPER,
+            "any; 0H Lightning Bolt; 0B Mountain; 0B Matter Reshaper; 0L Icy Manipulator",
+            "play 0 t=2 pay=1 prio; settle_stack",
+            "zone 3=H0",
+        ),
+    ]);
+
+    // CR 110.2a, 608.2h: the target's owner shuffles, reveals and puts,
+    // even though a third player controlled the permanent.
+    for (top, expected) in [
+        ("Sol Ring", "zone 5=B; ctrl 5=1; lib_order 1=4"),
+        ("Lightning Bolt", "lib_order 1=5,4; known 0=0/1:1"),
+    ] {
+        mtg_witness::run(
+            &[record!(witness_only "07a0cba9-8768-4fd9-a3d5-b0f83b4bf8e8")],
+            &format!("any; 0H Chaos Warp; 0B Mountain*3; 1>2B Grizzly Bears; 1L {top}"),
+            "play 0 t=4 pay=1..=3 prio; settle_stack; chk shuffles 1=1",
+            expected,
+        );
     }
 }
