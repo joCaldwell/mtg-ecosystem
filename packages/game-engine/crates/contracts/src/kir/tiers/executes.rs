@@ -1378,8 +1378,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana or energy
     // cost, or a hand ability moving its own card, moves that card; only a
     // permanent card enters the battlefield (CR 702.84a's unearth among them).
-    if a.functioning_zone == FunctioningZone::Graveyard
-        || a.functioning_zone == FunctioningZone::Hand && a.moves_own_zone_card()
+    let moves_own_card = a.moves_own_zone_card();
+    if moves_own_card
+        || a.functioning_zone == FunctioningZone::Graveyard && a.cost.mana_only().is_some()
     {
         let to_battlefield =
             a.program
@@ -1396,7 +1397,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                         )
                     })
                 });
-        if !a.moves_own_zone_card()
+        if !moves_own_card
             || (to_battlefield
                 && !matches!(
                     d.characteristics.kind,
