@@ -4232,6 +4232,7 @@
       },
       "KeywordAbility": {
         "enum": [
+          "ascend",
           "flash",
           "hexproof",
           "shroud",
@@ -4735,6 +4736,7 @@
       "PlayerDesignation": {
         "description": "CR 726.1: a designation belongs to a player, independently of any card.",
         "enum": [
+          "citys_blessing",
           "monarch"
         ],
         "type": "string"
@@ -14398,6 +14400,7 @@
       },
       "KeywordAbility": {
         "enum": [
+          "ascend",
           "flash",
           "hexproof",
           "shroud",
@@ -16239,6 +16242,7 @@
       "PlayerDesignation": {
         "description": "CR 726.1: a designation belongs to a player, independently of any card.",
         "enum": [
+          "citys_blessing",
           "monarch"
         ],
         "type": "string"
@@ -24307,6 +24311,7 @@
       },
       "KeywordAbility": {
         "enum": [
+          "ascend",
           "flash",
           "hexproof",
           "shroud",
@@ -25036,6 +25041,7 @@
       "PlayerDesignation": {
         "description": "CR 726.1: a designation belongs to a player, independently of any card.",
         "enum": [
+          "citys_blessing",
           "monarch"
         ],
         "type": "string"
@@ -35864,6 +35870,7 @@
       },
       "KeywordAbility": {
         "enum": [
+          "ascend",
           "flash",
           "hexproof",
           "shroud",
@@ -38728,6 +38735,7 @@
       "PlayerDesignation": {
         "description": "CR 726.1: a designation belongs to a player, independently of any card.",
         "enum": [
+          "citys_blessing",
           "monarch"
         ],
         "type": "string"
@@ -47863,6 +47871,9 @@
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
+          "citys_blessing": {
+            "type": "boolean"
+          },
           "emptying_mana": {
             "additionalProperties": false,
             "description": "CR 106.4, 500.5, 514.2: the mana by color, restricted units included,\nthe engine empties from this pool as the current step ends; mana kept\nuntil end of turn stays out of it until a cleanup step ends. Absent\nwhen nothing would empty.",
@@ -58590,6 +58601,7 @@
       },
       "KeywordAbility": {
         "enum": [
+          "ascend",
           "flash",
           "hexproof",
           "shroud",
@@ -61454,6 +61466,7 @@
       "PlayerDesignation": {
         "description": "CR 726.1: a designation belongs to a player, independently of any card.",
         "enum": [
+          "citys_blessing",
           "monarch"
         ],
         "type": "string"
@@ -71265,6 +71278,9 @@
       "VisiblePlayer": {
         "additionalProperties": false,
         "properties": {
+          "citys_blessing": {
+            "type": "boolean"
+          },
           "emptying_mana": {
             "additionalProperties": false,
             "description": "CR 106.4, 500.5, 514.2: the mana by color, restricted units included,\nthe engine empties from this pool as the current step ends; mana kept\nuntil end of turn stays out of it until a cleanup step ends. Absent\nwhen nothing would empty.",
