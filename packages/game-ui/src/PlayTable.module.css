@@ -94,7 +94,8 @@
   padding: 1.5rem 1.125rem 0;
   background: linear-gradient(#040505, var(--game-horizon-band) 88%);
 }
-.layout[data-seats] .field { padding-block-start: .25rem; }
+/* A reveal over the board's cards takes room at its top (--game-notice-room, PlayTable). */
+.layout[data-seats] .field { padding-block-start: calc(.25rem + var(--game-notice-room, 0px)); }
 
 .field {
   grid-area: field;
@@ -103,7 +104,7 @@
   flex-direction: column;
   gap: .5rem;
   min-block-size: 0;
-  padding-block-start: 1rem;
+  padding-block-start: calc(1rem + var(--game-notice-room, 0px));
   overflow: hidden auto;
   border-radius: .75rem;
   outline: 1px dashed transparent;
