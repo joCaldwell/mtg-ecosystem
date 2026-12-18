@@ -18,9 +18,10 @@ impl Walk<'_, '_> {
             }
             PlayerExpr::Is { .. } => Ok(()),
             // CR 702.21a: the targeting spell or ability has one controller.
+            // The read scan has no event environment and grants no admission.
             PlayerExpr::ControllerOf {
                 object: Ref::EventStackObject,
-            } if payment && self.targeting_event() => Ok(()),
+            } if payment && (self.scan || self.targeting_event()) => Ok(()),
             _ => unaudited("optional choice on behalf of another player"),
         }
     }

@@ -183,7 +183,7 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
 #[test]
 fn ward_object_payment() {
     let dreadsire = record!("2afefaab-c614-4fca-afba-d8d206d9a8b9");
-    let maha = record!("129476ae-9dab-4e04-8e8e-f249afd56ff9");
+    let snatcher = record!("371762f6-e07b-4c0e-a4ee-6c35a3809eb6");
     mtg_witness::run_cases(&[
         (
             "sacrifice a nonland with mana value one",
@@ -201,8 +201,8 @@ fn ward_object_payment() {
         ),
         (
             "only the payer sees their discard choices",
-            &[maha],
-            "any; 0H Murder; 0B Swamp*3; 1B Maha, Its Feathers Night; 0H Forest; 0H Island; 1H Plains",
+            &[snatcher],
+            "any; 0H Murder; 0B Swamp*3; 1B Spectral Snatcher; 0H Forest; 0H Island; 1H Plains",
             "cast 0; t 4; pay 1,2,3; choice; chk private 0=0; chk offer_objs=5,6; recover; pickc 6; settle",
             "zone 6=G0; zone 5=H0; zone 7=H1; zone 4=G1",
         ),
