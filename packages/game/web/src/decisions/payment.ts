@@ -78,6 +78,34 @@ export function hybridToken(symbol: HybridSymbol): string {
   const [a, b] = symbol.colors.map(c => c === 'pay_two_life' ? 'P' : c === 'pay_two_generic' ? '2' : c);
   return b === '2' ? `2/${a}` : `${a}/${b}`;
 }
+type HybridPayment = HybridSymbol['colors'][number];
+const colorHalf = (half: HybridPayment): half is ManaColor => half !== 'pay_two_life' && half !== 'pay_two_generic';
+/** CR 107.4e: the production with its hybrid halves announced, in symbol
+ * order, as far as they are decided: those given (core's or the player's),
+ * then the player's pick for the next symbol, `ask`. Core's strip takes only
+ * colour halves (pay_staged.rs `announced`), so a symbol with a life or
+ * generic half leaves the whole announcement to the seat, which keeps that
+ * half on offer. */
+export function announce(p: Production): { p: Production; ask: { symbol: HybridSymbol; colors: ManaColor[] } | null } {
+  const symbols = p.ability.hybrid ?? [], chosen = [...p.plan.hybrid ?? []];
+  while (chosen.length < symbols.length) {
+    const symbol = symbols[chosen.length]!, colors = symbol.colors.filter(colorHalf);
+    if (colors.length < symbol.colors.length) { const { hybrid: _, ...plan } = p.plan; return { p: { ...p, plan }, ask: null }; }
+    if (colors[0] !== colors[1]) return { p: { ...p, plan: { ...p.plan, hybrid: chosen } }, ask: { symbol, colors } };
+    chosen.push(colors[0]!);
+  }
+  return { p: symbols.length ? { ...p, plan: { ...p.plan, hybrid: chosen } } : p, ask: null };
+}
+/** Core's pick among an activation's hybrid outcomes (CR 107.4e, 602.2b)
+ * that is the announced halves: the same total in any pip order. */
+export function hybridPick(decision: Decision, halves: readonly HybridPayment[]): Answer | null {
+  const { shape } = decision, count = (half: HybridPayment) => halves.filter(h => h === half).length;
+  if (decision.reason.reason !== 'mana_cost_choices' || shape.shape !== 'pick' || shape.slots.length !== 1) return null;
+  const colored = halves.filter(colorHalf).sort().join(), generic = String(2 * count('pay_two_generic')), life = String(2 * count('pay_two_life'));
+  const index = shape.slots[0]!.allowed.find(i => { const c = decision.candidates[i];
+    return c?.candidate === 'cost_outcome' && c.cost.generic === generic && [...c.cost.colored].sort().join() === colored && (c.life ?? '0') === life; });
+  return index === undefined ? null : { answer: 'pick', picks: [[index]] };
+}
 /** A mana option's own cost, hybrid symbols included; empty when it has none. */
 export function optionCostText(option: ManaOption): string {
   const hybrid = (option.hybrid ?? []).map(h => `{${hybridToken(h)}}`).join('');
@@ -108,7 +136,7 @@ export interface AdviceRequest {
   readonly token: string;
   readonly staged: readonly PlannedMana[];
 }
-export const stagedKey = (staged: readonly PlannedMana[]) => JSON.stringify(staged.map(p => [p.source, p.option, p.output ?? null]));
+export const stagedKey = (staged: readonly PlannedMana[]) => JSON.stringify(staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? []]));
 /** Reads the advice for one decision and staged plan. The read is aborted
  * when either changes or the table closes, and a late answer is dropped. */
 export type Advise = (request: AdviceRequest, signal: AbortSignal) => Promise<PaymentAdviceResponse | null>;
