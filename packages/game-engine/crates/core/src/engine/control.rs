@@ -173,6 +173,9 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
     for (object, previous, controller) in changed {
         let fact = txn.object_before(object)?;
         txn.retain_damage_control_facts(&fact);
+        if let Some(events) = &mut txn.table_events {
+            events.controls.push((object, previous, controller));
+        }
         txn.record_event(Event::ControlChanged {
             object,
             previous,
