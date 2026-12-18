@@ -52,7 +52,7 @@ pub struct SpellAnnouncement {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) convoked_by: Vec<PaidPermanent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) bound: Option<Box<publish::BoundReads>>,
+    pub(in crate::engine) bound: Option<Box<publish::PaymentReads>>,
     pub targets: Vec<AnnouncedTarget>,
     /// CR 601.2c, 707.10: a per-player pick's player for each target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -325,7 +325,12 @@ pub fn freeze_spell_announcement(
         // CR 707.10: a copy refers to the object the original paid.
         paid: txn.copied_payment(entry)?,
         convoked_by: entry.convoked_by.clone(),
-        bound: entry.bound.clone(),
+        bound: entry
+            .bound
+            .as_deref()
+            .and_then(publish::StackBound::payment)
+            .cloned()
+            .map(Box::new),
         targets,
         target_players: entry.target_players.clone(),
         divided: entry.divided.clone(),
@@ -526,7 +531,15 @@ fn validate_frozen_announcement(
         )?,
         _ => None,
     };
-    publish::BoundReads::validate(txn, announcement.bound.as_deref(), expected)?;
+    publish::StackBound::validate(
+        txn,
+        announcement
+            .bound
+            .clone()
+            .map(|reads| publish::StackBound::Payment(*reads))
+            .as_ref(),
+        expected.map(|reads| publish::StackBound::Payment(*reads)),
+    )?;
     last_known::validate_paid(txn, &announcement.convoked_by)?;
     let objects = announcement
         .targets
@@ -1329,7 +1342,12 @@ fn place_spell_copies(
         entry.divided.clone_from(&announcement.divided);
         entry.chosen_payment.clone_from(&announcement.paid);
         entry.convoked_by.clone_from(&announcement.convoked_by);
-        entry.bound.clone_from(&announcement.bound);
+        // CR 707.10: an ability copy keeps the original's bound, its
+        // trigger event's reads or its payment's (`ability_copy`).
+        if matches!(template, CopyTemplate::Spell { .. }) {
+            entry.bound = (announcement.bound.clone())
+                .map(|reads| Box::new(publish::StackBound::Payment(*reads)));
+        }
         let targets = if selected.is_empty() {
             announcement.targets.as_slice()
         } else {
@@ -1427,6 +1445,7 @@ fn ability_copy(original: &StackInstance, copier: PlayerId) -> StackInstance {
         source: original.source,
         copy_of: Some(original.copy_of.unwrap_or(original.controller)),
         cast_from: original.cast_from,
+        bound: original.bound.clone(),
         ..copy_entry(original.kind.clone(), copier)
     }
 }

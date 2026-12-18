@@ -4,6 +4,7 @@ use super::*;
 pub mod collect;
 mod invariants;
 mod order_reads;
+pub(in crate::engine) use order_reads::TriggerReads;
 mod placement;
 mod witness;
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};

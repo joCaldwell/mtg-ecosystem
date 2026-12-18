@@ -5,7 +5,7 @@ use mtg_contracts::{
     kir::{Destination, ReplacementRule, Scope, StaticEffect, StaticRule, Tiers, ZoneExpr},
 };
 use mtg_core::testkit::*;
-use mtg_witness::{exec, record as r7, reject_forged, run_cases, setup};
+use mtg_witness::{check, exec, record as r7, reject_forged, run_cases, setup};
 
 const TOLARIAN_WINDS: &str = r7!("686cce6e-18ec-45b0-8d2e-74fa353a905e");
 const POWER_FIST: &str = r7!("bdfcf7df-8c06-4abe-af41-eccabb9fc2c8");
@@ -94,7 +94,7 @@ fn tolarian_winds_and_victimize_counted_and_conditional_results() {
     exec(&mut g, "use 0 t=1 pay=2,3; atk 1->1; blk -");
     drive_until(&mut g, |g, _| !g.state.rules.stack.is_empty());
     let v = g.observe_seat(1).view;
-    assert_eq!(v.stack[0].bound.as_ref().unwrap().amount, Some(2.into()));
+    check(&g, "reads 1=dealt_damage:1,amount:2");
     let fist = "Granted by Power Fist: Whenever this creature deals combat damage to a player, put that many +1/+1 counters on it.";
     assert_eq!(
         v.stack[0].triggered.as_ref().unwrap().text.as_deref(),

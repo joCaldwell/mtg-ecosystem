@@ -814,26 +814,15 @@ pub struct VisibleCostChange<O = ObjectHandle> {
     pub change: mtg_contracts::kir::SpellCostChange,
 }
 
-/// A public player read by a triggered ability (CR 603.3).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct VisibleBoundPlayer {
-    pub role: mtg_contracts::kir::EventPlayerRole,
-    pub player: PlayerId,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleBound")]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleBound<O = ObjectHandle> {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub players: Vec<VisibleBoundPlayer>,
     pub objects: Vec<VisibleTarget<O>>,
     pub amount: Option<Quantity>,
     /// How the chosen object in `objects` was paid (CR 601.2h): discarded,
-    /// exiled, tapped. Absent for objects an event or a target bound, and
-    /// when this viewer sees none of them.
+    /// exiled, tapped. Absent when this viewer sees none of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<CostChoiceAction>,
 }
@@ -843,9 +832,13 @@ pub struct VisibleBound<O = ObjectHandle> {
 #[schemars(rename = "VisibleStackEntry")]
 #[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
-    /// CR 601.2h, 603.2, 608.2h: what this item bound before it resolves.
+    /// CR 601.2h, 608.2h: what a spell or activation's payment bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bound: Option<VisibleBound<O>>,
+    /// CR 603.2, 603.3b: a trigger's event operands, as its order choice
+    /// permitted this viewer when it was put on the stack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_reads: Vec<TriggerEventRead<H, O>>,
     /// CR 601.2f, 602.2b: changes to the spell or activation in lock order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cost_changes: Vec<VisibleCostChange<O>>,
@@ -917,10 +910,14 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
         VisibleStackEntry {
             bound: self.bound.map(|bound| VisibleBound {
                 objects: bound.objects.into_iter().map(|t| t.convert()).collect(),
-                players: bound.players,
                 amount: bound.amount,
                 action: bound.action,
             }),
+            event_reads: self
+                .event_reads
+                .into_iter()
+                .map(|read| read.map_handles(&mut convert))
+                .collect(),
             cost_changes: self
                 .cost_changes
                 .into_iter()
@@ -1467,10 +1464,12 @@ pub struct TriggerSourceRef {
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TriggerEventRead {
+#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
+#[schemars(rename = "TriggerEventRead")]
+pub enum TriggerEventRead<H = StackHandle, O = ObjectHandle> {
     Object {
         role: mtg_contracts::kir::EventObjectRole,
-        object: ObjectHandle,
+        object: O,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[schemars(schema_with = "true_only_schema")]
         gone: bool,
@@ -1483,11 +1482,31 @@ pub enum TriggerEventRead {
         amount: Quantity,
     },
     Stack {
-        stack: StackHandle,
+        stack: H,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[schemars(schema_with = "true_only_schema")]
         gone: bool,
     },
+}
+impl<H, O> TriggerEventRead<H, O> {
+    pub fn map_handles<T, P: for<'a> From<&'a O>>(
+        self,
+        convert: impl FnOnce(H) -> T,
+    ) -> TriggerEventRead<T, P> {
+        match self {
+            Self::Object { role, object, gone } => TriggerEventRead::Object {
+                role,
+                object: P::from(&object),
+                gone,
+            },
+            Self::Player { role, player } => TriggerEventRead::Player { role, player },
+            Self::Amount { amount } => TriggerEventRead::Amount { amount },
+            Self::Stack { stack, gone } => TriggerEventRead::Stack {
+                stack: convert(stack),
+                gone,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

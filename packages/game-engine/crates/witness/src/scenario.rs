@@ -24,7 +24,7 @@
 //!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
-//!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
+//!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
 //!   `qualities <c>=<name,...|->[/<lost>]`, `blocks <blocker>=<attacker|!attacker>`, `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
@@ -39,6 +39,7 @@ use mtg_contracts::{
     CardFace, Color, HybridPayment, KeywordAbility, PickFate, Quantity, kir::CounterKind,
 };
 use mtg_core::testkit::*;
+use serde_json::json;
 use std::collections::BTreeMap;
 
 /// Build and start a witness `Game` from frozen `cards` and a compact `board` spec.
@@ -1173,45 +1174,67 @@ fn check_one(g: &Game, raw: &str) {
             let got = format!("{}/{}", view.known_searched_hand.len(), pos.join(","));
             assert_eq!(got, rhs, "{raw}");
         }
-        "hand" | "lib" | "gy" | "exile" => {
-            let objects = g.state.rules.objects.values();
-            let owner = || PlayerId(parse_u8(arg));
+        "hand" | "gy" | "exile" => {
+            let owner = PlayerId(if key == "exile" { 0 } else { parse_u8(arg) });
+            let zone = match key {
+                "hand" => Zone::Hand { owner },
+                "gy" => Zone::Graveyard { owner },
+                _ => Zone::Exile,
+            };
+            let count = g.state.rules.objects.values().filter(|o| o.zone == zone);
+            assert_eq!(count.count(), parse_u32(rhs) as usize, "{raw}");
+        }
+        "lib" | "lib_order" => {
+            let libraries = &g.state.rules.libraries;
+            let got = libraries
+                .get(&PlayerId(parse_u8(arg)))
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            if key == "lib" {
+                assert_eq!(got.len(), parse_u32(rhs) as usize, "{raw}");
+            } else {
+                let want = parse_u32_list(rhs).into_iter().map(CardId);
+                assert!(got.iter().copied().eq(want), "{raw}");
+            }
+        }
+        "stack" | "triggers" => {
+            let rules = &g.state.rules;
+            let triggered = |s: &&StackInstance| matches!(s.kind, StackKind::Triggered { .. });
             let count = match key {
-                "hand" => g.hand_cards(owner().0).len(),
-                "lib" => g.state.rules.libraries.get(&owner()).map_or(0, Vec::len),
-                "exile" => objects.filter(|o| o.zone == Zone::Exile).count(),
-                _ => {
-                    let zone = Zone::Graveyard { owner: owner() };
-                    objects.filter(|o| o.zone == zone).count()
-                }
+                "stack" => rules.stack.len(),
+                _ => rules.stack.iter().filter(triggered).count() + rules.pending_triggers.len(),
             };
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
-        "lib_order" => {
-            let seat = PlayerId(parse_u8(arg));
-            let got = g
-                .state
-                .rules
-                .libraries
-                .get(&seat)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            let want: Vec<CardId> = parse_u32_list(rhs).into_iter().map(CardId).collect();
-            assert_eq!(got, want.as_slice(), "{raw}");
-        }
-        "stack" => {
-            assert_eq!(g.state.rules.stack.len(), parse_u32(rhs) as usize, "{raw}");
-        }
-        "triggers" => {
-            let count = g
-                .state
-                .rules
-                .stack
-                .iter()
-                .filter(|s| matches!(s.kind, StackKind::Triggered { .. }))
-                .count()
-                + g.state.rules.pending_triggers.len();
-            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
+        // `reads V=<role:c|role:pS|stack:c|amount:N|…:!,…|->`: seat V's event reads of
+        // the top stack entry (CR 603.3b); `!` marks a read that is gone.
+        "reads" => {
+            let viewer = PlayerId(parse_u8(arg));
+            let stack = g.observe_seat(viewer.0).view.stack;
+            // A stack read names its spell's card.
+            let card = |h: &str| {
+                let row = stack
+                    .iter()
+                    .find(|e| e.handle.as_ref().is_some_and(|s| s.0 == h));
+                let h = row
+                    .and_then(|e| e.spell.clone())
+                    .unwrap_or(ObjectHandle(h.into()));
+                g.resolve_handle(viewer, &h).unwrap().card.0
+            };
+            let got: Vec<_> = (stack.last().unwrap().event_reads.iter())
+                .map(|read| {
+                    let v = json!(read);
+                    let at = match (&v["gone"], &v["player"], v.get("object").or(v.get("stack"))) {
+                        (serde_json::Value::Bool(true), ..) => "!".into(),
+                        (_, serde_json::Value::Number(p), _) => format!("p{p}"),
+                        (.., Some(h)) => card(h.as_str().unwrap()).to_string(),
+                        _ => v["amount"].to_string().replace('"', ""),
+                    };
+                    let label = v.get("role").unwrap_or(&v["kind"]).as_str().unwrap();
+                    format!("{label}:{at}")
+                })
+                .collect();
+            assert!(got.iter().eq(values(rhs)), "{raw}: {got:?}");
         }
         "tok" => {
             let (seat, name) = match arg.split_once(':') {
@@ -1271,10 +1294,13 @@ fn check_one(g: &Game, raw: &str) {
             let got = g.current_keywords(resolve_obj(g, arg));
             assert_eq!(got.contains(&parse_keyword(rhs)), key == "has_kw", "{raw}");
         }
-        "col" => {
-            let got = g.characteristics(resolve_obj(g, arg)).unwrap().colors;
-            let want = colors();
-            assert_eq!(got, want, "{raw}");
+        "col" | "mana_abils" => {
+            let c = resolve_obj(g, arg);
+            let got = match key {
+                "col" => g.characteristics(c).unwrap().colors,
+                _ => g.mana_abilities(c).unwrap(),
+            };
+            assert_eq!(got, colors(), "{raw}");
         }
         // `mv O=N`: O's mana value (CR 202.3).
         "mv" => {
@@ -1299,14 +1325,6 @@ fn check_one(g: &Game, raw: &str) {
                 .collect();
             assert_eq!(pool, want, "{raw}");
         }
-        "mana_abils" => {
-            let want = colors();
-            assert_eq!(
-                g.mana_abilities(resolve_obj(g, arg)).unwrap(),
-                want,
-                "{raw}"
-            );
-        }
         "subtypes" => {
             let want: Vec<_> = values(rhs).collect();
             assert_eq!(
@@ -1315,25 +1333,17 @@ fn check_one(g: &Game, raw: &str) {
                 "{raw}"
             );
         }
-        "has_type" => {
-            let kind: CardKind =
-                serde_json::from_value(serde_json::Value::String(rhs.to_ascii_lowercase()))
-                    .unwrap_or_else(|_| panic!("unknown CardKind {rhs:?}"));
-            assert!(
-                g.characteristics(resolve_obj(g, arg))
-                    .unwrap()
-                    .has_type(kind),
-                "{raw}"
-            );
-        }
-        "kind" => {
-            let kind: CardKind =
-                serde_json::from_value(serde_json::Value::String(rhs.to_ascii_lowercase()))
-                    .unwrap_or_else(|_| panic!("unknown CardKind {rhs:?}"));
+        "has_type" | "kind" => {
+            let kind: CardKind = serde_json::from_value(json!(rhs.to_ascii_lowercase()))
+                .unwrap_or_else(|_| panic!("unknown CardKind {rhs:?}"));
             let c = g.characteristics(resolve_obj(g, arg)).unwrap();
-            assert_eq!(
-                (c.kind, c.additional_types.as_slice()),
-                (kind, &[][..]),
+            let exact = (c.kind, c.additional_types.as_slice()) == (kind, &[][..]);
+            assert!(
+                if key == "kind" {
+                    exact
+                } else {
+                    c.has_type(kind)
+                },
                 "{raw}"
             );
         }
@@ -1463,13 +1473,10 @@ fn check_one(g: &Game, raw: &str) {
                 .collect();
             assert_eq!(d.objects_offered(), want, "{raw}");
         }
-        "offer_modes" => {
+        "offer_modes" | "offer_count" => {
             let d = g.next_test_decision();
-            assert_eq!(d.mode_answers().len(), parse_u32(rhs) as usize, "{raw}");
-        }
-        "offer_count" => {
-            let d = g.next_test_decision();
-            assert_eq!(d.candidates.len(), parse_u32(rhs) as usize, "{raw}");
+            let n = [d.candidates.len(), d.mode_answers().len()][(key == "offer_modes") as usize];
+            assert_eq!(n, parse_u32(rhs) as usize, "{raw}");
         }
         "chosen_costs" | "stack_cast" => {
             let mut next = g.fork();
@@ -1577,13 +1584,11 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(g.is_live(PlayerId(parse_u8(arg))), parse_bool(rhs), "{raw}");
         }
         "step" => assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}"),
-        "turn" => {
-            assert_eq!(
-                g.state.rules.turn.number,
-                u64::from(parse_u32(rhs)),
-                "{raw}"
-            );
-        }
+        "turn" => assert_eq!(
+            g.state.rules.turn.number,
+            u64::from(parse_u32(rhs)),
+            "{raw}"
+        ),
         "face_down" => {
             let obj = obj();
             // CR 708.2, 406.3: a face-down permanent or spell, or exiled card.
