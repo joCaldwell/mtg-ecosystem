@@ -1967,8 +1967,7 @@ fn stabilization_wave_with_legends(
         let is_enchantment = current.has_type(CardKind::Enchantment);
         let is_creature = current.has_type(CardKind::Creature);
         let is_artifact = current.has_type(CardKind::Artifact);
-        if is_enchantment
-            && current.subtypes.iter().any(|s| s == "Saga")
+        if current.is_saga()
             && let Some(sacrifice) = txn.saga_sacrifice(o, Some(sources))?
         {
             occurrences.push(sacrifice);

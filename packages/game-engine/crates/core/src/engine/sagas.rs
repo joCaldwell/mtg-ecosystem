@@ -37,10 +37,8 @@ fn final_chapter(
         return Ok(0);
     }
     let definition = txn.copiable_definition(object.id)?;
-    if !definition.characteristics.has_subtype("Saga")
-        || !txn
-            .structural_characteristics(object.id)?
-            .has_subtype("Saga")
+    if !definition.characteristics.is_saga()
+        || !txn.structural_characteristics(object.id)?.is_saga()
         || txn.printed_abilities_lost_with_sources(object.id, sources)?
     {
         return Ok(0);

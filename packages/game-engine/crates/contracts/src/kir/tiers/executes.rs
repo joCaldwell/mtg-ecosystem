@@ -1633,7 +1633,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         return cell("trigger", "enchanted_player:aura_host");
     }
     if let Some(chapter) = a.chapter
-        && (d.characteristics.subtypes != ["Saga"]
+        && (!d.characteristics.is_saga()
             || !matches!(pattern, kir::EventPattern::CounterThreshold {
                 object, counter: kir::CounterKind::Lore, threshold, increasing: true,
             } if *object == kir::Pred::source() && *threshold == chapter && chapter > 0)
@@ -2308,12 +2308,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             return cell("trigger", "self-cast-announcement");
         }
     }
-    // CR 715.2, 715.3: admit printed single-faced Saga enchantments
-    // with chapter abilities. Other layouts and Saga creatures reject.
-    let saga = c.has_subtype("Saga");
-    if saga
-        && (c.kind != CardKind::Enchantment
-            || c.subtypes != ["Saga"]
+    // CR 715.1a–3: chapters are independent of other permanent abilities.
+    if c.has_subtype("Saga")
+        && (!c.is_saga()
             || d.layout != FaceLayout::Single
             || d.back_face.is_some()
             || !d.triggered.iter().any(|a| a.chapter.is_some()))
