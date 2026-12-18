@@ -142,6 +142,11 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<Cond>,
     },
+    /// CR 614.1c, 723.3a: the source enters with `designation`. Only the
+    /// prepared designation is admitted; the mark needs a prepare spell.
+    EntersDesignated {
+        designation: ObjectDesignation,
+    },
     PayLifeOrEnterTapped {
         amount: Quantity,
     },
@@ -1370,6 +1375,7 @@ impl StaticEffect {
         match self {
             Self::ChooseOnEntry { .. }
             | Self::EnterAsCopy { .. }
+            | Self::EntersDesignated { .. }
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
             | Self::EntersWithAnnouncedXCounters { .. } => true,
@@ -1402,6 +1408,7 @@ impl StaticEffect {
             } => Capability::EntersTappedV1,
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
             Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
+            Self::EntersDesignated { .. } => Capability::PreparationV1,
             Self::EntersWithCounters { .. } | Self::EntersWithAnnouncedXCounters { .. } => {
                 Capability::EntryCountersV1
             }
@@ -2834,6 +2841,16 @@ impl crate::StaticAbility {
                 } if on_battlefield && condition.is_none() && entry_tap_filter(filter) => Ok(()),
                 _ => invalid("enters-tapped"),
             },
+            // CR 723.3a: only a preparation card enters prepared.
+            StaticEffect::EntersDesignated {
+                designation: ObjectDesignation::Prepared,
+            } if on_battlefield
+                && definition.layout == crate::FaceLayout::Preparation
+                && definition.back_face.is_some() =>
+            {
+                Ok(())
+            }
+            StaticEffect::EntersDesignated { .. } => invalid("enters-designated"),
             StaticEffect::PayLifeOrEnterTapped { amount } => {
                 if on_battlefield && kind == CardKind::Land && *amount > Quantity::zero() {
                     Ok(())

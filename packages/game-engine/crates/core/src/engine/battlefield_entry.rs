@@ -585,6 +585,7 @@ fn apply_entry_replacements(
     }
     let rules = replacement::entry_rules(txn, entrant, token, definition)?;
     entrant.tapped |= rules.tapped;
+    entrant.designations.prepared |= rules.prepared;
     // CR 306.5b: intrinsic loyalty is independent of printed abilities.
     if let Some(loyalty) = &definition.characteristics.loyalty {
         counters

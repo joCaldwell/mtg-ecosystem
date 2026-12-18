@@ -365,9 +365,7 @@ fn phase_in_for_next_untap(
     }
     txn.reconcile_controllers()?;
     for &id in &ids {
-        if txn.current(id)?.designations.prepared {
-            tokens::create_prepare_copy(txn, id)?;
-        }
+        tokens::settle_prepared(txn, id, false)?;
     }
     Ok(ids)
 }
