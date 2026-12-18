@@ -750,7 +750,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     },
     toggleDesignation(key: string, handle?: string) {
       const seat = seatNumber(handle);
-      if (seat === null || (key !== "monarch" && key !== "initiative")) return;
+      if (seat === null || (key !== "monarch" && key !== "citys_blessing" && key !== "initiative")) return;
       later((lf) => ({ type: "designation", name: key, value: !(seat ? lf.opponents?.[seat - 1]?.[key] : lf.player?.[key]), ...(seat ? { seat } : {}) }));
     },
     // The panel asks for an absolute total; repeated steps add up.

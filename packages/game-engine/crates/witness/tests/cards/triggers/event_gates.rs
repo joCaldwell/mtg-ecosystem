@@ -147,3 +147,29 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
         check(&g, &format!("hand 0={}", before + 2 * usize::from(monarch)));
     }
 }
+
+// CR 702.131b–d, 602.5. The entering Saproling is already 3/3 when
+// Elemental Bond looks, and sacrificing the Throne leaves only nine.
+#[test]
+fn ascend_before_triggers_and_activation() {
+    mtg_witness::run_cases(&[
+        (
+            "the tenth permanent triggers Bond and the bonus persists below ten",
+            &[
+                record!("a336c10a-b5bd-47ff-ba2d-31e27af1e15a"),
+                ELEMENTAL_BOND,
+                THRONE_OF_THE_HIGH_CITY,
+            ],
+            "any; step=Untap; 0B Tendershoot Dryad; 0B Elemental Bond; 0B Throne of the High City; 0B Forest*6; libs Island*6",
+            "to Upkeep; settle; chk hand 0=1; chk pt T0=3/3; chk monarch=-; use 2 pay=3..=6 prio; recover; settle",
+            "zone 2=G0; pt T0=3/3; monarch=0",
+        ),
+        (
+            "the Arch offers its draw only once the activator has the blessing",
+            &[record!("3bb518ff-399b-4ce7-b9ad-a1d563dd7792")],
+            "any; 0B Arch of Orazca; 0B Forest*8; 0H Forest; libs Island*6",
+            "chk can_act 0=n; land 9; req; chk can_act 0=y; act 0; recover; pay 1..=5; settle",
+            "hand 0=1; tap 0=y; monarch=-",
+        ),
+    ]);
+}

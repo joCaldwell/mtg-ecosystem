@@ -146,21 +146,25 @@ fn holds_designation(txn: &RulesTxn, player: PlayerId, designation: PlayerDesign
 // Each nonempty wave adds at least one player and nobody loses the designation.
 fn grant_ascend(txn: &mut RulesTxn) -> Result<(), String> {
     loop {
+        let battlefield = txn
+            .state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.present_on_battlefield());
+        let mut counts = [0usize; 4];
+        for permanent in battlefield.clone() {
+            counts[usize::from(permanent.controller.0)] += 1;
+        }
         let mut recipients = Vec::new();
-        for player in txn.live_players() {
-            if txn.holds_designation(player, PlayerDesignation::CitysBlessing) {
+        for &player in txn.state.rules.original_seating.iter() {
+            if counts[usize::from(player.0)] < 10
+                || !txn.is_live(player)
+                || txn.state.rules.citys_blessing.contains(&player)
+            {
                 continue;
             }
-            let permanents = txn
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.controller == player && o.present_on_battlefield());
-            if permanents.clone().nth(9).is_none() {
-                continue;
-            }
-            for permanent in permanents {
+            for permanent in battlefield.clone().filter(|o| o.controller == player) {
                 if txn.has_keyword(permanent.id, KeywordAbility::Ascend)? {
                     recipients.push(player);
                     break;

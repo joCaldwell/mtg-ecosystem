@@ -47,6 +47,11 @@ export function temptationsBadge(value: PlayAmount, adjustable = false): PlayBad
   return { key: 'temptations', short: 'Ring', label: 'Times tempted by the Ring', value, adjustable };
 }
 
+/** CR 702.131c. A public designation shared by live and manual seats. */
+export function citysBlessingBadge(active: boolean) {
+  return { key: 'citys_blessing', short: "City's blessing", label: "The city's blessing", icon: 'citys_blessing' as const, active };
+}
+
 /** Current abilities on a player, with no counter total or stepper. */
 export function playerKeywordBadge(key: string): PlayBadge {
   const label = key.charAt(0).toUpperCase() + key.slice(1).replaceAll('_', ' ');

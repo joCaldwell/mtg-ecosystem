@@ -3477,7 +3477,8 @@ fn publish_full(
     // finished state, player live status, linked exile, and for board-dependent
     // statics (conditions, dynamic amounts, layer-2 control, or P/T-filtered
     // statics paired with CDAs/self-dynamic P/T) also stack, turn, active,
-    // monarch, life, combat, and dirty cards.
+    // monarch, life, combat, and dirty cards. A blessing change also
+    // invalidates self-only bonuses on otherwise clean permanents.
     // Reusing a viewer row without re-checking handles also requires unchanged
     // viewer knowledge, the same issued handle, no cached foreign handles
     // (CR 400.7), no active attachment or exile link, and no face-down card
@@ -3525,7 +3526,6 @@ fn publish_full(
                 && rules.turn.number == old.rules.turn.number
                 && rules.active == old.rules.active
                 && rules.monarch == old.rules.monarch
-                && rules.citys_blessing == old.rules.citys_blessing
                 && rules
                     .players
                     .iter()
@@ -3571,6 +3571,7 @@ fn publish_full(
                 })
         };
         same_definitions
+            && rules.citys_blessing == old.rules.citys_blessing
             && rules.emblems == old.rules.emblems
             && !global_effects_changed
             && matches!(rules.frame, Frame::Finished { .. })
