@@ -426,6 +426,27 @@ fn check_optional_chooser(
     Ok(())
 }
 
+/// CR 608.2d: "you may have [it] become ..." is the controller's choice as
+/// the effect resolves; only "you" decides, and the setter is offered only
+/// when it can apply (`kir::optional_feasible`).
+fn optional_setter(
+    cx: &StepCx<'_>,
+    effect: &str,
+    optional: bool,
+    decided_by: Option<&ast::PlayerRef>,
+    lowered: Result<Instruction, Failure>,
+) -> Result<Instruction, Failure> {
+    let you = ast::PlayerRef::You(Box::new(ast::PlayerRefYou {}));
+    check_optional_chooser(effect, optional, &you, decided_by)?;
+    let Instruction::Kernel { node, source_block } = lowered?;
+    let node = if optional {
+        crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
+    } else {
+        node
+    };
+    Ok(Instruction::Kernel { node, source_block })
+}
+
 /// CR 301.5f, 303.4m: "equipped <noun>", "enchanted <noun>" and "fortified
 /// land" in a permanent's ability name the object its source is attached
 /// to. The block account proved the mention, including the source's
@@ -1869,21 +1890,43 @@ fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Fai
             continuous::forbid_abilities(cx, &e.what, &e.abilities, e.duration.as_deref())
         }
         E::Become(e) => {
-            reads_only(s, &["what", "spec", "duration"])?;
-            continuous::lower_become(cx, &e.what, &e.spec, e.duration.as_deref())
+            reads_only(s, &["what", "spec", "duration", "optional", "decidedBy"])?;
+            let lowered = continuous::lower_become(cx, &e.what, &e.spec, e.duration.as_deref());
+            optional_setter(
+                cx,
+                name,
+                e.optional.is_some(),
+                e.decided_by.as_deref(),
+                lowered,
+            )
         }
         E::ModifyCharacteristics(e) => {
             reads_only(
                 s,
-                &["what", "modifiers", "snapshot", "statedAs", "duration"],
+                &[
+                    "what",
+                    "modifiers",
+                    "snapshot",
+                    "statedAs",
+                    "duration",
+                    "optional",
+                    "decidedBy",
+                ],
             )?;
             let ast::LitEffectCreated::EffectCreated = e.snapshot;
-            continuous::modify(
+            let lowered = continuous::modify(
                 cx,
                 &e.what,
                 &e.modifiers,
                 e.stated_as,
                 e.duration.as_deref(),
+            );
+            optional_setter(
+                cx,
+                name,
+                e.optional.is_some(),
+                e.decided_by.as_deref(),
+                lowered,
             )
         }
         // CR 701.35a: detain is two instructions; the block lowers it

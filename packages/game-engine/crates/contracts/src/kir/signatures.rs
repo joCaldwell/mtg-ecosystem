@@ -1668,6 +1668,9 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
 ///   recipient (CR 120.1). An optional sacrifice is a resolution payment
 ///   ([`Node::IfPays`]), whose payer chooses among the candidates.
 /// * The source transforms only if it can (CR 701.27d-g).
+/// * A continuous effect on one object (the source, a target or the event's
+///   object), a copy included, needs that object and a copy's original
+///   (CR 608.2b, 611.2c). A set of recipients is not offered.
 /// * Tokens: only the controller's own fixed recipe ([`super::check`]
 ///   admits no other optional creation).
 /// * A hidden-zone search is its own selection, not a separate yes/no
@@ -1726,16 +1729,30 @@ pub fn optional_feasible(node: &Node) -> bool {
             otherwise: None,
             ..
         } => optional_feasible(then),
-        // CR 603.5, 608.2b/d: a temporary grant to one announced
-        // permanent. The normal grant audit checks the target and keywords.
+        // CR 608.2b/d, 611.2c: an effect on one object (the source, an
+        // announced target or the event's object), a copy included. The
+        // setter audit checks its changes, recipient and duration; core
+        // offers it only while a recipient (and a copy's original) remains.
+        // A creature-type addition alone is not offered: core gives it only
+        // to a recipient that lacks one (CR 701.47a, amass).
         Node::Do(Verb::Continuous {
-            what: SetExpr::One {
-                object: Ref::Target { .. },
-            },
+            what:
+                SetExpr::One {
+                    object: Ref::Source | Ref::Target { .. } | Ref::EventObject { .. },
+                },
             changes,
-            until: Until::EndOfTurn,
+            ..
         }) => {
-            matches!(changes.as_slice(), [change] if matches!(change, Change::QualityProtection { .. }) || change.grants_keywords() && !change.possible_keywords().is_empty())
+            !matches!(
+                changes.as_slice(),
+                [Change::Subtypes {
+                    op: ChangeOp::Add,
+                    family: SubtypeFamily::Creature,
+                    ..
+                }]
+            ) && changes
+                .iter()
+                .all(|change| !change.grants_keywords() || !change.possible_keywords().is_empty())
         }
         // CR 608.2d, 701.3: core tests both resolved objects together.
         node if node.attachment_operands().is_some() => true,
