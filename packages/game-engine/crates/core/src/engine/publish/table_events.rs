@@ -3,6 +3,8 @@
 use crate::engine::*;
 use VisibleTableEvent as Event;
 
+mod library;
+
 #[derive(Default)]
 pub struct TableEvents {
     pub(in crate::engine) pending: Vec<Queued>,
@@ -38,7 +40,8 @@ pub(in crate::engine) enum Beat {
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
-    /// The seats shown the card as it moved, then whether it was sacrificed.
+    /// The seats shown the card as it moved, whether it was sacrificed,
+    /// and the library end it went to when proven.
     Move(
         Zone,
         Zone,
@@ -47,7 +50,13 @@ pub(in crate::engine) enum Beat {
         Option<ZoneRedirect>,
         [bool; 4],
         bool,
+        Option<LibraryEnd>,
     ),
+    /// CR 401.4: owner, end, count and each seat's already shown names.
+    Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>),
+    Shuffled(PlayerId),
+    /// CR 701.26: one occurrence's permanents and their new status.
+    Tap(Vec<ObjectId>, bool),
     Token(PlayerId, ObjectId),
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
@@ -266,6 +275,9 @@ impl TableEvents {
                     push(Beat::EffectStarted);
                 }
             }
+            for beat in library::beats(before, cause, facts, occurrence) {
+                push(beat);
+            }
             // CR 120.4b-c: damage is dealt before it is processed into its
             // results (counters, life loss, lifelink) in the same occurrence.
             for actual in occurrence {
@@ -335,6 +347,7 @@ impl TableEvents {
                                 m.redirect.clone(),
                                 shown(m),
                                 sacrificed,
+                                library::position(&facts.proposed, m),
                             )
                         }
                         Facet::Created { creator, .. } => {
@@ -413,6 +426,7 @@ impl TableEvents {
                 EventGroup::Simultaneous { .. } => true,
             }
         }
+        library::unproven_after_shuffle(&mut self.pending[start..]);
         let private = |queued: &Queued| match &queued.beat {
             Beat::Move(_, Zone::Library { .. }, ..) => true,
             Beat::Move(Zone::Hand { .. } | Zone::Library { .. }, ..)
@@ -448,8 +462,11 @@ impl TableEvents {
                         }) => after.object_handle_id(viewer, *id).ok(),
                         _ => None,
                     });
-                    // CR 701.17a: keyword actions go last, after every move. The sort is stable.
-                    rows.sort_by_key(|row| matches!(row.beat, Beat::KeywordAction(..)));
+                    // CR 701.17a, 701.24a: keyword actions and shuffles go last,
+                    // after every move. The sort is stable.
+                    rows.sort_by_key(|row| {
+                        matches!(row.beat, Beat::KeywordAction(..) | Beat::Shuffled(_))
+                    });
                     for row in rows {
                         row.publish(before, after, viewer, events, marked);
                     }
@@ -621,7 +638,7 @@ impl Beat {
                     .filter(|_| !destination.is_some_and(hidden))
                     .and_then(new),
             },
-            Self::Move(from, to, prev, next, ref redirect, shown, sacrificed) => {
+            Self::Move(from, to, prev, next, ref redirect, shown, sacrificed, position) => {
                 let previous = old(prev).filter(|_| !hidden(from));
                 let successor = new(next).filter(|_| !hidden(to));
                 // The card that moved, read where it has left, so a face-down
@@ -649,6 +666,33 @@ impl Beat {
                             .map(|key| move_reason(before, after, seat, key))
                             .collect(),
                     }),
+                    position,
+                }
+            }
+            Self::Placed(owner, end, count, ref names) => Event::LibraryPlaced {
+                owner,
+                end,
+                count,
+                cards: names[seat.0 as usize].clone(),
+            },
+            Self::Shuffled(player) => Event::Shuffled { player },
+            // CR 400.2: on the battlefield by the handle this seat has now or
+            // had; a face-down one stays unnamed and one without a handle drops.
+            Self::Tap(ref ids, tapped) => {
+                let mut objects: Vec<_> = ids
+                    .iter()
+                    .filter_map(|&id| {
+                        let new = after.object_handle_id(seat, id);
+                        new.or_else(|_| before.object_handle_id(seat, id)).ok()
+                    })
+                    .collect();
+                if objects.is_empty() {
+                    return None;
+                }
+                objects.sort();
+                Event::TapChanged {
+                    objects: objects.into_iter().map(ObjectHandle::from).collect(),
+                    tapped,
                 }
             }
             Self::Token(creator, id) => Event::TokenCreated {
