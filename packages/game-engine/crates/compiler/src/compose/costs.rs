@@ -442,6 +442,7 @@ pub(super) fn keyword(
             0
         };
         if span.start != start + offset
+            || span.is_empty()
             || !printed_term(cost, term, Some(cost), chosen, false, false)?
         {
             return Err(reject());

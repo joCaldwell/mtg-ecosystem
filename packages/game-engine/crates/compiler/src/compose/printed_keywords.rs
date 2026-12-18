@@ -19,6 +19,7 @@
 //! | affinity for a supported compound quality (CR 702.41a) | "Affinity for [quality]" | "Affinity for tokens" |
 //! | escape for mana and exiling other cards (CR 702.138a) | exact compound cost | "Escape—{3}{B}{B}, Exile four other cards from your graveyard." |
 //! | suspend for a number and a mana cost (CR 702.62a) | "Suspend N—[cost]" | "Suspend 2—{G}" |
+//! | fixed keyword payment (CR 702.6a, 702.27a, 702.33a, 702.84a) | recorded terms | "Equip—Sacrifice a creature.", "Unearth—Pay eight {E}." |
 //! | flashback for fixed life or a sacrifice, optionally with mana (CR 702.34a) | exact cost | "Flashback—Sacrifice three creatures." |
 //! | equip a supported quality (CR 702.6c) | "equip [quality] [cost]" | "Equip legendary creature {3}" |
 //! | enchant a lowered permanent restriction (CR 702.5a), its one rendering | "enchant [quality]" | "Enchant creature you control" |

@@ -285,7 +285,13 @@ pub(super) fn proves_complex_keyword(
         "affinity" if parameters(keyword) == ["filter"] => affinity_atoms(keyword, text).is_ok(),
         "escape" if parameters(keyword) == ["cost"] => escape(keyword, text).is_ok(),
         "flashback" => flashback(keyword, line).is_ok(),
-        _ if parameters(keyword) == ["cost"] => costs::keyword(keyword, line).is_ok(),
+        _ if keyword
+            .cost
+            .as_deref()
+            .is_some_and(|costs| costs.iter().any(|c| !matches!(c, ast::Cost::Mana(_)))) =>
+        {
+            costs::keyword(keyword, line).is_ok()
+        }
         "suspend" if parameters(keyword) == ["amount", "cost"] => suspend(keyword, 0, text).is_ok(),
         "enchant" if parameters(keyword) == ["filter"] => enchant(keyword, text).is_ok(),
         "equip" if parameters(keyword) == ["cost", "filter"] => equip_filter(keyword, text).is_ok(),
@@ -835,7 +841,8 @@ pub(super) fn equip(
     text: &str,
     line: &SourceLine,
 ) -> Result<ActivatedAbility, Failure> {
-    let (filter, cost) = if keyword.filter.is_none() && text == line.text {
+    // Qualified, ability-word and granted equip retain their mana spelling.
+    let (filter, cost) = if !matches!(keyword.cost.as_deref(), Some([ast::Cost::Mana(_)])) {
         (
             PermanentFilter::any().with_types([CardKind::Creature]),
             costs::keyword_activation(keyword, line)?,
@@ -1555,13 +1562,13 @@ pub(super) fn flashback(
     };
     match rest {
         [] | [CostTerm::PayLife { .. }] => {}
-        [term]
-            if term.chosen_object().is_some_and(|cost| {
-                cost.action == ChosenCostAction::Sacrifice
-                    && !cost.another
-                    && cost.minimum_power.is_none()
-                    && cost.fixed_count().is_some()
-            }) => {}
+        // Keep the existing graveyard route's fixed sacrifice domain.
+        [term] if term.chosen_object().is_some_and(|cost| {
+            cost.action == ChosenCostAction::Sacrifice && !cost.another
+                && cost.minimum_power.is_none() && matches!(cost.fixed_count(), Some(1..=10))
+                && (cost.filter == Pred::creatures()
+                    || matches!(cost.filter.0.as_slice(), [Atom::Subtype { subtype }] if kir::is_basic_land_type(subtype)))
+        }) => {}
         _ => return Err(reject()),
     }
     Ok((mana, rest.first().cloned()))
@@ -1671,49 +1678,44 @@ pub(super) fn mode_cost_instance(
     if parameters(keyword) != ["cost"] {
         return Err(unsupported(path, "keyword:mode-cost:printed"));
     }
-    let terms = costs::keyword(keyword, line).map_err(|error| {
-        let printed_error = || unsupported(path, "keyword:mode-cost:printed");
-        match printed {
-            ast::Cost::Mana(_) => refuse("mana"),
-            ast::Cost::Sacrifice(_) | ast::Cost::TapObjects(_) => {
-                if error.path == "keyword" {
-                    return printed_error();
-                }
-                let what = match printed {
-                    ast::Cost::TapObjects(cost) => cost.what.as_ref(),
-                    ast::Cost::Sacrifice(cost) => cost.what.as_ref(),
-                    _ => unreachable!(),
-                };
-                let ast::ObjectRef::Filter(cohort) = what else {
-                    return refuse(if matches!(what, ast::ObjectRef::SelfObject(_)) {
-                        "object_source"
-                    } else {
-                        "filter"
-                    });
-                };
-                if cohort.group_constraints.iter().flatten().any(|constraint| {
-                    matches!(constraint, ast::GroupConstraint::AttributeSum(sum)
+    let terms = costs::keyword(keyword, line).map_err(|error| match printed {
+        ast::Cost::Mana(_) => refuse("mana"),
+        ast::Cost::Sacrifice(_) | ast::Cost::TapObjects(_) => {
+            if error.path == "keyword" {
+                return unsupported(path, "keyword:mode-cost:printed");
+            }
+            let what = match printed {
+                ast::Cost::TapObjects(cost) => cost.what.as_ref(),
+                ast::Cost::Sacrifice(cost) => cost.what.as_ref(),
+                _ => unreachable!(),
+            };
+            let ast::ObjectRef::Filter(cohort) = what else {
+                return refuse(if matches!(what, ast::ObjectRef::SelfObject(_)) {
+                    "object_source"
+                } else {
+                    "filter"
+                });
+            };
+            if cohort.group_constraints.iter().flatten().any(|constraint| {
+                matches!(constraint, ast::GroupConstraint::AttributeSum(sum)
                     if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power)
-                }) {
-                    return refuse("minimum_power");
-                }
-                if cohort.filter.other == Some(true) {
-                    return refuse("another");
-                }
-                if cohort.up_to.is_some()
-                    || fixed_count(&cohort.count).is_none_or(|count| count == 0)
-                {
-                    return refuse("count");
-                }
-                refuse("filter")
+            }) {
+                return refuse("minimum_power");
             }
-            ast::Cost::TapSelf(_) => refuse("tap_source"),
-            ast::Cost::RemoveCounters(_) => refuse("remove_source_counters"),
-            ast::Cost::Exile(cost) if matches!(*cost.what, ast::ObjectRef::SelfObject(_)) => {
-                refuse("object_source")
+            if cohort.filter.other == Some(true) {
+                return refuse("another");
             }
-            other => refuse(&variant(other)),
+            if cohort.up_to.is_some() || fixed_count(&cohort.count).is_none_or(|count| count == 0) {
+                return refuse("count");
+            }
+            refuse("filter")
         }
+        ast::Cost::TapSelf(_) => refuse("tap_source"),
+        ast::Cost::RemoveCounters(_) => refuse("remove_source_counters"),
+        ast::Cost::Exile(cost) if matches!(*cost.what, ast::ObjectRef::SelfObject(_)) => {
+            refuse("object_source")
+        }
+        other => refuse(&variant(other)),
     })?;
     ModeCost::validate_terms(&terms).map_err(|reason| unsupported(path, reason))?;
     Ok(Some(match name {
