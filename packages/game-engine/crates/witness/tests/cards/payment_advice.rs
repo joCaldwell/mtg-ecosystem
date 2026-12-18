@@ -158,6 +158,13 @@ fn pay_by_advice(g: &mut Game, mut view: Observation) -> (ManaCost, Vec<Activati
             output: step.output,
         };
         answer(g, &view, Answer::Pay { pay });
+        // CR 107.4e, 605.3a: announce as planned, then pay the source's own cost.
+        if !step.hybrid.is_empty() {
+            let halves: Vec<_> = (step.hybrid.iter())
+                .map(|half| format!("{:?}", half.color().unwrap()))
+                .collect();
+            exec(g, &format!("hyb {}; recover; finish", halves.join(",")));
+        }
         view = read(g, 0);
         assert_eq!(current_quote(&view, &stack).map(|q| q.0), Some(&quote));
         assert!(matches!(
@@ -275,6 +282,16 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
             "cast 2",
             "settle; chk zone 2=B",
         ),
+        // CR 107.4e: only Twilight Mire's {B/G} filter, announced G, makes the {B}.
+        (
+            &[
+                record!("db623754-e078-4030-ba07-818803c348a8"),
+                record!("ad09b3c3-c8e7-481c-8c45-e7f234935117"),
+            ][..],
+            "0H Anguished Unmaking; 0B Plains; 0B Forest; 0B Twilight Mire; 1B Sol Ring",
+            "cast 0; t 4",
+            "settle; chk zone 4=E",
+        ),
     ] {
         let mut g = setup(cards, &format!("any; {board}"));
         exec(&mut g, cast);
@@ -380,6 +397,7 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
                 source: source_named(&view, name),
                 option: 0,
                 output: Some(output),
+                hybrid: vec![],
             })
             .collect();
         let s = staged_payment(view.decision.as_ref().unwrap(), &plan, &[], &[]).unwrap();

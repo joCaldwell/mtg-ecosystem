@@ -1,5 +1,5 @@
 import { PlayManaChips, PlayCostPip, PlayManaText, spokenMana, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
-import { costText, costWithTaps, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
+import { costText, costWithTaps, hybridToken, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-play.ts';
 import styles from './PaymentStrip.module.css';
 
@@ -69,8 +69,7 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   const symbols = printed?.match(/[^{}]+(?=})/g) ?? (base ? [
     ...Array.from({ length: base.mana_cost_x ?? 0 }, () => 'X'),
     ...(base.mana_cost.generic === '0' ? [] : [base.mana_cost.generic]),
-    ...base.mana_cost.colored, ...(base.hybrid_mana ?? []).map(h => h.colors.map(c =>
-      c === 'pay_two_life' ? 'P' : c === 'pay_two_generic' ? '2' : c).join('/')),
+    ...base.mana_cost.colored, ...(base.hybrid_mana ?? []).map(hybridToken),
   ] : []);
   // The full cost stays put: what taps paid shows bright in its place.
   const full = costWithTaps(shape.cost, tapped, symbols);

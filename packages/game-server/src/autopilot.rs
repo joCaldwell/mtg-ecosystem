@@ -13,7 +13,7 @@ use crate::protocol::{
     PilotStackEntry, PilotStatus, PilotVerdict, PilotWhy, PlannedMana, RuleWhose, StackRule,
     StopWhy, TriggerKey, Verdict, YieldUntil,
 };
-use mtg_contracts::Color;
+use mtg_contracts::{Color, HybridOutcome, HybridPayment};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
     Action, ActivatedAbilityIdentity, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId,
@@ -64,6 +64,9 @@ pub struct Paying {
     /// The pool when the run began: the run spends the mana it produced
     /// first and keeps this floating where it can.
     kept: ManaPool,
+    /// The hybrid announcement of the step just activated: the next
+    /// decision may only be that activation's hybrid pick (CR 107.4e).
+    announcing: Option<Vec<HybridPayment>>,
 }
 impl Paying {
     fn new(
@@ -94,6 +97,7 @@ impl Paying {
             spent: false,
             plan,
             kept,
+            announcing: None,
         }
     }
 }
@@ -324,6 +328,13 @@ fn pay(
     if paying.spent || (casting && entry.cast_complete) {
         return None;
     }
+    // CR 107.4e, 602.2b: the planned activation announces its hybrid
+    // symbols as planned; core still checks the pick. Any other pick, or a
+    // planned announcement it does not offer, is the seat's.
+    let announcing = paying.announcing.take();
+    if let Reason::ManaCostChoices = decision.reason {
+        return hybrid_pick(decision, &HybridOutcome::of(announcing?));
+    }
     let (Reason::Mana { source } | Reason::SpendMana { source }) = &decision.reason else {
         return None;
     };
@@ -410,12 +421,30 @@ fn pay(
         matches!(decision.candidates.get(offer.candidate as usize),
             Some(Candidate::Action { action: Action::ActivateMana { object } }) if *object == next.source)
     })?;
+    paying.announcing = (!next.hybrid.is_empty()).then_some(next.hybrid);
     Some(Answer::Pay {
         pay: PayAnswer::Activate {
             source: offered.candidate,
             option: Some(next.option),
             output: next.output,
         },
+    })
+}
+
+/// The offered hybrid pick that announces `planned`, if any.
+fn hybrid_pick(decision: &Decision<Viewer>, planned: &HybridOutcome) -> Option<Answer> {
+    let Shape::Pick { slots, .. } = &decision.shape else {
+        return None;
+    };
+    let [slot] = slots.as_slice() else {
+        return None;
+    };
+    let pick = slot.allowed.iter().copied().find(|&index| {
+        matches!(decision.candidates.get(index as usize),
+            Some(Candidate::CostOutcome { cost, life }) if planned.announces(cost, life))
+    })?;
+    Some(Answer::Pick {
+        picks: vec![vec![pick]],
     })
 }
 
@@ -453,6 +482,7 @@ pub fn plan(
                     source: step.source,
                     option: step.option,
                     output: step.output,
+                    hybrid: step.hybrid,
                 })
                 .collect(),
             taps,

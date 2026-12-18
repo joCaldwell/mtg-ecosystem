@@ -222,9 +222,9 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::Is {
             object: Ref::AttachedTo,
         } => true,
-        // CR 122.1: neither caller takes an activation that fails
-        // [`moves_no_counter`], and a mana ability's riders place none
-        // (`kir::mana_rider`); a mana-tap trigger is screened as above.
+        // CR 122.1: a caller that takes an activation failing
+        // [`moves_no_counter`] sets `counters_move`; a mana ability's riders
+        // place none (`kir::mana_rider`); a mana-tap trigger is screened as above.
         Atom::Counters { .. } => !counters_move,
         // A filtered player set can read life totals that mana abilities change.
         Atom::ControlledBy { player } | Atom::OwnedBy { player } => {
@@ -264,8 +264,8 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
 
 /// CR 122.1, 602.2b: the cost of this activation puts or removes no
 /// counter on an object. The funding proof and Auto take only such mana
-/// activations, which keeps the `Atom::Counters` arm of [`tap_stable`]
-/// sound; letting either take another needs that arm changed with it.
+/// activations; the mana ceiling takes others with `counters_move` set,
+/// which keeps the `Atom::Counters` arm of [`tap_stable`] sound.
 pub(crate) fn moves_no_counter(costs: &ActivationCost) -> bool {
     costs.0.iter().all(|term| match term {
         CostTerm::RemoveSourceCounters { .. }

@@ -72,6 +72,18 @@ export function costWithTaps(cost: ManaCost, tapped: Produce['tapped'], printed:
 export function costText(cost: ManaCost): string {
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
 }
+type HybridSymbol = NonNullable<ManaOption['hybrid']>[number];
+/** A hybrid or Phyrexian symbol's token as printed: `B/G`, `2/W`, `B/P` (CR 107.4e-f). */
+export function hybridToken(symbol: HybridSymbol): string {
+  const [a, b] = symbol.colors.map(c => c === 'pay_two_life' ? 'P' : c === 'pay_two_generic' ? '2' : c);
+  return b === '2' ? `2/${a}` : `${a}/${b}`;
+}
+/** A mana option's own cost, hybrid symbols included; empty when it has none. */
+export function optionCostText(option: ManaOption): string {
+  const hybrid = (option.hybrid ?? []).map(h => `{${hybridToken(h)}}`).join('');
+  const mana = option.cost && (option.cost.generic !== '0' || option.cost.colored.length || !hybrid) ? costText(option.cost) : '';
+  return mana + hybrid;
+}
 /** "3 G, 1 U"; restricted mana says so. */
 export function poolText(pool: ManaPool): string {
   const parts = [

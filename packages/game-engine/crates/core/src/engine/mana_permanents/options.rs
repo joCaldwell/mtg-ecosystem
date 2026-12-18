@@ -132,6 +132,7 @@ fn mana_option(
                 restricted: false,
                 eligible: false,
                 cost: None,
+                hybrid: vec![],
                 effects: vec![],
                 reversible: true,
             });
@@ -157,11 +158,10 @@ fn mana_option(
         Some(_) => effects.push(ManaEffect::Other),
         None => {}
     }
-    // CR 107.4e: a hybrid announcement, or a cost beyond tapping,
-    // mana, life and sacrifice, is a further choice or resource.
-    // `moves_no_counter` keeps `tap_stable`'s counter arm sound for Auto.
-    if !ability.hybrid_mana.is_empty()
-        || !crate::query::production::moves_no_counter(costs)
+    // A cost beyond tapping, mana, hybrid mana, life and sacrifice is a
+    // further choice or resource. `moves_no_counter` keeps `tap_stable`'s
+    // counter arm sound for Auto.
+    if !crate::query::production::moves_no_counter(costs)
         || costs.0.iter().any(|term| match term {
             CostTerm::RemovePlayerCounters { .. } => true,
             CostTerm::Object {
@@ -181,6 +181,7 @@ fn mana_option(
         restricted: ability.spend_restriction.is_some(),
         eligible: spend_eligible(txn, source, &ability, use_on)?,
         cost: txn.mana_ability_quote(player, source, &ability)?,
+        hybrid: ability.hybrid_mana.clone(),
         // CR 734.1: what `keeps_payment` keeps whole.
         reversible: costs.life().is_none()
             && ability.riders.is_empty()
