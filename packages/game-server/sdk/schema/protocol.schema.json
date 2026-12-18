@@ -45954,7 +45954,7 @@
                 "type": "null"
               }
             ],
-            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent for objects an event or a target bound, and\nwhen this viewer sees none of them."
+            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent when this viewer sees none of them."
           },
           "amount": {
             "anyOf": [
@@ -45971,37 +45971,11 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
-          },
-          "players": {
-            "items": {
-              "$ref": "#/definitions/VisibleBoundPlayer"
-            },
-            "type": "array"
           }
         },
         "required": [
           "objects",
           "amount"
-        ],
-        "type": "object"
-      },
-      "VisibleBoundPlayer": {
-        "additionalProperties": false,
-        "description": "A public player read by a triggered ability (CR 603.3).",
-        "properties": {
-          "player": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "role": {
-            "$ref": "#/definitions/EventPlayerRole"
-          }
-        },
-        "required": [
-          "role",
-          "player"
         ],
         "type": "object"
       },
@@ -48258,7 +48232,7 @@
                 "type": "null"
               }
             ],
-            "description": "CR 601.2h, 603.2, 608.2h: what this item bound before it resolves."
+            "description": "CR 601.2h, 608.2h: what a spell or activation's payment bound."
           },
           "cant_be_countered": {
             "description": "CR 101.2: a counter effect would leave this spell on the stack.",
@@ -48313,6 +48287,13 @@
           "entity_targets": {
             "items": {
               "$ref": "#/definitions/VisibleEntityTarget"
+            },
+            "type": "array"
+          },
+          "event_reads": {
+            "description": "CR 603.2, 603.3b: a trigger's event operands, as its order choice\npermitted this viewer when it was put on the stack.",
+            "items": {
+              "$ref": "#/definitions/TriggerEventRead"
             },
             "type": "array"
           },
@@ -69315,7 +69296,7 @@
                 "type": "null"
               }
             ],
-            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent for objects an event or a target bound, and\nwhen this viewer sees none of them."
+            "description": "How the chosen object in `objects` was paid (CR 601.2h): discarded,\nexiled, tapped. Absent when this viewer sees none of them."
           },
           "amount": {
             "anyOf": [
@@ -69332,37 +69313,11 @@
               "$ref": "#/definitions/VisibleTarget"
             },
             "type": "array"
-          },
-          "players": {
-            "items": {
-              "$ref": "#/definitions/VisibleBoundPlayer"
-            },
-            "type": "array"
           }
         },
         "required": [
           "objects",
           "amount"
-        ],
-        "type": "object"
-      },
-      "VisibleBoundPlayer": {
-        "additionalProperties": false,
-        "description": "A public player read by a triggered ability (CR 603.3).",
-        "properties": {
-          "player": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "role": {
-            "$ref": "#/definitions/EventPlayerRole"
-          }
-        },
-        "required": [
-          "role",
-          "player"
         ],
         "type": "object"
       },
@@ -71788,7 +71743,7 @@
                 "type": "null"
               }
             ],
-            "description": "CR 601.2h, 603.2, 608.2h: what this item bound before it resolves."
+            "description": "CR 601.2h, 608.2h: what a spell or activation's payment bound."
           },
           "cant_be_countered": {
             "description": "CR 101.2: a counter effect would leave this spell on the stack.",
@@ -71843,6 +71798,13 @@
           "entity_targets": {
             "items": {
               "$ref": "#/definitions/VisibleEntityTarget"
+            },
+            "type": "array"
+          },
+          "event_reads": {
+            "description": "CR 603.2, 603.3b: a trigger's event operands, as its order choice\npermitted this viewer when it was put on the stack.",
+            "items": {
+              "$ref": "#/definitions/TriggerEventRead"
             },
             "type": "array"
           },
