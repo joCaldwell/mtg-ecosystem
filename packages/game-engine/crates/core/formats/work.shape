@@ -88,9 +88,11 @@ $.data.task.builder.view {active,choosing,combat,commanders,live_turn_order,obje
 $.data.task.builder.view {active,choosing,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.data.task.builder.view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.data.task.builder.view.active: number
+$.data.task.builder.view.choosing {chooser,member,paying}
 $.data.task.builder.view.choosing {chooser,member}
 $.data.task.builder.view.choosing.chooser: number
 $.data.task.builder.view.choosing.member: number
+$.data.task.builder.view.choosing.paying: bool
 $.data.task.builder.view.combat: []
 $.data.task.builder.view.commanders: []
 $.data.task.builder.view.commanders[] {designation,history,next_tax,oracle_id}
