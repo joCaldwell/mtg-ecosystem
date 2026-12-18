@@ -1977,21 +1977,25 @@ pub(super) fn intervening(
         {
             return Err(reject("is_filter:departure_card"));
         }
-        // CR 603.4, 608.2h: a negative source type test needs the source's
-        // facts. Keep the negation inside the object predicate.
+        // CR 603.4, 603.10a, 608.2h: negate the characteristic of
+        // the bound object, never the existence of the object itself.
         if let ast::Condition::Not(negated) = clause
             && let ast::Condition::IsFilter(is) = negated.of.as_ref()
-            && is.time.is_none()
             && is.filter.cls != Some(ast::ObjectFilterCls::Card)
-            && source(&is.what)
-            && let [kir::Atom::Type { kind }] =
-                crate::operands::lower_object_filter(&is.filter, you.clone())?
-                    .0
-                    .as_slice()
+            && (is.time.is_some() && is.filter.with_ability.is_some()
+                || is.time.is_none() && source(&is.what))
         {
+            let filter = crate::operands::lower_object_filter(&is.filter, you.clone())?;
+            let atom = match (is.time.is_some(), filter.0.as_slice()) {
+                (false, [kir::Atom::Type { kind }]) => kir::Atom::NotType { kind: *kind },
+                (true, [kir::Atom::Keyword { keyword }]) => {
+                    kir::Atom::NotKeyword { keyword: *keyword }
+                }
+                _ => return Ok(None),
+            };
             return Ok(Some(kir::Cond::Satisfies {
-                object: object(&format!("{path}/of/what"), &is.what, false)?,
-                filter: kir::Pred(vec![kir::Atom::NotType { kind: *kind }]),
+                object: object(&format!("{path}/of/what"), &is.what, is.time.is_some())?,
+                filter: kir::Pred(vec![atom]),
             }));
         }
         Ok(None)

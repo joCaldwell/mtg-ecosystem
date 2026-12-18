@@ -72,9 +72,7 @@ fn bare_keyword<'a>(
     if from.as_deref() != read_from {
         return Err(step("gain-abilities", "parameterized_keyword"));
     }
-    if keyword == "decayed" {
-        return Err(crate::operands::operand("granted_keyword", keyword));
-    }
+    crate::operands::check_keyword_grant(keyword)?;
     Ok(keyword)
 }
 
