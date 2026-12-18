@@ -274,6 +274,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::PopulateV1
         | C::PermanentCopyTokensV1
         | C::FlankingV1
+        | C::DecayedV1
         | C::PlayerCountersV1
         | C::RegenerationShieldV1
         | C::ResolvedMoveReplacementV1

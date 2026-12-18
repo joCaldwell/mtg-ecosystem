@@ -2088,12 +2088,14 @@ fn compose_face(
                                     definition.static_abilities.push(ability);
                                     labels.statics.push(label);
                                 }
-                                // CR 702.25a: "a creature without flanking"
-                                // reads this marker.
-                                if keyword.keyword == "flanking"
-                                    && !definition.keywords.contains(&KeywordAbility::Flanking)
-                                {
-                                    definition.keywords.push(KeywordAbility::Flanking);
+                                // CR 702.25a, 702.147a: filters also read the marker.
+                                let marker = match keyword.keyword.as_str() {
+                                    "flanking" => KeywordAbility::Flanking,
+                                    "decayed" => KeywordAbility::Decayed,
+                                    _ => continue,
+                                };
+                                if !definition.keywords.contains(&marker) {
+                                    definition.keywords.push(marker);
                                 }
                             }
                         }

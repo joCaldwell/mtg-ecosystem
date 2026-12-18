@@ -1054,8 +1054,14 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             Atom::IsNot {
                 object: Ref::Source,
             } if matches!(subject, Subject::Departure | Subject::EventObject) => true,
-            // The event-object domain is limited to characteristics.
-            _ if matches!(subject, Subject::Departure | Subject::EventObject) => false,
+            // CR 603.10a, 608.2h: only a departure retains the last-known
+            // keywords in ObjectBefore for both intervening-if reads.
+            _ if subject == Subject::EventObject
+                || (subject == Subject::Departure
+                    && !matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })) =>
+            {
+                false
+            }
             atom if atom.unreadable_attack() => false,
             Atom::Designated { .. }
             | Atom::Tapped

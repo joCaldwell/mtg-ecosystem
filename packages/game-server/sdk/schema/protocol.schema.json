@@ -4292,6 +4292,7 @@
           "fear",
           "skulk",
           "flanking",
+          "decayed",
           "suspend"
         ],
         "type": "string"
@@ -8289,6 +8290,11 @@
           {
             "const": "flanking_v1",
             "description": "CR 702.25a: the flanking marker and its block-pair trigger.",
+            "type": "string"
+          },
+          {
+            "const": "decayed_v1",
+            "description": "CR 702.147a: decayed's block restriction and attack trigger.",
             "type": "string"
           },
           {
@@ -14460,6 +14466,7 @@
           "fear",
           "skulk",
           "flanking",
+          "decayed",
           "suspend"
         ],
         "type": "string"
@@ -24389,6 +24396,7 @@
           "fear",
           "skulk",
           "flanking",
+          "decayed",
           "suspend"
         ],
         "type": "string"
@@ -35992,6 +36000,7 @@
           "fear",
           "skulk",
           "flanking",
+          "decayed",
           "suspend"
         ],
         "type": "string"
@@ -58753,6 +58762,7 @@
           "fear",
           "skulk",
           "flanking",
+          "decayed",
           "suspend"
         ],
         "type": "string"

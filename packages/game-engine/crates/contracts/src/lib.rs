@@ -605,6 +605,8 @@ pub enum Capability {
     PopulateV1,
     /// CR 702.25a: the flanking marker and its block-pair trigger.
     FlankingV1,
+    /// CR 702.147a: decayed's block restriction and attack trigger.
+    DecayedV1,
     PlayerCountersV1,
     ProliferateV1,
     CreatureTokensV1,
@@ -2417,6 +2419,9 @@ pub enum KeywordAbility {
     // creature without flanking" reads. Each printed instance is its own
     // trigger, and nothing grants or removes the marker alone.
     Flanking,
+    // CR 702.147a: filters and block legality read this marker. Its
+    // attack trigger is compiled alongside it.
+    Decayed,
     // CR 702.62a-b: suspend's hand action and two exile triggers are
     // compiled abilities; this marker is what "suspended" and "has suspend"
     // read. A grant of suspend carries the triggers with it.
@@ -2462,6 +2467,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
             "fear" => Ok(Self::Fear),
             "skulk" => Ok(Self::Skulk),
             "flanking" => Ok(Self::Flanking),
+            "decayed" => Ok(Self::Decayed),
             "suspend" => Ok(Self::Suspend),
 
             other => Err(de::Error::unknown_variant(
@@ -2501,6 +2507,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
                     "fear",
                     "skulk",
                     "flanking",
+                    "decayed",
                     "suspend",
                 ],
             )),
@@ -3721,6 +3728,7 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
         | KeywordAbility::Fear
         | KeywordAbility::Skulk => Capability::EvasionKeywordsV1,
         KeywordAbility::Flanking => Capability::FlankingV1,
+        KeywordAbility::Decayed => Capability::DecayedV1,
         KeywordAbility::Suspend => Capability::SuspendV1,
         KeywordAbility::Hexproof | KeywordAbility::Shroud => Capability::AttachmentsV1,
     })

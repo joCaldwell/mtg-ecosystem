@@ -479,6 +479,12 @@ fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<Ob
             {
                 continue;
             }
+        } else if txn
+            .current_keywords(object.id)?
+            .contains(&KeywordAbility::Decayed)
+        {
+            // CR 702.147a: decayed forbids declaring this creature as a blocker.
+            continue;
         }
         creatures.push(object.id);
     }
