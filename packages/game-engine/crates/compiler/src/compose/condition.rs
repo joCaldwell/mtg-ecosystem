@@ -362,22 +362,48 @@ fn lower_clause(
         // CR 402.3: a player's hand size is public.
         C::CardsInHand(hand) => {
             let ast::ConditionCardsInHand { who, comparison } = hand.as_ref();
+            let hand_size = |of| kir::Amount::Count {
+                set: kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Hand { of },
+                    filter: kir::Pred::default(),
+                },
+            };
+            if let ast::Amount::Count(count) = comparison.value.as_ref() {
+                let of = &count.of;
+                require(
+                    site,
+                    site.at == ReadAt::Resolution
+                        && present_fields(of) == ["cls", "zone"]
+                        && of.cls == Some(ast::ObjectFilterCls::Card)
+                        && of
+                            .zone
+                            .as_deref()
+                            .is_some_and(|z| is_zone(z, ast::Zone::Hand, true)),
+                    "comparison",
+                )?;
+                return measured(site, path, who, comparison.op, |player| {
+                    Ok(hand_size(player))
+                });
+            }
             let (cmp, n) = compared(site, comparison)?;
             fixed_compare(
-                kir::Amount::Count {
-                    set: kir::SetExpr::Matching {
-                        zone: kir::ZoneExpr::Hand {
-                            of: player(site, &format!("{path}/who"), who)?,
-                        },
-                        filter: kir::Pred::default(),
-                    },
-                },
+                hand_size(player(site, &format!("{path}/who"), who)?),
                 cmp,
                 n,
             )
         }
         C::LifeTotal(life) => {
             let ast::ConditionLifeTotal { who, comparison } = life.as_ref();
+            if let ast::Amount::LifeTotal(total) = comparison.value.as_ref() {
+                require(
+                    site,
+                    site.at == ReadAt::Resolution && matches!(*total.of, ast::PlayerRef::You(_)),
+                    "comparison",
+                )?;
+                return measured(site, path, who, comparison.op, |player| {
+                    Ok(kir::Amount::LifeOf { player })
+                });
+            }
             if matches!(
                 who.as_ref(),
                 ast::PlayerRef::APlayer(_) | ast::PlayerRef::AnOpponent(_)
@@ -753,35 +779,10 @@ fn control_count(
         {
             return Err(reject());
         }
-        let opponents = matches!(who, ast::PlayerRef::AnOpponent(_));
-        // CR 102.2-102.3: each opponent in turn, bound while the comparison
-        // is read.
-        let member = opponents.then(|| site.vars.bind());
-        let them = if let Some(member) = &member {
-            PlayerExpr::Is {
-                who: kir::Ref::BoundVar { id: member.id() },
-            }
-        } else {
-            player(site, &format!("{path}/who"), who)?
-        };
-        let count = |player| -> Result<kir::Amount, Failure> {
+        return measured(site, path, who, comparison.op, |player| {
             Ok(kir::Amount::Count {
                 set: (site.set)(of, Some(player))?,
             })
-        };
-        let more = not(Cond::Compare {
-            left: count(them)?,
-            cmp: Cmp::AtMost,
-            right: count(site.you.clone())?,
-        });
-        return Ok(if let Some(member) = member {
-            Cond::AnyPlayer {
-                var: member.id(),
-                players: PlayerExpr::opponents_of(site.you.clone()),
-                condition: Box::new(more),
-            }
-        } else {
-            more
         });
     }
     let (cmp, n) = compared(site, comparison)?;
@@ -1067,6 +1068,71 @@ fn fixed_compare(left: kir::Amount, cmp: Cmp, n: Quantity) -> Cond {
         cmp,
         right: kir::Amount::fixed(n),
     }
+}
+
+/// CR 102.2–3, 608.2c,h: compare one player's measure with yours as
+/// the condition resolves. An indefinite player ranges over the domain,
+/// whereas "that player" names the account's earlier choice.
+fn measured(
+    site: &Site<'_>,
+    path: &str,
+    who: &ast::PlayerRef,
+    op: ast::ComparisonOp,
+    read: impl Fn(PlayerExpr) -> Result<kir::Amount, Failure>,
+) -> Result<Cond, Failure> {
+    use crate::resolution::{RefEntry, ResolvedRef};
+    use ast::ComparisonOp::*;
+    let domain = match who {
+        ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
+        ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents_of(site.you.clone())),
+        _ => None,
+    };
+    let member = domain.map(|players| (players, site.vars.bind()));
+    let subject = if let Some((_, var)) = &member {
+        PlayerExpr::Is {
+            who: kir::Ref::BoundVar { id: var.id() },
+        }
+    } else if site.at == ReadAt::Resolution
+        && matches!(who, ast::PlayerRef::ThatPlayer(_))
+        && let Some(crate::references::Resolved {
+            entry: RefEntry::Ref(row),
+        }) = crate::references::player(who)
+        && let ResolvedRef::BoundVar(bound) = row.r#ref.as_ref()
+        && let Some(id) = site.vars.opponent_at(&bound.id)
+    {
+        PlayerExpr::Is {
+            who: kir::Ref::BoundVar { id },
+        }
+    } else {
+        player(site, &format!("{path}/who"), who)?
+    };
+    let mut left = read(subject)?;
+    let mut right = read(site.you.clone())?;
+    // CR 107.1b: use the next integer for a strict bound. Keep both
+    // reads positive in the condition tree so absence stays unknown.
+    let cmp = match op {
+        Ge => Cmp::AtLeast,
+        Le => Cmp::AtMost,
+        Eq => Cmp::Exactly,
+        Gt | Lt => {
+            if op == Lt {
+                std::mem::swap(&mut left, &mut right);
+            }
+            right = kir::Amount::Sum {
+                terms: vec![right, kir::Amount::fixed(1)],
+            };
+            Cmp::AtLeast
+        }
+    };
+    let test = Cond::Compare { left, cmp, right };
+    Ok(match member {
+        Some((players, var)) => Cond::AnyPlayer {
+            var: var.id(),
+            players,
+            condition: Box::new(test),
+        },
+        None => test,
+    })
 }
 
 /// A fixed non-negative amount.

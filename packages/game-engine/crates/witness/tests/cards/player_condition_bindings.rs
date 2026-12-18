@@ -2,6 +2,7 @@
 //! CR 102, 305.1, 402.3, 404.1, 601.2, 603.4, 608.2b/h.
 use mtg_witness::{record, run_cases};
 
+const ORACLE: &str = record!("850e2dbd-b904-41b9-8ffe-0aa562837bde");
 const GIFT: &str = record!("1bd70be6-752c-4ecb-a3e8-2bacec4b94fc");
 const EXPLORER: &str = record!("a3055ae8-990d-495a-9cb5-971407990cfa");
 const TRAVERSE: &str = record!("0d49cf51-af1f-4c17-9cf4-b82bc7c2c72e");
@@ -15,6 +16,20 @@ const STONE: &str = record!("d0f06250-25a5-4003-8f3a-6d85ef32ea10");
 #[test]
 fn player_condition_and_amount_bindings() {
     run_cases(&[
+        (
+            "Sandstone Oracle draws the chosen opponent's three-card lead",
+            &[ORACLE],
+            "any; empty; 0H Sandstone Oracle; 0B Island*7; 0H Island*2; 1H Plains*5; 2H Forest*2; 0L Island*4",
+            "play 0 pay=1..=7 prio; to_choice; recover; pickp 1; settle",
+            "hand 0=5; lib 0=1",
+        ),
+        (
+            "Sandstone Oracle draws nothing against the tied opponent",
+            &[ORACLE],
+            "any; empty; 0H Sandstone Oracle; 0B Island*7; 0H Island*2; 1H Plains*5; 2H Forest*2; 0L Island*4",
+            "play 0 pay=1..=7 prio; to_choice; recover; pickp 2; settle",
+            "hand 0=2; lib 0=4",
+        ),
         (
             "Gift of Estates does not search when no single opponent has more lands",
             &[GIFT],

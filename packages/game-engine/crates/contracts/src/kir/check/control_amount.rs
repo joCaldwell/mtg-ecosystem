@@ -1,14 +1,41 @@
 use super::*;
 
 impl Walk<'_, '_> {
-    pub(super) fn audit_control_amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
+    pub(super) fn audit_control_amount(
+        &self,
+        amount: &Amount,
+        members: &[u32],
+    ) -> Result<(), KirError> {
         let member = |player: &PlayerExpr| {
             matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
                 if self.bound_player(*id) || members.contains(id))
         };
         let scoped = self.player_filter || !members.is_empty();
+        // CR 402.3, 119.1, 608.2h: a live quantifier member or a player
+        // already bound by a choice has a public hand size and life total.
+        // This read needs no player filter and never inspects a hidden card.
+        let public_measure = |value: &Amount| match value {
+            Amount::LifeOf { player } => player.is_you() || member(player),
+            Amount::Count {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Hand { of },
+                        filter,
+                    },
+            } => filter.is_empty() && (of.is_you() || member(of)),
+            _ => false,
+        };
         match amount {
-            Amount::LifeOf { player } if player.is_you() => Ok(()),
+            value if public_measure(value) => Ok(()),
+            Amount::Sum { terms }
+                if !scoped
+                    && terms.len() >= 2
+                    && terms.iter().all(|term| {
+                        matches!(term, Amount::Fixed { .. }) || public_measure(term)
+                    }) =>
+            {
+                Ok(())
+            }
             Amount::Fixed { .. } | Amount::CostPayments { .. } | Amount::History { .. } => Ok(()),
             Amount::Var {
                 of: Ref::AnnouncedX,
@@ -36,13 +63,6 @@ impl Walk<'_, '_> {
             Amount::Count {
                 set: SetExpr::Result { .. },
             } => Ok(()),
-            Amount::Count {
-                set:
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Hand { of },
-                        filter,
-                    },
-            } if scoped && filter.is_empty() && (of.is_you() || member(of)) => Ok(()),
             Amount::Count {
                 set:
                     SetExpr::Matching {
@@ -96,9 +116,7 @@ impl Walk<'_, '_> {
             {
                 Ok(())
             }
-            // This arm serves every unscoped control amount, so it admits
-            // only a sum that reads a tally; an all-fixed sum is admitted
-            // only where the scoped arm below audits its terms.
+            // A vote tally can be offset by fixed values only.
             Amount::Sum { terms }
                 if terms.len() >= 2
                     && terms
