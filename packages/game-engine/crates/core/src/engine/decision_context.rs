@@ -927,6 +927,18 @@ fn zone_cast_offer(
     })
 }
 
+/// CR 108.3, 608.2g: name another player's card only for a chooser
+/// who can identify it during resolution. Priority labels use the zone.
+fn offered_owner(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle) -> Option<PlayerId> {
+    if matches!(txn.state.rules.frame, Frame::Priority) {
+        return None;
+    }
+    let id = txn.resolve_handle(viewer, handle).ok()?;
+    identified_candidate_object(txn, viewer, id)?;
+    let owner = txn.card_owner(id.card)?;
+    (owner != viewer).then_some(owner)
+}
+
 fn candidate_label(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -939,6 +951,9 @@ fn candidate_label(
     };
     let play_text = |verb: &str, object: &ObjectHandle, back| {
         let name = object_candidate_text(txn, viewer, object, back);
+        if let Some(owner) = offered_owner(txn, viewer, object) {
+            return format!("{verb} {}'s {name}", player_name(owner));
+        }
         format!("{verb} {name}{}", zone_words(txn, viewer, object))
     };
     let mut source = None;
