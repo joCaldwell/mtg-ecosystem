@@ -288,7 +288,7 @@ fn goggles_copy_a_spell_countered_under_the_trigger() {
     spend_restricted(&mut g, BTreeMap::new(), None);
     exec(
         &mut g,
-        "chk stack=2; restore; pass; cast 2; t s0; pay 3,4; pass 4; req; chk zone 1=G0; chk stack=1; restore; pass 4; t p2; settle",
+        "chk stack=2; chk reads 1=stack:1; restore; pass; cast 2; t s0; pay 3,4; pass 4; req; chk zone 1=G0; chk stack=1; chk reads 1=stack:!; restore; pass 4; t p2; settle",
     );
     check(&g, "life 1=40; life 2=37");
 }

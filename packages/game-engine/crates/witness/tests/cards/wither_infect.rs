@@ -225,7 +225,7 @@ fn nest_of_scarabs_per_controller_share_and_apnap_replacement_ordering() {
                 json!(Quantity::from(3))
             );
             row["binding"]["amounts"]["occurrence"] = json!(Quantity::from(1));
-            row["order_reads"]["amount"]["value"] = json!(Quantity::from(1));
+            row["order_reads"]["event"]["amount"]["value"] = json!(Quantity::from(1));
         },
         "snapshot is not reachable",
     );

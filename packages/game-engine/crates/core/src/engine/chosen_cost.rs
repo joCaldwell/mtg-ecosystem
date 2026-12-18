@@ -1554,7 +1554,7 @@ impl PaidObject {
         program: &SpellProgram,
         context: mtg_contracts::kir::Context,
         action: ChosenCostAction,
-    ) -> Result<Option<Box<publish::BoundReads>>, String> {
+    ) -> Result<Option<Box<publish::PaymentReads>>, String> {
         use mtg_contracts::kir::{CostRead, cost_reads};
         let (object, stat_final) = match &self.outcome {
             CostOutcome::Moved(movement) => (movement.successor, true),
@@ -1570,23 +1570,22 @@ impl PaidObject {
             Some(Some(CostRead::Stat(stat))) => Some(txn.stat_of(&self.before, stat)),
             _ => None,
         };
-        Ok(publish::BoundReads::payment(txn, object, action, stat))
+        Ok(publish::PaymentReads::payment(txn, object, action, stat))
     }
 }
 
 pub(super) fn payment_reads(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Option<Box<publish::BoundReads>>, String> {
+) -> Result<Option<Box<publish::PaymentReads>>, String> {
     use mtg_contracts::kir::{Context, CostRead, cost_reads};
-    use publish::{AmountRead, BoundReads};
+    use publish::{AmountRead, PaymentReads};
     if entry.counter_removal.is_some() && entry.paid.is_some() {
         let read = cost_reads(txn.program_for(entry)?, Context::Activated, true)
             .map_err(|e| e.to_string())?;
         if matches!(read, Some(CostRead::Amount)) {
             let value = txn.paid_cost_amount(entry)?;
-            return Ok(BoundReads::new(
-                BTreeMap::new(),
+            return Ok(PaymentReads::new(
                 vec![],
                 Some(AmountRead {
                     value,

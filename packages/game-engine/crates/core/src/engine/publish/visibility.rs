@@ -2845,8 +2845,13 @@ fn project_stack_entry<
     Ok(VisibleStackEntry {
         bound: instance
             .bound
-            .as_ref()
+            .as_deref()
+            .and_then(publish::StackBound::payment)
             .and_then(|bound| bound.project(txn, viewer, instance)),
+        event_reads: match instance.bound.as_deref() {
+            Some(publish::StackBound::Trigger(reads)) => reads.project(txn, viewer),
+            _ => vec![],
+        },
         cost_changes,
         tax,
         paid_costs,
