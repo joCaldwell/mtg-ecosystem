@@ -1662,11 +1662,10 @@ fn compose_face(
                             if !keywords.is_empty() {
                                 keywords::lower(&mut definition, &keywords, None)?;
                             }
-                            keywords::ward_printed(&names, &wards, text)?;
-                            for ward in &wards {
+                            for payment in keywords::ward_printed(&names, &wards, line)? {
                                 definition.triggered.push(keywords::ward(
                                     keywords::Holder::of(&card),
-                                    ward,
+                                    payment,
                                     label,
                                 )?);
                                 labels.triggered.push(label);
