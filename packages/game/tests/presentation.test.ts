@@ -326,7 +326,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual([splitCard.face.name, splitCard.otherFace?.name], ['Left // Right', 'Right']);
   // CR 702.102b: a fused split spell on the stack is both halves.
   const fused = { ...inHand, zone: { zone: 'stack' }, faces: { ...inHand.faces!, active_face: 'fused' } } as typeof inHand;
-  assert.equal(facesOf(fused, printedCards({ ...metadata, cards: [...metadata.cards, halves] }), route).face.name, 'Left // Right');
+  const worded: typeof halves = { ...halves, faces: halves.faces.map((f) => ({ ...f, oracle_text: `${f.name} text.\nFuse` })) };
+  const fusedFace = facesOf(fused, printedCards({ ...metadata, cards: [...metadata.cards, worded] }), route).face;
+  assert.deepEqual([fusedFace.name, fusedFace.text], ['Left // Right', 'Left text.\nRight text.\nFuse']);
   // Urza, Prince of Kroog copying a transformed card: named by the face that is up, its added type stated beside art that lacks it.
   Object.assign(inHand, { oracle_id: '', copied_oracle_id: halves.oracle_id, zone: { zone: 'battlefield' }, token: { name: 'Left', keywords: [] }, copy_exceptions: [{ exception: 'subtypes', add: ['Soldier'] }],
     faces: { layout: 'transforming', front_name: 'Left', back_name: 'Right', active_face: 'back' }, characteristics: { kind: 'creature', subtypes: ['Gargoyle', 'Soldier'], power: '1', toughness: '1' } });

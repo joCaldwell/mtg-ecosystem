@@ -749,7 +749,7 @@ function departures(lines: Lines, prior: PreviousStack, events: readonly Visible
 function cast(lines: Lines, entry: StackIdentity, object: VisibleObject, source: ZoneName | null): void {
   const permission = 'permission_oracle_id' in entry ? entry.permission_oracle_id : null;
   const via = permission ? [' (', { oracle_id: permission }, ')'] : [];
-  lines.add(entry.controller, ['Cast ', { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.now).pushes = entry.handle ?? undefined;
+  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.now).pushes = entry.handle ?? undefined;
 }
 /** CR 107.3a: the X a spell or ability was put on the stack with, as its stack row shows it; only on the Cast or Activated line. */
 const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != null ? [` · X = ${entry.x}`] : []);

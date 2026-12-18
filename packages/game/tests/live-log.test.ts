@@ -488,6 +488,9 @@ test('face-down cards pair by a shared identity, or as a face-down spell resolvi
   const c = view({ objects: [card('e1', 'bolt', exile, 0, down)] });
   const d = view({ objects: [card('s2', 'bolt', stack)], stack: [spell('s2')] });
   assert.deepEqual(lines(read(c, d)), ['You: Cast [Zap] from exile']);
+  // A prepared card's copy, cast from exile (CR 723.3a).
+  const copy = { copied_oracle_id: 'bolt' } as Partial<VisibleObject>;
+  assert.deepEqual(lines(read(view({ objects: [card('e3', 'bolt', exile, 0, copy)] }), view({ objects: [card('s5', 'bolt', stack, 0, copy)], stack: [spell('s5')] }))), ['You: Cast a copy of [Zap] from exile']);
   // Another player's foretold card and a flashback: core's move to the stack names each source, one line a cast.
   const g = view({ active: 1, objects: [card('e2', '', exile, 1, down), card('g2', 'bolt', yard(1), 1)] });
   const h = view({ active: 1, objects: [card('s3', 'bolt', stack, 1), card('g2', 'bolt', yard(1), 1)], stack: [spell('s3', 1)] });

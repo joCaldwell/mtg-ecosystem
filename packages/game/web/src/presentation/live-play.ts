@@ -651,7 +651,14 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const pair = facePair(card.faces.map((f, i) => shown(f, i === at)), at);
   // CR 702.102b: a fused split spell is both halves, on the stack too.
   const whole = faces.layout === 'split' && (faces.active_face === 'fused' || faces.active_face === null && object.zone.zone !== 'stack');
-  return whole ? { ...pair, face: { ...pair.face, name: card.faces.map((f) => f.name).join(' // ') } } : pair;
+  if (!whole) return pair;
+  const name = card.faces.map((f) => f.name).join(' // ');
+  if (faces.active_face !== 'fused') return { ...pair, face: { ...pair.face, name } };
+  // Fused, it does both halves' text: each half's own lines, then the lines they share (the Fuse reminder) once.
+  const rows = card.faces.map((f) => (f.oracle_text ?? '').split('\n').filter(Boolean));
+  const shared = rows[0]!.filter((line) => rows.every((r) => r.includes(line)));
+  const text = [...rows.flatMap((r) => r.filter((line) => !shared.includes(line))), ...shared].join('\n');
+  return { ...pair, face: { ...pair.face, name, text: exceptedText(text, object.copy_exceptions) } };
 }
 
 type CopyExceptions = VisibleObject['copy_exceptions'];
@@ -855,7 +862,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const enchanted = sourceHandle ? byHandle.get(sourceHandle)?.attached_player : undefined;
   // Modes, X and costs, as the stack section shows them.
   const lines = [
-    entry.copy ? 'Copy' : null,
+    // A copy cast from exile (prepare, CR 723.3a) is no `copy` entry, but its object names the copied card.
+    entry.copy || object?.copied_oracle_id ? 'Copy' : null,
     entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
       : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
