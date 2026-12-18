@@ -1070,8 +1070,8 @@ fn fixed_compare(left: kir::Amount, cmp: Cmp, n: Quantity) -> Cond {
     }
 }
 
-/// CR 102.2–3, 608.2c,h: compare one player's measure with yours as
-/// the condition resolves. An indefinite player ranges over the domain,
+/// CR 102.2–3, 608.2c,h: compare one player's measure with yours.
+/// An indefinite player ranges over the domain,
 /// whereas "that player" names the account's earlier choice.
 fn measured(
     site: &Site<'_>,
@@ -1083,7 +1083,7 @@ fn measured(
     use crate::resolution::{RefEntry, ResolvedRef};
     use ast::ComparisonOp::*;
     let domain = match who {
-        ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
+        ast::PlayerRef::APlayer(_) if site.at == ReadAt::Resolution => Some(PlayerExpr::EachPlayer),
         ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents_of(site.you.clone())),
         _ => None,
     };
@@ -1108,23 +1108,35 @@ fn measured(
     };
     let mut left = read(subject)?;
     let mut right = read(site.you.clone())?;
-    // CR 107.1b: use the next integer for a strict bound. Keep both
-    // reads positive in the condition tree so absence stays unknown.
-    let cmp = match op {
-        Ge => Cmp::AtLeast,
-        Le => Cmp::AtMost,
-        Eq => Cmp::Exactly,
-        Gt | Lt => {
-            if op == Lt {
-                std::mem::swap(&mut left, &mut right);
+    let test = if site.at == ReadAt::Resolution {
+        // CR 107.1b: use the next integer for a strict bound. Keep both
+        // reads positive in the condition tree so absence stays unknown.
+        let cmp = match op {
+            Ge => Cmp::AtLeast,
+            Le => Cmp::AtMost,
+            Eq => Cmp::Exactly,
+            Gt | Lt => {
+                if op == Lt {
+                    std::mem::swap(&mut left, &mut right);
+                }
+                right = kir::Amount::Sum {
+                    terms: vec![right, kir::Amount::fixed(1)],
+                };
+                Cmp::AtLeast
             }
-            right = kir::Amount::Sum {
-                terms: vec![right, kir::Amount::fixed(1)],
-            };
-            Cmp::AtLeast
-        }
+        };
+        Cond::Compare { left, cmp, right }
+    } else {
+        // CR 603.4, 611.3a: outside resolution only control_count calls
+        // this helper. Both battlefield counts are always present and
+        // these sites read counts directly, without arithmetic.
+        require(site, op == Gt, "comparison")?;
+        not(Cond::Compare {
+            left,
+            cmp: Cmp::AtMost,
+            right,
+        })
     };
-    let test = Cond::Compare { left, cmp, right };
     Ok(match member {
         Some((players, var)) => Cond::AnyPlayer {
             var: var.id(),
