@@ -6,7 +6,7 @@ import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
-import { decisionImage, departedCandidate, departedToken, facesOf, livePlayModel, ownOriginImages, printedCards, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
+import { decisionImage, departedToken, facesOf, livePlayModel, ownOriginImages, printedCards, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
 
 const resume = opening.resume as SeatResume;
 const metadata = presentation as PresentationArtifact;
@@ -140,10 +140,6 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(hidden.face, { name: 'Face-down', typeLine: null, stats: null });
   assert.equal(hidden.hiddenFace?.name, printed.get(obj.oracle_id)?.name, 'its controller sees a face-down card (CR 708.5)');
   assert.equal(decisionImage(hidden, printed.get(obj.oracle_id)), null);
-  // Once it has left, unnamed on the wire, it is the card its seat last saw; another seat's view never held its identity.
-  const left = (view: typeof fd.state.observation.view) => departedCandidate(printedCards(metadata), route, [view], obj.handle)?.face.name;
-  const theirs = { ...fd.state.observation.view, objects: fd.state.observation.view.objects.map(o => o.handle === obj.handle ? { ...o, oracle_id: '' } : o) };
-  assert.deepEqual([left(fd.state.observation.view), left(theirs)], [printed.get(obj.oracle_id)?.name, 'Face-down']);
   assert.ok(decisionImage(undefined, printed.get(obj.oracle_id))?.startsWith('/api/card-images/private/grid/'));
   // CR 406.3, 702.143a: a foretold card is a card back to every seat, its face only to its owner, marked for all.
   const ex = structuredClone(fd);

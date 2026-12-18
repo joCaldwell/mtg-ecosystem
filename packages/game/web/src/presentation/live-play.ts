@@ -53,17 +53,16 @@ export function printedFaces(printed: Printings, images: CardImages, oracle: str
   }));
 }
 
-/** An option's object that has left: the face its supplied name identifies
- * (CR 701.50b, 712.6), else as the last of this seat's `views` to hold it
- * showed it, its own face-down card by the face it could see (CR 708.5). */
-export function departedCandidate(printed: Printings, images: CardImages, views: readonly View[], handle: string, oracle?: string | null, name?: string): PlayCard | undefined {
-  const faces = oracle ? printedFaces(printed, images, oracle) : [];
+/** The supplied printing and last name identify the face (CR 701.50b,
+ * 708.9, 712.6). A token without a copied card supplies its creator instead. */
+export function departedCandidate(printed: Printings, images: CardImages, handle: string, oracle?: string | null, name?: string): PlayCard | undefined {
+  if (!oracle || !name) return;
+  const id = `left:${handle}`;
+  const faces = printedFaces(printed, images, oracle);
   const shown = faces.findIndex((face) => face.name === name);
-  if (shown >= 0) return { id: `left:${handle}`, ...facePair(faces, shown) };
-  const object = views.findLast((view) => view.objects.some((o) => o.handle === handle))?.objects.find((o) => o.handle === handle);
-  if (!object) return undefined;
-  const { face, otherFace = null, hiddenFace } = facesOf(object, printed, images);
-  return { id: `left:${handle}`, face: hiddenFace ?? face, otherFace };
+  if (shown >= 0) return { id, ...facePair(faces, shown) };
+  const face = departedToken({ source_name: name, creator_oracle_id: oracle }, printed.tokens, images);
+  return face ? { id, face } : undefined;
 }
 
 const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowerCase().replaceAll('_', ' ')).sort().join(',');
