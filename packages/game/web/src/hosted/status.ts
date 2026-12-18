@@ -8,6 +8,7 @@ export function gameStatus(game: GameRecord): string {
   if (game.pause === "lifetime_exceeded") return "Interrupted · game timed out";
   if (game.pause === "owner_paused") return "Paused by you";
   if (game.pause === "owner_ended") return "Ended by you";
+  if (game.pause === "rule_fault") return "Stopped · rules error";
   return {
     active: "In progress", completed: "Complete", interrupted: "Interrupted", paused: "Paused", provisioning: "Preparing game",
   }[game.state];

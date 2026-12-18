@@ -64,12 +64,9 @@ test('drains pages before answering, preserves own view across lifecycle pages a
   assert.equal(report.cursor, '5');
   for (const secret of [bootstrap(2).capability, 'private-first-token', 'private-second-token']) assert(!JSON.stringify(report).includes(secret));
 });
-test('host pause/fault and bounded resource stops never become Magic outcomes', async () => {
-  for (const [status, reason] of [['resource_paused', 'host_paused'], ['faulted', 'host_faulted']]) {
-    const t = transport([page(1, lifecycle(status))]);
-    const r = await runFoundationsConsumer(bootstrap(0), { fetch: t.fetch });
-    assert.equal(r.status, 'stopped'); assert.equal(r.reason, reason); assert(!('result' in r));
-  }
+test('host pauses and bounded resource stops never become Magic outcomes', async () => {
+  const paused = await runFoundationsConsumer(bootstrap(0), { fetch: transport([page(1, lifecycle('resource_paused'))]).fetch });
+  assert.equal(paused.status, 'stopped'); assert.equal(paused.reason, 'host_paused'); assert(!('result' in paused));
   const limited = transport([page(1, view(0, 'first')), page(2, view(0, 'second'))]);
   const r = await runFoundationsConsumer(bootstrap(0), { fetch: limited.fetch, limits: { acceptedInputs: 1 } });
   assert.equal(r.reason, 'input_limit'); assert.equal(limited.bodies.length, 1);

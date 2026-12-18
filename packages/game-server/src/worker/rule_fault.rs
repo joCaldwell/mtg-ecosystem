@@ -3,8 +3,8 @@
 //! dropped, and only a deterministic diagnostic is kept, which replay proves
 //! by running the same advance again.
 use super::{
-    Action, CandidateState, HostState, PauseReason, QUANTUM, Worker, WorkerPhase,
-    debit, publications,
+    Action, CandidateState, HostState, PauseReason, QUANTUM, Worker, WorkerPhase, debit,
+    publications,
 };
 use crate::protocol::ExecutionStatus;
 use mtg_core::{Advance, AdvanceReport, Budget, Game, RuleFault};

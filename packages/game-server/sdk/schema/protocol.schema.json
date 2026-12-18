@@ -34472,19 +34472,6 @@
             "additionalProperties": false,
             "properties": {
               "status": {
-                "const": "faulted",
-                "type": "string"
-              }
-            },
-            "required": [
-              "status"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "status": {
                 "const": "finished",
                 "type": "string"
               }
@@ -57198,19 +57185,6 @@
             "properties": {
               "status": {
                 "const": "resource_paused",
-                "type": "string"
-              }
-            },
-            "required": [
-              "status"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "status": {
-                "const": "faulted",
                 "type": "string"
               }
             },

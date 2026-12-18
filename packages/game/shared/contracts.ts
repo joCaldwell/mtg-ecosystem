@@ -51,7 +51,7 @@ export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw
 /** `owner_paused`: the owner paused the games on a self-hosted server; like
  * host absence it counts toward neither lifetime nor think time.
  * `owner_ended`: the owner ended the game; it is interrupted with no result. */
-export type GamePause = "consumer_failed" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
+export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
 export interface GameRecord {
   id: string;
   /** The human's deck, seat 0. */
@@ -121,6 +121,8 @@ export interface NativeGameStatus {
   human_waiting_since: number | null;
   /** The native host paused because the human seat's own clock ran out. */
   human_clock_expired: boolean;
+  /** The native host hit a rules error and paused before it; the game can't continue. */
+  rule_fault: boolean;
   outcome: GameOutcome | null;
 }
 /** Only reviewed human-seat HTTP. Authorization stays in memory. Body retains

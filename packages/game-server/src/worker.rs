@@ -2552,12 +2552,9 @@ impl ReplayCursor {
                 ));
             }
             Action::Clock { control } => apply_control(&mut host, *control)?,
-            Action::RuleFault { budget } => rule_fault::replay(
-                &self.game,
-                &mut host,
-                *budget,
-                self.forced_fault.as_deref(),
-            )?,
+            Action::RuleFault { budget } => {
+                rule_fault::replay(&self.game, &mut host, *budget, self.forced_fault.as_deref())?
+            }
         }
         let pubs = publications(
             &candidate,
