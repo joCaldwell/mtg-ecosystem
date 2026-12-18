@@ -28966,8 +28966,15 @@
       "CandidateLabel": {
         "additionalProperties": false,
         "properties": {
+          "departed_creator_oracle_id": {
+            "description": "Creator of a departed token, as shown on the live token. Prefer departed_oracle_id for copies.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "departed_oracle_id": {
-            "description": "Printed card of a departed candidate as it last existed (CR 701.50b).",
+            "description": "Printed card as last known, or its revealed front face if it left the battlefield face down (CR 701.50b, 708.9).",
             "type": [
               "string",
               "null"
@@ -51704,8 +51711,15 @@
       "CandidateLabel": {
         "additionalProperties": false,
         "properties": {
+          "departed_creator_oracle_id": {
+            "description": "Creator of a departed token, as shown on the live token. Prefer departed_oracle_id for copies.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "departed_oracle_id": {
-            "description": "Printed card of a departed candidate as it last existed (CR 701.50b).",
+            "description": "Printed card as last known, or its revealed front face if it left the battlefield face down (CR 701.50b, 708.9).",
             "type": [
               "string",
               "null"
@@ -72049,7 +72063,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2d: a player answered an optional effect during resolution.\nA draw count above zero is a yes. Skipped players raise no event.\nNeither answer to a question conditional on privately looked-at\ncards is published (CR 402.3, 701.20e).",
+            "description": "CR 608.2d: a player answered an optional effect or payment during resolution.\nA draw count above zero is a yes. Skipped players raise no event.\nOnly the chooser receives an answer under a private look (CR 402.3, 701.20e).",
             "properties": {
               "accepted": {
                 "type": "boolean"

@@ -36,7 +36,7 @@ pub(in crate::engine) enum Beat {
     EffectStarted,
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
-    OptionalAnswered(PlayerId, bool, StackId, Option<String>),
+    OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
     /// The seats shown the card as it moved, then whether it was sacrificed.
     Move(
@@ -596,12 +596,17 @@ impl Beat {
                 handle: stack(id)?,
                 passed: passed.clone(),
             },
-            Self::OptionalAnswered(player, accepted, id, ref answer) => Event::OptionalAnswered {
-                answer: answer.clone(),
-                player,
-                accepted,
-                source: stack(id),
-            },
+            Self::OptionalAnswered(player, accepted, id, ref answer, only) => {
+                if only.is_some_and(|viewer| viewer != seat) {
+                    return None;
+                }
+                Event::OptionalAnswered {
+                    answer: answer.clone(),
+                    player,
+                    accepted,
+                    source: stack(id),
+                }
+            }
             Self::Depart(id, ref exit, destination, next) => Event::Departed {
                 handle: stack(id)?,
                 outcome: match exit {

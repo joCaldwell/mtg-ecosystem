@@ -64,7 +64,16 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
     for (paid, cast) in paid.iter().zip(&cast) {
         use {VisibleBatchCause::*, VisibleTableEvent::*};
         assert!(
-            matches!(&paid[..], [Batch { cause: Resolution { stack } }, Moved { sacrificed: true, .. }, Departed { handle, .. }, ..] if stack == handle),
+            matches!(
+                &paid[..],
+                [
+                    Batch { cause: Resolution { stack } },
+                    Moved { sacrificed: true, .. },
+                    OptionalAnswered { accepted: true, player: PlayerId(0), source: Some(s), .. },
+                    Departed { handle, .. },
+                    ..
+                ] if s == stack && stack == handle
+            ),
             "{paid:?}"
         );
         assert!(
