@@ -3,7 +3,7 @@
   "catalog_sha256": "92b70c5999364cf879de0152dd7b892b24c473b376b1f183d7f5ec50d12bc34d",
   "engine_build_id": "d563180e1d0d453d9e1a7248d0ce9883c9347dc7dd439ed9463583ed5a29d2c8",
   "server_build_id": "5999f9924a8854ffad8ddfce21499b18ba575576036265444422cfbd608299e9",
-  "protocol_schema_sha256": "efe9b8dd178ba885995086906279e71d795a67703c9d44b231eed2e1abdb9a74",
+  "protocol_schema_sha256": "3c188e57969fd66348d8de659ed0e073fffb47f74f2573f847ce38178700e5f8",
   "public_prefixes_sha256": "b925ad830c8a467efd2af8de48466bf6136de1a72971868af81912c383f85daa",
   "stages": [
     {
