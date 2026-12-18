@@ -21,7 +21,7 @@
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`,
+//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -1235,11 +1235,11 @@ fn check_one(g: &Game, raw: &str) {
             assert!(got.iter().eq(values(rhs)), "{raw}: {got:?}");
         }
         "tok" => {
-            let (seat, name) = match arg.split_once(':') {
-                Some((s, n)) => (parse_u8(s), Some(n)),
-                None => (parse_u8(arg), None),
-            };
-            assert_eq!(g.tokens(seat, name).len(), parse_u32(rhs) as usize, "{raw}");
+            let (seat, name) = arg
+                .split_once(':')
+                .map_or((arg, None), |(s, n)| (s, Some(n)));
+            let count = g.tokens(parse_u8(seat), name).len();
+            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
         "player_kw" => {
             let seat = parse_u8(arg) as usize;
@@ -1254,16 +1254,17 @@ fn check_one(g: &Game, raw: &str) {
         }
         "blocks" => {
             let attacker = resolve_obj(g, rhs.trim_start_matches('!'));
-            assert_eq!(
-                g.can_block(obj().id, attacker),
-                !rhs.starts_with('!'),
-                "{raw}"
-            );
+            let allowed = g.can_block(obj().id, attacker);
+            assert_eq!(allowed, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" | "level" => {
+        "kw_changes" | "qualities" | "level" | "prepared" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
+            if key == "prepared" {
+                assert_eq!(row.designations.prepared, parse_bool(rhs), "{raw}");
+                return;
+            }
             if key == "level" {
                 let expected = (rhs != "-").then(|| parse_u8(rhs));
                 assert_eq!(row.designations.class_level, expected, "{raw}");
@@ -1582,11 +1583,10 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(g.is_live(PlayerId(parse_u8(arg))), parse_bool(rhs), "{raw}");
         }
         "step" => assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}"),
-        "turn" => assert_eq!(
-            g.state.rules.turn.number,
-            u64::from(parse_u32(rhs)),
-            "{raw}"
-        ),
+        "turn" => {
+            let expected = u64::from(parse_u32(rhs));
+            assert_eq!(g.state.rules.turn.number, expected, "{raw}");
+        }
         "face_down" => {
             let obj = obj();
             // CR 708.2, 406.3: a face-down permanent or spell, or exiled card.

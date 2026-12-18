@@ -1875,7 +1875,7 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
                 .rules
                 .tokens
                 .get(&id.card)
-                .and_then(|token| token.definition.as_ref())
+                .and_then(|_| txn.physical_definition(id.card).ok())
                 .map(|definition| {
                     let chars = &definition.characteristics;
                     (

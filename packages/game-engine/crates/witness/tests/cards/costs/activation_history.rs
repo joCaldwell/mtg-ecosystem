@@ -282,6 +282,8 @@ fn mana_sacrifice_death_and_morbid_reverse_on_failed_payment() {
             .get_mut(&treasure.card)
             .unwrap()
             .definition
+            .as_mut()
+            .unwrap()
             .characteristics;
         (c.kind, c.additional_types, c.power, c.toughness) = (
             CardKind::Creature,

@@ -245,8 +245,7 @@ impl TokenIdentity {
             | (F::Token, _)
             | (F::CardCopy | F::PrepareCopy, Zone::Stack) => incarnation == 1,
             (F::SpellCopy, _) => matches!(incarnation, 1 | 2),
-            (F::CardCopy, _) => matches!(incarnation, 0 | 2),
-            (F::PrepareCopy, Zone::Exile) => matches!(incarnation, 0 | 2),
+            (F::CardCopy, _) | (F::PrepareCopy, Zone::Exile) => matches!(incarnation, 0 | 2),
             (F::PrepareCopy, _) => incarnation == 2,
         }
     }
@@ -1312,8 +1311,6 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("snapshot token physical identity invariant".into());
         }
-        // CR 111.1: the recipe at the token's origin address, never another
-        // instruction or node of the same program.
         if let TokenTemplate::PrepareCopy { prepare_oracle_id } = &t.spec {
             // CR 723.3c: after casting, the source may be unprepared or gone.
             // Replay proves the selected printing at creation, even if the
@@ -1336,13 +1333,23 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     .get(id)
                     .is_none_or(|c| c.owner.0 >= 4 || c.oracle_id != format!("token:{}", id.0))
                 || txn.state.rules.objects.get(id).is_some_and(|o| {
-                    o.zone == Zone::Exile && o.id.incarnation == 0 && txn.cessation(o).is_some()
+                    // CR 704.3: a departed or phased-out source can still
+                    // have a pending cessation during resolution. A present
+                    // source never loses its mark with the copy in exile.
+                    o.zone == Zone::Exile
+                        && txn.cessation(o).is_some()
+                        && (matches!(txn.state.rules.frame, Frame::Priority)
+                            || txn
+                                .current(t.source)
+                                .is_ok_and(|p| p.present_on_battlefield()))
                 })
             {
                 return Err("snapshot prepare copy provenance invariant".into());
             }
             continue;
         }
+        // CR 111.1: the recipe at the token's origin address, never another
+        // instruction or node of the same program.
         let origin = t.origin.as_ref();
         let recipe = t.spec.creation_recipe();
         // CR 113.7a, 113.10a: an ability a static grants in quotes resolves
