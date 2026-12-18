@@ -415,6 +415,8 @@ state_layout! {
         turn_owner: PlayerId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         monarch: Option<PlayerId>,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        citys_blessing: BTreeSet<PlayerId>,
         turn: TurnState,
         original_seating: Shared<Vec<PlayerId>>,
         play_permission_uses: [Vec<casting::PlayPermissionUse>; 4],

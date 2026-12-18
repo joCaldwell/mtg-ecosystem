@@ -171,8 +171,16 @@ impl VerbDesc for Player {
             Some(_) => foreign(verb),
             None => {
                 match verb {
-                    Verb::SetDesignation { holder, .. } if holder.is_you() => Ok(()),
-                    Verb::SetDesignation { .. } => unaudited("designation holder"),
+                    Verb::SetDesignation {
+                        designation,
+                        holder,
+                    } => match designation {
+                        PlayerDesignation::Monarch if holder.is_you() => Ok(()),
+                        PlayerDesignation::Monarch => unaudited("designation holder"),
+                        PlayerDesignation::CitysBlessing => {
+                            unaudited("city's blessing requires ascend")
+                        }
+                    },
                     // CR 104.2b, 104.3e: any denoted player; the core reads "can't
                     // win" and "can't lose" where the result lands.
                     Verb::GameResult { .. } | Verb::CreateEmblem { .. } => Ok(()),

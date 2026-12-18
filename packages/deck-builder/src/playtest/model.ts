@@ -161,6 +161,7 @@ export interface PlayerState {
   /** Absent is an empty pool. */
   mana?: Partial<Record<ManaColor, number>>;
   monarch: boolean;
+  citys_blessing?: boolean;
   initiative: boolean;
   /** Playing with the top card of the library revealed. */
   top_revealed: boolean;
@@ -545,7 +546,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("toggle-keyword"), name: playerKeyword, seat }),
   z.object({ type: z.literal("ring-bearer"), seat, id: z.string().min(1).nullable() }),
   z.object({ type: z.literal("temptations"), seat, delta: integer }),
-  z.object({ type: z.literal("designation"), name: z.enum(["monarch", "initiative"]), value: z.boolean(), seat: seat.optional() }),
+  z.object({ type: z.literal("designation"), name: z.enum(["monarch", "citys_blessing", "initiative"]), value: z.boolean(), seat: seat.optional() }),
   z.object({ type: z.literal("life"), value: integer, seat: seat.optional() }),
   z.object({ type: z.literal("opponents"), count: z.number().int().min(0).max(MAX_OPPONENTS) }),
   // A mark, optionally paired with a tap at the player's request.
@@ -1407,8 +1408,14 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "designation": {
       const seat = action.seat ?? 0, holder = livePlayer(f, seat);
-      if (holder[action.name] !== action.value)
+      if (!!holder[action.name] !== action.value)
         log.push({ kind: "designation", name: action.name, on: action.value, ...(seat ? { target: seat } : {}) });
+      // CR 702.131c. This marker is independent for each seat.
+      if (action.name === "citys_blessing") {
+        if (action.value) holder.citys_blessing = true;
+        else delete holder.citys_blessing;
+        break;
+      }
       // Only one player is the monarch or has the initiative (CR 726.3, 727.3).
       if (action.value) for (const other of [f.player, ...f.opponents]) other[action.name] = false;
       holder[action.name] = action.value;
@@ -1855,6 +1862,7 @@ export const frameSchema = z.object({
       keywords,
       ...ring,
       monarch: z.boolean(),
+      citys_blessing: z.literal(true).optional(),
       initiative: z.boolean(),
       top_revealed: z.boolean(),
       commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)),
@@ -1867,6 +1875,7 @@ export const frameSchema = z.object({
     keywords,
     ...ring,
     monarch: z.boolean(),
+    citys_blessing: z.literal(true).optional(),
     initiative: z.boolean(),
     commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)),
     defeated_turn: z.number().int().min(0).nullable(),

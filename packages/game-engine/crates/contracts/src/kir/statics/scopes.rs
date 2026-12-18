@@ -34,8 +34,7 @@ pub(super) fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) ->
     host_bound(scope, d)
         && scope.filter().is_none_or(|p| {
             player_scope(p, d, |p| {
-                (predicate_in_layer(p, layer) || layer == Layer::Type && layer4_scope(p))
-                    && choice_predicate_linked(p, d)
+                layered_predicate(p, layer, Some(d)) || layer == Layer::Type && layer4_scope(p)
             })
         })
 }

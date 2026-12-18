@@ -2370,6 +2370,8 @@ impl SourceLabels {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum KeywordAbility {
+    // CR 702.131b: static ascend on a permanent.
+    Ascend,
     Flash,
     Hexproof,
     Shroud,
@@ -2425,6 +2427,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
         // The executable schema publishes string keywords. Do not accept serde's
         // alternative externally-tagged unit-map spelling as an IR vocabulary.
         match String::deserialize(d)?.as_str() {
+            "ascend" => Ok(Self::Ascend),
             "flash" => Ok(Self::Flash),
             "defender" => Ok(Self::Defender),
             "flying" => Ok(Self::Flying),
@@ -3692,6 +3695,7 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
         | KeywordAbility::ProtectionFromBlack
         | KeywordAbility::ProtectionFromRed
         | KeywordAbility::ProtectionFromGreen => Capability::FixedColorProtectionV1,
+        KeywordAbility::Ascend => Capability::PlayerDesignationV1,
         KeywordAbility::Flash => Capability::FlashV1,
         KeywordAbility::Defender => Capability::DefenderV1,
         KeywordAbility::Flying => Capability::FlyingV1,

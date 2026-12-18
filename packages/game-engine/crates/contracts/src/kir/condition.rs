@@ -264,12 +264,17 @@ impl Checker<'_> {
                 CondSite::Resolution { scope } => scope.membership(player, players, negated),
                 _ => Err(unread("player_membership")),
             },
-            // CR 726.3: the holder set is read at every admitting site; it
-            // may be empty, a definite false (CR 726.1). Activation and
-            // entry have no consumer; a duration's (Garland, Royal
-            // Kidnapper's "as long as they're the monarch") reads an event
-            // player the effect does not bind yet (CAP-5 PR 3).
-            Cond::Designated { players, .. } => match self.site {
+            // CR 726.3, 702.131c, 602.5: at activation test only the activator.
+            Cond::Designated {
+                players,
+                designation,
+            } => match self.site {
+                CondSite::Activation { .. } => match designation {
+                    PlayerDesignation::Monarch | PlayerDesignation::CitysBlessing => require(
+                        *players == PlayerExpr::you(Context::Activated),
+                        "designation",
+                    ),
+                },
                 CondSite::Static | CondSite::Rule { .. } => {
                     require(super::statics::player_is_bound(players), "designation")
                 }
@@ -278,10 +283,9 @@ impl Checker<'_> {
                     players.is_you() || designation_domain(players),
                     "designation",
                 ),
-                CondSite::Activation { .. }
-                | CondSite::Entry
-                | CondSite::Duration { .. }
-                | CondSite::SpellAnnouncement => Err(unread("designation")),
+                CondSite::Entry | CondSite::Duration { .. } | CondSite::SpellAnnouncement => {
+                    Err(unread("designation"))
+                }
             },
             Cond::Satisfies { object, filter } => {
                 let absent = self.satisfies(object, filter)?;

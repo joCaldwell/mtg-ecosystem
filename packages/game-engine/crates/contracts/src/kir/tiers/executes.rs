@@ -1765,6 +1765,17 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
 /// The keyword row (CR 702): evergreen keywords with no parameters.
 fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     use KeywordAbility as K;
+    // CR 702.131b. Spell ascend (702.131a) needs a resolving instruction.
+    if k == K::Ascend {
+        return matches!(
+            d.characteristics.kind,
+            CardKind::Artifact
+                | CardKind::Creature
+                | CardKind::Enchantment
+                | CardKind::Land
+                | CardKind::Planeswalker
+        );
+    }
     // CR 702.80c, 702.90e: either keyword works in any zone, including on
     // an instant or another noncreature object that can deal damage.
     if matches!(k, K::Wither | K::Infect) {
