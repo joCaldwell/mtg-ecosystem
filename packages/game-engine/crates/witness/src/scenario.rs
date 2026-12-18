@@ -1220,12 +1220,10 @@ fn check_one(g: &Game, raw: &str) {
                 let row = stack
                     .iter()
                     .find(|e| e.handle.as_ref().is_some_and(|s| s.0 == h));
-                let h = row.and_then(|e| e.spell.as_ref()).map_or(h, |s| &s.0);
-                let is = |c: &CardId| {
-                    g.handle_for(viewer, g.object_id(*c).unwrap())
-                        .is_ok_and(|o| o.0 == h)
-                };
-                g.state.rules.objects.keys().find(is).unwrap().0
+                let h = row
+                    .and_then(|e| e.spell.clone())
+                    .unwrap_or(ObjectHandle(h.into()));
+                g.resolve_handle(viewer, &h).unwrap().card.0
             };
             let got: Vec<_> = (stack.last().unwrap().event_reads.iter())
                 .map(|read| {
