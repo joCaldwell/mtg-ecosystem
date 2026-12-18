@@ -661,6 +661,7 @@ fn token_definition(
     Definition {
         layout: FaceLayout::Single,
         back_face: None,
+        fused: None,
         source_labels: None,
         flashback: None,
         graveyard_costs: vec![],

@@ -695,6 +695,9 @@ impl RootHandleMap {
                 Action::CastBackFace { card } => Action::CastBackFace {
                     card: object(card)?,
                 },
+                Action::CastFused { card } => Action::CastFused {
+                    card: object(card)?,
+                },
                 Action::CastGranted { card, face, source } => Action::CastGranted {
                     card: object(card)?,
                     face: *face,

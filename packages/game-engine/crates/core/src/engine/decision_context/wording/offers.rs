@@ -900,9 +900,12 @@ fn play_offer(
         })
         .collect();
     let cast = !actions.is_empty()
-        && actions
-            .iter()
-            .all(|(action, _)| matches!(action, Action::Cast { .. } | Action::CastBackFace { .. }));
+        && actions.iter().all(|(action, _)| {
+            matches!(
+                action,
+                Action::Cast { .. } | Action::CastBackFace { .. } | Action::CastFused { .. }
+            )
+        });
     let (verb, decline) = match (cast, any_number) {
         (false, true) => ("Play", "Stop playing"),
         (false, false) => ("Play", "Don't play"),
@@ -930,6 +933,7 @@ fn play_offer(
                 (
                     Action::Cast { card }
                     | Action::CastBackFace { card }
+                    | Action::CastFused { card }
                     | Action::PlayLand { object: card }
                     | Action::PlayLandBackFace { object: card },
                     text,

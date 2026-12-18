@@ -32,6 +32,7 @@ pub(crate) mod costs;
 mod events;
 #[cfg(test)]
 mod exiled_read_tests;
+mod fuse;
 mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
@@ -1259,6 +1260,8 @@ fn compose_card(
             "trigger:final-chapter-ability",
         ));
     }
+    // CR 702.102: the halves a fused lowering reads again.
+    let fused_input = fuse::printed(&card).then(|| (card.faces.clone(), typed_faces.clone()));
     let mut lowered = Vec::new();
     let faces = std::mem::take(&mut card.faces).into_iter().zip(typed_faces);
     for (index, (face, typed_blocks)) in faces.enumerate() {
@@ -1271,6 +1274,7 @@ fn compose_card(
             typed_blocks,
             &resolution,
             deferred.as_deref_mut(),
+            None,
         );
         match result {
             Ok(face) => lowered.push(face),
@@ -1342,6 +1346,10 @@ fn compose_card(
         }
         front.layout = card.layout;
         front.back_face = Some(Box::new(back));
+        if let Some((faces, typed)) = fused_input {
+            let fused = fused_face(archive, &card, &mut resolution, &front, faces, typed)?;
+            front.fused = Some(Box::new(fused));
+        }
         front.capabilities = front.requirements();
     } else {
         keywords::printed_with_grants(&card.source, &front)?;
@@ -1350,6 +1358,45 @@ fn compose_card(
         .validate_for_archive(archive)
         .map_err(|e| unsupported("composition", e))?;
     Ok(front)
+}
+
+/// CR 702.102b-d: the fused definition: the right half lowered again,
+/// continuing the lowered left half's program.
+fn fused_face(
+    archive: &AcceptedArchive,
+    card: &CardSource,
+    resolution: &mut resolution::Resolution,
+    root: &Definition,
+    faces: Vec<(SourceFace, ParseResult)>,
+    typed: Vec<block_account::SplitBlocks>,
+) -> Result<Definition, Failure> {
+    let back = root
+        .back_face
+        .as_deref()
+        .ok_or_else(|| invalid("faces", "split card without its right half"))?;
+    fuse::admitted(root, back)?;
+    let (Ok([left, right]), Ok([(left_typed, _), right_typed])) =
+        (<[_; 2]>::try_from(faces), <[_; 2]>::try_from(typed))
+    else {
+        return Err(invalid("faces", "expected two split halves"));
+    };
+    let seed = fuse::Seed {
+        left: root,
+        lines: &left.1.lines,
+        typed: &left_typed,
+    };
+    resolution.select_face(1)?;
+    let right = compose_face(
+        archive,
+        card,
+        1,
+        right,
+        right_typed,
+        resolution,
+        None,
+        Some(&seed),
+    )?;
+    Ok(fuse::finish(root, right))
 }
 
 /// The normalized source must be the parsed blocks' text (blocks may group
@@ -1409,6 +1456,8 @@ fn compose_face(
     (typed_blocks, anchors): block_account::SplitBlocks,
     resolution: &resolution::Resolution,
     mut deferred: Option<&mut Blockers>,
+    // CR 702.102d: the lowered left half a fused lowering continues.
+    seed: Option<&fuse::Seed<'_>>,
 ) -> Result<Definition, Failure> {
     {
         binding_gate(
@@ -1458,6 +1507,12 @@ fn compose_face(
     });
     let (mut definition, mut labels) =
         assemble::shell(archive, card_source, part, source, &result, types)?;
+    // CR 601.2c, 702.102d: a fused right half's blocks follow the left
+    // half's, in its program and its labels.
+    let label_base = seed.map_or(0, fuse::Seed::blocks);
+    if let Some(seed) = seed {
+        seed.start(&mut definition, &mut labels)?;
+    }
     let additional_types = definition.characteristics.additional_types.clone();
     let subtypes = definition.characteristics.subtypes.clone();
     let card = Card {
@@ -1499,7 +1554,7 @@ fn compose_face(
         // `lower` stops at the first failing block; `blockers` records the
         // first failure of each block and goes on to the next.
         let lowered = (|| -> Result<(), Failure> {
-            let label = source_block(block)?;
+            let label = source_block(label_base + block)?;
             // CR 607.2a: a block that reads the face's linked exile, and the
             // one block whose exile it reads.
             let _reading = linked_exile::reading(&typed_blocks, block)?;
@@ -1633,6 +1688,17 @@ fn compose_face(
                                     .triggered
                                     .push(keywords::partner_with(one, label)?);
                                 labels.triggered.push(label);
+                            }
+                        }
+                        // CR 702.102a: fuse is the card's fused definition
+                        // (`fuse`), not an ability of either half.
+                        [one] if one.keyword == "fuse" => {
+                            if card_source.layout != FaceLayout::Split
+                                || !wards.is_empty()
+                                || word.is_some()
+                                || text != "Fuse"
+                            {
+                                return Err(unsupported("keyword", "keyword:fuse:printed"));
                             }
                         }
                         _ if listed.iter().any(keywords::deck_construction) => {
@@ -2267,7 +2333,7 @@ fn compose_face(
                             append_effects(
                                 program,
                                 sentences,
-                                block,
+                                label_base + block,
                                 slots,
                                 Context::Spell,
                                 Scope::default(),
@@ -2913,7 +2979,10 @@ fn compose_face(
     keywords::triggered_instances_printed(&lines, &typed_blocks)?;
     assemble::stars_defined(&definition.static_abilities, &stars)?;
     opening_hand::entry_admitted(&definition)?;
-    labels.clauses = clauses::clauses(&definition, &labels, &result.lines, &typed_blocks);
+    labels.clauses = match seed {
+        Some(seed) => seed.clauses(&definition, &labels, &result.lines, &typed_blocks),
+        None => clauses::clauses(&definition, &labels, &result.lines, &typed_blocks),
+    };
     Ok(assemble::finish(definition, labels))
 }
 

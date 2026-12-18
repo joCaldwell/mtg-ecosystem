@@ -3057,11 +3057,20 @@
       },
       "CardFace": {
         "description": "CR 712.6a,c-e and 716.4: a two-part card has its front (or normal)\ncharacteristics until its back face (or Adventure) is chosen for the\nstack or battlefield, or the permanent transforms.",
-        "enum": [
-          "front",
-          "back"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "front",
+              "back"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "fused",
+            "description": "CR 702.102a-b: a split card with fuse cast from its owner's hand as\nboth halves: one fused split spell with their combined characteristics.",
+            "type": "string"
+          }
+        ]
       },
       "CardKind": {
         "enum": [
@@ -8445,11 +8454,20 @@
       },
       "CardFace": {
         "description": "CR 712.6a,c-e and 716.4: a two-part card has its front (or normal)\ncharacteristics until its back face (or Adventure) is chosen for the\nstack or battlefield, or the permanent transforms.",
-        "enum": [
-          "front",
-          "back"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "front",
+              "back"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "fused",
+            "description": "CR 702.102a-b: a split card with fuse cast from its owner's hand as\nboth halves: one fused split spell with their combined characteristics.",
+            "type": "string"
+          }
+        ]
       },
       "CardKind": {
         "enum": [
@@ -11629,6 +11647,17 @@
               }
             ],
             "description": "CR 702.34a: \"Flashback [cost]\": this instant or sorcery may be cast\nfrom its owner's graveyard for this mana instead of its mana cost,\nand is exiled whenever it would leave the stack."
+          },
+          "fused": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/Definition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 702.102b-d: a split card with fuse cast as both halves: the\ncombined characteristics and the left half's instructions then the\nright half's, lowered as one program. Only a split root owns it, and\n[`Definition::faces`] never offers it."
           },
           "graveyard_costs": {
             "description": "CR 601.2h, 702.34a, 702.133a: nonmana costs of the printed graveyard route.",
@@ -23317,11 +23346,20 @@
       },
       "CardFace": {
         "description": "CR 712.6a,c-e and 716.4: a two-part card has its front (or normal)\ncharacteristics until its back face (or Adventure) is chosen for the\nstack or battlefield, or the permanent transforms.",
-        "enum": [
-          "front",
-          "back"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "front",
+              "back"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "fused",
+            "description": "CR 702.102a-b: a split card with fuse cast from its owner's hand as\nboth halves: one fused split spell with their combined characteristics.",
+            "type": "string"
+          }
+        ]
       },
       "CardKind": {
         "enum": [
@@ -26697,6 +26735,23 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "cast_fused",
+                "type": "string"
+              },
+              "card": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "card"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "cast_granted",
                 "type": "string"
               },
@@ -29297,11 +29352,20 @@
       },
       "CardFace": {
         "description": "CR 712.6a,c-e and 716.4: a two-part card has its front (or normal)\ncharacteristics until its back face (or Adventure) is chosen for the\nstack or battlefield, or the permanent transforms.",
-        "enum": [
-          "front",
-          "back"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "front",
+              "back"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "fused",
+            "description": "CR 702.102a-b: a split card with fuse cast from its owner's hand as\nboth halves: one fused split spell with their combined characteristics.",
+            "type": "string"
+          }
+        ]
       },
       "CardKind": {
         "enum": [
@@ -49697,6 +49761,23 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "cast_fused",
+                "type": "string"
+              },
+              "card": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "card"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "cast_granted",
                 "type": "string"
               },
@@ -52297,11 +52378,20 @@
       },
       "CardFace": {
         "description": "CR 712.6a,c-e and 716.4: a two-part card has its front (or normal)\ncharacteristics until its back face (or Adventure) is chosen for the\nstack or battlefield, or the permanent transforms.",
-        "enum": [
-          "front",
-          "back"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "front",
+              "back"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "fused",
+            "description": "CR 702.102a-b: a split card with fuse cast from its owner's hand as\nboth halves: one fused split spell with their combined characteristics.",
+            "type": "string"
+          }
+        ]
       },
       "CardKind": {
         "enum": [

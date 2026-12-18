@@ -1498,7 +1498,9 @@ fn optional_object(candidate: &Candidate<Viewer>) -> bool {
         candidate,
         Candidate::Object { .. }
             | Candidate::Action {
-                action: Action::Cast { .. } | Action::CastBackFace { .. },
+                action: Action::Cast { .. }
+                    | Action::CastBackFace { .. }
+                    | Action::CastFused { .. },
             }
     )
 }

@@ -126,7 +126,7 @@ impl Source {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct SourceFace {
     pub(crate) name: String,
     pub(crate) oracle_text: String,
@@ -292,17 +292,13 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             }
             let faces = <[SourceFace; 2]>::deserialize(faces)
                 .map_err(|e| invalid("source.card_faces", e.to_string()))?;
-            if layout == FaceLayout::Split {
-                // CR 709.5, 702.102: each shell needs its own rules.
-                if faces
+            // CR 709.5: a Room's shell needs its own rules.
+            if layout == FaceLayout::Split
+                && faces
                     .iter()
                     .any(|f| f.type_line.split_whitespace().any(|t| t == "Room"))
-                {
-                    return Err(unsupported("source.type_line", "subtype:Room"));
-                }
-                if source.keywords().into_iter().flatten().any(|k| k == "Fuse") {
-                    return Err(unsupported("source.keywords", "keyword:fuse"));
-                }
+            {
+                return Err(unsupported("source.type_line", "subtype:Room"));
             }
             if source.name != format!("{} // {}", faces[0].name, faces[1].name) {
                 return Err(invalid(

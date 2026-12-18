@@ -1014,8 +1014,8 @@ fn copiable_definition(
 /// - CR 708.2a: a face-down object has no name. CR 406.3a, 702.75a: neither
 ///   has a card exiled face down.
 /// - CR 709.3b, 709.4a: a split card has both halves' names except on the
-///   stack, where it has the cast half's. A fused spell would have both
-///   names, but the compiler rejects Fuse. Rooms (CR 709.5)
+///   stack, where it has the cast half's; a fused split spell has both
+///   (CR 702.102b, 709.4d). Rooms (CR 709.5)
 ///   compile nowhere yet; supporting them must read their lock state here.
 /// - CR 712.6a, 716.4: any other two-part card outside the battlefield and
 ///   stack has only its front face's (or normal) name, including an
@@ -1038,7 +1038,7 @@ fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn 
         {
             vec![&txn.copiable_definition(object.id)?.name]
         }
-        Zone::Stack => vec![
+        Zone::Stack if object.id.face != CardFace::Fused => vec![
             &card
                 .face(object.id.face)
                 .ok_or("card has no selected face")?

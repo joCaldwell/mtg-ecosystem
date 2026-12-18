@@ -111,7 +111,11 @@ fn catalog_programs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::Spel
         .catalog
         .definitions
         .iter()
-        .flat_map(|d| std::iter::once(d).chain(d.back_face.as_deref()))
+        .flat_map(|d| {
+            std::iter::once(d)
+                .chain(d.back_face.as_deref())
+                .chain(d.fused.as_deref())
+        })
         .flat_map(|d| {
             d.spell_programs()
                 .chain(d.activated.iter().flat_map(|ability| ability.programs()))

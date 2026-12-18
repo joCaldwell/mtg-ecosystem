@@ -1215,7 +1215,8 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                     Zone::Battlefield | Zone::Stack => false,
                 }
         };
-        if !consistent || !casting::allows_cast_origin(d, entry.cast_from) {
+        if !consistent || !casting::allows_cast_origin(entry.source_id()?.face, d, entry.cast_from)
+        {
             return Err("snapshot spell casting origin invariant".into());
         }
     }

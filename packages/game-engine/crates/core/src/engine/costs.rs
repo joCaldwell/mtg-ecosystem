@@ -685,7 +685,7 @@ fn construct_spell_cost(
 ) -> Result<ManaCost, String> {
     // CR 601.2f, 708.4: the spell as proposed, face down when cast so.
     let definition = txn.proposal_definition(source, txn.is_face_down(source))?;
-    if !casting::allows_cast_origin(definition, from) {
+    if !casting::allows_cast_origin(source.face, definition, from) {
         return Err("spell cannot be cast from that zone".into());
     }
     let program = definition
