@@ -177,7 +177,12 @@ impl SeatPolicy for Scripted {
                 });
                 (ranked, 1)
             })),
-            (_, Shape::Pay { cost, pool, step }) => self.pay(&table, d, cost, pool, step),
+            (
+                _,
+                Shape::Pay {
+                    cost, pool, step, ..
+                },
+            ) => self.pay(&table, d, cost, pool, step),
             (Reason::AnnounceX, Shape::Number { min, max }) => {
                 let fixed = table
                     .v()
@@ -448,6 +453,7 @@ pub fn alternatives(shape: &Shape) -> Vec<Answer> {
             step: PayStep::Spend { .. },
             cost,
             pool,
+            ..
         } => pool
             .spend(cost)
             .map(|pay| Answer::Pay { pay })
@@ -960,7 +966,12 @@ impl Scripted {
             (Reason::Attackers | Reason::Blockers, _) if self.finishes >= PAY_FINISHES => {
                 Some(minimum_pick(&d.shape))
             }
-            (_, Shape::Pay { cost, pool, step }) => {
+            (
+                _,
+                Shape::Pay {
+                    cost, pool, step, ..
+                },
+            ) => {
                 if self.finishes >= PAY_FINISHES && d.cancel {
                     Some(Ok(Answer::Cancel))
                 } else {

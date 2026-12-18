@@ -36,6 +36,9 @@ pub enum Shape {
     },
     Pay {
         cost: ManaCost,
+        /// Life still due when this payment completes (CR 119.4, 601.2h).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        life: Option<Quantity>,
         pool: ManaPool,
         step: PayStep,
     },

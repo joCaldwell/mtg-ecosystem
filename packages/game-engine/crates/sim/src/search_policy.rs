@@ -109,6 +109,7 @@ pub fn choose(
                 cost,
                 pool,
                 step: PayStep::Spend { .. },
+                ..
             },
         ) => crate::mana_spend::pool_spend_answer(cost, pool).ok_or("cannot spend rollout cost")?,
         (
@@ -117,6 +118,7 @@ pub fn choose(
                 cost,
                 pool,
                 step: PayStep::Produce { .. },
+                ..
             },
         ) => {
             if search_candidates::spend(cost, &pool.available()).is_none()

@@ -338,7 +338,10 @@ fn pay(
     let (Reason::Mana { source } | Reason::SpendMana { source }) = &decision.reason else {
         return None;
     };
-    let Shape::Pay { cost, pool, step } = &decision.shape else {
+    let Shape::Pay {
+        cost, pool, step, ..
+    } = &decision.shape
+    else {
         return None;
     };
     if !paying.taps.is_empty() {

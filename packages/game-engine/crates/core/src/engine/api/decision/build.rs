@@ -102,11 +102,12 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         cost: ManaCost,
+        life: Option<Quantity>,
         source: Option<ObjectId>,
         produce: bool,
         use_on: payments::ManaUse,
     ) -> Result<Decision<Rules>, String> {
-        payment_decision(self, player, cost, source, produce, use_on)
+        payment_decision(self, player, cost, life, source, produce, use_on)
     }
 
     #[inline]
@@ -390,6 +391,7 @@ fn public_candidate_order(
         }
         Shape::Pay {
             cost,
+            life,
             pool,
             step:
                 PayStep::Produce {
@@ -412,6 +414,7 @@ fn public_candidate_order(
             }
             Shape::Pay {
                 cost,
+                life,
                 pool,
                 step: PayStep::Produce {
                     sources,
@@ -697,6 +700,7 @@ fn payment_decision(
     txn: &RulesTxn,
     player: PlayerId,
     cost: ManaCost,
+    life: Option<Quantity>,
     source: Option<ObjectId>,
     produce: bool,
     use_on: payments::ManaUse,
@@ -785,7 +789,18 @@ fn payment_decision(
             vec![],
         )
     };
-    Ok(txn.decision(player, reason, candidates, Shape::Pay { cost, pool, step }))
+    let life = life.filter(|n| *n > Quantity::zero());
+    Ok(txn.decision(
+        player,
+        reason,
+        candidates,
+        Shape::Pay {
+            cost,
+            life,
+            pool,
+            step,
+        },
+    ))
 }
 /// CR 305.6: a noncreature land whose only mana is from its basic land
 /// types and with no activated or triggered ability, so tapping it changes
