@@ -231,6 +231,33 @@ fn core_cost_mechanics_table() {
     exec(&mut g, "cast 0; hyb life; pay 1; restore");
     check(&g, "life 0=0");
 
+    run_cases(&[
+        (
+            "Primal Growth sacrifices a creature for two basic lands",
+            &[record!(witness_only "3cbdf37b-7fe3-4791-b33c-8591158b0ce5")],
+            "0H Primal Growth; 0B Forest*3; 0B Grizzly Bears; 0L Island*2",
+            "cast 0; add_cost kicker; pay 1..=3; req; recover; pickc 4; choice; pickc 5,6; settle",
+            "zone 4=G0; zone 5=B; zone 6=B",
+        ),
+        (
+            "Dissection Tools sacrifices a creature after choosing its host",
+            &[record!(witness_only "50de5faa-d22e-4909-a1ff-3810cfcfcb1a")],
+            "0B Dissection Tools; 0B Grizzly Bears*2",
+            "act 0; t 1; req; recover; pickc 2; settle",
+            "zone 2=G0; attach 0=1",
+        ),
+        (
+            "Salvation Colossus pays eight energy before returning",
+            &[
+                record!(witness_only "8b5c6754-36bd-44ac-b0c0-5a3cd2d9f2c3"),
+                record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd"),
+            ],
+            "any; 0G Salvation Colossus; 0H Aethertide Whale*2; 0B Island*12",
+            "play 1 pay=3..=8; settle_stack; chk can_act 0=n; play 2 pay=9..=14; settle_stack; chk energy 0=12; act 0; req; recover; chk energy 0=4; settle",
+            "zone 0=B; energy 0=4",
+        ),
+    ]);
+
     // Tolarian Geyser: kicker adds {W} to locked colored cost and gains 3 life iff kicked.
     for (choice, expected, payment, life) in [
         ("-", &[Color::U][..], "1,2,3", 40),

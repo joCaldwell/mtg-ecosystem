@@ -138,9 +138,16 @@ impl SpellProgram {
     }
 }
 
+/// CR 601.2h: one fixed cohort, with no source exclusion or power threshold.
+fn fixed_sacrifice<A>(terms: &[CostTerm<ManaCost, A>]) -> bool {
+    matches!(terms, [term] if term.chosen_object().is_some_and(|cost|
+        cost.action == ChosenCostAction::Sacrifice && !cost.another
+        && cost.minimum_power.is_none() && cost.valid()))
+}
+
 /// CR 601.2b, 601.2f-h: a spell's own additional costs: one chosen
 /// sacrifice of a reviewed quality or one positive or announced-X life
-/// payment (CR 107.3a, 119.4), and optional fixed mana costs with distinct identities
+/// payment (CR 107.3a, 119.4), and optional fixed costs with distinct identities
 /// (CR 702.33a). No ability declares either.
 fn spell_costs(p: &SpellProgram, context: Context) -> bool {
     let mana_ok = |m: &ManaCost| !m.generic.is_negative() && !m.colored.contains(&Color::C);
@@ -174,6 +181,12 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                             [CostTerm::Mana { cost }] => {
                                 mana_ok(cost)
                                     && (cost.generic > Quantity::zero() || !cost.colored.is_empty())
+                            }
+                            terms if fixed_sacrifice(terms) => {
+                                matches!(c.identity.as_str(), KICKER_COST | BUYBACK_COST)
+                                    && !c.repeatable
+                                    && p.additional_costs.is_empty()
+                                    && p.optional_additional_costs.len() == 1
                             }
                             [term] if term.chosen_counter_placement().is_some() => {
                                 !c.repeatable
@@ -1192,7 +1205,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         && !(a.functioning_zone == FunctioningZone::Battlefield
             && a.modal.is_none()
             && d.characteristics.subtypes == ["Equipment"]
-            && a.cost.mana_only().is_some()
+            && (a.cost.mana_only().is_some() || fixed_sacrifice(&a.cost.0))
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t]
                 if !t.announcement.optional && t.domain == TargetDomain::ControlledBattlefieldPermanent
@@ -1362,12 +1375,11 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             false,
         );
     }
-    // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana
+    // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana or energy
     // cost, or a hand ability moving its own card, moves that card; only a
     // permanent card enters the battlefield (CR 702.84a's unearth among them).
-    if (a.functioning_zone == FunctioningZone::Graveyard
-        || a.functioning_zone == FunctioningZone::Hand && a.moves_own_zone_card())
-        && let Some(cost) = a.cost.mana_only()
+    if a.functioning_zone == FunctioningZone::Graveyard
+        || a.functioning_zone == FunctioningZone::Hand && a.moves_own_zone_card()
     {
         let to_battlefield =
             a.program
@@ -1394,9 +1406,11 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                         | CardKind::Enchantment
                         | CardKind::Planeswalker
                 ))
-            || cost.generic.is_negative()
-            || cost.colored.contains(&Color::C)
-            || (cost.generic == Quantity::zero() && cost.colored.is_empty())
+            || a.cost.mana_only().is_some_and(|cost| {
+                cost.generic.is_negative()
+                    || cost.colored.contains(&Color::C)
+                    || (cost.generic == Quantity::zero() && cost.colored.is_empty())
+            })
         {
             return cell("activated", "unearth");
         }
@@ -2559,6 +2573,15 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             .iter()
             .chain(d.play_permission_cost().into_iter().flat_map(|c| &c.terms))
             .any(|term| term.chosen_object().is_some());
+    if (chosen_graveyard_cost || d.modal_spell.is_some() || d.alternative_cost.is_some())
+        && d.spell.iter().chain(d.spell_programs()).any(|p| {
+            p.optional_additional_costs
+                .iter()
+                .any(|c| fixed_sacrifice(&c.terms))
+        })
+    {
+        return cell("keyword", "combined-object-cost");
+    }
     if chosen_graveyard_cost
         && d.spell_programs().any(|p| {
             p.printed_cost_object().is_some()

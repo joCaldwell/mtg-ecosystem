@@ -84,7 +84,7 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
     }
     let Some(phrases) = keywords.iter().map(phrase).collect::<Option<Vec<_>>>() else {
         return Ok(matches!(keywords.as_slice(), [keyword]
-            if keywords::proves_complex_keyword(keyword, text)));
+            if keywords::proves_complex_keyword(keyword, text, line)));
     };
     let spelled = if keywords.iter().any(|k| k.cost.is_some()) {
         let line = phrases.join(", ");
