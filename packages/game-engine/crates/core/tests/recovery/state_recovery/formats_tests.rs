@@ -1727,7 +1727,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "gain_life", "player": 0, "amount": "2"}, life],
         [{"proposal": "discard_card", "object": obj, "player": 0}, disc],
         [{"proposal": "untap", "object": obj}, {"object": obj, "tapped": false}],
-        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "replacement": 1, "prevented": true}],
+        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "replacement": 1, "prevented": true, "undestroyed": "regenerated"}],
+        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"aura_destroyed": {"aura": obj}}}],
         [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
         [{"proposal": "counter_stack_object", "target": 0, "countering": 1, "domain": {"stack": {"classes": ["spell", "activated_ability"], "predicate": [{"atom": "not_type", "kind": "creature"}]}}}, {}],
         [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"kind": "static", "source": obj, "key": {"card": obj.card}, "ability": 0}]}}}]
