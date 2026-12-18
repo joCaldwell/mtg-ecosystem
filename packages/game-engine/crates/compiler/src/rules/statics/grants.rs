@@ -89,6 +89,7 @@ pub(super) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Fail
     {
         return Err(gap("modifier:parameterized-keyword"));
     }
+    crate::operands::check_keyword_grant(keyword)?;
     if keyword == "landwalk" {
         return filter
             .as_deref()

@@ -808,12 +808,45 @@ impl TriggeredAbility {
         }
     }
 
-    /// CR 702.25a: this is exactly a flanking ability.
-    pub fn is_flanking(&self) -> bool {
-        let block = self.program.instructions.first().map(|i| match i {
-            Instruction::Kernel { source_block, .. } => *source_block,
-        });
-        block.is_some_and(|block| *self == Self::flanking(block))
+    /// CR 702.147a, 508.3a, 603.7a-c: resolving the attack trigger
+    /// schedules the sacrifice of that attacker at end of combat.
+    pub fn decayed(block: u32) -> Self {
+        let sacrifice = Instruction::act(
+            kir::Verb::Sacrifice {
+                player: kir::PlayerExpr::EachPlayer,
+                count: None,
+                what: kir::SetExpr::Captured {},
+            },
+            block,
+        );
+        let delayed = kir::Node::Delayed {
+            event: kir::DelayedEvent::step(
+                BeginningStep::EndOfCombat,
+                kir::PlayerExpr::EachPlayer,
+                false,
+            ),
+            capture_event_object: Some(kir::EventObjectRole::Attacked),
+            capture_from: None,
+            capture_target: None,
+            program: Box::new(
+                SpellProgram::instructions(SpellTiming::Instant).with_instructions([sacrifice]),
+            ),
+        };
+        Self {
+            chapter: None,
+            modal: None,
+            functioning_zone: FunctioningZone::Battlefield,
+            condition: TriggerCondition::on(kir::EventPattern::Attacks {
+                attacker: kir::Pred::source(),
+                defender: None,
+            }),
+            program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+                Instruction::Kernel {
+                    source_block: block,
+                    node: delayed,
+                },
+            ]),
+        }
     }
 }
 

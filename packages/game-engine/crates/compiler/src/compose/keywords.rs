@@ -2042,6 +2042,7 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("myriad", false),
     ("battle cry", false),
     ("flanking", false),
+    ("decayed", false),
     ("annihilator", true),
     ("mentor", false),
     ("ravenous", false),
@@ -2382,6 +2383,36 @@ pub(super) fn triggered_instances_printed(
     }
     let mut parsed = Vec::new();
     for (block, ability) in abilities.iter().enumerate() {
+        // CR 111.4, 113.2c: a marker may be read by a filter and
+        // printed on a created token in the same block. Each mention
+        // accounts for one word, but only the token gains the trigger.
+        ability.visit_operands(|_, node| {
+            let mut mention = |name: &str| {
+                if TRIGGERED.contains(&(name, false)) {
+                    parsed.push((block, name.to_owned()));
+                }
+            };
+            match node {
+                ast::AbilityNode::Filter(filter) => {
+                    for name in filter
+                        .with_ability
+                        .iter()
+                        .chain(&filter.without_ability)
+                        .flatten()
+                    {
+                        mention(name);
+                    }
+                }
+                ast::AbilityNode::Step(ast::Effect::CreateToken(effect)) => {
+                    if let ast::TokenSpec::SpecifiedTokenSpec(token) = &*effect.token {
+                        for keyword in &token.keywords {
+                            mention(&keyword.keyword);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        });
         let keywords: Vec<&ast::KeywordInstance> = match ability {
             ast::Ability::Keywords(ability) => ability.keywords.iter().collect(),
             // CR 113.10: a keyword a static grants to permanents, or to
@@ -3742,9 +3773,9 @@ pub(super) fn triggered(
                 defender: None,
             }
         }
-        // CR 702.25a: the reviewed whole ability; its keyword marker is
-        // added with it (`compose_face`).
+        // CR 702.25a, 702.147a: compose_face adds the marker alongside the trigger.
         "flanking" if creature => return Ok(TriggeredAbility::flanking(block)),
+        "decayed" if creature => return Ok(TriggeredAbility::decayed(block)),
         // CR 702.116a: the reviewed whole ability (tokens copy the card).
         _ => return Err(source()),
     };

@@ -816,6 +816,14 @@ pub(crate) fn card_kind(kind: &str, name: &str) -> Result<CardKind, Failure> {
     spelled(kind).ok_or_else(|| operand(name, format!("type:{kind}")))
 }
 
+/// CR 702.147a: a grant of the marker alone would omit its attack trigger.
+pub(crate) fn check_keyword_grant(name: &str) -> Result<(), Failure> {
+    if name == "decayed" {
+        return Err(operand("granted_keyword", name));
+    }
+    Ok(())
+}
+
 /// The unit variant whose serde spelling is `name`.
 pub(crate) fn spelled<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
     T::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name)).ok()
@@ -2509,6 +2517,12 @@ pub(crate) fn lower_token_recipe(
         keywords,
         ..PrintedAbilities::default()
     };
+    // CR 111.4, 702.147a: the token has this trigger intrinsically.
+    if printed.keywords.contains(&KeywordAbility::Decayed) {
+        printed
+            .triggered
+            .push(mtg_contracts::TriggeredAbility::decayed(0));
+    }
     // CR 113.10a, 605.1a: a quoted ability lowers in the resolving quoted
     // frame, its source the token; a mana ability stays one, and a static
     // lowers as a printed static does (CR 111.4).

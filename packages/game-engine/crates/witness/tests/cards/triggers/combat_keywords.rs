@@ -231,3 +231,33 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
     );
     g.checked_recoverable();
 }
+
+#[test]
+fn decayed() {
+    run_cases(&[
+        (
+            "Jadar checks for decayed each end step",
+            &[record!(witness_only "fb3defc0-c93a-4423-9ff9-c399f8a8ef1f")],
+            "any; 0B Jadar, Ghoulcaller of Nephalia; libs Island*6",
+            "to End; settle; chk pt T0=2/2; chk subtypes T0=Zombie; chk kw T0=decayed; to_main 0; to End; settle",
+            "tok 0=1",
+        ),
+        (
+            "Crowded Crypt's Zombie can't block and is sacrificed after attacking",
+            &[record!(witness_only "25712827-626a-484d-bc52-f3bd6087857f")],
+            "any; 0B Crowded Crypt; 0B Grizzly Bears*2; 1B Grizzly Bears; 0H Murder; 0B Swamp*9; libs Island*6",
+            "play 4 t=1 pay=5..=7; use 0 pay=8..=13; chk kw T0=decayed; to_main 1; atk 3->0; to Blockers; chk has_offer=2; chk no_offer=T0; blk -; to_main 0; atk T0->1; settle; blk -; to EndCombat; chk life 1=38; chk tok 0=1; chk stack=1; recover; settle",
+            "tok 0=0",
+        ),
+        (
+            "Wilhelt reads the dying Zombie's last known keywords",
+            &[
+                record!(witness_only "eada96a1-4964-4ad0-b0e3-2df08d6ae188"),
+                record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f"),
+            ],
+            "any; 0B Wilhelt, the Rotcleaver; 0B Gravecrawler; 0H Murder*2; 0B Swamp*6",
+            "play 2 t=1 pay=4..=6; chk kw T0=decayed; play 3 t=T0 pay=7..=9",
+            "tok 0=0",
+        ),
+    ]);
+}
