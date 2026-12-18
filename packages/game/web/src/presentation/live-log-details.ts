@@ -120,14 +120,20 @@ function paid(line: LogEntry, kids: readonly LogEntry[], view: View): LogEntry {
   return { ...line, digest: outcome(took, line.player, view), details: took.map((e) => worded(e, line.player, view, [])) };
 }
 
-/** "Combat damage" in the active player's run, opening to each hit, what it cost and who died of it. */
+/** "Combat damage" in the active player's run, opening to each hit, what it cost and who died of it;
+ * a round that was all prevented (Fog) says so instead ("Prevented 7 combat damage from 3 attackers"). */
 function combatDamage(round: Under, kids: readonly LogEntry[], { cursor, before, view }: LogStepViews): LogEntry {
-  const lines = kids.reduce(alike, []).reduce((all: LogEntry[], e) => (e.did?.hits ? [...all, e] : gathered(all, e)), []), player = before.active ?? view.active ?? lines[0]!.player;
-  const died = lines.reduce((n, { did }) => n + (did?.what === 'died' ? did.cards!.length : 0), 0);
+  const lines = kids.reduce(alike, []).reduce((all: LogEntry[], e) => (e.did?.hits || e.did?.what === 'prevented' ? [...all, e] : gathered(all, e)), []), player = before.active ?? view.active ?? lines[0]!.player;
+  const died = lines.reduce((n, { did }) => n + (did?.what === 'died' ? did.cards!.length : 0), 0), hits = lines.flatMap((e) => e.did?.hits ?? []);
+  const stopped = lines.filter((e) => e.did?.what === 'prevented'), held = stopped.reduce((n, e) => n + e.did!.n!, 0);
+  const sources = [...new Map(stopped.map((e) => [JSON.stringify(e.did!.by!.map((p) => (typeof p === 'object' && 'object' in p ? p.object.handle : p))), e.did!.by!])).values()];
+  const attackers = sources.every(([p]) => typeof p === 'object' && 'object' in p && before.combat.some((a) => a.attacker === p.object.handle));
+  const all = stopped.length === lines.length;
+  const parts: LogPart[] = !all ? ['Combat damage'] : [`Prevented ${held} combat damage`, ...(sources.length === 1 && sources[0]!.length ? [' from ', ...sources[0]!] : sources.length > 1 ? [` from ${plural(sources.length, attackers ? 'attacker' : 'creature')}`] : [])];
   return {
-    key: `${cursor}.${round}`, turn: lines[0]!.turn, player, parts: ['Combat damage'],
-    digest: phrases([...hitPhrases(lines.flatMap((e) => e.did?.hits ?? []), view, '', died > 0), ...(died ? [[`${died} died`]] : [])]),
-    details: lines.map((e) => (e.did?.hits ? { ...e, parts: e.parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+) combat damage/, '$1') : p)) } : worded(e, player, view, []))),
+    key: `${cursor}.${round}`, turn: lines[0]!.turn, player, parts,
+    ...(all ? {} : { digest: phrases([...hitPhrases(hits, view, '', died > 0), ...(died ? [[`${died} died`]] : []), ...(held ? [[`${held} prevented`]] : [])]) }),
+    details: lines.map((e) => (e.did?.hits || e.did?.what === 'prevented' ? { ...e, parts: e.parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+) combat damage/, '$1').replace(/^(Prevented \d+) combat damage/, '$1') : p)) } : worded(e, player, view, []))),
   };
 }
 
@@ -224,7 +230,7 @@ function gathered(entries: LogEntry[], entry: LogEntry): LogEntry[] {
  * ("Seat 2's Angel died") unless the target line named that card. */
 function worded(entry: LogEntry, by: number, view: View, aimed: readonly Card[]): LogEntry {
   const { player, parts, did } = entry, [first, ...rest] = parts, you = player === view.viewer;
-  if (did?.hits) return entry;
+  if (did?.hits || did?.what === 'prevented') return entry;
   // The digest above counts the tokens.
   const words = typeof first === 'string' ? first.replace(/^Created \d+: $/, 'Created ') : null;
   if (player === by) return words === null ? entry : { ...entry, parts: [words, ...rest] };
@@ -263,7 +269,7 @@ const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted', 'ac
 function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[] {
   const groups = new Map<string, LogEntry[]>();
   for (const e of caused) {
-    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what;
+    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what === 'kept' ? `kept ${e.did.words?.join('')}` : e.did.what;
     groups.set(key, [...groups.get(key) ?? [], e]);
   }
   const rank = ([first]: LogEntry[]) => (!first!.did ? 1 : LEADS.has(first!.did.what) ? 0 : LAST.has(first!.did.what) ? 2 : 1);
@@ -350,6 +356,7 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
       if (each.length === 1) return [cardPart(each[0]!.card), ` ${got(each[0]!.n, '')}`];
       return [`${plural(each.length, noun(cards, 'permanent'))} ${same ? got(each[0]!.n, ' each') : got(Math.abs(n), '')}`];
     }
+    case 'prevented': return [`${n} damage prevented`];
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
     case 'keyword': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;
     // Several players' shuffles lead with their own names.

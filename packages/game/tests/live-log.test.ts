@@ -279,17 +279,18 @@ test('cards put onto the battlefield read by whose graveyard each left, and afte
   const b = view({ objects: [...back.map(({ oracle, i, owner }) => card(`b${i}`, oracle, field, owner, { controller: 0 })), card('r1', 'relic', field, 1, { controller: 0 }), card('r2', 'relic', field, 1, { controller: 0 })] });
   const [first, second] = steps(a, b), taken = 'You: Gained control of [Relic] ×2 from Seat 2';
   const moved = (from: Zone, to: Zone, previous: string, successor: string) => ({ kind: 'moved' as const, from, to, previous, successor });
-  const told = (events: Event[]) => lines(observeLog(null, 'match', [first!, { ...second!, events }]));
+  const control = (object: string, previous: number, controller: number) => ({ kind: 'control_changed', object, previous, controller }) as Event, stolen = [control('r1', 1, 0), control('r2', 1, 0)];
+  const told = (events: Event[]) => lines(observeLog(null, 'match', [first!, { ...second!, events: [...events, ...stolen] }]));
   assert.deepEqual(told(back.map(({ i, owner }) => moved(yard(owner), field, `g${i}`, `b${i}`))),
     ['You: Put [Bear] onto the battlefield from the graveyard', "You: Put 2 onto the battlefield from Seat 2's graveyard: [Elf], [Bear]", taken]);
   assert.deepEqual(told([...back.map(({ i, owner }) => moved(yard(owner), exile, `g${i}`, `e${i}`)), ...back.map(({ i }) => moved(exile, field, `e${i}`, `b${i}`))]),
     ['You: [Bear] was exiled from the graveyard', 'Seat 2: [Elf], [Bear] were exiled from the graveyard', 'You: Put 3 onto the battlefield from exile: [Bear] ×2, [Elf]', taken]);
-  // A steal nests in the one resolution of its step, whatever is pushed after; one a leaving player causes follows them.
+  // A steal nests in its resolution; control back to the owner as a player leaves follows them.
   const [x, y] = steps(view({ stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack), card('r1', 'relic', field, 1)] }), view({ objects: [card('g', 'bolt', yard()), card('r1', 'relic', field, 1, { controller: 0 })] }));
-  assert.deepEqual(lines(observeLog(null, 'match', [x!, { ...y!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), ended('k', { successor: 'g' }), by('turn'), { kind: 'phased_out', objects: [] }] }])),
+  assert.deepEqual(lines(observeLog(null, 'match', [x!, { ...y!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), control('r1', 1, 0), ended('k', { successor: 'g' }), by('turn'), { kind: 'phased_out', objects: [] }] }])),
     ['You: [Zap] resolved · gained control of Relic', '  Gained control of [Relic] from Seat 2']);
   const [here, gone] = steps(view({ objects: [card('b', 'bear', field, 0, { controller: 1 })] }), view({ objects: [card('b', 'bear', field)], players: [seat(0), seat(1, { status: 'left' })] }));
-  assert.deepEqual(lines(observeLog(null, 'match', [here!, { ...gone!, events: [{ kind: 'player_left', player: 1, objects: [], permanents: 0 } as unknown as Event] }])), ['Seat 2: Left the game', 'You: Gained control of [Bear] from Seat 2']);
+  assert.deepEqual(lines(observeLog(null, 'match', [here!, { ...gone!, events: [{ kind: 'player_left', player: 1, objects: [], permanents: 0 } as unknown as Event, control('b', 1, 0)] }])), ['Seat 2: Left the game', 'You: Regained control of [Bear] from Seat 2']);
 });
 test('each resolution reads after its own lines, as core sends them, paused or not, even of like cards paired by guess', () => {
   const exile: Zone = { zone: 'exile' };
@@ -522,6 +523,13 @@ test('core\'s damage reads per hit before the life it costs, a line per life cha
     const event: NonNullable<LogStep['events']>[number] = { kind: 'moved', from: { zone: 'library', owner }, to: exile, successor: 'e1' };
     assert.deepEqual(lines(observeLog(null, 'match', [c!, { ...d!, events: [event] }])).map((l) => l.replace(/\[.*\]/, '[card]')), [`${owner ? 'Seat 2' : 'You'}: Exiled [card] from the library`]);
   }
+});
+test('prevented combat hits fold into one line holding each hit', () => {
+  const objects = [card('x', 'alpha', field), card('w', 'alpha', field)];
+  const stop = (source: string) => ({ kind: 'damage_prevented', source, controller: 0, recipient: { entity: 'player', player: 1 }, amount: '2', combat: true }) as Event;
+  const [a, b] = steps(view({ objects }), view({ objects }));
+  const fog = lines(observeLog(null, 'match', [a!, { ...b!, events: [by('combat'), stop('x'), stop('w')] }]));
+  assert.deepEqual([fog.length, fog.filter((l) => l.startsWith('  ')).length], [3, 2]);
 });
 test('a creature growing a counter at a time folds whatever its size; another copy of it keeps its own line', () => {
   const size = (n: number) => ({ token: { creator_oracle_id: 'relic', name: 'Gem', keywords: [] }, characteristics: { kind: 'creature', power: n, toughness: n } }) as unknown as Partial<VisibleObject>;

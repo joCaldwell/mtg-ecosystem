@@ -617,15 +617,13 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       case 'library': break;
     }
   }
-  // Core sends no event as a permanent changes sides (CR 110.2): the two views say who
-  // took it from whom, after the player who left or in the step's one resolution.
-  const resolved = before.turn.number === view.turn.number ? soleEnd(events) : -1;
-  for (const o of now.values()) {
-    const prior = was.get(o.handle);
-    if (prior?.zone.zone !== 'battlefield' || o.zone.zone !== 'battlefield' || prior.controller === o.controller) continue;
-    const left = events.findIndex((e) => e.kind === 'player_left' && e.player === prior.controller);
-    lines.at = left >= 0 ? left + 0.5 : resolved >= 0 ? resolved - 0.5 : undefined;
-    lines.group(o.controller, 'Gained control of', o, { after: [` from ${seatWords(view, prior.controller)}`], what: 'control' });
+  // CR 110.2: each change of controller at core's event for it, in the batch that
+  // caused it; one back to its owner (a steal ending) reads as regained.
+  for (const [i, e] of events.entries()) {
+    const o = e.kind === 'control_changed' ? now.get(e.object) ?? was.get(e.object) : undefined;
+    if (e.kind !== 'control_changed' || !o) continue;
+    lines.at = i;
+    lines.group(e.controller, e.controller === o.owner ? 'Regained control of' : 'Gained control of', o, { after: [` from ${seatWords(view, e.previous)}`], what: 'control' });
   }
   for (const token of tokens) {
     lines.at = eventAt(events, (e) => e.kind === 'token_created' && e.object === token.handle);
@@ -654,6 +652,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   placed(lines, events);
   keyworded(lines, before, view, was, now, events);
   tapped(lines, before, view, was, now, events);
+  prevented(lines, view, was, now, events);
+  kept(lines, was, now, events);
   players(lines, before, view, events);
   lines.at = undefined;
   return casting;
@@ -803,6 +803,52 @@ function damaged(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObjec
     lines.at = i;
     const draft = lines.add(e.controller, [...by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage to `, to], { on: [r.entity === 'object' ? r.object : seatHandle(r.player)], ...did([hit ?? (r as { player: number }).player]) });
     if (hit) hits.push({ key, by, objects: [hit], draft });
+  }
+}
+
+/** Each hit a prevention applied to (CR 615.1a), at its event, named as its
+ * damage would be and under who it would have hit. Combat's fold into one
+ * line (`combatDamage`). */
+function prevented(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'damage_prevented') continue;
+    const r = e.recipient, hit = r.entity === 'object' ? now.get(r.object) ?? was.get(r.object) : undefined;
+    const to: LogPart | undefined = r.entity === 'player' ? seatWords(view, r.player) : hit && { object: hit };
+    if (!to) continue;
+    const source = e.source ? now.get(e.source) ?? was.get(e.source) : undefined;
+    const by: LogPart[] = source ? [{ object: source }] : e.oracle_id ? [{ oracle_id: e.oracle_id }] : [], n = amount(e.amount);
+    lines.at = i;
+    lines.add(hit?.controller ?? (r as { player: number }).player, [`Prevented ${n} ${e.combat ? 'combat ' : ''}damage`, ...(by.length ? [' from ', ...by] : []), ' to ', to],
+      { on: [r.entity === 'object' ? r.object : seatHandle(r.player)], did: { what: 'prevented', n, by, cards: hit ? [hit] : [] } });
+  }
+}
+
+const KEPT_WORDS = { regenerated: ' regenerated', shield_counter: ' wasn\'t destroyed (shield counter)', indestructible: ' wasn\'t destroyed (indestructible)', aura_destroyed: ' wasn\'t destroyed (its Aura was instead)' } as const;
+/** Each permanent that stayed when it would have been destroyed (CR 701.8,
+ * 614.8), at its event: "Troll regenerated", its regeneration's own tap in
+ * the line (CR 701.19a); an Aura destroyed instead (CR 702.89a) says so in
+ * place of its move. */
+function kept(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'destruction_replaced') continue;
+    const object = now.get(e.object) ?? was.get(e.object), by = e.by;
+    // Only an Aura core moved to its graveyard was destroyed; one exiled instead keeps its own move line.
+    const instead = by.kind === 'aura_destroyed' ? by.aura : undefined;
+    const buried = instead ? events.findIndex((m) => m.kind === 'moved' && m.previous === instead && m.from.zone === 'battlefield' && m.to.zone === 'graveyard') : -1;
+    const aura = instead && buried >= 0 ? was.get(instead) ?? now.get(instead) : undefined;
+    lines.at = i;
+    if (aura) {
+      lines.take(new Set([buried]));
+      lines.add(aura.controller, [{ object: aura }, ' was destroyed instead'], { did: { what: 'kept', cards: [aura], words: [' was destroyed instead'] } });
+      continue;
+    }
+    if (!object) continue;
+    if (by.kind === 'regenerated') {
+      const tap = events.findIndex((t, j) => j > i && t.kind === 'tap_changed' && t.tapped && t.objects.length === 1 && t.objects[0] === e.object && lines.causes[j] === lines.causes[i]);
+      if (tap >= 0) lines.take(new Set([tap]));
+    }
+    const words = [KEPT_WORDS[by.kind]];
+    lines.add(object.controller, [{ object }, ...words], { did: { what: 'kept', cards: [object], words } });
   }
 }
 
@@ -981,8 +1027,6 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
   }
 }
 
-/** The index at which the step's only resolution ended, or -1. */
-const soleEnd = (events: readonly VisibleTableEvent[]) => { const end = events.findIndex((e) => e.kind === 'departed'); return events.findLastIndex((e) => e.kind === 'departed') === end ? end : -1; };
 const SHUFFLED = { did: { what: 'shuffled' as const } };
 /** The controller of the stack object whose resolution or cost event `at` is. */
 const causer = (lines: Lines, before: View, view: View, at: number) => {
