@@ -860,10 +860,14 @@ impl Walk<'_, '_> {
                 Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. },
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) if self.env.context == Context::Triggered
-                && self
-                    .env
-                    .event
-                    .is_some_and(|e| *e.pattern() == EventPattern::self_enters()) =>
+                && self.env.event.is_some_and(|e| {
+                    // CR 610.3b, 715.2b: a counter threshold on the source
+                    // also identifies the battlefield incarnation to watch.
+                    *e.pattern() == EventPattern::self_enters()
+                        || (*to == Destination::ExileUntilSourceLeaves
+                            && matches!(e.pattern(), EventPattern::CounterThreshold { object, .. }
+                                if *object == Pred::source()))
+                }) =>
             {
                 Ok(Tiers::EXECUTES)
             }

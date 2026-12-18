@@ -43,7 +43,11 @@ pub(super) fn chapters(
             site.index,
             &mut BTreeMap::new(),
             Context::Triggered,
-            Scope::default(),
+            Scope {
+                // CR 715.2b: the object crossing the threshold is the source.
+                event_is_source: true,
+                ..Scope::default()
+            },
             site.vars,
         )?;
         Ok::<_, Failure>(program)

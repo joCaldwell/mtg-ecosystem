@@ -100,7 +100,7 @@ fn printed_limit(sentence: &str, action: bool) -> bool {
 }
 
 fn chapter_prefix(body: &str) -> Option<usize> {
-    let (numerals, _) = body.split_once(" —")?;
+    let (numerals, _) = body.split_once(" — ")?;
     numerals
         .split(", ")
         .all(|n| !n.is_empty() && n.bytes().all(|b| matches!(b, b'I' | b'V' | b'X')))
@@ -116,22 +116,29 @@ pub(super) fn spans(
     let mut lines = text.split('\n');
     let header = lines.next().unwrap_or_default();
     let mut segments: Vec<(usize, usize, Vec<String>)> = vec![];
-    let mut pos = 0;
-    if let Some(label) = fields.block.ability_word {
-        let opening = format!("{label} — ");
-        if matches!(ability, ast::Ability::Chapter(_)) || !header.starts_with(&opening) {
-            return Err(no("spans:ability-word"));
-        }
-        segments.push((0, opening.len() - 1, vec!["/abilityWord".into()]));
-        pos = opening.len();
-    }
     let rest: Vec<String> = fields
         .block
         .fields
         .iter()
-        .filter(|&&field| !matches!(field, "effects" | "abilityWord"))
+        .filter(|&&field| !matches!(field, "effects" | "abilityWord" | "chapters"))
         .map(|field| format!("/{field}"))
         .collect();
+    // CR 715.2, 207.2c–d: a chapter symbol precedes the optional
+    // flavor word. Each has its own printed field, before the effects.
+    let mut pos = 0;
+    if matches!(ability, ast::Ability::Chapter(_)) {
+        let end = chapter_prefix(header).ok_or_else(|| no("spans:chapter"))?;
+        segments.push((0, end, vec!["/chapters".into()]));
+        pos = end + 1;
+    }
+    if let Some(label) = fields.block.ability_word {
+        let opening = format!("{label} — ");
+        if !header[pos..].starts_with(&opening) {
+            return Err(no("spans:ability-word"));
+        }
+        segments.push((pos, pos + opening.len() - 1, vec!["/abilityWord".into()]));
+        pos += opening.len();
+    }
     let body = &header[pos..];
     let lead = body.len() - body.trim_start().len();
     match fields.block.effects {
@@ -166,8 +173,6 @@ pub(super) fn spans(
                         .ok_or_else(|| no("spans:trigger-if"))?
                         .1;
                 }
-            } else if matches!(ability, ast::Ability::Chapter(_)) {
-                prefix = chapter_prefix(body).ok_or_else(|| no("spans:chapter"))?;
             } else if !rest.is_empty() && !matches!(ability, ast::Ability::Spell(_)) {
                 return Err(no("spans:fields"));
             }
