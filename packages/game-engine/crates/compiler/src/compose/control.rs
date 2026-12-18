@@ -2753,6 +2753,7 @@ fn may_move(node: &Node) -> bool {
             | V::GiveCounters { .. }
             | V::PutCounters { .. }
             | V::AddExistingCounters { .. }
+            | V::SetClassLevel { .. }
             | V::DesignateObjects { .. }
             | V::TransferCounters { .. }
             | V::RemoveCounters { .. }

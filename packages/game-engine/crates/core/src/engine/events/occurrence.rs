@@ -485,7 +485,7 @@ fn apply_occurrence_leaf(
         }
     }
     let actual = match proposed {
-        ProposedEvent::DesignateObject { .. } => {
+        ProposedEvent::SetClassLevel { .. } | ProposedEvent::DesignateObject { .. } => {
             designations::apply_designation(_txn, proposed, authority)?
         }
         ProposedEvent::CompleteAction { completion } => {

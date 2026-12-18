@@ -399,9 +399,29 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return Err("designation outside kernel".into());
     };
-    let (frame, Node::Do(Verb::DesignateObjects { on, designation }), block) =
-        txn.active_kernel_node()?
-    else {
+    let (frame, node, block) = txn.active_kernel_node()?;
+    if let Node::Do(Verb::SetClassLevel { level }) = node {
+        let object = txn
+            .entry(frame.stack_id)?
+            .source
+            .ok_or("level activation without source")?;
+        // CR 400.7, 702.26b, 603.2f: no change to an absent or already matching source.
+        if !txn
+            .current(object)
+            .is_ok_and(|o| o.present_on_battlefield() && o.designations.class_level != Some(*level))
+        {
+            return Ok(None);
+        }
+        let proposed = ProposedEvent::SetClassLevel {
+            object,
+            level: *level,
+        };
+        return Ok(Some((
+            txn.instruction_cause(frame, block)?,
+            EventGroup::Occurrence { proposed },
+        )));
+    }
+    let Node::Do(Verb::DesignateObjects { on, designation }) = node else {
         return Err("missing designation instruction".into());
     };
     let controller = txn.entry(frame.stack_id)?.controller;
@@ -440,21 +460,23 @@ pub(super) fn apply_designation(
     proposed: &ProposedEvent,
     authority: BatchAuthority<'_>,
 ) -> Result<EventFacts, String> {
-    let ProposedEvent::DesignateObject {
-        object,
-        designation,
-        controller,
-    } = proposed
+    use mtg_contracts::kir::ObjectDesignation;
+    let (ProposedEvent::DesignateObject { object, .. }
+    | ProposedEvent::SetClassLevel { object, .. }) = proposed
     else {
         return Err("not a designation".into());
     };
-    use mtg_contracts::kir::ObjectDesignation;
     if !matches!(authority, BatchAuthority::DesignateObjects)
         || !txn.current(*object)?.present_on_battlefield()
     {
         return Err("designation without a bound permanent".into());
     }
-    if *designation == ObjectDesignation::RingBearer {
+    if let ProposedEvent::DesignateObject {
+        designation: ObjectDesignation::RingBearer,
+        controller,
+        ..
+    } = proposed
+    {
         if txn.current(*object)?.controller != *controller {
             return Err("selection no longer controlled".into());
         }
@@ -471,10 +493,25 @@ pub(super) fn apply_designation(
         .get_mut(&object.card)
         .ok_or("missing designation object")?
         .designations;
-    match designation {
-        ObjectDesignation::RingBearer => marks.ring_bearer = true,
-        ObjectDesignation::Monstrous if !marks.monstrous => marks.monstrous = true,
-        ObjectDesignation::Goaded if let Err(i) = marks.goaders.binary_search(controller) => {
+    match proposed {
+        ProposedEvent::SetClassLevel { level, .. }
+            if *level >= 2 && marks.class_level != Some(*level) =>
+        {
+            marks.class_level = Some(*level)
+        }
+        ProposedEvent::DesignateObject {
+            designation: ObjectDesignation::RingBearer,
+            ..
+        } => marks.ring_bearer = true,
+        ProposedEvent::DesignateObject {
+            designation: ObjectDesignation::Monstrous,
+            ..
+        } if !marks.monstrous => marks.monstrous = true,
+        ProposedEvent::DesignateObject {
+            designation: ObjectDesignation::Goaded,
+            controller,
+            ..
+        } if let Err(i) = marks.goaders.binary_search(controller) => {
             marks.goaders.insert(i, *controller)
         }
         _ => return Err("repeated designation transition".into()),

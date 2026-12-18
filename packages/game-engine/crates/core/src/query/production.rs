@@ -250,6 +250,7 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
+        | Atom::ClassLevel { .. }
         | Atom::Designated { .. }
         | Atom::Attacking { .. }
         | Atom::Blocking

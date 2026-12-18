@@ -470,6 +470,14 @@ fn collect_triggers(
                 .source_status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
                 .into_iter()
                 .collect(),
+            // CR 603.10: read the grant after the new level takes effect.
+            ProposedEvent::SetClassLevel { object, level } => txn
+                .source_status_witness(
+                    mtg_contracts::kir::ObjectStatus::ClassLevel(*level),
+                    *object,
+                )?
+                .into_iter()
+                .collect(),
             ProposedEvent::DesignateObject {
                 object,
                 designation,

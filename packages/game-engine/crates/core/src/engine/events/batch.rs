@@ -629,6 +629,7 @@ fn facts(
                 objects.insert(*object);
             }
             ProposedEvent::Untap { object }
+            | ProposedEvent::SetClassLevel { object, .. }
             | ProposedEvent::DesignateObject { object, .. }
             | ProposedEvent::ChangeFace { object, .. }
             | ProposedEvent::Tap { object }
@@ -1108,7 +1109,7 @@ fn commit_batch_inner(
                 resolving_spell,
                 entry_effects,
             }
-        } else if events.iter().any(|e|matches!(e,ProposedEvent::DesignateObject{..})){
+        } else if events.iter().any(|e|matches!(e,ProposedEvent::DesignateObject{..} | ProposedEvent::SetClassLevel{..})){
             if !txn.designation_batch()?.is_some_and(|(bound,expected)|bound==cause && expected==group){
                 return Err("unbound designation batch".into());
             }

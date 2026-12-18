@@ -21,7 +21,7 @@
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`,
+//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -1173,21 +1173,18 @@ fn check_one(g: &Game, raw: &str) {
             let got = format!("{}/{}", view.known_searched_hand.len(), pos.join(","));
             assert_eq!(got, rhs, "{raw}");
         }
-        "hand" => {
-            let count = g.hand_cards(parse_u8(arg)).len();
-            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
-        }
-        "gy" => {
-            let owner = PlayerId(parse_u8(arg));
+        "hand" | "lib" | "gy" | "exile" => {
             let objects = g.state.rules.objects.values();
-            let count = objects
-                .filter(|o| o.zone == Zone::Graveyard { owner })
-                .count();
-            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
-        }
-        "lib" => {
-            let seat = PlayerId(parse_u8(arg));
-            let count = g.state.rules.libraries.get(&seat).map_or(0, Vec::len);
+            let owner = || PlayerId(parse_u8(arg));
+            let count = match key {
+                "hand" => g.hand_cards(owner().0).len(),
+                "lib" => g.state.rules.libraries.get(&owner()).map_or(0, Vec::len),
+                "exile" => objects.filter(|o| o.zone == Zone::Exile).count(),
+                _ => {
+                    let zone = Zone::Graveyard { owner: owner() };
+                    objects.filter(|o| o.zone == zone).count()
+                }
+            };
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
         "lib_order" => {
@@ -1201,11 +1198,6 @@ fn check_one(g: &Game, raw: &str) {
                 .unwrap_or(&[]);
             let want: Vec<CardId> = parse_u32_list(rhs).into_iter().map(CardId).collect();
             assert_eq!(got, want.as_slice(), "{raw}");
-        }
-        "exile" => {
-            let objects = g.state.rules.objects.values();
-            let count = objects.filter(|o| o.zone == Zone::Exile).count();
-            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
         "stack" => {
             assert_eq!(g.state.rules.stack.len(), parse_u32(rhs) as usize, "{raw}");
@@ -1247,10 +1239,15 @@ fn check_one(g: &Game, raw: &str) {
                 "{raw}"
             );
         }
-        "kw_changes" | "qualities" => {
+        "kw_changes" | "qualities" | "level" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
+            if key == "level" {
+                let expected = (rhs != "-").then(|| parse_u8(rhs));
+                assert_eq!(row.designations.class_level, expected, "{raw}");
+                return;
+            }
             if key == "qualities" {
                 let changes = row.keyword_changes.as_ref();
                 let lost = changes.map_or(&[][..], |c| &c.lost_qualities);

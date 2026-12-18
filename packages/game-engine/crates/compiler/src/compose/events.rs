@@ -156,6 +156,12 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&dies.what)?;
         }
+        T::BecomesClassLevel(change) => {
+            reads(&["what", "level"])?;
+            if !crate::references::names_source(&change.what) {
+                return Err(trigger_field(name, "what"));
+            }
+        }
         T::BecomesStatus(change) => {
             reads(&["what", "status"])?;
             object(&change.what)?;
@@ -1130,6 +1136,14 @@ pub(super) fn pattern(
                     untapped,
                 }))
             })
+        }
+        T::BecomesClassLevel(change) => {
+            typed_fields(trigger)?;
+            let level = class::level(change.level)?;
+            tiers(None, Err(unbound()), &|| Ok(Some(EventPattern::BecomesStatus {
+                object: Pred::source(),
+                status: kir::ObjectStatus::ClassLevel(level),
+            })))
         }
         T::BecomesStatus(change) if change.status == ast::TriggerBecomesStatusStatus::Monstrous => {
             tiers(None, Err(unbound()), &|| {

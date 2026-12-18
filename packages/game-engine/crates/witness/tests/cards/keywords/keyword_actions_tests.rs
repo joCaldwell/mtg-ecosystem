@@ -613,3 +613,27 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
         "act 2; pay 27..=30; choice; chk progress 0={\"chosen\":0,\"total\":2}; pickc 5; choice; pickp 1; choice; chk progress 0={\"chosen\":1,\"total\":2}",
     );
 }
+
+// CR 717.2a–d, 603.10: the level change can trigger the ability it just granted.
+#[test]
+fn class_levels() {
+    run_cases(&[
+        (
+            "Wizard Class draws on gaining level two and rewards only later level-three draws",
+            &[record!(witness_only "36f68aa3-9955-46f1-bc87-497f16ef5222")],
+            "any; 0B Wizard Class; 0B Grizzly Bears; 0B Island*8; libs Island*6",
+            "chk level 0=-; chk can_act 0.1=n; use 0 pay=2..=4; recover; chk level 0=2; chk hand 0=2; chk ctr 1:+1=0; use 0.1 pay=5..=9; to_choice; t 1; settle",
+            "level 0=3; ctr 1:+1=1",
+        ),
+        (
+            "Caretaker's Talent copies a token at level two and boosts creature tokens at three",
+            &[
+                record!(witness_only "c97957a2-8310-4cff-8aad-871b7901d124"),
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+            ],
+            "any; 0B Caretaker's Talent; 0H Raise the Alarm; 0B Plains*7; libs Plains*6",
+            "play 1 pay=2,3; chk pt T0=1/1; use 0 pay=4 prio; choice; t T0; settle; chk tok 0=3; chk pt T2=1/1; use 0.1 pay=5..=8; recover",
+            "level 0=3; pt T0=3/3; pt T2=3/3; hand 0=1",
+        ),
+    ]);
+}

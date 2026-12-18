@@ -149,6 +149,7 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
     )
         // CR 614.12c: an anchor-word choice is admitted once split from
         // its options; an unsplit one is refused.
+        || matches!(ability, A::ClassLevelBar(bar) if bar.abilities.is_empty())
         || matches!(ability, A::AnchorWords(anchor) if anchor.options.is_empty())
 }
 
